@@ -108,7 +108,9 @@ class CapabilityMatrixTests(SimpleTestCase):
             capabilities.role_has_capability, capabilities.context_has_capability, capabilities.capabilities_for_role,
             capabilities.capabilities_for_context, capabilities.can_manage_role_of,
             services.create_organization, services.add_member, services.change_member_role, services.revoke_member,
-            services.leave_organization, services.transfer_ownership, services.archive_organization,
+            services.leave_organization, services.create_primary_admin_nomination,
+            services.accept_primary_admin_nomination, services.review_primary_admin_nomination,
+            services.set_organization_assurance_level, services.archive_organization,
             services.suspend_organization, services.reactivate_organization, services.get_active_role,
         ]
         for func in functions:
@@ -271,7 +273,8 @@ class CreateOrganizationTests(TestCase):
         self.assertEqual(Organization.objects.count(), 2)
         # Une organisation quittée libère une place (seules les appartenances ACTIVE comptent).
         other = make_user('coowner')
-        services.add_member(self.user, first.pk, other.pk, OWNER)
+        # Second administrateur principal posé directement (`add_member` n'attribue jamais OWNER, L1-01-B9).
+        Membership.objects.create(organization=first, user=other, role=OWNER)
         services.leave_organization(self.user, first.pk)
         self.assertEqual(services.create_organization(self.user, 'Trois', 'ONG').name, 'Trois')
 
@@ -409,7 +412,8 @@ class LastOwnerTests(TeamTestBase):
         self.assertEqual((AuditLog.objects.count(), OutboxEvent.objects.count()), (audits, events))
 
     def test_two_owners_one_leaves_the_other_becomes_last(self):
-        services.change_member_role(self.owner, self.org.pk, self.admin.pk, OWNER)
+        # Second administrateur principal posé directement (la nomination est couverte par `tests_governance`).
+        Membership.objects.filter(organization=self.org, user=self.admin).update(role=OWNER)
         self.assertOwnerState(2)
         services.leave_organization(self.owner, self.org.pk)
         self.assertOwnerState(1)
@@ -417,7 +421,7 @@ class LastOwnerTests(TeamTestBase):
         self.assertBusiness('last_owner', services.change_member_role, self.admin, self.org.pk, self.admin.pk, EDITOR)
 
     def test_an_owner_can_revoke_another_owner_but_never_the_last_one(self):
-        services.change_member_role(self.owner, self.org.pk, self.admin.pk, OWNER)
+        Membership.objects.filter(organization=self.org, user=self.admin).update(role=OWNER)
         services.revoke_member(self.owner, self.org.pk, self.admin.pk)
         self.assertOwnerState(1)
         self.assertEqual(self.role_of(self.owner), OWNER)
@@ -443,23 +447,46 @@ class LastOwnerTests(TeamTestBase):
         services.leave_organization(self.editor, self.org.pk)
         self.assertIsNone(self.role_of(self.editor))
 
-    def test_transfer_ownership_is_two_role_changes_in_one_transaction(self):
-        target = services.transfer_ownership(self.owner, self.org.pk, self.admin.pk)
-        self.assertEqual(target.role, OWNER)
+    def membership_id(self, user):
+        return Membership.objects.get(organization=self.org, user=user).pk
+
+    def test_accepted_transfer_nomination_is_two_role_changes_in_one_transaction(self):
+        """L1-01-B9 : le transfert passe par une nomination `TRANSFER` acceptée par la cible (ADR 0010 D5)."""
+        nomination = services.create_primary_admin_nomination(
+            self.owner, self.org.pk, self.membership_id(self.admin), 'TRANSFER', my_new_role=ADMIN, confirm=True,
+            password='x',
+        )
+        self.assertEqual(self.role_of(self.admin), ADMIN)  # rien avant l'acceptation
+        services.accept_primary_admin_nomination(self.admin, self.org.pk, nomination.pk, confirm=True)
         self.assertEqual(self.role_of(self.admin), OWNER)
         self.assertEqual(self.role_of(self.owner), ADMIN)
         self.assertOwnerState(1)
         entry = AuditLog.objects.get(action='ORG_OWNERSHIP_TRANSFERRED')
-        self.assertEqual(entry.details, f'from_user={self.owner.pk}; to_user={self.admin.pk}')
+        self.assertEqual(
+            entry.details, f'from_user={self.owner.pk}; to_user={self.admin.pk}; nomination={nomination.pk}',
+        )
         self.assertEqual(entry.context_id, self.org.pk)
         self.assertEqual(AuditLog.objects.filter(action='MEMBERSHIP_ROLE_CHANGED').count(), 2)
 
-    def test_transfer_rules(self):
-        self.assertDenied('DENY_PERMISSION', services.transfer_ownership, self.admin, self.org.pk, self.editor.pk)
-        self.assertBusiness('member_not_found', services.transfer_ownership, self.owner, self.org.pk, self.outsider.pk)
-        self.assertBusiness('invalid_transfer', services.transfer_ownership, self.owner, self.org.pk, self.owner.pk)
+    def test_nomination_rules(self):
+        create = services.create_primary_admin_nomination
+        self.assertDenied(
+            'DENY_PERMISSION', create, self.admin, self.org.pk, self.membership_id(self.editor), 'PROMOTE',
+            confirm=True, password='x',
+        )
+        self.assertBusiness(
+            'member_not_found', create, self.owner, self.org.pk, Membership.objects.create(
+                organization=Organization.objects.create(name='Ailleurs', org_type='ONG'), user=self.outsider,
+                role=EDITOR,
+            ).pk, 'PROMOTE', confirm=True, password='x',
+        )
+        self.assertBusiness(
+            'invalid_nomination', create, self.owner, self.org.pk, self.membership_id(self.owner), 'PROMOTE',
+            confirm=True, password='x',
+        )
         with self.assertRaises(ValidationError):
-            services.transfer_ownership(self.owner, self.org.pk, self.admin.pk, actor_new_role=OWNER)
+            create(self.owner, self.org.pk, self.membership_id(self.admin), 'TRANSFER', my_new_role=OWNER,
+                   confirm=True, password='x')
         self.assertEqual(self.role_of(self.owner), OWNER)
         self.assertEqual(self.role_of(self.admin), ADMIN)
 

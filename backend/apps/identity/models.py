@@ -441,10 +441,31 @@ class IdentitySettings(SingletonSettingsModel):
         help_text="Délai de confirmation d'une invitation Administrateur acceptée, en heures (1 à 336). Valeur "
                   "provisoire, à confirmer.",
     )
+    # Nominations d'un administrateur principal (ADR 0010 §4.7, QG-3). L'échéance est renvoyée, jamais la règle.
+    primary_admin_nomination_ttl_days = models.PositiveSmallIntegerField(
+        default=7, validators=[MinValueValidator(1), MaxValueValidator(30)],
+        help_text="Délai laissé à la personne proposée pour accepter une nomination d'administrateur principal, en "
+                  "jours (1 à 30). Valeur provisoire, à confirmer.",
+    )
+    primary_admin_review_ttl_days = models.PositiveSmallIntegerField(
+        default=30, validators=[MinValueValidator(1), MaxValueValidator(180)],
+        help_text="Délai laissé à l'équipe Vérification pour décider d'une nomination acceptée, en jours (1 à 180). "
+                  "Valeur provisoire, à confirmer.",
+    )
+
+    # Champs de la revue de création (ADR 0010 D8) : modifiables par le seul groupe « Vérification » (permission
+    # `change_creation_review_settings`, contrôlée par l'admin), en lecture seule pour les autres (L1-01-B9).
+    CREATION_REVIEW_FIELDS = (
+        'max_memberships_hard_limit', 'org_creation_review_window_days', 'org_creation_review_threshold',
+        'org_creation_review_max_pending',
+    )
 
     class Meta:
         verbose_name = "Paramètres d'identité"
         verbose_name_plural = "Paramètres d'identité"
+        permissions = [
+            ('change_creation_review_settings', "Peut modifier les seuils internes de revue de création"),
+        ]
 
     def save(self, *args, **kwargs):
         # Fermer l'interrupteur des canaux numéro des organisations retire leurs consentements (ADR 0006, 19.6).
@@ -480,6 +501,15 @@ class Organization(BaseModel):
         (CREATION_REVIEW_PENDING, "En revue"),
         (CREATION_REVIEW_CLEARED, "Levée"),
     )
+    # Niveau d'assurance (ADR 0010 D6, Q26) : interne, jamais public, jamais achetable, jamais un score (règles 2 à 4).
+    ASSURANCE_STANDARD = 'STANDARD'
+    ASSURANCE_ENHANCED = 'ENHANCED'
+    ASSURANCE_PRE_VERIFICATION = 'PRE_VERIFICATION'
+    ASSURANCE_CHOICES = (
+        (ASSURANCE_STANDARD, "Standard"),
+        (ASSURANCE_ENHANCED, "Vérification renforcée"),
+        (ASSURANCE_PRE_VERIFICATION, "Vérification préalable"),
+    )
 
     name = models.CharField(max_length=255)
     org_type = models.CharField(max_length=30, choices=ORG_TYPE_CHOICES)
@@ -499,6 +529,10 @@ class Organization(BaseModel):
     creation_review_status = models.CharField(
         max_length=10, choices=CREATION_REVIEW_CHOICES, default=CREATION_REVIEW_NONE,
     )
+    # Fixé par le personnel Vérification (service audité) ou relevé automatiquement par une catégorie sensible
+    # (`HighAssuranceCategory`) ; jamais abaissé automatiquement. Renforcé = revue des nominations par l'équipe
+    # Vérification (D5) et rétrogradation d'un autre administrateur principal refusée (D7).
+    assurance_level = models.CharField(max_length=20, choices=ASSURANCE_CHOICES, default=ASSURANCE_STANDARD)
     # Motif normalisé, jamais de texte libre.
     suspension_reason = models.CharField(max_length=30, blank=True, default='')
     created_by = models.ForeignKey(
@@ -517,6 +551,7 @@ class Organization(BaseModel):
         permissions = [
             ('suspend_organization', "Peut suspendre et réactiver une organisation"),
             ('review_organization_creation', "Peut lever la revue de création d'une organisation"),
+            ('set_assurance_level', "Peut fixer le niveau d'assurance d'une organisation"),
         ]
 
     def save(self, *args, **kwargs):
@@ -684,6 +719,114 @@ class OrganizationInvitation(BaseModel):
 
     def __str__(self):
         return f"Invitation {self.role} ({self.status})"
+
+
+class OrganizationCreationReview(Organization):
+    """Vue « file de revue de création » de l'équipe Vérification (ADR 0010 D8, L1-01-B9) : mêmes lignes
+    qu'`Organization` (modèle mandataire, aucune table), filtrées dans l'admin sur les organisations retenues."""
+
+    class Meta:
+        proxy = True
+        verbose_name = "Organisation retenue en revue de création"
+        verbose_name_plural = "File de revue : créations retenues"
+
+
+class HighAssuranceCategory(BaseModel):
+    """Catégorie sensible (ADR 0010 §4.6, règle 11) : une organisation qui la porte voit son niveau d'assurance relevé
+    au moins à `level` (banques, Mobile Money, télécoms, ministères… : liste fournie par le client, saisie en
+    back-office par l'équipe Vérification, aucune valeur semée). Référence `catalog` par UUID, sans clé étrangère."""
+
+    LEVEL_CHOICES = (
+        (Organization.ASSURANCE_ENHANCED, "Vérification renforcée"),
+        (Organization.ASSURANCE_PRE_VERIFICATION, "Vérification préalable"),
+    )
+
+    category_id = models.UUIDField(unique=True)
+    level = models.CharField(max_length=20, choices=LEVEL_CHOICES, default=Organization.ASSURANCE_ENHANCED)
+    note = models.CharField(max_length=120, blank=True, default='')
+
+    class Meta:
+        verbose_name = "Catégorie à vérification renforcée"
+        verbose_name_plural = "Catégories à vérification renforcée"
+
+    def __str__(self):
+        return f"Catégorie {self.category_id} ({self.level})"
+
+
+class PrimaryAdminNomination(BaseModel):
+    """Nomination d'un administrateur principal (ADR 0010 D5, §4.4, §5.2) : machine d'états propre (règle 8), jamais
+    d'effet sur les rôles avant l'acceptation de la cible et, en organisation à vérification renforcée, la décision
+    de l'équipe Vérification. Aucune unicité conditionnelle : « une nomination ouverte par cible » et « un remplacement
+    ouvert par organisation » sont garantis en service, sous verrou d'organisation."""
+
+    KIND_PROMOTE = 'PROMOTE'
+    KIND_TRANSFER = 'TRANSFER'
+    KIND_CHOICES = (
+        (KIND_PROMOTE, "Administrateur principal supplémentaire"),
+        (KIND_TRANSFER, "Remplacement de l'initiateur"),
+    )
+    STATUS_PENDING_ACCEPTANCE = 'PENDING_ACCEPTANCE'
+    STATUS_PENDING_REVIEW = 'PENDING_REVIEW'
+    STATUS_COMPLETED = 'COMPLETED'
+    STATUS_DECLINED = 'DECLINED'
+    STATUS_CANCELLED = 'CANCELLED'
+    STATUS_REJECTED = 'REJECTED'
+    STATUS_EXPIRED = 'EXPIRED'
+    STATUS_VOID = 'VOID'
+    STATUS_CHOICES = (
+        (STATUS_PENDING_ACCEPTANCE, "En attente d'acceptation"),
+        (STATUS_PENDING_REVIEW, "En attente de vérification"),
+        (STATUS_COMPLETED, "Aboutie"),
+        (STATUS_DECLINED, "Refusée par la personne proposée"),
+        (STATUS_CANCELLED, "Annulée"),
+        (STATUS_REJECTED, "Rejetée par l'équipe Vérification"),
+        (STATUS_EXPIRED, "Expirée"),
+        (STATUS_VOID, "Invalidée"),
+    )
+    OPEN_STATUSES = (STATUS_PENDING_ACCEPTANCE, STATUS_PENDING_REVIEW)
+
+    organization = models.ForeignKey(
+        Organization, on_delete=models.CASCADE, related_name='primary_admin_nominations',
+    )
+    target_membership = models.ForeignKey(Membership, on_delete=models.CASCADE, related_name='+')
+    target_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    initiated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    kind = models.CharField(max_length=10, choices=KIND_CHOICES)
+    # TRANSFER seulement : rôle que l'initiateur prend à l'aboutissement (jamais OWNER).
+    initiator_new_role = models.CharField(max_length=20, choices=ROLE_CHOICES, blank=True, default='')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_PENDING_ACCEPTANCE)
+    requires_review = models.BooleanField(default=False)
+    expires_at = models.DateTimeField()
+    accepted_at = models.DateTimeField(null=True, blank=True)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    # Codes fermés seulement, jamais de texte libre.
+    review_reason = models.CharField(max_length=30, blank=True, default='')
+    closed_at = models.DateTimeField(null=True, blank=True)
+    closed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    void_reason = models.CharField(max_length=30, blank=True, default='')
+
+    class Meta:
+        verbose_name = "Nomination d'administrateur principal"
+        verbose_name_plural = "Nominations d'administrateur principal"
+        indexes = [
+            models.Index(fields=['organization', 'status'], name='pan_org_status'),
+            models.Index(fields=['target_user', 'status'], name='pan_target_status'),
+            models.Index(fields=['status', 'expires_at'], name='pan_status_expires'),
+        ]
+        permissions = [
+            ('review_primaryadminnomination', "Peut décider d'une nomination d'administrateur principal"),
+        ]
+
+    def __str__(self):
+        return f"Nomination {self.kind} ({self.status})"
 
 
 class ProviderProfile(BaseModel):

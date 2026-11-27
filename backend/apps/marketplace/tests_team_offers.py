@@ -140,15 +140,24 @@ class LastEffectiveOwnerWithOffersTests(ContextBase):
         self.assertEqual(response.json()['code'], 'last_owner')
 
     def test_transfer_to_an_effective_owner_is_never_refused(self):
+        """Remplacement par une nomination `TRANSFER` (L1-01-B9) : la personne proposée accepte, devient
+        administrateur principal effectif, et la règle `last_effective_owner` ne bloque pas."""
         self.org_offer()
         successor = User.objects.create_user(
             email='succ@example.com', password='x', full_name='Successeur Test', phone_verified=True,
         )
         membership = self.join(successor, role=ADMIN)
-        response = client_for(self.member).post(f'{ORGS}{self.org.pk}/transfer-ownership/', {
-            'membership_id': str(membership.pk), 'confirm': True, 'password': 'x',
+        response = client_for(self.member).post(f'{ORGS}{self.org.pk}/primary-admin-nominations/', {
+            'membership_id': str(membership.pk), 'kind': 'TRANSFER', 'my_new_role': 'ADMIN', 'confirm': True,
+            'password': 'x',
         }, format='json')
+        self.assertEqual(response.status_code, 201, response.content)
+        response = client_for(successor).post(
+            f"{ORGS}{self.org.pk}/primary-admin-nominations/{response.json()['nomination_id']}/accept/",
+            {'confirm': True}, format='json',
+        )
         self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()['status'], 'COMPLETED')
         self.assertEqual(Membership.objects.get(pk=membership.pk).role, OWNER)
 
     def test_the_refusal_is_in_french_and_carries_no_personal_data(self):

@@ -157,29 +157,54 @@ class ErrorMessageTests(TestCase):
             services.change_member_role(self.owner, self.org.pk, self.owner.pk, 'ADMIN')
         self.assertMessage(ctx.exception, 'last_effective_owner')
 
-    def test_invalid_transfer(self):
+    def test_invalid_nomination(self):
         with self.assertRaises(services.OrganizationError) as ctx:
-            services.transfer_ownership_to(
-                self.owner, self.org.pk, self.owner_membership.pk, confirm=True, password='x',
+            services.create_primary_admin_nomination(
+                self.owner, self.org.pk, self.owner_membership.pk, 'PROMOTE', confirm=True, password='x',
             )
-        self.assertMessage(ctx.exception, 'invalid_transfer')
+        self.assertMessage(ctx.exception, 'invalid_nomination')
 
-    def test_transfer_refused_to_a_non_primary_administrator(self):
+    def test_nomination_refused_to_a_non_primary_administrator(self):
         admin = make_user('admin-transfert')
         Membership.objects.create(organization=self.org, user=admin, role='ADMIN')
         with self.assertRaises(ContextDenied) as ctx:
-            services.transfer_ownership_to(admin, self.org.pk, self.owner_membership.pk, confirm=True, password='x')
+            services.create_primary_admin_nomination(
+                admin, self.org.pk, self.owner_membership.pk, 'TRANSFER', my_new_role='ADMIN', confirm=True,
+                password='x',
+            )
         self.assertMessage(ctx.exception, DENY_PERMISSION)
+
+    def test_use_primary_admin_nomination_and_d7_messages(self):
+        with self.assertRaises(services.OrganizationError) as ctx:
+            services.change_member_role(self.owner, self.org.pk, self.owner.pk, 'OWNER')
+        self.assertMessage(ctx.exception, 'use_primary_admin_nomination')
+        second = make_user('second-principal')
+        Membership.objects.create(organization=self.org, user=second, role='OWNER')
+        Organization.objects.filter(pk=self.org.pk).update(assurance_level='ENHANCED')
+        with self.assertRaises(services.OrganizationError) as ctx:
+            services.change_member_role(self.owner, self.org.pk, second.pk, 'ADMIN')
+        self.assertMessage(ctx.exception, 'primary_admin_change_requires_verification')
 
 
 class NotificationLabelTests(TestCase):
-    def test_promotion_notification_names_the_role_primary_administrator(self):
+    def test_demotion_notification_names_the_role_primary_administrator(self):
         org = Organization.objects.create(name='Atelier Notifications', org_type='ENTREPRISE')
-        owner, editor = make_user('notif-owner'), make_user('notif-editor')
+        owner, second = make_user('notif-owner'), make_user('notif-second')
         Membership.objects.create(organization=org, user=owner, role='OWNER')
-        Membership.objects.create(organization=org, user=editor, role='EDITOR')
-        services.change_member_role(owner, org.pk, editor.pk, 'OWNER')
+        Membership.objects.create(organization=org, user=second, role='OWNER')
+        services.change_member_role(second, org.pk, owner.pk, 'ADMIN')
         dispatch_outbox_now()
-        notification = Notification.objects.get(user=editor, title='Votre rôle a changé')
-        self.assertIn(PRIMARY_ADMIN, notification.content)
+        notification = Notification.objects.get(user=owner, title='Votre rôle a changé')
+        self.assertIn('Administrateur', notification.content)
+        self.assertIsNone(FORBIDDEN.search(notification.content))
+
+    def test_nomination_notification_names_the_primary_administrator(self):
+        org = Organization.objects.create(name='Atelier Nominations', org_type='ENTREPRISE')
+        owner, editor = make_user('nom-owner'), make_user('nom-editor')
+        Membership.objects.create(organization=org, user=owner, role='OWNER')
+        target = Membership.objects.create(organization=org, user=editor, role='EDITOR')
+        services.create_primary_admin_nomination(owner, org.pk, target.pk, 'PROMOTE', confirm=True, password='x')
+        dispatch_outbox_now()
+        notification = Notification.objects.get(user=editor)
+        self.assertIn(PRIMARY_ADMIN.lower(), notification.content)
         self.assertIsNone(FORBIDDEN.search(notification.content))

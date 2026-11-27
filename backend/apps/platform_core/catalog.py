@@ -24,7 +24,9 @@ class EventType:
 _TYPES = (
     # ADR 0006, section 8. Charges utiles : UUID et valeurs simples, aucune donnée personnelle.
     # Abonnés : `notifications.notify_membership_change` (prévient la personne concernée) et
-    # `notifications.purge_context_notifications` (révocation : supprime ses notifications de l'organisation).
+    # `notifications.purge_context_notifications` (révocation : supprime ses notifications de l'organisation) ;
+    # `notifications.notify_primary_admin_demoted` (ADR 0010 D7 : rétrogradation d'un autre administrateur principal,
+    # les administrateurs principaux restants sont informés).
     EventType('identity.membership_changed'),
     # Abonnés : `marketplace.sync_seller_visibility` (T5a) ; `notifications.notify_organization_status` (T6).
     # `reason` vaut aussi `creation_review_cleared` (L1-01-B8, ADR 0010 §7) : la synchronisation recalcule sans lire le
@@ -48,6 +50,13 @@ _TYPES = (
     # (revue levée par le personnel) ; B10 ajoutera `primary_admin_missing`, `primary_admin_restored`. Abonné :
     # `notifications.notify_governance_change`.
     EventType('identity.organization_governance_changed'),
+    # ADR 0010 §7 (L1-01-B9) : nomination d'un administrateur principal. `organization_id`, `nomination_id`, `kind`
+    # (PROMOTE, TRANSFER), `change` (requested, review_requested, completed, declined, cancelled, rejected, expired,
+    # voided), `target_user_id`, `initiator_id`, `actor_id`, `requires_review` ; UUID et codes seulement. Abonné :
+    # `notifications.notify_primary_admin_nomination` (cible, initiateur et administrateurs principaux, textes neutres).
+    # Les changements de rôle appliqués par une nomination portent `via = "nomination"` dans
+    # `identity.membership_changed` (la notification de la nomination les couvre).
+    EventType('identity.primary_admin_nomination_changed'),
     # Identité d'une organisation modifiée (T8) : noms de champs seulement, aucune valeur.
     EventType('identity.organization_updated', no_subscriber=True),
     # Émetteur : `decide_kyc_document` (T4) ; abonné `notifications.notify_kyb_decision` (T6).

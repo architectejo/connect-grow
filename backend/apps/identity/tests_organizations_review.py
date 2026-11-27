@@ -14,7 +14,7 @@ from apps.moderation.models import AuditLog, Sanction
 
 from . import services
 from .models import (
-    ContactConsent, ContactPoint, IdentitySettings, Organization, OrganizationDocumentRequirement, User,
+    ContactConsent, ContactPoint, IdentitySettings, Membership, Organization, OrganizationDocumentRequirement, User,
 )
 from .tests_organizations import ADMIN, ANALYST, EDITOR, OWNER, TeamTestBase, make_user
 
@@ -31,7 +31,7 @@ class AccountRemovalTests(TeamTestBase):
         self.owner.save()  # aucune garde sur is_active
 
     def test_removable_with_a_second_owner_or_an_archived_organization(self):
-        services.change_member_role(self.owner, self.org.pk, self.admin.pk, OWNER)
+        Membership.objects.filter(organization=self.org, user=self.admin).update(role=OWNER)  # second siège direct
         services.assert_account_removable(self.owner)
         services.leave_organization(self.owner, self.org.pk)
         self.assertBusiness('last_owner_account', services.assert_account_removable, self.admin)
@@ -184,7 +184,10 @@ class ActorAndTargetTests(TeamTestBase):
     def test_role_change_and_transfer_refuse_an_inactive_or_restricted_target(self):
         Sanction.objects.create(user=self.editor, sanction_type='BANNISSEMENT', reason='x')
         self.assertBusiness('user_unavailable', services.change_member_role, self.owner, self.org.pk, self.editor.pk, ANALYST)
-        self.assertBusiness('user_unavailable', services.transfer_ownership, self.owner, self.org.pk, self.editor.pk)
+        self.assertBusiness(
+            'user_unavailable', services.create_primary_admin_nomination, self.owner, self.org.pk,
+            Membership.objects.get(organization=self.org, user=self.editor).pk, 'PROMOTE', confirm=True, password='x',
+        )
         self.analyst.is_active = False
         self.analyst.save()
         self.assertBusiness('user_unavailable', services.change_member_role, self.owner, self.org.pk, self.analyst.pk, EDITOR)
@@ -203,13 +206,18 @@ class ActorAndTargetTests(TeamTestBase):
         services.leave_organization(user, first.pk)
         self.assertEqual(services.create_organization(user, 'Deux', 'ONG').name, 'Deux')
 
-    def test_last_owner_can_transfer_then_leave_an_archived_organization(self):
+    def test_last_owner_can_leave_an_archived_organization_but_no_longer_transfer_from_it(self):
+        """ADR 0010 QG-9 (L1-01-B9) : plus de transfert depuis une organisation archivée (la restauration, ADR 0011, est
+        le chemin) ; le dernier administrateur principal peut toujours la quitter."""
         services.archive_organization(self.owner, self.org.pk)
-        services.transfer_ownership(self.owner, self.org.pk, self.admin.pk)
-        self.assertEqual(self.role_of(self.admin), OWNER)
-        services.leave_organization(self.admin, self.org.pk)  # dernier propriétaire d'une organisation archivée
-        self.assertIsNone(self.role_of(self.admin))
-        entry = AuditLog.objects.filter(action='MEMBERSHIP_REVOKED', actor=self.admin).latest('created_at')
+        self.assertDenied(
+            'DENY_OBJECT_STATE', services.create_primary_admin_nomination, self.owner, self.org.pk,
+            Membership.objects.get(organization=self.org, user=self.admin).pk, 'TRANSFER', my_new_role=ADMIN,
+            confirm=True, password='x',
+        )
+        services.leave_organization(self.owner, self.org.pk)  # dernier administrateur principal d'une archivée
+        self.assertIsNone(self.role_of(self.owner))
+        entry = AuditLog.objects.filter(action='MEMBERSHIP_REVOKED', actor=self.owner).latest('created_at')
         self.assertIn('old_role=OWNER', entry.details)
         self.assertEqual(entry.context_id, self.org.pk)
 

@@ -115,6 +115,8 @@ class InvitationSettingsTests(TestCase):
             'org_creation_review_window_days': row.org_creation_review_window_days,
             'org_creation_review_threshold': row.org_creation_review_threshold,
             'org_creation_review_max_pending': row.org_creation_review_max_pending,
+            'primary_admin_nomination_ttl_days': row.primary_admin_nomination_ttl_days,
+            'primary_admin_review_ttl_days': row.primary_admin_review_ttl_days,
         }
         data.update(extra)
         return data

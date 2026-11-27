@@ -49,7 +49,7 @@ from .models import (
 from .organizations import (
     ACCOUNT_REVIEW_HARD_LIMIT, INVITATION_CHANGE_REJECTED, OrganizationError, _activate_membership, _audit_invitation,
     _authorize_member, _effective_owner_ids, _ensure_under_hard_limit, _get_organization, _lock_organization,
-    _require_reauthentication, is_under_creation_review, record_account_review_refusal,
+    _require_reauthentication, is_organization_operational, is_under_creation_review, record_account_review_refusal,
     _unavailable_user_error, _validate_scope, get_identity_settings, membership_scope, publish_invitation_change,
 )
 from .throttles import FailureLimiter
@@ -474,7 +474,7 @@ def preview_invitation(user, token) -> dict:
     organization = Organization.objects.filter(pk=invitation.organization_id).first()
     if (
         invitation.status != OrganizationInvitation.STATUS_PENDING or invitation.expires_at <= now
-        or organization is None or organization.status != Organization.STATUS_ACTIVE
+        or not is_organization_operational(organization)
         or is_under_creation_review(organization)
         or invitation.role not in INVITABLE_ROLES or not _inviter_has_authority(invitation, organization)
     ):
@@ -553,7 +553,7 @@ def _accept_locked(user, invitation) -> InvitationAcceptance:
     ).update(label='', updated_at=now, **changes)
     if not taken:
         raise _Refusal(_dead_reason(invitation.pk, now), invitation_invalid_error())
-    if organization.status != Organization.STATUS_ACTIVE:
+    if not is_organization_operational(organization):
         raise _Refusal('org_inactive', invitation_invalid_error())
     if is_under_creation_review(organization):  # invitation antérieure à la mise en revue : non prise (S5)
         raise _Refusal('org_under_review', invitation_invalid_error())
@@ -649,7 +649,7 @@ def decline_invitation(user, token):
             organization = None
         now = timezone.now()
         # Organisation non active : invitation « non prise » (contrat §2.7), ni écriture, ni audit, ni événement.
-        done = organization is not None and organization.status == Organization.STATUS_ACTIVE and OrganizationInvitation.objects.filter(
+        done = is_organization_operational(organization) and OrganizationInvitation.objects.filter(
             pk=invitation.pk, status=OrganizationInvitation.STATUS_PENDING, expires_at__gt=now,
         ).update(
             status=OrganizationInvitation.STATUS_DECLINED, closed_at=now, closed_by=user, label='', updated_at=now,
@@ -700,7 +700,10 @@ def _eligible_accepted_person(organization, invitation) -> User:
     try:
         _ensure_under_hard_limit(target_id)
     except OrganizationError:
-        raise _unavailable_user_error()
+        error = _unavailable_user_error()
+        # Refus au plafond technique : journalisé hors transaction par `confirm_invitation` (report B8, S5).
+        error.account_review_user = target
+        raise error
     if Membership.objects.filter(
         organization=organization, user_id=target_id, status=Membership.STATUS_ACTIVE,
     ).exists():
@@ -780,16 +783,24 @@ def confirm_invitation(
         raise _code_required_error()
     _require_reauthentication(actor, organization, confirm, password, REAUTH_CONFIRM_ADMIN_INVITATION)
     code_error = None
-    with transaction.atomic():
-        organization = _lock_organization(organization_id)
-        now = timezone.now()
-        invitation, basis = _resolve_awaiting(actor, organization, invitation_id, now)
-        if not _code_matches(invitation, code):
-            # Le compteur et la trace doivent survivre au refus : l'erreur est levée APRÈS la transaction.
-            exhausted = _record_code_failure(actor, organization, invitation, now)
-            code_error = _code_exhausted_error() if exhausted else _code_invalid_error()
-        else:
-            membership, target = _confirm_locked(actor, organization, invitation, basis, now)
+    try:
+        with transaction.atomic():
+            organization = _lock_organization(organization_id)
+            now = timezone.now()
+            invitation, basis = _resolve_awaiting(actor, organization, invitation_id, now)
+            if not _code_matches(invitation, code):
+                # Le compteur et la trace doivent survivre au refus : l'erreur est levée APRÈS la transaction.
+                exhausted = _record_code_failure(actor, organization, invitation, now)
+                code_error = _code_exhausted_error() if exhausted else _code_invalid_error()
+            else:
+                membership, target = _confirm_locked(actor, organization, invitation, basis, now)
+    except OrganizationError as error:
+        capped = getattr(error, 'account_review_user', None)
+        if capped is not None:
+            # Personne entrée au plafond technique : réponse neutre `user_unavailable`, trace dans la file du
+            # personnel (une ligne par compte et par fenêtre), hors de la transaction annulée.
+            record_account_review_refusal(capped, ACCOUNT_REVIEW_HARD_LIMIT)
+        raise
     if code_error is not None:
         raise code_error
     membership.user = target

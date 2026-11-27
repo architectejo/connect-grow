@@ -22,8 +22,11 @@ from .views import (
 from .views_account_blockers import AccountDeletionBlockersView
 from .views_organizations import (
     OrganizationArchiveView, OrganizationDetailView, OrganizationInternalView, OrganizationLeaveView,
-    OrganizationLimitsView, OrganizationMemberDetailView, OrganizationMembersView,
-    OrganizationTransferOwnershipView, OrganizationViewSet,
+    OrganizationLimitsView, OrganizationMemberDetailView, OrganizationMembersView, OrganizationViewSet,
+)
+from .views_governance import (
+    OrganizationNominationAcceptView, OrganizationNominationCancelView, OrganizationNominationDeclineView,
+    OrganizationNominationsView, StaffNominationDecisionView, StaffNominationsView,
 )
 from .views_invitations import (
     InvitationAcceptView, InvitationConfirmationCodeView, InvitationDeclineView, InvitationPreviewView,
@@ -70,8 +73,18 @@ urlpatterns = [
     path('organizations/<uuid:pk>/members/', OrganizationMembersView.as_view(), name='organization_members'),
     path('organizations/<uuid:pk>/members/<uuid:membership_id>/', OrganizationMemberDetailView.as_view(),
          name='organization_member_detail'),
-    path('organizations/<uuid:pk>/transfer-ownership/', OrganizationTransferOwnershipView.as_view(),
-         name='organization_transfer_ownership'),
+    # Nominations d'un administrateur principal (ADR 0010 D5, contrat L1-01 §7.3) ; `transfer-ownership/` est retirée
+    path('organizations/<uuid:pk>/primary-admin-nominations/', OrganizationNominationsView.as_view(),
+         name='organization_primary_admin_nominations'),
+    path('organizations/<uuid:pk>/primary-admin-nominations/<uuid:nomination_id>/accept/',
+         OrganizationNominationAcceptView.as_view(), name='organization_primary_admin_nomination_accept'),
+    path('organizations/<uuid:pk>/primary-admin-nominations/<uuid:nomination_id>/decline/',
+         OrganizationNominationDeclineView.as_view(), name='organization_primary_admin_nomination_decline'),
+    path('organizations/<uuid:pk>/primary-admin-nominations/<uuid:nomination_id>/cancel/',
+         OrganizationNominationCancelView.as_view(), name='organization_primary_admin_nomination_cancel'),
+    path('staff/primary-admin-nominations/', StaffNominationsView.as_view(), name='staff_primary_admin_nominations'),
+    path('staff/primary-admin-nominations/<uuid:nomination_id>/decision/', StaffNominationDecisionView.as_view(),
+         name='staff_primary_admin_nomination_decision'),
     # Invitations d'équipe (ADR 0008, contrat L1-01 §2) : le jeton voyage dans le corps, jamais dans l'URL
     path('organizations/<uuid:pk>/invitations/', OrganizationInvitationsView.as_view(),
          name='organization_invitations'),

@@ -21,12 +21,22 @@ from .acting import (  # noqa: F401
 from .organizations import (  # noqa: F401
     OrganizationError, SUSPENSION_REASONS, add_member, assert_account_removable, assert_provider_removable,
     archive_organization, change_member_role, change_role, count_effective_owners, list_members, remove_member,
-    sole_effective_owner_id, transfer_ownership_to, TeamList, reject_awaiting_invitations_of_account,
+    sole_effective_owner_id, TeamList, reject_awaiting_invitations_of_account,
     reject_awaiting_invitations_of_unavailable_inviters,
     count_active_owners, create_organization, create_organization_ex, get_active_role, get_identity_settings,
-    get_organization_for_member,
-    leave_organization, reactivate_organization, revoke_member, suspend_organization, transfer_ownership,
+    get_organization_for_member, is_organization_operational,
+    leave_organization, reactivate_organization, revoke_member, suspend_organization,
     update_organization, clear_organization_creation_review, REVIEW_CREATION_PERMISSION,
+)
+
+# Gouvernance : nominations d'un administrateur principal, niveau d'assurance (ADR 0010 D5, D6, D7) : façade publique.
+from .governance import (  # noqa: F401
+    NominationList, REVIEW_NOMINATION_PERMISSION, SET_ASSURANCE_PERMISSION, accept_primary_admin_nomination,
+    assurance_level_effective, cancel_primary_admin_nomination, create_primary_admin_nomination,
+    decline_primary_admin_nomination, effective_nomination_status, expire_primary_admin_nominations,
+    get_primary_admin_recipient_ids, list_nominations_for_review, list_primary_admin_nominations,
+    purge_closed_nominations, requires_enhanced_verification, review_primary_admin_nomination,
+    set_organization_assurance_level, void_all_for_user,
 )
 
 # Invitations d'équipe (ADR 0008) : façade publique.

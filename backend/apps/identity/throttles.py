@@ -240,8 +240,8 @@ class OrganizationWriteThrottle(UserWriteThrottle):
 
 
 class OrganizationSensitiveThrottle(UserWriteThrottle):
-    """Opérations sensibles d'équipe (transfert du rôle d'administrateur principal, promotion ou rétrogradation
-    d'un administrateur principal, confirmation d'une invitation Administrateur) : 10/h par compte (ADR 0008 §8.3,
+    """Opérations sensibles d'équipe (création d'une nomination d'administrateur principal, rétrogradation d'un
+    administrateur principal, confirmation d'une invitation Administrateur) : 10/h par compte (ADR 0008 §8.3,
     ADR 0010 §9.3). Un PATCH de rôle n'est compté que s'il porte une ressaisie de mot de passe ou vise OWNER ; un
     changement de rôle ordinaire ne relève que de `org_write`."""
 
@@ -249,7 +249,7 @@ class OrganizationSensitiveThrottle(UserWriteThrottle):
 
     def allow_request(self, request, view):
         if request.method == 'POST':
-            return super().allow_request(request, view)  # transfert, confirmation d'invitation
+            return super().allow_request(request, view)  # nomination, confirmation d'invitation
         if request.method == 'PATCH':
             data = request.data if hasattr(request.data, 'get') else {}
             if 'password' in data or data.get('role') == 'OWNER':
@@ -286,6 +286,32 @@ class InvitationCreateOrgThrottle(SimpleRateThrottle):
         if not organization_id:
             return None
         return self.cache_format % {'scope': self.scope, 'ident': str(organization_id).lower()}
+
+
+# Taux de repli des scopes d'ADR 0010 §9.3 (valeurs provisoires, QG-1) tant que REST_FRAMEWORK['DEFAULT_THROTTLE_RATES']
+# ne les déclare pas : une entrée du réglage l'emporte toujours.
+NOMINATION_CREATE_ORG_FALLBACK_RATE = '5/day'
+STAFF_REVIEW_FALLBACK_RATE = '300/hour'
+
+
+class NominationCreateOrgThrottle(InvitationCreateOrgThrottle):
+    """Création de nomination d'administrateur principal : 5/jour par organisation (ADR 0010 §9.3). Comme
+    `invitation_create_org`, compté seulement APRÈS l'autorisation (`enforce`, appelé par le service) : un compte
+    quelconque connaissant l'UUID d'une organisation n'en épuise pas le quota."""
+
+    scope = 'nomination_create_org'
+
+    def get_rate(self):
+        return self.THROTTLE_RATES.get(self.scope, NOMINATION_CREATE_ORG_FALLBACK_RATE)
+
+
+class StaffReviewThrottle(UserWriteThrottle):
+    """Décisions du personnel (revue des nominations) : 300/heure par compte (ADR 0010 §9.3)."""
+
+    scope = 'staff_review'
+
+    def get_rate(self):
+        return self.THROTTLE_RATES.get(self.scope, STAFF_REVIEW_FALLBACK_RATE)
 
 
 class InvitationRedeemIpThrottle(IpThrottle):

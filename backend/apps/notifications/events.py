@@ -219,6 +219,9 @@ def notify_membership_change(event):
         # Entrée après confirmation d'une invitation Administrateur : la personne reçoit la seule notification
         # « Votre accès … est confirmé. » (`notify_invitation_outcome`, décision du chef de projet, L1-01-B7).
         return
+    if payload.get('via') == 'nomination':
+        # Rôle changé par l'aboutissement d'une nomination : `notify_primary_admin_nomination` en informe (L1-01-B9).
+        return
     name = _organization_name(organization)
     role = identity_services.get_role_label(payload.get('new_role'))
     context = (CONTEXT_ORGANIZATION, organization)
@@ -262,6 +265,82 @@ def purge_context_notifications(event):
         ]
         if lost:
             services.purge_context_notifications(user, CONTEXT_ORGANIZATION, organization, notification_types=lost)
+
+
+@subscribe('identity.membership_changed', name='notifications.notify_primary_admin_demoted')
+def notify_primary_admin_demoted(event):
+    """D7 (ADR 0010 §7) : un administrateur principal a été rétrogradé par un AUTRE administrateur principal ; tous les
+    administrateurs principaux restants en sont informés (la personne rétrogradée l'est par
+    `notify_membership_change`). Ni l'auteur ni la personne ne sont nommés. Une rétrogradation de soi-même ou appliquée
+    par une nomination (notifiée par la nomination) ne produit rien ici."""
+    payload = event.payload
+    organization_id, user_id, change = _require(payload, 'organization_id', 'user_id', 'change')
+    if change != 'role_changed' or payload.get('old_role') != 'OWNER' or payload.get('new_role') == 'OWNER':
+        return
+    actor = payload.get('actor_id')
+    if actor == user_id or payload.get('via') == 'nomination':
+        return
+    organization = _user_id(organization_id)
+    content = f"Un administrateur principal de « {_organization_name(organization)} » a changé de rôle."
+    for recipient in identity_services.get_primary_admin_recipient_ids(organization):
+        if str(recipient) in (actor, user_id):
+            continue
+        services.notify(
+            user_id=recipient, notification_type=services.SYSTEM, title="Administrateur principal modifié",
+            content=content, link=f'/organizations/{organization}/team', context=(CONTEXT_ORGANIZATION, organization),
+        )
+
+
+_NOMINATION_TITLE = "Nomination d'administrateur principal"
+_NOMINATION_MESSAGES = {
+    'requested': "Une nomination d'administrateur principal est en cours pour « {name} ».",
+    'review_requested': (
+        "La nomination d'un administrateur principal de « {name} » a été acceptée. L'équipe Connecte+ la vérifie "
+        "avant qu'elle prenne effet."
+    ),
+    'completed': "La nomination d'un administrateur principal de « {name} » a abouti.",
+    'declined': "La nomination d'un administrateur principal de « {name} » a été refusée par la personne proposée.",
+    'cancelled': "La nomination d'un administrateur principal de « {name} » a été annulée.",
+    'rejected': "La nomination d'un administrateur principal de « {name} » n'a pas été approuvée par l'équipe Connecte+.",
+    'expired': "La nomination d'un administrateur principal de « {name} » a expiré.",
+    'voided': "La nomination d'un administrateur principal de « {name} » n'est plus valable.",
+}
+# Textes propres à la personne proposée (les autres changements utilisent le texte commun).
+_NOMINATION_TARGET_MESSAGES = {
+    'requested': "Vous êtes proposé(e) comme administrateur principal de « {name} ».",
+    'completed': "Vous êtes maintenant administrateur principal de « {name} ».",
+}
+
+
+@subscribe(
+    'identity.primary_admin_nomination_changed', name='notifications.notify_primary_admin_nomination',
+)
+def notify_primary_admin_nomination(event):
+    """Nomination d'un administrateur principal (ADR 0010 §7, décision U3 : TOUS les administrateurs principaux sont
+    informés à chaque étape). Destinataires résolus À LA LIVRAISON : la personne proposée, l'initiateur et les
+    administrateurs principaux effectifs, sauf l'auteur de l'action. Textes neutres : jamais de nom de personne, ni
+    du personnel, ni de motif. Hors de l'équipe (personne partie entre-temps) : notification personnelle."""
+    payload = event.payload
+    organization_id, change = _require(payload, 'organization_id', 'change')
+    if change not in _NOMINATION_MESSAGES:
+        return
+    organization = _user_id(organization_id)
+    name = _organization_name(organization)
+    actor = payload.get('actor_id')
+    target = payload.get('target_user_id')
+    recipients = {str(r) for r in identity_services.get_primary_admin_recipient_ids(organization)}
+    recipients.update(value for value in (target, payload.get('initiator_id')) if value)
+    recipients.discard(actor)
+    team = {str(r) for r in identity_services.get_organization_recipients(organization, CAP_LEAVE)}
+    for recipient in sorted(recipients):
+        template = (_NOMINATION_TARGET_MESSAGES if recipient == target else {}).get(change, _NOMINATION_MESSAGES[change])
+        in_team = recipient in team
+        services.notify(
+            user_id=_user_id(recipient), notification_type=services.SYSTEM, title=_NOMINATION_TITLE,
+            content=template.format(name=name),
+            link=f'/organizations/{organization}/team' if in_team else '/dashboard',
+            context=(CONTEXT_ORGANIZATION, organization) if in_team else None,
+        )
 
 
 _INVITATION_OUTCOMES = {

@@ -130,6 +130,8 @@ class IdentitySettingsAuditTests(TestCase):
             'max_pending_invitations': settings_row.max_pending_invitations,
             'invitation_history_days': settings_row.invitation_history_days,
             'admin_invitation_confirmation_hours': settings_row.admin_invitation_confirmation_hours,
+            'primary_admin_nomination_ttl_days': settings_row.primary_admin_nomination_ttl_days,
+            'primary_admin_review_ttl_days': settings_row.primary_admin_review_ttl_days,
             'org_creation_review_window_days': settings_row.org_creation_review_window_days,
             'org_creation_review_threshold': settings_row.org_creation_review_threshold,
             'org_creation_review_max_pending': settings_row.org_creation_review_max_pending,

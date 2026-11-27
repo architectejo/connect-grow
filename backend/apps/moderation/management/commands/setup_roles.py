@@ -44,10 +44,17 @@ ADMINISTRATOR_EXTRA_PERMISSIONS = {
 }
 
 
-# Séparation des fonctions (ADR 0010 §9.1) : les décisions de vérification (levée de la revue de création ; plus tard
-# nominations et niveau d'assurance, B9) relèvent du seul groupe « Vérification », distinct de l'Administrateur.
+# Séparation des fonctions (ADR 0010 §9.1, Q26) : les décisions d'autorité (levée de la revue de création, nominations
+# d'un administrateur principal en organisation renforcée, niveau d'assurance, catégories sensibles, seuils internes de
+# la revue de création) relèvent du seul groupe « Vérification », distinct de l'Administrateur et du Modérateur.
 VERIFICATION_PERMISSIONS = {
-    'identity.organization': ['view', '=review_organization_creation'],
+    'identity.organization': ['view', '=review_organization_creation', '=set_assurance_level'],
+    'identity.organizationcreationreview': ['view'],  # file de revue : créations retenues (modèle mandataire)
+    'identity.primaryadminnomination': ['view', '=review_primaryadminnomination'],
+    'identity.highassurancecategory': ['view', 'add', 'change', 'delete'],
+    'identity.membership': ['view'],
+    # Lecture des réglages, écriture des seuls seuils de revue de création (contrôlée par l'admin, L1-01-B9).
+    'identity.identitysettings': ['view', '=change_creation_review_settings'],
 }
 
 

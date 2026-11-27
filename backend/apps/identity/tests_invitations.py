@@ -947,20 +947,22 @@ class InviterSweepTests(InvBase):
         self.assertEqual(self.fresh(invitation).status, 'REVOKED')
         self.assertEqual(self.accept(token).json(), INVALID)
 
+    def transfer(self, my_new_role):
+        """Remplacement par une nomination `TRANSFER` acceptée (L1-01-B9 ; `transfer-ownership/` est retirée)."""
+        nomination = services.create_primary_admin_nomination(
+            self.users[OWNER], self.org.pk, self.memberships[ADMIN].pk, 'TRANSFER', my_new_role=my_new_role,
+            confirm=True, password=team.PASSWORD,
+        )
+        services.accept_primary_admin_nomination(self.users[ADMIN], self.org.pk, nomination.pk, confirm=True)
+
     def test_a_role_change_that_keeps_the_authority_keeps_the_invitations(self):
         invitation, _ = self.make(role=OWNER)
-        body = {'membership_id': str(self.memberships[ADMIN].pk), 'confirm': True, 'password': team.PASSWORD}
-        response = self.as_role(OWNER).post(team.url_transfer(self.org), body, format='json')  # l'ancien propriétaire devient ADMIN
-        self.assertEqual(response.status_code, 200, response.content)
+        self.transfer(ADMIN)  # l'ancien administrateur principal devient ADMIN
         self.assertEqual(self.fresh(invitation).status, 'PENDING')
 
     def test_transfer_to_a_lower_role_revokes_the_former_owner_invitations(self):
         invitation, _ = self.make(role=OWNER)
-        body = {
-            'membership_id': str(self.memberships[ADMIN].pk), 'confirm': True, 'password': team.PASSWORD,
-            'my_new_role': EDITOR,
-        }
-        self.assertEqual(self.as_role(OWNER).post(team.url_transfer(self.org), body, format='json').status_code, 200)
+        self.transfer(EDITOR)
         self.assertEqual(self.fresh(invitation).status, 'REVOKED')
 
     def test_removing_a_member_without_invitations_costs_no_audit(self):

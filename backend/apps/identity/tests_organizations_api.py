@@ -916,7 +916,11 @@ class GuardAndRulesTests(TestCase):
                 'api/v1/accounts/organizations/', 'api/v1/accounts/organizations/<uuid:pk>/',
                 'api/v1/accounts/organizations/<uuid:pk>/archive/', 'api/v1/accounts/organizations/<uuid:pk>/leave/',
                 'api/v1/accounts/organizations/<uuid:pk>/members/<uuid:membership_id>/',
-                'api/v1/accounts/organizations/<uuid:pk>/transfer-ownership/',
+                # Nominations d'un administrateur principal (L1-01-B9, contrat §7.3) ; `transfer-ownership/` retirée
+                'api/v1/accounts/organizations/<uuid:pk>/primary-admin-nominations/',
+                'api/v1/accounts/organizations/<uuid:pk>/primary-admin-nominations/<uuid:nomination_id>/accept/',
+                'api/v1/accounts/organizations/<uuid:pk>/primary-admin-nominations/<uuid:nomination_id>/decline/',
+                'api/v1/accounts/organizations/<uuid:pk>/primary-admin-nominations/<uuid:nomination_id>/cancel/',
                 'api/v1/accounts/organizations/<uuid:pk>/invitations/',
                 'api/v1/accounts/organizations/<uuid:pk>/invitations/<uuid:invitation_id>/',
                 # Invitations v2 (L1-01-B7, contrat §7.4.6)

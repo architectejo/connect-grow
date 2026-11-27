@@ -29,7 +29,7 @@ from .services import (
     get_internal_verification, get_organization_for_member, get_organization_governance, get_organization_limits,
     get_verification_data,
     leave_organization, list_members, public_display_name, public_organizations_queryset, remove_member,
-    sole_effective_owner_id, transfer_ownership_to, update_organization,
+    sole_effective_owner_id, update_organization,
 )
 from .throttles import (
     OrganizationCreateBurstThrottle, OrganizationCreateThrottle, OrganizationListThrottle, OrganizationSensitiveThrottle,
@@ -297,17 +297,6 @@ ROLE_CHANGE_SCHEMA = inline_serializer('MemberRoleChange', {
     'confirm': serializers.BooleanField(required=False),
     'password': serializers.CharField(required=False, write_only=True),
 })
-TRANSFER_SCHEMA = inline_serializer('OwnershipTransfer', {
-    'membership_id': serializers.UUIDField(),
-    'my_new_role': serializers.ChoiceField(
-        choices=('ADMIN', 'EDITOR', 'ANALYST'), required=False, default='ADMIN',
-    ),
-    'confirm': serializers.BooleanField(),
-    'password': serializers.CharField(write_only=True),
-})
-TRANSFER_RESULT_SCHEMA = inline_serializer('OwnershipTransferResult', {
-    'new_owner': _member_schema(), 'me': _member_schema(),
-})
 
 
 def serialize_scope(holder):
@@ -361,14 +350,22 @@ class OrganizationMembersView(APIView):
 @method_decorator(sensitive_post_parameters('password'), name='dispatch')
 class OrganizationMemberDetailView(APIView):
     """`PATCH` (rôle) et `DELETE` (retrait) d'un membre, par `membership_id`. Le mot de passe n'est exigé que pour
-    un siège d'administrateur principal (ADR 0008 §8.2)."""
+    la rétrogradation d'un administrateur principal (ADR 0010 §9.2) ; `role=OWNER` est refusé (nomination)."""
 
     acting_context_exempt = EXEMPT_REASON
     permission_classes = [permissions.IsAuthenticated]
     throttle_classes = [OrganizationWriteThrottle, OrganizationSensitiveThrottle]
     http_method_names = ['patch', 'delete', 'options']
 
-    @extend_schema(operation_id='organizations_members_change_role', request=ROLE_CHANGE_SCHEMA, responses=MEMBER_SCHEMA)
+    @extend_schema(
+        operation_id='organizations_members_change_role', request=ROLE_CHANGE_SCHEMA, responses=MEMBER_SCHEMA,
+        description=(
+            "Change le rôle d'un membre (contrat L1-01 §7.2). `role=OWNER` : 400 `use_primary_admin_nomination` "
+            "(nommer un administrateur principal passe par `primary-admin-nominations/`). Rétrogradation d'un "
+            "administrateur principal : `confirm` et `password` ; celle d'un autre administrateur principal d'une "
+            "organisation à vérification renforcée : 409 `primary_admin_change_requires_verification`."
+        ),
+    )
     def patch(self, request, pk, membership_id):
         data = _body(request)
         membership = change_role(
@@ -382,31 +379,3 @@ class OrganizationMemberDetailView(APIView):
     def delete(self, request, pk, membership_id):
         remove_member(request.user, pk, membership_id)
         return _private(Response(status=status.HTTP_204_NO_CONTENT))
-
-
-@method_decorator(sensitive_post_parameters('password'), name='dispatch')
-class OrganizationTransferOwnershipView(APIView):
-    """`POST organizations/<uuid>/transfer-ownership/` : transfert atomique du rôle d'administrateur
-    principal (`confirm` et ressaisie du mot de passe obligatoires)."""
-
-    acting_context_exempt = EXEMPT_REASON
-    permission_classes = [permissions.IsAuthenticated]
-    throttle_classes = [OrganizationSensitiveThrottle]
-
-    @extend_schema(operation_id='organizations_transfer_ownership', request=TRANSFER_SCHEMA, responses=TRANSFER_RESULT_SCHEMA)
-    def post(self, request, pk):
-        data = _body(request)
-        membership_id = parse_uuid(data.get('membership_id'))
-        if membership_id is None:
-            raise serializers.ValidationError({'membership_id': ["Identifiant de membre invalide ou manquant."]})
-        extra = {'my_new_role': data['my_new_role']} if 'my_new_role' in data else {}
-        target, me = transfer_ownership_to(
-            request.user, pk, membership_id, confirm=data.get('confirm') is True, password=data.get('password'),
-            **extra,
-        )
-        sole = sole_effective_owner_id(pk)
-        can_manage = capabilities.role_has_capability(me.role, 'org.manage_members')
-        return _private(Response({
-            'new_owner': serialize_member(target, request.user, can_manage, sole),
-            'me': serialize_member(me, request.user, can_manage, sole),
-        }))

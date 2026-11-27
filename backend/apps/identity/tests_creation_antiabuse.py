@@ -544,10 +544,9 @@ class AdminQueueTests(Base):
         call_command('setup_roles', verbosity=0)  # idempotent
         codename = 'review_organization_creation'
         verification = Group.objects.get(name='Vérification')
-        self.assertEqual(
-            set(verification.permissions.values_list('codename', flat=True)),
-            {'view_organization', codename},
-        )
+        self.assertTrue(
+            {'view_organization', codename} <= set(verification.permissions.values_list('codename', flat=True)),
+        )  # liste complète du groupe : `tests_governance.VerificationGroupTests`
         for name in ('Administrateur', 'Modérateur'):
             self.assertFalse(Group.objects.get(name=name).permissions.filter(codename=codename).exists(), name)
         member = make_user('verif', is_staff=True)

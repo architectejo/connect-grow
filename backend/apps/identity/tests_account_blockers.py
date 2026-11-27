@@ -123,9 +123,11 @@ class BlockerCasesTests(BlockersBase):
     def test_blocker_disappears_after_ownership_transfer(self):
         organization = self.org(members=('ADMIN',))
         admin_membership = Membership.objects.get(organization=organization, role='ADMIN')
-        services.transfer_ownership_to(
-            self.user, organization.pk, admin_membership.pk, confirm=True, password=PASSWORD,
+        nomination = services.create_primary_admin_nomination(
+            self.user, organization.pk, admin_membership.pk, 'TRANSFER', my_new_role='ADMIN', confirm=True,
+            password=PASSWORD,
         )
+        services.accept_primary_admin_nomination(admin_membership.user, organization.pk, nomination.pk, confirm=True)
         self.assertEqual(self.body()['organizations'], [])
 
 

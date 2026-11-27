@@ -71,15 +71,11 @@ GOVERNANCE_CREATION_REVIEW_CLEARED = 'creation_review_cleared'
 
 REVIEW_CREATION_PERMISSION = 'identity.review_organization_creation'
 
-# Opérations qui touchent un siège de propriétaire : ressaisie du mot de passe (ADR 0008 §8.2).
-REAUTH_TRANSFER = 'transfer'
-REAUTH_PROMOTE_OWNER = 'promote_owner'
+# Opérations qui touchent un siège d'administrateur principal : ressaisie du mot de passe (ADR 0008 §8.2, amendé par
+# ADR 0010 §9.2 : la promotion vers OWNER et le transfert passent par une nomination, `governance.py`).
 REAUTH_DEMOTE_OWNER = 'demote_owner'
 # Compteur d'échecs de ressaisie, par compte appelant (le compteur est celui de l'attaquant, pas d'une victime).
 REAUTH_FAILURES = FailureLimiter('org_reauth', threshold=5)
-
-# Rôles que le propriétaire sortant peut prendre lors d'un transfert (jamais OWNER).
-TRANSFER_SELF_ROLES = (capabilities.ROLE_ADMIN, capabilities.ROLE_EDITOR, capabilities.ROLE_ANALYST)
 
 
 class OrganizationError(CodedAPIException):
@@ -100,6 +96,37 @@ def _last_owner_error(organization=None):
             'last_owner',
         )
     return OrganizationError("Une organisation doit garder au moins un administrateur principal.", 'last_owner')
+
+
+def use_primary_admin_nomination_error():
+    """`PATCH role=OWNER` (contrat §7.2, ADR 0010 D5) : un administrateur principal ne se nomme que par une
+    nomination acceptée par la personne proposée (jamais par un changement de rôle direct, Q21)."""
+    return OrganizationError(
+        "Pour nommer un administrateur principal, utilisez une nomination.", 'use_primary_admin_nomination',
+        status.HTTP_400_BAD_REQUEST,
+    )
+
+
+def primary_admin_change_requires_verification_error():
+    """D7 (ADR 0010) : dans une organisation à vérification renforcée, le changement de rôle d'un AUTRE administrateur
+    principal relève de l'équipe Vérification (conflit d'autorité, L1-02e)."""
+    return OrganizationError(
+        "Dans cette organisation, le changement de rôle d'un administrateur principal doit être traité par l'équipe "
+        "Connecte+. Aucun changement n'a été fait.",
+        'primary_admin_change_requires_verification',
+    )
+
+
+def _ensure_primary_admin_change_allowed(actor, organization, membership):
+    """D7 : cible actuellement OWNER et différente de l'acteur, organisation à vérification renforcée (niveau
+    EFFECTIF, catégories sensibles comprises) : 409. Se rétrograder soi-même reste permis."""
+    from .governance import requires_enhanced_verification
+
+    if (
+        membership.role == ROLE_OWNER and membership.user_id != actor.pk
+        and requires_enhanced_verification(organization)
+    ):
+        raise primary_admin_change_requires_verification_error()
 
 
 def _last_effective_owner_error():
@@ -159,6 +186,13 @@ def count_active_memberships(user_id) -> int:
     (organisations suspendues ou archivées dont le compte reste membre) est bornée elle aussi. Seul un départ libère
     une place."""
     return Membership.objects.filter(user_id=user_id, status=Membership.STATUS_ACTIVE).count()
+
+
+def is_organization_operational(organization) -> bool:
+    """Organisation « opérationnelle » (ADR 0011 §5, point unique) : elle accepte de nouvelles obligations
+    (invitations, nominations, création d'appartenance). Aujourd'hui `status == ACTIVE` ; L1-17 la réécrira
+    (`lifecycle_status in (ACTIVE, DORMANT)` et pas de `FULL_SUSPENSION`) sans toucher les appelants."""
+    return organization is not None and organization.status == Organization.STATUS_ACTIVE
 
 
 def get_active_role(user_id, organization_id):
@@ -636,6 +670,10 @@ def create_organization_ex(
             OrganizationCategory.objects.bulk_create([
                 OrganizationCategory(organization=organization, category_id=cid) for cid in wanted_categories
             ])
+            if wanted_categories:
+                from .governance import raise_assurance_level_from_categories
+
+                raise_assurance_level_from_categories(organization)
             membership = Membership.objects.create(
                 organization=organization, user=creator, role=ROLE_OWNER, status=Membership.STATUS_ACTIVE,
                 added_by=creator,
@@ -785,6 +823,10 @@ def update_organization(actor, organization_id, **changes) -> Organization:
                 if current != set(values['category_ids']):
                     _set_categories(organization, values['category_ids'])
                     touched.append('category_ids')
+                    # Une catégorie sensible relève le niveau d'assurance stocké, jamais ne l'abaisse (ADR 0010 D6).
+                    from .governance import raise_assurance_level_from_categories
+
+                    raise_assurance_level_from_categories(organization)
             if not touched:
                 return organization
             record_audit(
@@ -1016,8 +1058,10 @@ def _activate_membership(
 
 
 def add_member(actor, organization_id, user_id, role) -> Membership:
-    """Ajoute (ou réactive) un membre actif. `org.manage_members` ; un administrateur n'attribue jamais
-    OWNER (R9) ni un rôle supérieur au sien (R10). Réactive la même ligne pour un ancien membre (R12).
+    """Ajoute (ou réactive) un membre actif. `org.manage_members` ; personne n'attribue OWNER par cette voie (400
+    `use_primary_admin_nomination`, ADR 0010 D5 ; un administrateur reçoit d'abord 403) ni un rôle supérieur au sien
+    (R10). Réactive la même ligne pour un ancien membre (R12). Un refus au plafond technique est journalisé hors
+    transaction (file du personnel).
 
     NON EXPOSABLE : cet ajout direct se fait sans le consentement de la cible. Aucun endpoint n'appelle cette
     fonction (ADR 0008 : l'entrée dans une équipe passe par une invitation acceptée par la cible, voir
@@ -1025,22 +1069,31 @@ def add_member(actor, organization_id, user_id, role) -> Membership:
     subsiste que pour les tests et les usages internes. Les refus portant sur la cible (inconnue, inactive,
     restreinte, au plafond) partagent une réponse unique et neutre."""
     _validate_role(role)
-    with transaction.atomic():
-        organization = _lock_organization(organization_id)
-        actor_membership = _authorize_member(actor, organization, 'org.manage_members')
-        if not capabilities.can_delegate(
-            actor_membership.role, membership_scope(actor_membership), role, capabilities.ORGANIZATION_SCOPE,
-        ):
-            raise ContextDenied(DENY_PERMISSION, "Vous ne pouvez pas attribuer ce rôle.")
-        # La cible est verrouillée et son plafond vérifié avant toute lecture de ses appartenances.
-        target = User.objects.select_for_update().filter(pk=user_id, is_active=True).first()
-        if target is None or moderation_services.is_user_restricted(target.pk):
-            raise _unavailable_user_error()
-        try:
-            _ensure_under_hard_limit(target.pk)
-        except OrganizationError:
-            raise _unavailable_user_error()
-        return _activate_membership(actor, organization, target, role)
+    capped = None
+    try:
+        with transaction.atomic():
+            organization = _lock_organization(organization_id)
+            actor_membership = _authorize_member(actor, organization, 'org.manage_members')
+            if not capabilities.can_delegate(
+                actor_membership.role, membership_scope(actor_membership), role, capabilities.ORGANIZATION_SCOPE,
+            ):
+                raise ContextDenied(DENY_PERMISSION, "Vous ne pouvez pas attribuer ce rôle.")
+            if role == ROLE_OWNER:
+                raise use_primary_admin_nomination_error()
+            # La cible est verrouillée et son plafond vérifié avant toute lecture de ses appartenances.
+            target = User.objects.select_for_update().filter(pk=user_id, is_active=True).first()
+            if target is None or moderation_services.is_user_restricted(target.pk):
+                raise _unavailable_user_error()
+            try:
+                _ensure_under_hard_limit(target.pk)
+            except OrganizationError as error:
+                capped = (target, getattr(error, 'account_review_reason', ACCOUNT_REVIEW_HARD_LIMIT))
+                raise _unavailable_user_error()
+            return _activate_membership(actor, organization, target, role)
+    finally:
+        if capped is not None:
+            # Hors transaction (sinon la trace serait annulée avec le refus) : file du personnel (report B8, S5).
+            record_account_review_refusal(*capped)
 
 
 # --- Invitations : trace et balayage (le cycle de vie complet est dans `invitations.py`) ------------------------
@@ -1218,13 +1271,17 @@ def _ensure_not_orphaned(organization, effective_before) -> bool:
 
 def _apply_role_change(
     actor, organization, membership, new_role, audit_action='MEMBERSHIP_ROLE_CHANGED', reauth=False,
-    publish_owners=True, new_scope=None,
+    publish_owners=True, new_scope=None, via=None, extra='',
 ):
     """Écrit un changement de rôle (verrou déjà posé, autorisation déjà faite) et vérifie les invariants
     après l'écriture : `last_owner` (zéro propriétaire) puis `last_effective_owner` (ADR 0008 §9) ; une
     transition qui les viole annule la transaction. Un mouvement de propriétaire publie `owners_changed`.
     `new_scope` : nouveau périmètre (None : inchangé) ; un administrateur principal couvre toujours toute
-    l'organisation (forcé ici, et garanti en base par `membership_owner_org_scope`)."""
+    l'organisation (forcé ici, et garanti en base par `membership_owner_org_scope`). `via='nomination'` : changement
+    appliqué par une nomination (marqueur de l'événement : la notification de la nomination le couvre).
+    Nominations (ADR 0010 §5.2, même transaction) : un changement de rôle de la cible invalide ses nominations
+    ouvertes (`target_role_changed`, ou `superseded` si elle devient administrateur principal) ; un administrateur
+    principal qui perd son siège voit invalider celles qu'il a lancées (`initiator_lost_authority`)."""
     old_role = membership.role
     old_scope = membership_scope(membership)
     scope = _target_scope(membership, new_role, new_scope)
@@ -1243,8 +1300,18 @@ def _apply_role_change(
         orphaned = _ensure_not_orphaned(organization, effective_before)
     _audit_membership(
         actor, audit_action, organization, membership, old_role, new_role, reauth, orphaned, old_scope=old_scope,
+        extra=extra,
     )
-    _publish_membership_change(organization, membership, CHANGE_ROLE_CHANGED, old_role, new_role, actor)
+    _publish_membership_change(organization, membership, CHANGE_ROLE_CHANGED, old_role, new_role, actor, via=via)
+    if old_role != new_role:
+        from . import governance
+
+        governance.void_nominations_for_target(
+            actor, organization, membership.user_id,
+            governance.VOID_SUPERSEDED if new_role == ROLE_OWNER else governance.VOID_TARGET_ROLE_CHANGED,
+        )
+        if old_role == ROLE_OWNER:
+            governance.void_nominations_by_initiator(actor, organization, membership.user_id)
     if capabilities.role_has_capability(old_role, 'org.manage_members'):
         # Il a pu inviter : ses invitations en attente sont revues dans la même transaction (ADR 0008 §5.1).
         sweep_invitations_of_inviter(actor, organization, membership.user_id, new_role=new_role, new_scope=scope)
@@ -1255,8 +1322,11 @@ def _apply_role_change(
 
 def change_member_role(actor, organization_id, user_id, new_role) -> Membership:
     """Change le rôle d'un membre actif (périmètre inchangé). `org.manage_roles` ; l'administrateur ne manipule que
-    ADMIN, EDITOR, ANALYST et MEMBER (R9, R10) ; seul un administrateur principal attribue ou retire OWNER ; jamais
-    zéro administrateur principal (R8). Délégation vérifiée sur le rôle et le périmètre (`can_delegate`)."""
+    ADMIN, EDITOR, ANALYST et MEMBER (R9, R10) ; personne n'attribue OWNER par cette voie (400
+    `use_primary_admin_nomination` : nomination, ADR 0010 D5) ; seul un administrateur principal retire OWNER, et
+    jamais à un AUTRE administrateur principal d'une organisation à vérification renforcée (D7, 409) ; jamais zéro
+    administrateur principal (R8). Délégation vérifiée sur le rôle et le périmètre (`can_delegate`). Interne
+    (aucune route) : la route passe par `change_role`, qui exige en plus la ressaisie du mot de passe."""
     _validate_role(new_role)
     with transaction.atomic():
         organization = _lock_organization(organization_id)
@@ -1268,49 +1338,11 @@ def change_member_role(actor, organization_id, user_id, new_role) -> Membership:
             actor_membership.role, membership_scope(actor_membership), new_role, membership_scope(membership),
         )):
             raise ContextDenied(DENY_PERMISSION, "Vous ne pouvez pas modifier ce rôle.")
+        if new_role == ROLE_OWNER:
+            raise use_primary_admin_nomination_error()
+        _ensure_primary_admin_change_allowed(actor, organization, membership)
         _ensure_target_available(membership.user_id)
         return _apply_role_change(actor, organization, membership, new_role)
-
-
-def transfer_ownership(actor, organization_id, new_owner_user_id, actor_new_role=capabilities.ROLE_ADMIN) -> Membership:
-    """Transfert de propriété = deux changements de rôle (promotion du nouveau propriétaire puis
-    rétrogradation de l'acteur), faits par la voie `org.manage_roles` réservée aux propriétaires pour OWNER.
-    Une seule transaction, deux événements, une trace `ORG_OWNERSHIP_TRANSFERRED`."""
-    _validate_role(actor_new_role)
-    if actor_new_role == ROLE_OWNER:
-        raise serializers.ValidationError(
-            {'role': ["L'administrateur principal sortant doit prendre un autre rôle."]},
-        )
-    if str(new_owner_user_id) == str(actor.pk):
-        raise OrganizationError(
-            "Vous êtes déjà administrateur principal.", 'invalid_transfer', status.HTTP_400_BAD_REQUEST,
-        )
-    with transaction.atomic():
-        organization = _lock_organization(organization_id)
-        actor_membership = _authorize_member(actor, organization, 'org.manage_roles', allow_archived=True)
-        if actor_membership.role != ROLE_OWNER:
-            raise ContextDenied(
-                DENY_PERMISSION, "Seul un administrateur principal peut transférer l'administration principale.",
-            )
-        target = _get_membership(organization, new_owner_user_id)
-        if target.status != Membership.STATUS_ACTIVE:
-            raise OrganizationError("Ce compte n'est pas membre de l'organisation.", 'member_not_found', 404)
-        _ensure_target_available(target.user_id)
-        _transfer_core(actor, organization, actor_membership, target, actor_new_role)
-    return target
-
-
-def _transfer_core(actor, organization, actor_membership, target, actor_new_role, reauth=False):
-    """Deux changements de rôle et la trace `ORG_OWNERSHIP_TRANSFERRED` (verrou et autorisation déjà faits)."""
-    # `owners_changed` n'est publié qu'une fois, après les deux écritures (le transfert est un seul mouvement).
-    _apply_role_change(actor, organization, target, ROLE_OWNER, reauth=reauth, publish_owners=False)
-    _apply_role_change(actor, organization, actor_membership, actor_new_role, reauth=reauth, publish_owners=False)
-    _publish_owners_changed(organization, actor)
-    record_audit(
-        actor, 'ORG_OWNERSHIP_TRANSFERRED', target=organization,
-        details=f"from_user={actor.pk}; to_user={target.user_id}" + ("; reauth=true" if reauth else ""),
-        context=(CONTEXT_ORGANIZATION, organization.pk),
-    )
 
 
 def _end_membership(actor, organization, membership, end_reason, audit_action):
@@ -1336,6 +1368,13 @@ def _end_membership(actor, organization, membership, end_reason, audit_action):
     if capabilities.role_has_capability(old_role, 'org.manage_members'):
         # Retiré ou parti : ses invitations en attente sont révoquées dans la même transaction (ADR 0008 §5.1).
         sweep_invitations_of_inviter(actor, organization, membership.user_id)
+    from . import governance
+
+    # La cible d'une nomination ouverte qui part n'est plus nommable ; un administrateur principal qui part n'est plus
+    # l'initiateur habilité de ses nominations (ADR 0010 §5.2, même transaction).
+    governance.void_nominations_for_target(actor, organization, membership.user_id, governance.VOID_TARGET_LEFT)
+    if old_role == ROLE_OWNER:
+        governance.void_nominations_by_initiator(actor, organization, membership.user_id)
     if end_reason == Membership.END_REMOVED:
         # Retiré (pas parti de lui-même), QUEL QUE SOIT son rôle actuel (un émetteur rétrogradé puis retiré garde des
         # attentes) : ses attentes de confirmation sont rejetées (décision S3, L1-01-B7).
@@ -1477,32 +1516,39 @@ def _resolve_role_change(actor, organization, membership_id, new_role, new_scope
 
 
 def _role_change_needs_reauth(membership, new_role) -> bool:
-    return new_role == ROLE_OWNER or membership.role == ROLE_OWNER
+    """Seule la rétrogradation d'un administrateur principal (soi-même, ou un autre en organisation standard) exige la
+    ressaisie : la promotion vers OWNER est refusée avant (nomination, ADR 0010 §9.2)."""
+    return membership.role == ROLE_OWNER
 
 
 def change_role(
     actor, organization_id, membership_id, new_role, confirm=False, password=None, scope=None,
 ) -> Membership:
-    """Change le rôle d'un membre actif de l'organisation (`org.manage_roles`). L'administrateur ne touche jamais
-    un administrateur principal et n'attribue jamais OWNER. Promotion vers OWNER ou rétrogradation d'un OWNER :
-    `confirm` et ressaisie du mot de passe. Invariants `last_owner` et `last_effective_owner` vérifiés sous verrou. Même
-    rôle et même périmètre : aucun effet, aucune trace. `scope` (contrat §7.2) : périmètre visé ; absent ou nul, le
-    périmètre actuel est conservé ; seul `ORGANIZATION` est accepté en V1 (sinon 400 `{"scope": [...]}`)."""
+    """Change le rôle d'un membre actif de l'organisation (`org.manage_roles`, contrat §7.2). L'administrateur ne
+    touche jamais un administrateur principal. `role=OWNER` : 400 `use_primary_admin_nomination`, après les contrôles
+    d'autorisation (un administrateur ou un éditeur reçoit toujours 403) et avant toute ressaisie : un administrateur
+    principal se nomme par une nomination acceptée (ADR 0010 D5). Rétrogradation d'un administrateur principal :
+    `confirm` et ressaisie du mot de passe ; celle d'un AUTRE administrateur principal est refusée en organisation à
+    vérification renforcée (409 `primary_admin_change_requires_verification`, D7, avant la ressaisie). Invariants
+    `last_owner` et `last_effective_owner` vérifiés sous verrou. Même rôle et même périmètre : aucun effet, aucune
+    trace. `scope` (contrat §7.2) : périmètre visé ; absent ou nul, le périmètre actuel est conservé ; seul
+    `ORGANIZATION` est accepté en V1 (sinon 400 `{"scope": [...]}`)."""
     _validate_role(new_role)
     new_scope = _validate_scope(scope)
     organization = _get_organization(organization_id)
     membership = _resolve_role_change(actor, organization, membership_id, new_role, new_scope)
+    if new_role == ROLE_OWNER:
+        raise use_primary_admin_nomination_error()
     if membership.role == new_role and membership_scope(membership) == _target_scope(membership, new_role, new_scope):
         return membership  # même rôle : ni ressaisie, ni quota, ni trace (l'autorisation a déjà été vérifiée)
+    _ensure_primary_admin_change_allowed(actor, organization, membership)
     reauth = _role_change_needs_reauth(membership, new_role)
     if reauth:
-        _require_reauthentication(
-            actor, organization, confirm, password,
-            REAUTH_PROMOTE_OWNER if new_role == ROLE_OWNER else REAUTH_DEMOTE_OWNER,
-        )
+        _require_reauthentication(actor, organization, confirm, password, REAUTH_DEMOTE_OWNER)
     with transaction.atomic():
         organization = _lock_organization(organization_id)
         membership = _resolve_role_change(actor, organization, membership_id, new_role, new_scope)
+        _ensure_primary_admin_change_allowed(actor, organization, membership)
         if _role_change_needs_reauth(membership, new_role) and not reauth:
             # Le rôle de la cible a changé entre la lecture et le verrou : la ressaisie n'a pas eu lieu.
             raise OrganizationError(
@@ -1531,43 +1577,6 @@ def remove_member(actor, organization_id, membership_id) -> Membership:
                 'owner_must_be_demoted',
             )
         return _end_membership(actor, organization, membership, Membership.END_REMOVED, 'MEMBERSHIP_REVOKED')
-
-
-def _resolve_transfer(actor, organization, membership_id):
-    actor_membership = _authorize_member(actor, organization, 'org.manage_roles', allow_archived=True)
-    if actor_membership.role != ROLE_OWNER:
-        raise ContextDenied(
-            DENY_PERMISSION, "Seul un administrateur principal peut transférer l'administration principale.",
-        )
-    target = _get_member(organization, membership_id)
-    if target.user_id == actor.pk:
-        raise OrganizationError(
-            "Vous êtes déjà administrateur principal.", 'invalid_transfer', status.HTTP_400_BAD_REQUEST,
-        )
-    _ensure_target_available(target.user_id)
-    return actor_membership, target
-
-
-def transfer_ownership_to(
-    actor, organization_id, membership_id, my_new_role=capabilities.ROLE_ADMIN, confirm=False, password=None,
-):
-    """Transfert de propriété vers un membre actif, par `membership_id` (acteur `OWNER`). `confirm` vrai et
-    ressaisie du mot de passe obligatoires. Une transaction : la cible devient OWNER, l'acteur prend
-    `my_new_role` (jamais OWNER). Autorisé sur une organisation archivée, refusé sur une suspendue. Renvoie
-    `(appartenance de la cible, appartenance de l'acteur)`, rôles à jour."""
-    if my_new_role not in TRANSFER_SELF_ROLES:
-        raise serializers.ValidationError(
-            {'my_new_role': ["Rôle inconnu ou non permis pour l'administrateur principal sortant."]},
-        )
-    organization = _get_organization(organization_id)
-    _resolve_transfer(actor, organization, membership_id)
-    _require_reauthentication(actor, organization, confirm, password, REAUTH_TRANSFER)
-    with transaction.atomic():
-        organization = _lock_organization(organization_id)
-        actor_membership, target = _resolve_transfer(actor, organization, membership_id)
-        _transfer_core(actor, organization, actor_membership, target, my_new_role, reauth=True)
-    actor_membership.user = actor
-    return target, actor_membership
 
 
 def assert_account_removable(user):

@@ -11,6 +11,7 @@ Principes (règles 2, 3, 10, 12) :
 from django import forms
 from django.contrib import admin, messages
 from django.contrib.admin.utils import unquote
+from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.shortcuts import redirect
 from django.template.response import TemplateResponse
@@ -22,8 +23,9 @@ from apps.moderation.services import record_audit
 from . import services
 from .permissions import REVIEW_KYC_PERMISSION
 from .models import (
-    ContactConsent, IdentitySettings, KycDocument, Membership, OtpCode,
-    Organization, OrganizationDocumentRequirement, OrganizationInvitation, ProviderProfile, User,
+    ContactConsent, HighAssuranceCategory, IdentitySettings, KycDocument, Membership, OtpCode,
+    Organization, OrganizationCreationReview, OrganizationDocumentRequirement, OrganizationInvitation,
+    PrimaryAdminNomination, ProviderProfile, User,
 )
 
 
@@ -241,6 +243,52 @@ class SuspensionReasonForm(forms.Form):
     )
 
 
+class AssuranceLevelForm(forms.Form):
+    level = forms.ChoiceField(label="Niveau d'assurance", choices=Organization.ASSURANCE_CHOICES)
+    reason_code = forms.ChoiceField(label="Motif", choices=[
+        ('regulated_sector', "Secteur réglementé"), ('public_entity', "Entité publique"),
+        ('risk_signal', "Signal de risque"), ('documents_reviewed', "Pièces examinées"), ('other', "Autre"),
+    ])
+
+
+class NominationDecisionForm(forms.Form):
+    reason_code = forms.ChoiceField(label="Motif", choices=[
+        ('authority_confirmed', "Autorité confirmée"), ('authority_not_established', "Autorité non établie"),
+        ('documents_required', "Pièces nécessaires"), ('conflict_detected', "Conflit détecté"), ('other', "Autre"),
+    ])
+
+
+def _action_form(model_admin, request, queryset, form_class, action, title, submit_label, apply, intro=''):
+    """Action d'admin en deux étapes : formulaire de codes fermés, puis application par le service (audité)."""
+    form = form_class(request.POST if 'apply' in request.POST else None)
+    if 'apply' in request.POST and form.is_valid():
+        apply(form.cleaned_data)
+        return None
+    return TemplateResponse(request, 'admin/identity/action_form.html', {
+        **model_admin.admin_site.each_context(request), 'title': title, 'form': form, 'count': queryset.count(),
+        'opts': model_admin.model._meta, 'selected': request.POST.getlist('_selected_action'), 'action': action,
+        'submit_label': submit_label, 'intro': intro,
+    })
+
+
+def _run_each(model_admin, request, queryset, func, noun="organisation(s)"):
+    """Applique `func` élément par élément (une transaction de service chacun) ; compte rendu sans détail."""
+    done = failed = 0
+    for obj in queryset:
+        try:
+            func(obj)
+            done += 1
+        except (ContextDenied, services.OrganizationError):
+            failed += 1
+    if done:
+        model_admin.message_user(request, f"{done} {noun} traitée(s).", messages.SUCCESS)
+    if failed:
+        model_admin.message_user(
+            request, f"{failed} {noun} non traitée(s) (état incompatible, conflit d'intérêts ou droit manquant).",
+            messages.WARNING,
+        )
+
+
 @admin.register(Organization)
 class OrganizationAdmin(ReadOnlyAdmin):
     """Lecture seule (ADR 0006, 11.4). Le personnel suspend et réactive par les actions ci-dessous, qui
@@ -249,19 +297,39 @@ class OrganizationAdmin(ReadOnlyAdmin):
 
     File de revue de création (ADR 0010 D8) : filtre « Revue de création : En revue » ; levée par l'action dédiée
     (permission `identity.review_organization_creation`, service audité). Le refus d'une organisation douteuse passe
-    par la suspension (motif « Modération »). Le nombre de créations du compte n'est pas affiché."""
+    par la suspension (motif « Modération »). Le nombre de créations du compte n'est pas affiché.
 
-    list_display = ('name', 'org_type', 'status', 'creation_review_status', 'created_at')
-    list_filter = ('status', 'creation_review_status', 'org_type')
+    Niveau d'assurance (ADR 0010 D6) : interne, jamais public ; fixé par l'action dédiée (permission
+    `identity.set_assurance_level`, groupe « Vérification », motif fermé, service audité)."""
+
+    list_display = ('name', 'org_type', 'status', 'creation_review_status', 'assurance_level', 'created_at')
+    list_filter = ('status', 'creation_review_status', 'assurance_level', 'org_type')
     search_fields = ('name',)
     exclude = ('logo', 'nif', 'created_by', 'legacy_business_profile_id')
-    actions = ['suspend_selected', 'reactivate_selected', 'clear_creation_review_selected']
+    actions = [
+        'suspend_selected', 'reactivate_selected', 'clear_creation_review_selected', 'set_assurance_level_selected',
+    ]
 
     def has_suspend_permission(self, request):
         return request.user.has_perm('identity.suspend_organization')
 
     def has_review_creation_permission(self, request):
         return request.user.has_perm(services.REVIEW_CREATION_PERMISSION)
+
+    def has_set_assurance_permission(self, request):
+        return request.user.has_perm(services.SET_ASSURANCE_PERMISSION)
+
+    @admin.action(description="Fixer le niveau d'assurance des organisations sélectionnées",
+                  permissions=['set_assurance'])
+    def set_assurance_level_selected(self, request, queryset):
+        return _action_form(
+            self, request, queryset, AssuranceLevelForm, 'set_assurance_level_selected',
+            "Fixer le niveau d'assurance", "Appliquer",
+            lambda data: _run_each(self, request, queryset, lambda org: services.set_organization_assurance_level(
+                request.user, org.pk, data['level'], data['reason_code'],
+            )),
+            intro="Le niveau d'assurance est interne : il n'est jamais affiché publiquement ni lié à un paiement.",
+        )
 
     @admin.action(description="Lever la revue de création des organisations sélectionnées",
                   permissions=['review_creation'])
@@ -298,6 +366,116 @@ class OrganizationAdmin(ReadOnlyAdmin):
             self.message_user(request, f"{done} organisation(s) modifiée(s).", messages.SUCCESS)
         if failed:
             self.message_user(request, f"{failed} organisation(s) non modifiée(s) (état incompatible ou droit manquant).", messages.WARNING)
+
+
+@admin.register(OrganizationCreationReview)
+class OrganizationCreationReviewAdmin(ReadOnlyAdmin):
+    """File de revue de l'équipe Vérification (ADR 0010 D8, report B8 c) : les seules organisations retenues en revue de
+    création, sans ouvrir le journal d'audit. Ni le nombre de créations du compte, ni le créateur, ni le NIF ne sont
+    affichés. Levée par l'action dédiée (service audité, conflit d'intérêts contrôlé)."""
+
+    list_display = ('name', 'org_type', 'status', 'created_at')
+    list_filter = ('org_type', 'status')
+    search_fields = ('name',)
+    ordering = ('created_at',)
+    exclude = ('logo', 'nif', 'created_by', 'legacy_business_profile_id')
+    actions = ['clear_creation_review_selected']
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).filter(creation_review_status=Organization.CREATION_REVIEW_PENDING)
+
+    def has_review_creation_permission(self, request):
+        return request.user.has_perm(services.REVIEW_CREATION_PERMISSION)
+
+    @admin.action(description="Lever la revue de création des organisations sélectionnées",
+                  permissions=['review_creation'])
+    def clear_creation_review_selected(self, request, queryset):
+        _run_each(
+            self, request, queryset, lambda org: services.clear_organization_creation_review(request.user, org.pk),
+        )
+
+
+@admin.register(PrimaryAdminNomination)
+class PrimaryAdminNominationAdmin(ReadOnlyAdmin):
+    """Nominations d'un administrateur principal (ADR 0010 D5, §9.1) : file de l'équipe Vérification (filtre « Statut :
+    En attente de vérification »). Lecture seule ; aucun compte (cible, initiateur, réviseur) ni nom n'est affiché.
+    Décision par les actions dédiées (permission `identity.review_primaryadminnomination`, motif fermé, service audité
+    qui refuse tout conflit d'intérêts et revérifie toutes les conditions)."""
+
+    list_display = ('organization', 'kind', 'status', 'requires_review', 'expires_at', 'created_at')
+    list_filter = ('status', 'kind', 'requires_review')
+    search_fields = ('organization__name',)
+    list_select_related = ('organization',)
+    ordering = ('expires_at',)
+    exclude = ('target_membership', 'target_user', 'initiated_by', 'reviewed_by', 'closed_by')
+    actions = ['approve_selected', 'reject_selected']
+
+    def has_review_nomination_permission(self, request):
+        return request.user.has_perm(services.REVIEW_NOMINATION_PERMISSION)
+
+    def _decide(self, request, queryset, decision, action, title, label):
+        return _action_form(
+            self, request, queryset, NominationDecisionForm, action, title, label,
+            lambda data: _run_each(
+                self, request, queryset,
+                lambda nomination: services.review_primary_admin_nomination(
+                    request.user, nomination.pk, decision, data['reason_code'],
+                ),
+                noun="nomination(s)",
+            ),
+        )
+
+    @admin.action(description="Approuver les nominations sélectionnées", permissions=['review_nomination'])
+    def approve_selected(self, request, queryset):
+        return self._decide(request, queryset, 'APPROVE', 'approve_selected', "Approuver des nominations", "Approuver")
+
+    @admin.action(description="Rejeter les nominations sélectionnées", permissions=['review_nomination'])
+    def reject_selected(self, request, queryset):
+        return self._decide(request, queryset, 'REJECT', 'reject_selected', "Rejeter des nominations", "Rejeter")
+
+
+class HighAssuranceCategoryForm(forms.ModelForm):
+    class Meta:
+        model = HighAssuranceCategory
+        fields = ('category_id', 'level', 'note')
+
+    def clean_category_id(self):
+        from apps.catalog import services as catalog
+
+        value = self.cleaned_data['category_id']
+        if not catalog.existing_category_ids([value]):
+            raise forms.ValidationError("Catégorie inconnue.")
+        return value
+
+
+@admin.register(HighAssuranceCategory)
+class HighAssuranceCategoryAdmin(admin.ModelAdmin):
+    """Catégories à vérification renforcée (ADR 0010 §4.6, règle 11), éditées par l'équipe Vérification ; chaque
+    changement est journalisé (règle 12). Aucune valeur semée : liste fournie par le client."""
+
+    form = HighAssuranceCategoryForm
+    list_display = ('category_id', 'level', 'note', 'updated_at')
+    list_filter = ('level',)
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        record_audit(
+            request.user, 'HIGH_ASSURANCE_CATEGORY_CHANGED', target=obj,
+            details=f"category_id={obj.category_id}; level={obj.level}; created={str(not change).lower()}",
+        )
+
+    def delete_model(self, request, obj):
+        record_audit(
+            request.user, 'HIGH_ASSURANCE_CATEGORY_DELETED', target=obj, details=f"category_id={obj.category_id}",
+        )
+        super().delete_model(request, obj)
+
+    def delete_queryset(self, request, queryset):
+        for obj in queryset:
+            record_audit(
+                request.user, 'HIGH_ASSURANCE_CATEGORY_DELETED', target=obj, details=f"category_id={obj.category_id}",
+            )
+        super().delete_queryset(request, queryset)
 
 
 @admin.register(Membership)
@@ -360,10 +538,47 @@ class OrganizationDocumentRequirementAdmin(admin.ModelAdmin):
         super().delete_queryset(request, queryset)
 
 
+CREATION_REVIEW_SETTINGS_PERMISSION = 'identity.change_creation_review_settings'
+
+
 @admin.register(IdentitySettings)
 class IdentitySettingsAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
+    """Réglages d'identité (règle 11). Séparation des fonctions (ADR 0010 D8, report B8 a) : les seuils internes de la
+    revue de création ne sont modifiables qu'avec `identity.change_creation_review_settings` (groupe « Vérification ») ;
+    les autres réglages, qu'avec `identity.change_identitysettings` (groupe « Administrateur »). Un champ sans droit
+    est en lecture seule, et toute écriture interdite est refusée côté serveur."""
+
     list_display = (
         'max_memberships_hard_limit', 'max_categories_per_context', 'org_phone_channels_enabled',
         'kyb_file_retention_days', 'invitation_ttl_days', 'max_pending_invitations', 'invitation_history_days',
         'admin_invitation_confirmation_hours',
     )
+
+    @staticmethod
+    def _may_change_review_settings(request):
+        return request.user.has_perm(CREATION_REVIEW_SETTINGS_PERMISSION)
+
+    @staticmethod
+    def _may_change_other_settings(request):
+        return request.user.has_perm('identity.change_identitysettings')
+
+    def has_change_permission(self, request, obj=None):
+        return self._may_change_review_settings(request) or self._may_change_other_settings(request)
+
+    def get_readonly_fields(self, request, obj=None):
+        readonly = []
+        if not self._may_change_review_settings(request):
+            readonly.extend(IdentitySettings.CREATION_REVIEW_FIELDS)
+        if not self._may_change_other_settings(request):
+            readonly.extend(
+                field.name for field in IdentitySettings._meta.concrete_fields
+                if field.editable and not field.primary_key
+                and field.name not in IdentitySettings.CREATION_REVIEW_FIELDS
+            )
+        return tuple(readonly)
+
+    def save_model(self, request, obj, form, change):
+        forbidden = set(form.changed_data) & set(self.get_readonly_fields(request, obj))
+        if forbidden:  # défense en profondeur : un champ en lecture seule n'arrive normalement pas dans le formulaire
+            raise PermissionDenied("Modification non autorisée de ces réglages.")
+        super().save_model(request, obj, form, change)

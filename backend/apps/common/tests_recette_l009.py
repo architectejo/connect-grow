@@ -274,7 +274,10 @@ class RoleMatrixTests(RecetteBase):
             lambda: S.change_member_role(admin, self.org.pk, owner.pk, EDITOR),
             lambda: S.change_member_role(admin, self.org.pk, editor.pk, OWNER),
             lambda: S.add_member(admin, self.org.pk, newcomer.pk, OWNER),
-            lambda: S.transfer_ownership(admin, self.org.pk, editor.pk),
+            lambda: S.create_primary_admin_nomination(
+                admin, self.org.pk, Membership.objects.get(organization=self.org, user=editor).pk, 'PROMOTE',
+                confirm=True, password='x',
+            ),
             # Ni l'éditeur ni l'analyste ne gèrent l'équipe.
             lambda: S.add_member(editor, self.org.pk, newcomer.pk, ANALYST),
             lambda: S.change_member_role(analyst, self.org.pk, editor.pk, ANALYST),
@@ -295,7 +298,10 @@ class RoleMatrixTests(RecetteBase):
         for call in (
             lambda: S.leave_organization(owner, self.org.pk),
             lambda: S.change_member_role(owner, self.org.pk, owner.pk, ADMIN),
-            lambda: S.transfer_ownership(owner, self.org.pk, self.team[ADMIN].pk, OWNER),
+            lambda: S.create_primary_admin_nomination(
+                owner, self.org.pk, Membership.objects.get(organization=self.org, user=self.team[ADMIN]).pk,
+                'TRANSFER', my_new_role=OWNER, confirm=True, password='x',
+            ),
         ):
             with self.assertRaises(Exception):
                 call()
@@ -311,7 +317,11 @@ class RoleMatrixTests(RecetteBase):
         S.change_member_role(admin, self.org.pk, newcomer.pk, EDITOR)
         S.revoke_member(admin, self.org.pk, newcomer.pk)
         S.leave_organization(editor, self.org.pk)
-        S.transfer_ownership(owner, self.org.pk, admin.pk, ADMIN)
+        nomination = S.create_primary_admin_nomination(
+            owner, self.org.pk, Membership.objects.get(organization=self.org, user=admin).pk, 'TRANSFER',
+            my_new_role=ADMIN, confirm=True, password='x',
+        )
+        S.accept_primary_admin_nomination(admin, self.org.pk, nomination.pk, confirm=True)
         entries = AuditLog.objects.filter(context_type='ORGANIZATION', context_id=self.org.pk)
         actions = set(entries.values_list('action', flat=True))
         self.assertTrue({'MEMBERSHIP_ADDED', 'MEMBERSHIP_ROLE_CHANGED', 'MEMBERSHIP_REVOKED',
@@ -765,7 +775,11 @@ class SanctionedOwnerTests(RecetteBase):
 
     def test_a_second_owner_keeps_the_organization_public_when_one_owner_is_sanctioned(self):
         offer = self.org_offer()
-        identity_services.change_member_role(self.team[OWNER], self.org.pk, self.team[ADMIN].pk, OWNER)
+        nomination = identity_services.create_primary_admin_nomination(
+            self.team[OWNER], self.org.pk, Membership.objects.get(organization=self.org, user=self.team[ADMIN]).pk,
+            'PROMOTE', confirm=True, password='x',
+        )
+        identity_services.accept_primary_admin_nomination(self.team[ADMIN], self.org.pk, nomination.pk, confirm=True)
         Sanction.objects.create(user=self.team[OWNER], sanction_type=Sanction.TYPE_BANNISSEMENT, reason='x').apply()
         self.settle()
         self.assertTrue(self.visible(offer))

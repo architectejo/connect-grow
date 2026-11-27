@@ -1,5 +1,6 @@
-"""Équipe d'organisation par `membership_id` (L1-01-B1, ADR 0008 §5.2, §8, §9 ; contrat d'API §1) : liste des
-membres, changement de rôle, retrait, transfert de propriété, ressaisie du mot de passe, événement de visibilité.
+"""Équipe d'organisation par `membership_id` (L1-01-B1, ADR 0008 §5.2, §8, §9 ; contrat d'API §1, amendé par §7.2) :
+liste des membres, changement de rôle, retrait, ressaisie du mot de passe, événement de visibilité. Le transfert de
+propriété (`transfer-ownership/`) est retiré par L1-01-B9 : nominations dans `tests_governance`.
 
 Les cas qui dépendent des offres actives (`last_effective_owner` avec offres) sont dans
 `apps.marketplace.tests_team_offers` : `identity` n'importe jamais les modèles de `marketplace`."""
@@ -15,6 +16,7 @@ from apps.common.contexts import DENY_OBJECT_STATE, DENY_PERMISSION, DENY_RELATI
 from apps.moderation.models import AuditLog, Sanction
 from apps.notifications.models import Notification
 from apps.platform_core.models import OutboxEvent
+from apps.platform_core.testing import dispatch_outbox_now
 
 from . import capabilities, organizations, services
 from .models import Membership, Organization, User
@@ -45,8 +47,8 @@ def url_member(org, membership):
     return f'{ORGS}{org.pk}/members/{membership.pk}/'
 
 
-def url_transfer(org):
-    return f'{ORGS}{org.pk}/transfer-ownership/'
+def url_nominations(org):
+    return f'{ORGS}{org.pk}/primary-admin-nominations/'
 
 
 def login(user):
@@ -271,23 +273,17 @@ class ChangeRoleTests(TeamBase):
                 self.assertEqual(response.status_code, 400)
                 self.assertIn('role', response.json())
 
-    def test_promotion_to_owner_needs_confirmation_then_password(self):
+    def test_promotion_to_owner_is_refused_before_any_reauthentication(self):
+        """ADR 0010 D5, contrat §7.2 : `role=OWNER` -> 400 `use_primary_admin_nomination`, avec ou sans mot de passe."""
         target = self.memberships[ADMIN]
         client = self.as_role(OWNER)
-        response = client.patch(url_member(self.org, target), {'role': OWNER}, format='json')
-        self.assertDenied(response, 'confirmation_required', 400)
-        response = client.patch(url_member(self.org, target), {'role': OWNER, 'confirm': True}, format='json')
-        self.assertDenied(response, 'password_required', 400)
-        response = client.patch(url_member(self.org, target), {'role': OWNER, 'confirm': 'true', 'password': PASSWORD}, format='json')
-        self.assertDenied(response, 'confirmation_required', 400)
+        for body in ({'role': OWNER}, {'role': OWNER, 'confirm': True, 'password': PASSWORD},
+                     {'role': OWNER, 'confirm': True, 'password': 'faux'}):
+            with self.subTest(body=body):
+                self.assertDenied(client.patch(url_member(self.org, target), body, format='json'),
+                                  'use_primary_admin_nomination', 400)
         self.assertEqual(self.role_of(target), ADMIN)
-        response = client.patch(
-            url_member(self.org, target), {'role': OWNER, 'confirm': True, 'password': PASSWORD}, format='json',
-        )
-        self.assertEqual(response.status_code, 200, response.content)
-        self.assertEqual(self.role_of(target), OWNER)
-        details = AuditLog.objects.filter(action='MEMBERSHIP_ROLE_CHANGED').latest('created_at').details
-        self.assertIn('reauth=true', details)
+        self.assertFalse(AuditLog.objects.filter(action='ORG_SENSITIVE_REAUTH_FAILED').exists())
 
     def test_demotion_of_an_owner_needs_password(self):
         _, second = self.add('owner2', OWNER, org=self.org)
@@ -306,36 +302,36 @@ class ChangeRoleTests(TeamBase):
         self.assertFalse(AuditLog.objects.filter(action='ORG_SENSITIVE_REAUTH_FAILED').exists())
 
     def test_wrong_password_is_refused_audited_and_changes_nothing(self):
-        target = self.memberships[ADMIN]
+        _, target = self.add('owner2', OWNER, org=self.org)
         events = OutboxEvent.objects.count()
         response = self.as_role(OWNER).patch(
-            url_member(self.org, target), {'role': OWNER, 'confirm': True, 'password': 'mauvais'}, format='json',
+            url_member(self.org, target), {'role': ADMIN, 'confirm': True, 'password': 'mauvais'}, format='json',
         )
         self.assertDenied(response, 'reauthentication_failed')
-        self.assertEqual(self.role_of(target), ADMIN)
+        self.assertEqual(self.role_of(target), OWNER)
         self.assertEqual(OutboxEvent.objects.count(), events)
         entry = AuditLog.objects.get(action='ORG_SENSITIVE_REAUTH_FAILED')
         self.assertEqual(entry.actor_id, self.owner.pk)
         self.assertIn(f'organization={self.org.pk}', entry.details)
-        self.assertIn('action=promote_owner', entry.details)
+        self.assertIn('action=demote_owner', entry.details)
         self.assertNotIn('mauvais', entry.details)
 
     def test_failed_reauth_is_limited_then_a_success_resets_the_counter(self):
-        target = self.memberships[ADMIN]
+        _, target = self.add('owner2', OWNER, org=self.org)
         client = self.as_role(OWNER)
-        wrong = {'role': OWNER, 'confirm': True, 'password': 'mauvais'}
+        wrong = {'role': ADMIN, 'confirm': True, 'password': 'mauvais'}
         for _ in range(5):
             self.assertDenied(client.patch(url_member(self.org, target), wrong, format='json'), 'reauthentication_failed')
         response = client.patch(url_member(self.org, target), {**wrong, 'password': PASSWORD}, format='json')
         self.assertEqual(response.status_code, 429)
-        self.assertEqual(self.role_of(target), ADMIN)
+        self.assertEqual(self.role_of(target), OWNER)
 
     def test_a_success_clears_earlier_failures(self):
-        target = self.memberships[ADMIN]
+        _, target = self.add('owner2', OWNER, org=self.org)
         client = self.as_role(OWNER)
         for _ in range(4):
-            client.patch(url_member(self.org, target), {'role': OWNER, 'confirm': True, 'password': 'm'}, format='json')
-        ok = client.patch(url_member(self.org, target), {'role': OWNER, 'confirm': True, 'password': PASSWORD}, format='json')
+            client.patch(url_member(self.org, target), {'role': ADMIN, 'confirm': True, 'password': 'm'}, format='json')
+        ok = client.patch(url_member(self.org, target), {'role': ADMIN, 'confirm': True, 'password': PASSWORD}, format='json')
         self.assertEqual(ok.status_code, 200)
         self.assertIsNone(cache.get('fail:org_reauth:' + str(self.owner.pk)))
 
@@ -398,10 +394,11 @@ class ChangeRoleTests(TeamBase):
         details = AuditLog.objects.filter(action='MEMBERSHIP_ROLE_CHANGED').latest('created_at').details
         self.assertIn('orphaned=true', details)
 
-    def test_owner_promotion_publishes_the_visibility_event_delivered_now(self):
+    def test_owner_demotion_publishes_the_visibility_event_delivered_now(self):
+        _, second = self.add('owner2', OWNER, org=self.org)
         before = OutboxEvent.objects.filter(event_type='identity.seller_context_status_changed').count()
-        self.assertEqual(self.patch(
-            OWNER, ADMIN, OWNER, confirm=True, password=PASSWORD,
+        self.assertEqual(self.as_role(OWNER).patch(
+            url_member(self.org, second), {'role': ADMIN, 'confirm': True, 'password': PASSWORD}, format='json',
         ).status_code, 200)
         events = OutboxEvent.objects.filter(event_type='identity.seller_context_status_changed')
         self.assertEqual(events.count(), before + 1)
@@ -477,8 +474,8 @@ class ChangeRoleTests(TeamBase):
                 for _ in range(4):
                     self.assertEqual(client.patch(target, {'role': ANALYST}, format='json').status_code, 200)
                 wrong = {'role': OWNER, 'confirm': True, 'password': 'm'}
-                self.assertEqual(client.patch(target, wrong, format='json').status_code, 403)
-                self.assertEqual(client.patch(target, wrong, format='json').status_code, 403)
+                self.assertEqual(client.patch(target, wrong, format='json').status_code, 400)
+                self.assertEqual(client.patch(target, wrong, format='json').status_code, 400)
                 self.assertEqual(client.patch(target, wrong, format='json').status_code, 429)
                 cache.clear()
 
@@ -624,187 +621,6 @@ class LeaveEffectiveOwnerTests(TeamBase):
         )
 
 
-# --- Transfert de propriété ---------------------------------------------------------------------------------
-
-class TransferOwnershipTests(TeamBase):
-    def post(self, actor_role='OWNER', target_role=ADMIN, org=None, **body):
-        payload = {
-            'membership_id': str(self.memberships[target_role].pk), 'confirm': True, 'password': PASSWORD, **body,
-        }
-        payload = {k: v for k, v in payload.items() if v is not None}
-        return self.as_role(actor_role).post(url_transfer(org or self.org), payload, format='json')
-
-    def test_nominal_transfer_is_atomic_and_returns_both_members(self):
-        response = self.post(target_role=EDITOR)
-        self.assertEqual(response.status_code, 200, response.content)
-        body = response.json()
-        self.assertEqual(set(body), {'new_owner', 'me'})
-        self.assertEqual(set(body['new_owner']), MEMBER_KEYS)
-        self.assertEqual(set(body['me']), MEMBER_KEYS)
-        self.assertEqual((body['new_owner']['role'], body['me']['role']), (OWNER, ADMIN))
-        self.assertTrue(body['me']['is_self'])
-        self.assertIs(body['new_owner']['is_last_effective_owner'], True)
-        self.assertIs(body['me']['is_last_effective_owner'], False)
-        self.assertEqual(self.role_of(self.memberships[EDITOR]), OWNER)
-        self.assertEqual(self.role_of(self.memberships[OWNER]), ADMIN)
-        actions = list(AuditLog.objects.filter(action__in=(
-            'MEMBERSHIP_ROLE_CHANGED', 'ORG_OWNERSHIP_TRANSFERRED',
-        )).values_list('action', flat=True))
-        self.assertEqual(sorted(actions), ['MEMBERSHIP_ROLE_CHANGED', 'MEMBERSHIP_ROLE_CHANGED', 'ORG_OWNERSHIP_TRANSFERRED'])
-        self.assertIn('reauth=true', AuditLog.objects.get(action='ORG_OWNERSHIP_TRANSFERRED').details)
-        self.assertTrue(OutboxEvent.objects.filter(
-            event_type='identity.seller_context_status_changed', payload__reason='owners_changed',
-        ).exists())
-
-    def test_my_new_role_choices(self):
-        for role in (EDITOR, ANALYST, ADMIN):
-            with self.subTest(role=role):
-                for r, membership in self.memberships.items():
-                    Membership.objects.filter(pk=membership.pk).update(role=r)
-                response = self.post(target_role=ADMIN, my_new_role=role)
-                self.assertEqual(response.status_code, 200, response.content)
-                self.assertEqual(response.json()['me']['role'], role)
-                self.assertIsNone(response.json()['me']['is_last_effective_owner'] if role != ADMIN else None)
-
-    def test_invalid_my_new_role_is_a_field_error(self):
-        for value in (OWNER, 'GOD', '', 3, ['ADMIN']):
-            with self.subTest(value=value):
-                response = self.post(my_new_role=value)
-                self.assertEqual(response.status_code, 400)
-                self.assertIn('my_new_role', response.json())
-        self.assertEqual(self.role_of(self.memberships[OWNER]), OWNER)
-
-    def test_confirmation_and_password_are_required(self):
-        self.assertDenied(self.post(confirm=None), 'confirmation_required', 400)
-        self.assertDenied(self.post(confirm=False), 'confirmation_required', 400)
-        self.assertDenied(self.post(confirm='yes'), 'confirmation_required', 400)
-        self.assertDenied(self.post(password=None), 'password_required', 400)
-        self.assertDenied(self.post(password=''), 'password_required', 400)
-        self.assertEqual(self.role_of(self.memberships[OWNER]), OWNER)
-
-    def test_wrong_password_is_refused_audited_and_changes_nothing(self):
-        response = self.post(password='mauvais')
-        self.assertDenied(response, 'reauthentication_failed')
-        entry = AuditLog.objects.get(action='ORG_SENSITIVE_REAUTH_FAILED')
-        self.assertIn('action=transfer', entry.details)
-        self.assertNotIn('mauvais', entry.details)
-        self.assertEqual(self.role_of(self.memberships[OWNER]), OWNER)
-        self.assertEqual(self.role_of(self.memberships[ADMIN]), ADMIN)
-        self.assertFalse(AuditLog.objects.filter(action='ORG_OWNERSHIP_TRANSFERRED').exists())
-
-    def test_repeated_wrong_passwords_are_limited(self):
-        for _ in range(5):
-            self.assertDenied(self.post(password='mauvais'), 'reauthentication_failed')
-        self.assertEqual(self.post().status_code, 429)
-        self.assertEqual(self.role_of(self.memberships[OWNER]), OWNER)
-
-    def test_only_an_owner_may_transfer(self):
-        for role in (ADMIN, EDITOR, ANALYST):
-            with self.subTest(role=role):
-                response = self.post(actor_role=role, target_role=EDITOR if role != EDITOR else ANALYST)
-                self.assertDenied(response, DENY_PERMISSION)
-                self.assertFalse(AuditLog.objects.filter(action='ORG_SENSITIVE_REAUTH_FAILED').exists())
-        self.assertEqual(self.role_of(self.memberships[OWNER]), OWNER)
-
-    def test_transfer_to_oneself_is_invalid(self):
-        self.assertDenied(self.post(target_role=OWNER), 'invalid_transfer', 400)
-
-    def test_unknown_foreign_revoked_and_malformed_targets(self):
-        other = Organization.objects.create(name='Autre', org_type='ENTREPRISE')
-        _, foreign = self.add('foreign', EDITOR, org=other)
-        for target in (foreign.pk, uuid.uuid4()):
-            response = self.as_role(OWNER).post(
-                url_transfer(self.org), {'membership_id': str(target), 'confirm': True, 'password': PASSWORD},
-                format='json',
-            )
-            self.assertDenied(response, 'member_not_found', 404)
-        Membership.objects.filter(pk=self.memberships[ADMIN].pk).update(status=Membership.STATUS_REVOKED)
-        self.assertDenied(self.post(), 'member_not_found', 404)
-        for bad in (None, '', 'pas-un-uuid', 12):
-            response = self.as_role(OWNER).post(
-                url_transfer(self.org), {'membership_id': bad, 'confirm': True, 'password': PASSWORD}, format='json',
-            )
-            self.assertEqual(response.status_code, 400)
-            self.assertIn('membership_id', response.json())
-
-    def test_unavailable_target_is_a_neutral_400(self):
-        User.objects.filter(pk=self.users[ADMIN].pk).update(is_active=False)
-        self.assertDenied(self.post(), 'user_unavailable', 400)
-        self.assertEqual(self.role_of(self.memberships[OWNER]), OWNER)
-
-    def test_restricted_target_is_refused(self):
-        Sanction.objects.create(
-            user=self.users[ADMIN], sanction_type=Sanction.TYPE_BANNISSEMENT, reason='Test', issued_by=self.owner,
-        ).apply()
-        self.assertDenied(self.post(), 'user_unavailable', 400)
-
-    def test_failure_of_the_second_step_leaves_everything_unchanged(self):
-        real = organizations._apply_role_change
-        calls = []
-
-        def fail_on_second(*args, **kwargs):
-            calls.append(1)
-            if len(calls) == 2:
-                raise RuntimeError('boom')
-            return real(*args, **kwargs)
-
-        audits, events = AuditLog.objects.count(), OutboxEvent.objects.count()
-        client = self.as_role(OWNER)
-        client.raise_request_exception = False
-        with mock.patch('apps.identity.organizations._apply_role_change', side_effect=fail_on_second):
-            response = client.post(url_transfer(self.org), {
-                'membership_id': str(self.memberships[ADMIN].pk), 'confirm': True, 'password': PASSWORD,
-            }, format='json')
-        self.assertEqual(response.status_code, 500)
-        self.assertEqual(self.role_of(self.memberships[ADMIN]), ADMIN)
-        self.assertEqual(self.role_of(self.memberships[OWNER]), OWNER)
-        self.assertEqual((AuditLog.objects.count(), OutboxEvent.objects.count()), (audits, events))
-
-    def test_allowed_on_an_archived_organization_and_refused_on_a_suspended_one(self):
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
-        self.assertDenied(self.post(), DENY_SECURITY)
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_ARCHIVED)
-        self.assertEqual(self.post().status_code, 200)
-
-    def test_non_member_unknown_organization_and_anonymous(self):
-        stranger = login(make_user('stranger'))
-        body = {'membership_id': str(self.memberships[ADMIN].pk), 'confirm': True, 'password': PASSWORD}
-        self.assertDenied(stranger.post(url_transfer(self.org), body, format='json'), DENY_RELATION)
-        self.assertDenied(
-            self.as_role(OWNER).post(f'{ORGS}{uuid.uuid4()}/transfer-ownership/', body, format='json'), DENY_RELATION,
-        )
-        self.assertEqual(APIClient().post(url_transfer(self.org), body, format='json').status_code, 401)
-
-    def test_old_owner_loses_the_owner_rights_immediately(self):
-        self.post()
-        response = self.as_role(OWNER).post(
-            url_transfer(self.org), {
-                'membership_id': str(self.memberships[ADMIN].pk), 'confirm': True, 'password': PASSWORD,
-            }, format='json',
-        )
-        self.assertDenied(response, DENY_PERMISSION)
-
-    def test_transfer_to_an_existing_co_owner_steps_the_actor_down(self):
-        _, second = self.add('owner2', OWNER, org=self.org)
-        response = self.as_role(OWNER).post(
-            url_transfer(self.org), {'membership_id': str(second.pk), 'confirm': True, 'password': PASSWORD},
-            format='json',
-        )
-        self.assertEqual(response.status_code, 200, response.content)
-        self.assertEqual(self.role_of(second), OWNER)
-        self.assertEqual(self.role_of(self.memberships[OWNER]), ADMIN)
-
-    def test_no_plan_or_payment_parameter_is_read(self):
-        response = self.post(plan='PREMIUM', paid=True, price=10)
-        self.assertEqual(response.status_code, 200)
-        self.assertFalse(any(word in json.dumps(response.json()) for word in ('plan', 'price', 'paid')))
-
-    def test_service_transfer_by_user_id_still_works(self):
-        services.transfer_ownership(self.owner, self.org.pk, self.users[ADMIN].pk)
-        self.assertEqual(self.role_of(self.memberships[ADMIN]), OWNER)
-        self.assertNotIn('reauth', AuditLog.objects.get(action='ORG_OWNERSHIP_TRANSFERRED').details)
-
-
 # --- Données personnelles, notifications, garde de routes ----------------------------------------------------
 
 class TeamPrivacyAndGuardTests(TeamBase):
@@ -818,9 +634,14 @@ class TeamPrivacyAndGuardTests(TeamBase):
             url_member(self.org, self.memberships[ADMIN]), {'role': OWNER, 'confirm': True, 'password': 'faux'},
             format='json',
         )
-        client.post(url_transfer(self.org), {
-            'membership_id': str(self.memberships[ADMIN].pk), 'confirm': True, 'password': PASSWORD,
-        }, format='json')
+        nomination = client.post(url_nominations(self.org), {
+            'membership_id': str(self.memberships[ADMIN].pk), 'kind': 'TRANSFER', 'my_new_role': ADMIN,
+            'confirm': True, 'password': PASSWORD,
+        }, format='json').json()
+        self.as_role(ADMIN).post(
+            f"{url_nominations(self.org)}{nomination['nomination_id']}/accept/", {'confirm': True}, format='json',
+        )
+        dispatch_outbox_now()
         self.as_role(ADMIN).delete(url_member(self.org, membership))
         blobs = [a.details for a in AuditLog.objects.all()]
         blobs += [json.dumps(e.payload) for e in OutboxEvent.objects.all()]
@@ -837,8 +658,14 @@ class TeamPrivacyAndGuardTests(TeamBase):
 
     def test_every_team_view_ignores_x_context(self):
         from . import views_organizations as v
-        for view in (v.OrganizationMembersView, v.OrganizationMemberDetailView, v.OrganizationTransferOwnershipView):
+        from . import views_governance as g
+        for view in (
+            v.OrganizationMembersView, v.OrganizationMemberDetailView, g.OrganizationNominationsView,
+            g.OrganizationNominationAcceptView, g.OrganizationNominationDeclineView, g.OrganizationNominationCancelView,
+            g.StaffNominationsView, g.StaffNominationDecisionView,
+        ):
             self.assertTrue(view.acting_context_exempt)
+        self.assertFalse(hasattr(v, 'OrganizationTransferOwnershipView'))
 
 
 class SharedEffectiveOwnerDefinitionTests(TeamBase):
@@ -865,8 +692,13 @@ class TeamOpenApiTests(TestCase):
     def test_team_routes_are_documented_with_their_methods(self):
         from drf_spectacular.generators import SchemaGenerator
         paths = SchemaGenerator().get_schema(request=None, public=True)['paths']
-        found = {p: sorted(m for m in ops if m in ('get', 'post', 'patch', 'delete')) for p, ops in paths.items() if p.startswith('/api/v1/accounts/organizations/') and ('members' in p or 'transfer' in p)}
-        self.assertEqual(sorted(found.values()), [['delete', 'patch'], ['get'], ['post']], found)
+        found = {p: sorted(m for m in ops if m in ('get', 'post', 'patch', 'delete')) for p, ops in paths.items() if p.startswith('/api/v1/accounts/organizations/') and ('members' in p or 'transfer' in p or 'nominations' in p)}
+        self.assertEqual(
+            sorted(found.values()), [['delete', 'patch'], ['get'], ['get', 'post'], ['post'], ['post'], ['post']], found,
+        )
+        self.assertFalse([p for p in paths if 'transfer-ownership' in p])
+        staff = {p: sorted(m for m in ops if m in ('get', 'post')) for p, ops in paths.items() if '/staff/primary-admin-nominations/' in p}
+        self.assertEqual(sorted(staff.values()), [['get'], ['post']], staff)
 
 
 class ReviewFixesTests(TeamBase):
@@ -879,14 +711,15 @@ class ReviewFixesTests(TeamBase):
                 _, membership = self.add(f'del{index}', ANALYST, org=self.org)
                 self.assertEqual(client.delete(url_member(self.org, membership)).status_code, 204)
 
-    def test_transfer_post_still_consumes_the_org_sensitive_quota(self):
+    def test_nomination_post_consumes_the_org_sensitive_quota(self):
         from rest_framework.throttling import SimpleRateThrottle
         rates = {**SimpleRateThrottle.THROTTLE_RATES, 'org_sensitive': '1/hour'}
         with mock.patch.object(SimpleRateThrottle, 'THROTTLE_RATES', rates):
             client = self.as_role(OWNER)
-            body = {'membership_id': str(self.memberships[ADMIN].pk), 'confirm': True, 'password': 'faux'}
-            self.assertEqual(client.post(url_transfer(self.org), body, format='json').status_code, 403)
-            self.assertEqual(client.post(url_transfer(self.org), body, format='json').status_code, 429)
+            body = {'membership_id': str(self.memberships[ADMIN].pk), 'kind': 'PROMOTE', 'confirm': True,
+                    'password': 'faux'}
+            self.assertEqual(client.post(url_nominations(self.org), body, format='json').status_code, 403)
+            self.assertEqual(client.post(url_nominations(self.org), body, format='json').status_code, 429)
 
     def test_failure_limiter_acquire_counts_before_verification(self):
         from .throttles import FailureLimiter
@@ -902,11 +735,11 @@ class ReviewFixesTests(TeamBase):
         limiter.success('k')
         limiter.acquire('k')
 
-    def test_same_role_on_an_owner_seat_needs_no_password_and_uses_no_quota(self):
+    def test_owner_on_an_owner_seat_is_refused_without_password_quota_or_trace(self):
         response = self.as_role(OWNER).patch(
             url_member(self.org, self.memberships[OWNER]), {'role': OWNER}, format='json',
         )
-        self.assertEqual(response.status_code, 200, response.content)
+        self.assertDenied(response, 'use_primary_admin_nomination', 400)
         self.assertFalse(AuditLog.objects.filter(action='ORG_SENSITIVE_REAUTH_FAILED').exists())
         self.assertFalse(AuditLog.objects.filter(action='MEMBERSHIP_ROLE_CHANGED').exists())
         self.assertIsNone(cache.get('fail:org_reauth:' + str(self.owner.pk)))
@@ -917,20 +750,12 @@ class ReviewFixesTests(TeamBase):
         )
         self.assertDenied(response, DENY_PERMISSION)
 
-    def test_transfer_publishes_owners_changed_once(self):
+    def test_completed_transfer_publishes_owners_changed_once(self):
+        nomination = services.create_primary_admin_nomination(
+            self.owner, self.org.pk, self.memberships[ADMIN].pk, 'TRANSFER', my_new_role=ANALYST, confirm=True,
+            password=PASSWORD,
+        )
         before = OutboxEvent.objects.filter(payload__reason='owners_changed').count()
-        body = {'membership_id': str(self.memberships[ADMIN].pk), 'confirm': True, 'password': PASSWORD}
-        self.assertEqual(self.as_role(OWNER).post(url_transfer(self.org), body, format='json').status_code, 200)
+        services.accept_primary_admin_nomination(self.users[ADMIN], self.org.pk, nomination.pk, confirm=True)
         self.assertEqual(OutboxEvent.objects.filter(payload__reason='owners_changed').count(), before + 1)
-
-    def test_transfer_response_flag_follows_the_effective_role_after_transfer(self):
-        body = {
-            'membership_id': str(self.memberships[ADMIN].pk), 'confirm': True, 'password': PASSWORD,
-            'my_new_role': ANALYST,
-        }
-        data = self.as_role(OWNER).post(url_transfer(self.org), body, format='json').json()
-        self.assertIsNone(data['me']['is_last_effective_owner'])
-        self.assertIsNone(data['new_owner']['is_last_effective_owner'])
-        for key in ('me', 'new_owner'):
-            self.assertEqual(set(data[key]), MEMBER_KEYS)
-
+        self.assertEqual((self.role_of(self.memberships[ADMIN]), self.role_of(self.memberships[OWNER])), (OWNER, ANALYST))

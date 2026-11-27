@@ -130,7 +130,7 @@ Le texte de `MISSING` ne dit jamais pourquoi (désactivation, sanction, fermetur
 
 ### 3.5 Accessibilité
 
-`Alert` a `role="status"` implicite de shadcn : **le retirer** (rendre un `div` sans rôle vivant) pour ne pas créer une seconde région vivante à chaque navigation entre sections ; le titre est un `h2` visuellement compact (`text-base`). Icône `aria-hidden`. Contraste : texte `text-foreground`, jamais la couleur seule (titre explicite).
+`Alert` a `role="status"` implicite de shadcn : **le retirer** (rendre un `div` sans rôle vivant) pour ne pas créer une seconde région vivante à chaque navigation entre sections ; le titre est un texte en gras (`text-base font-semibold`), **pas** un élément de titre : la bannière précède le `PageHeader` dans le DOM et aucun titre ne doit précéder le `h1` de la page (décision du chef de projet, L1-01-F4, 27/11/2026). Icône `aria-hidden`. Contraste : texte `text-foreground`, jamais la couleur seule (titre explicite).
 
 ### 3.6 Après création (OrganizationHome)
 

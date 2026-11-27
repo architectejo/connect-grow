@@ -33,7 +33,8 @@ describe("describeApiError : refus DENY_*", () => {
 describe("describeApiError : codes métier de l'ADR 0006", () => {
   it.each([
     ["last_owner", 409, fr.errors.code.last_owner],
-    ["organization_limit_reached", 409, fr.errors.code.organization_limit_reached],
+    ["account_review_required", 409, fr.errors.code.account_review_required],
+    ["organization_under_review", 409, fr.errors.code.organization_under_review],
     ["phone_verification_required", 403, fr.errors.code.phone_verification_required],
     ["name_locked_by_verification", 409, fr.errors.code.name_locked_by_verification],
     ["seller_not_settable", 400, fr.errors.code.seller_not_settable],
@@ -44,8 +45,16 @@ describe("describeApiError : codes métier de l'ADR 0006", () => {
   it("last_owner en rétrogradation", () => {
     expect(describeApiError(failure(409, { code: "last_owner" }), { demote: true })).toBe(fr.errors.code.last_owner_demote);
   });
-  it("le plafond d'organisations ne contient aucun chiffre codé en dur", () => {
-    expect(fr.errors.code.organization_limit_reached).not.toMatch(/\d/);
+  it("revue de compte et revue de création : aucun chiffre de seuil", () => {
+    expect(fr.errors.code.account_review_required).not.toMatch(/\d/);
+    expect(fr.errors.code.organization_under_review).not.toMatch(/\d/);
+    expect(fr.governance.review.title + fr.governance.review.body + fr.governance.review.badge).not.toMatch(/\d/);
+    expect(fr.orgNew.rateLimited).not.toMatch(/\d/);
+  });
+
+  it("organization_limit_reached n'existe plus (contrat §7.7) : ni texte dédié, ni code métier", () => {
+    expect("organization_limit_reached" in fr.errors.code).toBe(false);
+    expect(describeApiError(failure(409, { detail: "x", code: "organization_limit_reached" }))).toBe("x");
   });
 });
 

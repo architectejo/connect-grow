@@ -58,6 +58,8 @@ export function InviteDialog({ orgId, orgName, actorRole, online, onClose, onAnn
   const [roleError, setRoleError] = useState<string>();
   const [labelError, setLabelError] = useState<string>();
   const [blocked, block] = useRateBlock();
+  // Organisation en revue de création (409 organization_under_review) : plus aucun envoi depuis ce dialogue
+  const [underReview, setUnderReview] = useState(false);
   const pending = mutation.isPending;
   const ttlDays = limits.data?.invitation_ttl_days;
   const roles = invitableRoles(actorRole);
@@ -71,7 +73,7 @@ export function InviteDialog({ orgId, orgName, actorRole, online, onClose, onAnn
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
-    if (pending || blocked || !online || !role) return;
+    if (pending || blocked || underReview || !online || !role) return;
     setFormError(undefined);
     setRoleError(undefined);
     setLabelError(undefined);
@@ -96,6 +98,11 @@ export function InviteDialog({ orgId, orgName, actorRole, online, onClose, onAnn
         case "rate":
           setFormError(failure.message);
           block(failure.retryAfter);
+          break;
+        case "underReview":
+          // L'organisation est relue (bannière E18, bouton « Inviter » désactivé) par le hook de mutation
+          setFormError(failure.message);
+          setUnderReview(true);
           break;
         case "field":
           if (failure.field === "label") setLabelError(failure.message);
@@ -230,7 +237,7 @@ export function InviteDialog({ orgId, orgName, actorRole, online, onClose, onAnn
           <Button type="button" variant="outline" className="min-h-11" disabled={pending} onClick={() => onClose(false)}>
             {t("common.cancel")}
           </Button>
-          <Button type="submit" className="min-h-11" disabled={pending || blocked || !online || !role} aria-describedby={!online ? offlineId : undefined}>
+          <Button type="submit" className="min-h-11" disabled={pending || blocked || underReview || !online || !role} aria-describedby={!online ? offlineId : undefined}>
             {pending && <Loader2 className="animate-spin" aria-hidden />}
             {t("team.invite.create")}
           </Button>

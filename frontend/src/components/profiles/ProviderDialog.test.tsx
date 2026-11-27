@@ -34,7 +34,7 @@ const renderDialog = (props: Partial<React.ComponentProps<typeof ProviderDialog>
 beforeEach(() => {
   online.value = true;
   vi.spyOn(apiClient, "get").mockImplementation((async (url: string) => {
-    if (url.includes("limits")) return { data: { max_categories_per_context: 5, max_organizations_per_account: 10, name_min_length: 2, name_max_length: 255, description_max_length: 2000 } };
+    if (url.includes("limits")) return { data: { max_categories_per_context: 5, name_min_length: 2, name_max_length: 255, description_max_length: 2000 } };
     if (url.includes("categories")) return { data: [{ id: "c1", name: "Mode", slug: "mode" }] };
     return { data: [] };
   }) as never);

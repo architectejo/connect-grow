@@ -32,6 +32,7 @@ const OrganizationTeam = () => {
   const [inviteOpen, setInviteOpen] = useState(false);
   const online = useOnlineStatus();
   const inviteButton = useRef<HTMLButtonElement>(null);
+  const reviewHint = useRef<HTMLParagraphElement>(null);
   /** Vrai déclencheur de la fenêtre (bouton d'en-tête ou action de l'état vide) : il récupère le focus à la fermeture. */
   const opener = useRef<HTMLElement | null>(null);
   // Déclencheur passé explicitement : sous Safari, un clic ne donne pas le focus au bouton (activeElement reste body)
@@ -57,7 +58,9 @@ const OrganizationTeam = () => {
     } else
       requestAnimationFrame(() => {
         const target = opener.current?.isConnected ? opener.current : inviteButton.current;
-        target?.focus();
+        // Bouton désactivé entre-temps (organisation en revue) : le focus va sur l'explication
+        if (target instanceof HTMLButtonElement && target.disabled) reviewHint.current?.focus();
+        else target?.focus();
       });
   };
 
@@ -67,19 +70,34 @@ const OrganizationTeam = () => {
         const canManage = org.capabilities.includes("org.manage_members");
         // Bouton et dialogue d'invitation seulement s'il existe au moins un rôle que l'acteur peut déléguer
         const canInvite = canManage && invitableRoles(org.my_role).length > 0;
+        // Revue de création (contrat §7.4.1) : bouton visible mais désactivé, avec l'explication ; le dialogue ne s'ouvre pas
+        const underReview = org.governance?.under_review === true;
+        const reviewHintId = "team-invite-review-hint";
         return (
           <div className="mx-auto max-w-4xl">
             <PageHeader
               title={t("team.title")}
               actions={
                 canInvite && (
-                  <Button ref={inviteButton} type="button" className="min-h-11 w-full md:w-auto" disabled={!online} onClick={(event) => openInvite(event.currentTarget)}>
+                  <Button
+                    ref={inviteButton}
+                    type="button"
+                    className="min-h-11 w-full md:w-auto"
+                    disabled={!online || underReview}
+                    aria-describedby={underReview ? reviewHintId : undefined}
+                    onClick={(event) => openInvite(event.currentTarget)}
+                  >
                     <UserPlus aria-hidden />
                     {t("team.invite.open")}
                   </Button>
                 )
               }
             />
+            {canInvite && underReview && (
+              <p id={reviewHintId} ref={reviewHint} tabIndex={-1} className="mb-4 text-sm text-muted-foreground outline-none">
+                {t("team.invite.underReviewHint")}
+              </p>
+            )}
             <div role="status" aria-live="polite" className="sr-only">
               {announcement}
             </div>
@@ -100,7 +118,7 @@ const OrganizationTeam = () => {
                   <MembersPanel org={org} onAnnounce={setAnnouncement} headingRef={membersHeading} />
                 </TabsContent>
                 <TabsContent value="invitations">
-                  <InvitationsPanel ref={invitations} org={org} onAnnounce={setAnnouncement} onInvite={openInvite} canInvite={canInvite} />
+                  <InvitationsPanel ref={invitations} org={org} onAnnounce={setAnnouncement} onInvite={openInvite} canInvite={canInvite} inviteBlockedHintId={underReview ? reviewHintId : undefined} />
                 </TabsContent>
               </Tabs>
             ) : (

@@ -13,7 +13,6 @@ export const ORG_TYPES: { value: OrganizationType; icon: LucideIcon }[] = [
 /** Valeurs de repli tant que `organizations/limits/` n'a pas répondu : le serveur valide toujours (règle 11). */
 export const FALLBACK_LIMITS: OrganizationLimits = {
   max_categories_per_context: 5,
-  max_organizations_per_account: 10,
   name_min_length: 2,
   name_max_length: 255,
   description_max_length: 2000,

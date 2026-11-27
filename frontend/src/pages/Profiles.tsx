@@ -19,6 +19,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { AccountShell } from "@/components/layout/AccountShell";
 import { EmptyState, ErrorState, PageHeader, RoleBadge, SellerTypeBadge, UserAvatar } from "@/components/common";
 import { AwaitingMembershipsSection } from "@/components/profiles/AwaitingMembershipsSection";
+import { GovernanceBadges } from "@/components/organizations/GovernanceBanner";
 import { LegacyOrgNotice } from "@/components/profiles/LegacyOrgNotice";
 import { UnavailableOrganizationsSection } from "@/components/profiles/UnavailableOrganizationsSection";
 import { ProviderDialog } from "@/components/profiles/ProviderDialog";
@@ -324,6 +325,7 @@ const Profiles = () => {
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
                           <SellerTypeBadge contextType="ORGANIZATION" orgType={organization.org_type} />
                           {organization.role && <RoleBadge role={organization.role} />}
+                          <GovernanceBadges governance={organization.governance} />
                         </div>
                       </div>
                       <div className="relative z-10">

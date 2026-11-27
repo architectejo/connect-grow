@@ -24,6 +24,8 @@ export type CreateInvitationFailure =
   | { kind: "field"; field: "label" | "role"; message: string }
   /** 403 DENY_PERMISSION : fermeture et information. */
   | { kind: "denied"; message: string }
+  /** 409 organization_under_review (contrat §7.4.1) : organisation en revue de création, aucune invitation possible pour l'instant. */
+  | { kind: "underReview"; message: string }
   | { kind: "form"; message: string };
 
 export function classifyCreateInvitationError(error: unknown): CreateInvitationFailure {
@@ -37,6 +39,7 @@ export function classifyCreateInvitationError(error: unknown): CreateInvitationF
   const status = httpStatus(error);
   const code = getApiErrorCode(error);
   if (code === "invitation_limit_reached") return { kind: "form", message: t("team.invite.errLimit") };
+  if (code === "organization_under_review") return { kind: "underReview", message: t("errors.code.organization_under_review") };
   if (code === "invitation_role_not_allowed") return { kind: "field", field: "role", message: t("team.invite.errRole") };
   if (status === 403 && code === "DENY_PERMISSION") return { kind: "denied", message: describeApiError(error, { inOrganization: true }) };
   if (status === 400 && !code) {

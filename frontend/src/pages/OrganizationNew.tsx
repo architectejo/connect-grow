@@ -15,12 +15,14 @@ import { PageHeader } from "@/components/common";
 import { CategoryPicker } from "@/components/common/CategoryPicker";
 import { CommuneSelect } from "@/components/common/CommuneSelect";
 import { ImageField } from "@/components/common/ImageField";
+import { useRateBlock } from "@/components/team/use-rate-block";
 import { errorProps, Field, fieldInputClass, FormAlert } from "@/components/auth/FormFields";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCities } from "@/hooks/use-marketplace";
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { useCreateOrganization, useOrganizationLimits } from "@/hooks/use-organizations";
 import { describeApiError, getApiErrorCode } from "@/lib/api-errors";
+import { isRateLimited, retryAfterSeconds } from "@/lib/errors";
 import {
   buildOrganizationBody,
   FALLBACK_LIMITS,
@@ -112,6 +114,8 @@ const OrganizationNew = () => {
   const [logo, setLogo] = useState<{ file: File; preview: string } | null>(null);
   const [formError, setFormError] = useState<string>();
   const [errorCode, setErrorCode] = useState<string>();
+  // 429 (`org_create` ou `org_create_burst`, indiscernables) : bouton désactivé pendant le délai, aucun chiffre de quota
+  const [rateBlocked, blockRate] = useRateBlock();
   const categoriesLabelId = useId();
 
   const schema = useMemo(() => organizationSchema(limits, t, { requireType: true }), [limits, t]);
@@ -129,16 +133,25 @@ const OrganizationNew = () => {
   const onSubmit = form.handleSubmit(async (values) => {
     setFormError(undefined);
     setErrorCode(undefined);
-    if (!online || create.isPending) return;
+    if (!online || create.isPending || rateBlocked) return;
     const body = buildOrganizationBody(toOrganizationInput(values, cities), { logo: logo?.file });
     try {
       const organization = await create.mutateAsync(body);
       toast.success(t("orgNew.created"));
+      // Création retenue en revue (`governance.under_review`) : même navigation ; la bannière E18 est rendue par
+      // `OrganizationPage` (réponse déjà en cache). Aucun texte ne dit pourquoi.
       // Pas de bascule automatique de profil (D4) : un seul bouton « Agir sous ce profil » le propose
       navigate(`/organizations/${organization.id}`, { state: { justCreated: true }, replace: true });
     } catch (error) {
+      if (isRateLimited(error)) {
+        const seconds = retryAfterSeconds(error);
+        setFormError(seconds === undefined ? t("orgNew.rateLimited") : t("orgNew.rateLimitedIn", { minutes: Math.max(1, Math.ceil(seconds / 60)) }));
+        blockRate(seconds);
+        return;
+      }
       const code = getApiErrorCode(error);
       if (code) {
+        // `account_review_required` : texte neutre du contrat, sans lien « Mes profils » ni conseil (ce serait suggérer une limite)
         setErrorCode(code);
         setFormError(describeApiError(error));
         return;
@@ -246,11 +259,6 @@ const OrganizationNew = () => {
           />
 
           <FormAlert message={formError} />
-          {errorCode === "organization_limit_reached" && (
-            <Button asChild variant="outline">
-              <Link to="/profiles">{t("orgNew.limitLink")}</Link>
-            </Button>
-          )}
           {errorCode === "phone_verification_required" && (
             <Button asChild variant="outline">
               <Link to="/settings?tab=contact">{t("orgNew.phoneRequiredAction")}</Link>
@@ -262,7 +270,7 @@ const OrganizationNew = () => {
             <Button type="button" variant="ghost" onClick={() => navigate(-1)}>
               {t("orgNew.cancel")}
             </Button>
-            <Button type="submit" size="lg" className="w-full sm:w-auto" disabled={create.isPending || !online}>
+            <Button type="submit" size="lg" className="w-full sm:w-auto" disabled={create.isPending || !online || rateBlocked}>
               {create.isPending && <Loader2 className="animate-spin" aria-hidden />}
               {t("orgNew.submit")}
             </Button>

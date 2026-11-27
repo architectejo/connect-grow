@@ -14,7 +14,6 @@ export type ContextDenyCode = (typeof CONTEXT_DENY_CODES)[number];
 /** Codes métier de l'ADR 0006 (409/403/400) avec un texte dédié. */
 const BUSINESS_CODES = [
   "last_owner",
-  "organization_limit_reached",
   "phone_verification_required",
   "name_locked_by_verification",
   "nif_locked_by_verification",
@@ -52,6 +51,8 @@ const BUSINESS_CODES = [
   "confirmation_code_required",
   "confirmation_code_invalid",
   "confirmation_code_exhausted",
+  // Revue de création (L1-01-B8, contrat §7.4.1 et §7.7)
+  "organization_under_review",
 ] as const;
 export type BusinessCode = (typeof BUSINESS_CODES)[number];
 

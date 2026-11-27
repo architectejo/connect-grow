@@ -86,6 +86,38 @@ describe("écran Équipe", () => {
     expect(screen.getByRole("tab", { name: "Membres" })).toHaveAttribute("aria-selected", "true");
   });
 
+  it("organisation en revue de création : « Inviter » désactivé avec explication (en-tête et état vide), dialogue jamais ouvert", async () => {
+    renderPage({ ...owner, governance: { primary_admin_state: "OK", under_review: true } });
+    await screen.findByText("Marie K.");
+    const header = screen.getByRole("button", { name: "Inviter une personne" });
+    expect(header).toBeDisabled();
+    const hintId = header.getAttribute("aria-describedby") as string;
+    const hint = document.getElementById(hintId) as HTMLElement;
+    expect(hint).toHaveTextContent("Les invitations seront possibles une fois l'examen de l'organisation par l'équipe Connecte+ terminé.");
+    expect(hint.textContent).not.toMatch(/\d/);
+    fireEvent.click(header);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    // État vide de l'onglet Invitations : même bouton désactivé, même explication
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "Invitations" }), { button: 0 });
+    fireEvent.click(screen.getByRole("tab", { name: "Invitations" }));
+    await screen.findByText("Aucune invitation en attente.");
+    const buttons = screen.getAllByRole("button", { name: "Inviter une personne" });
+    expect(buttons).toHaveLength(2);
+    for (const button of buttons) {
+      expect(button).toBeDisabled();
+      expect(button).toHaveAttribute("aria-describedby", hintId);
+    }
+  });
+
+  it("organisation hors revue (ou serveur sans governance) : « Inviter » actif, aucune explication", async () => {
+    renderPage({ ...owner, governance: { primary_admin_state: "OK", under_review: false } });
+    await screen.findByText("Marie K.");
+    const header = screen.getByRole("button", { name: "Inviter une personne" });
+    expect(header).toBeEnabled();
+    expect(header).not.toHaveAttribute("aria-describedby");
+    expect(screen.queryByText(/examen de l'organisation/)).not.toBeInTheDocument();
+  });
+
   it("analyste : lecture seule, ni onglets ni bouton d'invitation", async () => {
     renderPage(analyst);
     await screen.findByText("Marie K.");

@@ -82,6 +82,10 @@ function refreshAfterRefusal(queryClient: QueryClient, orgId: Uuid, error: unkno
     void queryClient.invalidateQueries({ queryKey: teamKeys.members(orgId) });
   } else if (code === "invitation_not_pending" || code === "invitation_not_found" || code === "invitation_not_awaiting_confirmation") {
     void queryClient.invalidateQueries({ queryKey: teamKeys.invitations(orgId) });
+  } else if (code === "organization_under_review") {
+    // Revue de création découverte à l'envoi : bannière E18, bouton « Inviter » désactivé et badge de `/profiles` à jour
+    void queryClient.invalidateQueries({ queryKey: organizationKeys.internal(orgId) });
+    void invalidateContexts(queryClient);
   } else if (code === "invitation_role_not_allowed") {
     // Le rôle de l'émetteur a peut-être changé : `my_role` est relu (rôles proposés)
     void queryClient.invalidateQueries({ queryKey: organizationKeys.internal(orgId) });

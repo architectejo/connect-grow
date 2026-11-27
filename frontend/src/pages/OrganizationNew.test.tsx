@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
 import apiClient from "@/api/client";
+import { organizationKeys } from "@/hooks/use-organizations";
 import OrganizationNew from "./OrganizationNew";
 
 const auth = vi.hoisted(() => ({ user: { id: "u1", full_name: "Compte Test", phone_verified: true } as Record<string, unknown>, isAuthenticated: true }));
@@ -43,7 +44,7 @@ beforeEach(() => {
   online.value = true;
   vi.spyOn(apiClient, "get").mockImplementation((async (url: string) => {
     if (url.includes("limits")) {
-      return { data: { max_categories_per_context: 5, max_organizations_per_account: 10, name_min_length: 2, name_max_length: 255, description_max_length: 2000 } };
+      return { data: { max_categories_per_context: 5, name_min_length: 2, name_max_length: 255, description_max_length: 2000 } };
     }
     if (url.includes("cities")) return { data: [{ id: CITY, name: "Kinshasa", communes: [{ id: COMMUNE, name: "Gombe", city: CITY }] }] };
     if (url.includes("categories")) return { data: [{ id: "44444444-4444-4444-8444-444444444444", name: "Mode", slug: "mode" }] };
@@ -103,13 +104,58 @@ describe("OrganizationNew (E3)", () => {
     for (const key of ["seller", "status", "my_role", "id", "created_by"]) expect(body).not.toHaveProperty(key);
   });
 
-  it("organization_limit_reached (409) : message du plafond et lien vers Mes profils, saisie conservée", async () => {
-    vi.spyOn(apiClient, "post").mockRejectedValue({ response: { status: 409, data: { detail: "x", code: "organization_limit_reached" } } });
+  it("409 account_review_required : texte neutre du contrat, sans lien « Mes profils » ni conseil, saisie conservée", async () => {
+    vi.spyOn(apiClient, "post").mockRejectedValue({ response: { status: 409, data: { detail: "x", code: "account_review_required" } } });
     renderPage();
     await fillAndSubmit();
-    expect(await screen.findByText(/nombre maximal d'organisations pour un compte/)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Voir mes profils" })).toHaveAttribute("href", "/profiles");
+    const alert = await screen.findByText("Votre compte doit être examiné par l'équipe Connecte+ avant de créer ou de rejoindre d'autres organisations.");
+    expect(alert.textContent).not.toMatch(/\d/);
+    expect(screen.queryByRole("link", { name: "Voir mes profils" })).not.toBeInTheDocument();
+    expect(document.querySelector('a[href="/profiles"]')).toBeNull();
+    expect(document.body.textContent).not.toMatch(/maximal|plafond|quitte[rz]|archivez/i);
     expect(screen.getByLabelText("Nom de l'organisation")).toHaveValue("Aide Kin");
+    expect(screen.getByRole("button", { name: "Créer l'organisation" })).toBeEnabled();
+  });
+
+  it("429 sans Retry-After : message générique sans chiffre, bouton désactivé", async () => {
+    const post = vi.spyOn(apiClient, "post").mockRejectedValue({ response: { status: 429, data: { detail: "Request was throttled." }, headers: {} } });
+    renderPage();
+    await fillAndSubmit();
+    const alert = await screen.findByText("Vous avez créé plusieurs organisations récemment. Réessayez plus tard.");
+    expect(alert.textContent).not.toMatch(/\d/);
+    expect(screen.queryByText(/throttled/)).not.toBeInTheDocument();
+    const submit = screen.getByRole("button", { name: "Créer l'organisation" });
+    expect(submit).toBeDisabled();
+    fireEvent.click(submit);
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText("Nom de l'organisation")).toHaveValue("Aide Kin");
+  });
+
+  it("429 avec Retry-After : délai en minutes, bouton réactivé à l'échéance", async () => {
+    vi.spyOn(apiClient, "post").mockRejectedValue({ response: { status: 429, data: {}, headers: { "Retry-After": "90" } } });
+    renderPage();
+    await fillAndSubmit();
+    expect(await screen.findByText("Vous avez créé plusieurs organisations récemment. Réessayez dans 2 min.")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Créer l'organisation" })).toBeDisabled();
+  });
+
+  it("201 en revue de création : même navigation, réponse (avec governance) gardée pour la bannière, aucun texte de seuil", async () => {
+    vi.spyOn(apiClient, "post").mockResolvedValue({ status: 201, data: { ...CREATED, governance: { primary_admin_state: "OK", under_review: true } } });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+    render(
+      <MemoryRouter initialEntries={["/organizations/new"]}>
+        <QueryClientProvider client={client}>
+          <Routes>
+            <Route path="/organizations/new" element={<OrganizationNew />} />
+            <Route path="/organizations/:id" element={<Landing />} />
+          </Routes>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    await fillAndSubmit();
+    expect(await screen.findByTestId("landing")).toHaveTextContent(`/organizations/${CREATED.id}|{"justCreated":true}`);
+    const cached = client.getQueryData<{ governance?: { under_review: boolean } }>(organizationKeys.internal(CREATED.id));
+    expect(cached?.governance?.under_review).toBe(true);
   });
 
   it("phone_verification_required (403) traité à l'envoi quand le champ est inconnu", async () => {

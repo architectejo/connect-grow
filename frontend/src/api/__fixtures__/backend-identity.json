@@ -144,10 +144,11 @@
   },
   "limits": {
     "max_categories_per_context": 5,
-    "max_organizations_per_account": 10,
     "name_min_length": 2,
     "name_max_length": 255,
-    "description_max_length": 2000
+    "description_max_length": 2000,
+    "invitation_ttl_days": 7,
+    "max_pending_invitations": 20
   },
   "organization_internal_owner": {
     "id": "685a6f00-b311-4e81-aada-771df50dfeb3",
@@ -419,11 +420,11 @@
       }
     }
   },
-  "organization_limit_error": {
+  "organization_account_review_error": {
     "status": 409,
     "body": {
-      "detail": "Vous avez atteint le nombre maximal d'organisations.",
-      "code": "organization_limit_reached"
+      "detail": "Votre compte doit être examiné par l'équipe Connecte+ avant de créer ou de rejoindre d'autres organisations.",
+      "code": "account_review_required"
     }
   },
   "organization_last_owner_error": {

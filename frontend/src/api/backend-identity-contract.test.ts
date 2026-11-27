@@ -255,7 +255,13 @@ describe("limites et codes d'erreur de l'écran de création", () => {
   const limits = f.limits as unknown as OrganizationLimits;
 
   it("limits/ : le front ne code aucune limite, le schéma suit les valeurs du serveur", () => {
-    expect(mismatches(limits as unknown as Row, { max_categories_per_context: "num", max_organizations_per_account: "num", name_min_length: "num", name_max_length: "num", description_max_length: "num" })).toEqual([]);
+    expect(
+      mismatches(limits as unknown as Row, {
+        max_categories_per_context: "num", name_min_length: "num", name_max_length: "num", description_max_length: "num", "invitation_ttl_days?": "num", "max_pending_invitations?": "num",
+      }),
+    ).toEqual([]);
+    // Contrat §7.5 (B8) : plus aucun plafond d'organisations exposé
+    expect(Object.keys(limits).some((key) => key.includes("organizations"))).toBe(false);
     const schema = organizationSchema(limits, t, { requireType: true });
     const valid = { org_type: "ONG", name: "Aide Kin", description: "", commune_id: "", nif: "", category_ids: [] };
     expect(schema.safeParse(valid).success).toBe(true);
@@ -263,9 +269,9 @@ describe("limites et codes d'erreur de l'écran de création", () => {
     expect(schema.safeParse({ ...valid, category_ids: Array.from({ length: limits.max_categories_per_context + 1 }, (_, i) => String(i)) }).success).toBe(false);
   });
 
-  it("phone_verification_required (403), organization_limit_reached (409), last_owner (409) : textes français dédiés", () => {
+  it("phone_verification_required (403), account_review_required (409), last_owner (409) : textes français dédiés", () => {
     expect(describeApiError(errorOf("organization_create_phone_error"))).toBe(t("errors.code.phone_verification_required"));
-    expect(describeApiError(errorOf("organization_limit_error"))).toBe(t("errors.code.organization_limit_reached"));
+    expect(describeApiError(errorOf("organization_account_review_error"))).toBe(t("errors.code.account_review_required"));
     expect(describeApiError(errorOf("organization_last_owner_error"))).toBe(t("errors.code.last_owner"));
     expect(describeApiError(errorOf("organization_last_owner_error"), { demote: true })).toBe(t("errors.code.last_owner_demote"));
   });

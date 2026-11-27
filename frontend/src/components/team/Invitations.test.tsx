@@ -274,6 +274,27 @@ describe("InviteDialog (E6a)", () => {
       expect(within(dialog).getByLabelText("Étiquette (facultatif)")).toHaveValue("Awa");
     });
 
+    it("409 organization_under_review : message dédié sans chiffre, envoi bloqué, organisation et profils relus", async () => {
+      const client = newClient();
+      const invalidate = vi.spyOn(client, "invalidateQueries");
+      vi.spyOn(apiClient, "get").mockResolvedValue({ data: { invitation_ttl_days: 7 } });
+      const post = vi.spyOn(apiClient, "post").mockRejectedValue(apiError(409, "organization_under_review"));
+      wrap(<InviteDialog orgId={ORG} orgName="Boutique Lumière" actorRole="ADMIN" online onClose={vi.fn()} onAnnounce={vi.fn()} />, client);
+      const dialog = await screen.findByRole("dialog");
+      choose(/Analyste/);
+      submit();
+      const message = await within(dialog).findByText("Cette organisation est en cours d'examen par l'équipe Connecte+ ; les invitations seront possibles ensuite.");
+      expect(message.textContent).not.toMatch(/\d/);
+      expect(within(dialog).queryByText("Message du serveur")).not.toBeInTheDocument();
+      const button = within(dialog).getByRole("button", { name: "Créer le lien" });
+      expect(button).toBeDisabled();
+      fireEvent.click(button);
+      expect(post).toHaveBeenCalledTimes(1);
+      const keys = invalidate.mock.calls.map(([filters]) => JSON.stringify(filters?.queryKey));
+      expect(keys).toContain(JSON.stringify(["organizations", "internal", ORG]));
+      expect(keys).toContain(JSON.stringify(["contexts"]));
+    });
+
     it("429 : message avec délai, bouton désactivé, aucune relance", async () => {
       const { dialog, post } = await attempt(apiError(429, undefined, {}, { "retry-after": "600" }));
       expect(await within(dialog).findByText(/Vous avez créé beaucoup d'invitations\. Réessayez dans 10 min\./)).toBeInTheDocument();

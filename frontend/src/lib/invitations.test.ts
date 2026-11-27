@@ -43,6 +43,11 @@ describe("classifyCreateInvitationError", () => {
       message: expect.stringContaining("nombre maximal d'invitations ouvertes est atteint (liens en attente et demandes à confirmer)"),
     });
   });
+  it("409 organization_under_review : issue dédiée, texte français sans chiffre (jamais le detail du serveur)", () => {
+    const failure = classifyCreateInvitationError(apiError(409, "organization_under_review"));
+    expect(failure).toEqual({ kind: "underReview", message: fr.errors.code.organization_under_review });
+    expect(failure.message).not.toMatch(/\d/);
+  });
   it("429 avec Retry-After : délai en minutes ; sans : message simple", () => {
     expect(classifyCreateInvitationError(apiError(429, undefined, {}, { "retry-after": "600" }))).toMatchObject({ kind: "rate", retryAfter: 600, message: expect.stringContaining("10 min") });
     expect(classifyCreateInvitationError(apiError(429))).toMatchObject({ kind: "rate", message: "Vous avez créé beaucoup d'invitations. Réessayez plus tard." });

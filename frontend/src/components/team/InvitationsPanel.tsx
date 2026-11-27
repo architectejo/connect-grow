@@ -25,13 +25,15 @@ interface InvitationsPanelProps {
   onInvite: (trigger?: HTMLElement) => void;
   /** L'acteur peut déléguer au moins un rôle : sinon l'état vide n'a pas de bouton « Inviter une personne ». Vrai par défaut. */
   canInvite?: boolean;
+  /** Invitations impossibles pour l'instant (organisation en revue) : bouton de l'état vide désactivé, relié à ce texte explicatif. */
+  inviteBlockedHintId?: string;
 }
 
 /**
  * Onglet « Invitations » : liste paginée des invitations en attente (20 par page). Monté seulement à l'ouverture de l'onglet,
  * donc la requête ne part pas avec la page. Hors ligne : liste conservée, boutons désactivés avec la raison.
  */
-export const InvitationsPanel = forwardRef<InvitationsPanelHandle, InvitationsPanelProps>(function InvitationsPanel({ org, onAnnounce, onInvite, canInvite = true }, ref) {
+export const InvitationsPanel = forwardRef<InvitationsPanelHandle, InvitationsPanelProps>(function InvitationsPanel({ org, onAnnounce, onInvite, canInvite = true, inviteBlockedHintId }, ref) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
   const online = useOnlineStatus();
@@ -74,7 +76,13 @@ export const InvitationsPanel = forwardRef<InvitationsPanelHandle, InvitationsPa
         description={t("team.invitations.empty")}
         action={
           canInvite ? (
-            <Button type="button" className="min-h-11" disabled={!online} onClick={(event) => onInvite(event.currentTarget)}>
+            <Button
+              type="button"
+              className="min-h-11"
+              disabled={!online || !!inviteBlockedHintId}
+              aria-describedby={inviteBlockedHintId}
+              onClick={(event) => onInvite(event.currentTarget)}
+            >
               {t("team.invite.open")}
             </Button>
           ) : undefined

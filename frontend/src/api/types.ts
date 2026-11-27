@@ -390,13 +390,15 @@ export interface AvailableContext {
   migrated_from_business: boolean;
   /** `ACTIVE` dans `results`. Absent (serveur plus ancien) : traité comme `ACTIVE`. */
   status: OrganizationStatus;
+  /** Organisations de `results` seulement (contrat §7.6) ; absent : serveur antérieur à B8, aucune bannière ni badge. */
+  governance?: OrganizationGovernance;
 }
 
 /**
  * Organisation `SUSPENDED` ou `ARCHIVED` dont le compte est membre actif (L0-09 UX-SUSP, section 3).
  * Jamais de motif, de date, d'auteur de décision, de NIF ni de liste de membres (règle 10).
  */
-export interface UnavailableOrganization extends Omit<AvailableContext, "type" | "status" | "role" | "org_type"> {
+export interface UnavailableOrganization extends Omit<AvailableContext, "type" | "status" | "role" | "org_type" | "governance"> {
   type: "ORGANIZATION";
   status: "SUSPENDED" | "ARCHIVED";
   role: OrganizationRole;
@@ -421,6 +423,16 @@ export interface ContextsData {
 // --- Organisations (ADR 0006 §9.2, §17.2, §19.1) ---
 
 export type OrganizationStatus = "ACTIVE" | "SUSPENDED" | "ARCHIVED";
+
+/**
+ * État de gouvernance d'une organisation (contrat §7.6), indépendant du statut (règle 8).
+ * `MISSING` : aucun administrateur principal actif. `under_review` : création retenue en revue par l'équipe Connecte+.
+ * Jamais de seuil ni de niveau de vérification.
+ */
+export interface OrganizationGovernance {
+  primary_admin_state: "OK" | "MISSING";
+  under_review: boolean;
+}
 
 /** État d'une pièce exigée dans `OrganizationInternal.verification.required`. */
 export type RequiredDocumentState = "NONE" | "EN_ATTENTE" | "VALIDE" | "REFUSE";
@@ -455,6 +467,8 @@ export interface OrganizationInternal {
     /** Organisation issue d'un ancien compte entreprise. Absent : faux (la clé disparaîtra avec la migration). */
     migrated_from_business?: boolean;
     verification: OrganizationVerificationBlock;
+    /** Contrat §7.6 ; absent : serveur antérieur à B8 (aucune bannière). */
+    governance?: OrganizationGovernance;
 }
 
 /** Élément de la liste publique `organizations/` : liste blanche stricte, ni NIF, ni statut, ni coordonnées, ni membres. */
@@ -479,15 +493,16 @@ export interface OrganizationFilters {
     fully_verified?: boolean;
 }
 
-/** `organizations/limits/` : limites lues dans les réglages du serveur (le front ne code aucune limite). */
+/** `organizations/limits/` (contrat §7.5) : limites lues dans les réglages du serveur. Aucun plafond d'organisations n'est exposé. */
 export interface OrganizationLimits {
     max_categories_per_context: number;
-    max_organizations_per_account: number;
     name_min_length: number;
     name_max_length: number;
     description_max_length: number;
     /** Durée de validité d'une invitation (jours) : absente si le serveur ne la renvoie pas (le texte est alors omis). */
     invitation_ttl_days?: number;
+    /** Nombre maximal d'invitations ouvertes (contrat §7.5) : facultatif, jamais affiché. */
+    max_pending_invitations?: number;
 }
 
 /**

@@ -27,7 +27,7 @@ const BASE = "accounts/organizations/";
 
 type Body = FormData | Record<string, unknown>;
 
-/** Limites lues sur le serveur (plafonds de catégories et d'organisations, longueurs) : le front n'en code aucune. */
+/** Limites lues sur le serveur (catégories, longueurs, invitations) : le front n'en code aucune. */
 export function useOrganizationLimits() {
   const { isAuthenticated } = useAuth();
   return useQuery({

@@ -376,8 +376,6 @@ const fr = {
       last_owner:
         "Vous êtes le dernier administrateur principal : vous ne pouvez pas quitter l'organisation. Un autre administrateur principal doit d'abord être nommé, ou l'organisation doit être archivée.",
       last_owner_demote: "Une organisation doit toujours avoir au moins un administrateur principal.",
-      organization_limit_reached:
-        "Vous avez atteint le nombre maximal d'organisations pour un compte. Quittez ou archivez une organisation pour en créer une nouvelle.",
       phone_verification_required: "Vérifiez d'abord votre numéro de téléphone de connexion pour créer une organisation.",
       name_locked_by_verification:
         "Le nom ne peut plus être modifié car une pièce de vérification a été validée. Pour le changer, contactez le support de Connecte+.",
@@ -420,6 +418,7 @@ const fr = {
       confirmation_code_invalid: "Ce code est incorrect. Après plusieurs codes incorrects, la demande est rejetée automatiquement.",
       confirmation_code_exhausted:
         "Trop de codes incorrects : la demande a été rejetée automatiquement. Si cette personne doit rejoindre l'équipe, créez une nouvelle invitation.",
+      organization_under_review: "Cette organisation est en cours d'examen par l'équipe Connecte+ ; les invitations seront possibles ensuite.",
     },
     lost: {
       title: "Votre profil actif a changé",
@@ -816,8 +815,16 @@ const fr = {
     phoneRequiredBody: "Pour créer une organisation, votre numéro de téléphone de connexion doit être vérifié par SMS.",
     phoneRequiredAction: "Vérifier mon numéro",
     created: "Organisation créée.",
-    limitLink: "Voir mes profils",
+    rateLimited: "Vous avez créé plusieurs organisations récemment. Réessayez plus tard.",
+    rateLimitedIn: "Vous avez créé plusieurs organisations récemment. Réessayez dans {{minutes}} min.",
     offlineDraft: "Votre saisie est conservée. Reconnectez-vous pour créer l'organisation.",
+  },
+  governance: {
+    review: {
+      title: "Organisation en cours d'examen",
+      body: "Votre organisation est en cours d'examen par l'équipe Connecte+. Elle n'apparaît pas encore publiquement. Vous pouvez déjà la compléter.",
+      badge: "En cours d'examen",
+    },
   },
   imageField: {
     hint: "JPG, PNG ou WebP · optimisée automatiquement",
@@ -975,6 +982,7 @@ const fr = {
       errLabel: "Cette étiquette est invalide (60 caractères au plus).",
       errLabelTooLong: "Cette étiquette est trop longue.",
       errNetwork: "Connexion perdue. Vérifiez l'onglet Invitations avant de réessayer.",
+      underReviewHint: "Les invitations seront possibles une fois l'examen de l'organisation par l'équipe Connecte+ terminé.",
     },
     invitations: {
       intro:

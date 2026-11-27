@@ -62,6 +62,18 @@ const PUBLIC_ORGANIZATION = {
   id: "uuid", name: "str", org_type: "str", description: "str", logo: "str|null", city_id: "uuid|null", commune_id: "uuid|null",
   category_ids: "list", verified_claims: "list", verification_summary: "obj", member_since: "date",
 };
+/** Contrat §7.6 (B8) : `governance` sur `OrganizationInternal` et sur les seuls éléments ORGANIZATION de `contexts/ results`. */
+const GOVERNANCE_KEYS = ["primary_admin_state", "under_review"];
+function expectGovernance(row: Row) {
+  const governance = row.governance as Row;
+  expect(mismatches(row, { governance: "obj" })).toEqual([]);
+  expect(Object.keys(governance).sort()).toEqual(GOVERNANCE_KEYS);
+  expect(["OK", "MISSING"]).toContain(governance.primary_admin_state);
+  expect(typeof governance.under_review).toBe("boolean");
+}
+/** Clés attendues d'un élément de `results` : `governance` en plus pour une organisation. */
+const contextKeys = (row: Row) => [...Object.keys(CONTEXT), ...(row.type === "ORGANIZATION" ? ["governance"] : [])].sort();
+
 const PAGE = { count: "num", next: "str|null", previous: "str|null", results: "list" };
 const CONTEXTS_PAGE = { ...PAGE, unavailable: "list" };
 
@@ -73,7 +85,7 @@ describe("contextes (GET accounts/contexts/)", () => {
     expect(results.map((row) => row.type)).toEqual(["USER", "PROVIDER", "ORGANIZATION"]);
     for (const row of results) {
       expect(mismatches(row, CONTEXT)).toEqual([]);
-      expect(Object.keys(row).sort()).toEqual(Object.keys(CONTEXT).sort());
+      expect(Object.keys(row).sort()).toEqual(contextKeys(row));
       expect(row.status).toBe("ACTIVE");
     }
   });
@@ -98,9 +110,25 @@ describe("contextes (GET accounts/contexts/)", () => {
       expect(body.unavailable.map((row) => row.migrated_from_business)).toEqual([false, true]);
     });
 
+    it("governance (§7.6) : sur les organisations de `results` seulement, jamais dans `unavailable` (9 clés exactes)", () => {
+      for (const row of body.results) {
+        if (row.type === "ORGANIZATION") expectGovernance(row);
+        else expect(row).not.toHaveProperty("governance");
+      }
+      expect(body.results.find((row) => row.type === "ORGANIZATION")?.governance).toEqual({ primary_admin_state: "OK", under_review: true });
+      for (const row of body.unavailable) {
+        expect(row).not.toHaveProperty("governance");
+        expect(Object.keys(row)).toHaveLength(9);
+      }
+    });
+
     it("le parseur du front lit la vraie réponse : unavailable typé, status conservé", () => {
       const data = parseContexts(body as unknown as ContextsResponse);
       expect(data.results).toHaveLength(3);
+      // `governance` est conservé tel quel par le parseur (bannière et badge de `/profiles`)
+      expect(data.results.find((item) => item.type === "ORGANIZATION")?.governance).toEqual({ primary_admin_state: "OK", under_review: true });
+      expect(data.results.filter((item) => item.type !== "ORGANIZATION").every((item) => item.governance === undefined)).toBe(true);
+      expect(data.unavailable.every((org) => !("governance" in org))).toBe(true);
       expect(data.unavailable.map((org) => org.status)).toEqual(["ARCHIVED", "SUSPENDED"]);
     });
 
@@ -138,6 +166,15 @@ describe("OrganizationInternal", () => {
     expect(analyst.my_role).toBe("ANALYST");
     expect(analyst.capabilities).toEqual(expect.arrayContaining(["org.leave", "org.view_internal"]));
     expect(analyst.capabilities).not.toContain("org.edit_profile");
+  });
+
+  it("governance (§7.6) : forme exacte sur chaque `internal/`, avec un cas en revue de création", () => {
+    const internals = ["organization_internal_owner", "organization_internal_analyst", "organization_internal_pending", "organization_internal_validated"];
+    for (const name of internals) expectGovernance(f[name]);
+    expect(owner.governance).toEqual({ primary_admin_state: "OK", under_review: false });
+    expect((f.organization_internal_pending as unknown as OrganizationInternal).governance).toEqual({ primary_admin_state: "OK", under_review: true });
+    // Jamais de seuil ni de niveau de vérification à côté
+    for (const name of internals) for (const key of ["assurance_level", "review_threshold"]) expect(f[name]).not.toHaveProperty(key);
   });
 
   it("minimisation (règle 10) : le NIF n'est lu que par le propriétaire et les administrateurs ; jamais de membres ni de coordonnées", () => {

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useId, useRef, useState } from "react";
 import { UserPlus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { PageHeader, RoleBadge } from "@/components/common";
@@ -33,6 +33,7 @@ const OrganizationTeam = () => {
   const online = useOnlineStatus();
   const inviteButton = useRef<HTMLButtonElement>(null);
   const reviewHint = useRef<HTMLParagraphElement>(null);
+  const reviewHintId = useId();
   /** Vrai déclencheur de la fenêtre (bouton d'en-tête ou action de l'état vide) : il récupère le focus à la fermeture. */
   const opener = useRef<HTMLElement | null>(null);
   // Déclencheur passé explicitement : sous Safari, un clic ne donne pas le focus au bouton (activeElement reste body)
@@ -72,7 +73,6 @@ const OrganizationTeam = () => {
         const canInvite = canManage && invitableRoles(org.my_role).length > 0;
         // Revue de création (contrat §7.4.1) : bouton visible mais désactivé, avec l'explication ; le dialogue ne s'ouvre pas
         const underReview = org.governance?.under_review === true;
-        const reviewHintId = "team-invite-review-hint";
         return (
           <div className="mx-auto max-w-4xl">
             <PageHeader

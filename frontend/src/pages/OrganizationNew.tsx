@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -114,8 +114,11 @@ const OrganizationNew = () => {
   const [logo, setLogo] = useState<{ file: File; preview: string } | null>(null);
   const [formError, setFormError] = useState<string>();
   const [errorCode, setErrorCode] = useState<string>();
-  // 429 (`org_create` ou `org_create_burst`, indiscernables) : bouton désactivé pendant le délai, aucun chiffre de quota
-  const [rateBlocked, blockRate] = useRateBlock();
+  // 429 (`org_create` ou `org_create_burst`, indiscernables), aucun chiffre de quota. Avec `Retry-After` : bouton désactivé
+  // jusqu'à l'échéance ; sans : désactivé jusqu'à la prochaine modification de la saisie.
+  const [rateTimed, blockRate] = useRateBlock();
+  const [rateUntilEdit, setRateUntilEdit] = useState(false);
+  const rateBlocked = rateTimed || rateUntilEdit;
   const categoriesLabelId = useId();
 
   const schema = useMemo(() => organizationSchema(limits, t, { requireType: true }), [limits, t]);
@@ -124,6 +127,11 @@ const OrganizationNew = () => {
     defaultValues: { org_type: "", name: "", description: "", commune_id: "", nif: "", category_ids: [] },
   });
   const { errors } = form.formState;
+
+  useEffect(() => {
+    const subscription = form.watch(() => setRateUntilEdit(false));
+    return () => subscription.unsubscribe();
+  }, [form]);
   const description = form.watch("description");
 
   // Garde-fou : le serveur exige un numéro de connexion vérifié. Champ inconnu du front : le formulaire s'affiche
@@ -146,7 +154,8 @@ const OrganizationNew = () => {
       if (isRateLimited(error)) {
         const seconds = retryAfterSeconds(error);
         setFormError(seconds === undefined ? t("orgNew.rateLimited") : t("orgNew.rateLimitedIn", { minutes: Math.max(1, Math.ceil(seconds / 60)) }));
-        blockRate(seconds);
+        if (seconds === undefined) setRateUntilEdit(true);
+        else blockRate(seconds);
         return;
       }
       const code = getApiErrorCode(error);
@@ -255,7 +264,10 @@ const OrganizationNew = () => {
             src={logo?.preview}
             name={form.watch("name")}
             shape="square"
-            onSelect={(file, preview) => setLogo({ file, preview })}
+            onSelect={(file, preview) => {
+              setLogo({ file, preview });
+              setRateUntilEdit(false);
+            }}
           />
 
           <FormAlert message={formError} />

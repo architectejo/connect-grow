@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
@@ -129,14 +129,28 @@ describe("OrganizationNew (E3)", () => {
     fireEvent.click(submit);
     expect(post).toHaveBeenCalledTimes(1);
     expect(screen.getByLabelText("Nom de l'organisation")).toHaveValue("Aide Kin");
+    // Réactivé dès que la saisie change (pas jusqu'à la sortie de la page)
+    fireEvent.change(screen.getByLabelText("Nom de l'organisation"), { target: { value: "Aide Kin 2" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Créer l'organisation" })).toBeEnabled());
   });
 
-  it("429 avec Retry-After : délai en minutes, bouton réactivé à l'échéance", async () => {
-    vi.spyOn(apiClient, "post").mockRejectedValue({ response: { status: 429, data: {}, headers: { "Retry-After": "90" } } });
-    renderPage();
-    await fillAndSubmit();
-    expect(await screen.findByText("Vous avez créé plusieurs organisations récemment. Réessayez dans 2 min.")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Créer l'organisation" })).toBeDisabled();
+  it("429 avec Retry-After : délai en minutes, bouton réactivé à l'échéance (90 s)", async () => {
+    // `shouldAdvanceTime` : les attentes de Testing Library et de React Query avancent ; l'échéance est forcée ci-dessous
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.spyOn(apiClient, "post").mockRejectedValue({ response: { status: 429, data: {}, headers: { "Retry-After": "90" } } });
+      renderPage();
+      await fillAndSubmit();
+      expect(await screen.findByText("Vous avez créé plusieurs organisations récemment. Réessayez dans 2 min.")).toBeInTheDocument();
+      const submit = () => screen.getByRole("button", { name: "Créer l'organisation" });
+      expect(submit()).toBeDisabled();
+      act(() => vi.advanceTimersByTime(80_000));
+      expect(submit()).toBeDisabled();
+      act(() => vi.advanceTimersByTime(10_000));
+      expect(submit()).toBeEnabled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("201 en revue de création : même navigation, réponse (avec governance) gardée pour la bannière, aucun texte de seuil", async () => {

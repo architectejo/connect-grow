@@ -137,7 +137,11 @@
           "stats.view"
         ],
         "migrated_from_business": false,
-        "status": "ACTIVE"
+        "status": "ACTIVE",
+        "governance": {
+          "primary_admin_state": "OK",
+          "under_review": false
+        }
       }
     ],
     "unavailable": []
@@ -205,6 +209,10 @@
         "complete": false,
         "label": null
       }
+    },
+    "governance": {
+      "primary_admin_state": "OK",
+      "under_review": false
     }
   },
   "organization_internal_analyst": {
@@ -250,6 +258,10 @@
         "complete": false,
         "label": null
       }
+    },
+    "governance": {
+      "primary_admin_state": "OK",
+      "under_review": false
     }
   },
   "organization_internal_outsider_error": {
@@ -693,6 +705,10 @@
         "complete": false,
         "label": null
       }
+    },
+    "governance": {
+      "primary_admin_state": "OK",
+      "under_review": true
     }
   },
   "organization_name_locked_pending_error": {
@@ -868,6 +884,10 @@
         "complete": false,
         "label": null
       }
+    },
+    "governance": {
+      "primary_admin_state": "OK",
+      "under_review": false
     }
   },
   "organization_name_locked_error": {
@@ -1929,7 +1949,11 @@
           "stats.view"
         ],
         "migrated_from_business": false,
-        "status": "ACTIVE"
+        "status": "ACTIVE",
+        "governance": {
+          "primary_admin_state": "OK",
+          "under_review": true
+        }
       }
     ],
     "unavailable": [

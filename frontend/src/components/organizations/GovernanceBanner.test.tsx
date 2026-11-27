@@ -9,6 +9,7 @@ import type { AvailableContext, OrganizationGovernance, OrganizationInternal } f
 import identity from "@/api/__fixtures__/backend-identity.json";
 import fr from "@/i18n/locales/fr";
 import Profiles from "@/pages/Profiles";
+import { PageHeader } from "@/components/common";
 import { GovernanceBadges, GovernanceBanner } from "./GovernanceBanner";
 import { OrganizationPage, type OrganizationSection } from "./OrganizationPage";
 
@@ -42,12 +43,13 @@ const owner = identity.organization_internal_owner as unknown as OrganizationInt
 const noDigit = (text: string | null) => expect(text ?? "").not.toMatch(/\d/);
 
 describe("GovernanceBanner (E18, état « en cours d'examen »)", () => {
-  it("under_review : titre h2 et texte de la spec, sans rôle vivant ni chiffre", () => {
+  it("under_review : titre en gras (pas un titre de document) et texte de la spec, sans rôle vivant ni chiffre", () => {
     render(<GovernanceBanner governance={REVIEW} />);
     const banner = screen.getByTestId("governance-review");
     expect(banner).not.toHaveAttribute("role");
     expect(banner).not.toHaveAttribute("aria-live");
-    expect(within(banner).getByRole("heading", { level: 2, name: "Organisation en cours d'examen" })).toBeInTheDocument();
+    expect(within(banner).getByText("Organisation en cours d'examen")).toHaveClass("font-semibold");
+    expect(within(banner).queryByRole("heading")).not.toBeInTheDocument();
     expect(banner).toHaveTextContent(fr.governance.review.body);
     noDigit(banner.textContent);
     // Aucun bouton de fermeture : l'état persiste tant que le serveur le renvoie
@@ -82,7 +84,12 @@ describe("OrganizationPage : bannière sur toutes les sections", () => {
       <MemoryRouter initialEntries={[`/organizations/${owner.id}`]}>
         <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
           <Routes>
-            <Route path="/organizations/:id" element={<OrganizationPage section={section}>{() => <p>Contenu de la section</p>}</OrganizationPage>} />
+            <Route path="/organizations/:id" element={<OrganizationPage section={section}>{() => (
+              <>
+                <PageHeader title={fr.team.title} />
+                <p>Contenu de la section</p>
+              </>
+            )}</OrganizationPage>} />
           </Routes>
         </QueryClientProvider>
       </MemoryRouter>,
@@ -98,6 +105,16 @@ describe("OrganizationPage : bannière sur toutes les sections", () => {
     // Une seule bannière, aucune région vivante ajoutée
     expect(screen.getAllByTestId("governance-review")).toHaveLength(1);
     expect(document.querySelectorAll("[aria-live]")).toHaveLength(0);
+  });
+
+  it("organisation en revue : le premier titre du document est le h1 de la section", async () => {
+    renderSection("team", REVIEW);
+    // Contenu réel d'une section : PageHeader (h1) rendu par la section, après la bannière et le sous-menu
+    await screen.findByText("Contenu de la section");
+    expect(screen.getByTestId("governance-review")).toBeInTheDocument();
+    const headings = screen.getAllByRole("heading");
+    expect(headings[0].tagName).toBe("H1");
+    expect(headings[0]).toHaveTextContent("Équipe");
   });
 
   it("organisation hors revue : aucune bannière", async () => {

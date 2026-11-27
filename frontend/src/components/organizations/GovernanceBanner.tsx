@@ -19,7 +19,8 @@ export function GovernanceBanner({ governance, className }: { governance?: Organ
       {/* `role={undefined}` retire le `role="alert"` de shadcn : la bannière persiste, elle n'est pas annoncée */}
       <Alert role={undefined} data-testid="governance-review" className="text-foreground">
         <Clock className="h-4 w-4" aria-hidden />
-        <h2 className="mb-1 text-base font-semibold leading-tight">{t("governance.review.title")}</h2>
+        {/* Texte en gras, pas un titre : la bannière précède le h1 de la section (ordre de la spec §4.2) */}
+        <p className="mb-1 text-base font-semibold leading-tight">{t("governance.review.title")}</p>
         <AlertDescription>
           <p>{t("governance.review.body")}</p>
         </AlertDescription>

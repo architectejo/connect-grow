@@ -36,7 +36,8 @@ from .governance import (  # noqa: F401
     decline_primary_admin_nomination, effective_nomination_status, expire_primary_admin_nominations,
     get_primary_admin_recipient_ids, list_nominations_for_review, list_primary_admin_nominations,
     purge_closed_nominations, requires_enhanced_verification, review_primary_admin_nomination,
-    set_organization_assurance_level, void_all_for_user,
+    set_organization_assurance_level, void_all_for_user, has_verification_permission,
+    persist_all_category_assurance_levels, persist_category_assurance_levels, reviewer_conflict_organization_ids,
 )
 
 # Invitations d'équipe (ADR 0008) : façade publique.

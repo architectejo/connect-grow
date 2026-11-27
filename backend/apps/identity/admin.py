@@ -14,7 +14,9 @@ from django.contrib.admin.utils import unquote
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.shortcuts import redirect
+from django.db.models import Q
 from django.template.response import TemplateResponse
+from rest_framework import serializers
 
 from apps.common.admin_mixins import SingletonSettingsAdminMixin
 from apps.common.contexts import CONTEXT_ORGANIZATION, ContextDenied
@@ -267,7 +269,7 @@ def _action_form(model_admin, request, queryset, form_class, action, title, subm
     return TemplateResponse(request, 'admin/identity/action_form.html', {
         **model_admin.admin_site.each_context(request), 'title': title, 'form': form, 'count': queryset.count(),
         'opts': model_admin.model._meta, 'selected': request.POST.getlist('_selected_action'), 'action': action,
-        'submit_label': submit_label, 'intro': intro,
+        'submit_label': submit_label, 'intro': intro, 'select_across': request.POST.get('select_across', '0'),
     })
 
 
@@ -278,7 +280,7 @@ def _run_each(model_admin, request, queryset, func, noun="organisation(s)"):
         try:
             func(obj)
             done += 1
-        except (ContextDenied, services.OrganizationError):
+        except (ContextDenied, services.OrganizationError, serializers.ValidationError):
             failed += 1
     if done:
         model_admin.message_user(request, f"{done} {noun} traitée(s).", messages.SUCCESS)
@@ -317,7 +319,20 @@ class OrganizationAdmin(ReadOnlyAdmin):
         return request.user.has_perm(services.REVIEW_CREATION_PERMISSION)
 
     def has_set_assurance_permission(self, request):
-        return request.user.has_perm(services.SET_ASSURANCE_PERMISSION)
+        return services.has_verification_permission(request.user, services.SET_ASSURANCE_PERMISSION)
+
+    def _set_level(self, request, organization, data):
+        services.set_organization_assurance_level(request.user, organization.pk, data['level'], data['reason_code'])
+        organization.refresh_from_db()
+        effective = services.assurance_level_effective(organization)
+        if effective != data['level']:
+            # Le niveau effectif reste celui des catégories sensibles de l'organisation (revue S4).
+            self.message_user(
+                request,
+                f"« {organization.name} » : niveau demandé {data['level']}, niveau effectif {effective} (catégorie à "
+                "vérification renforcée).",
+                messages.WARNING,
+            )
 
     @admin.action(description="Fixer le niveau d'assurance des organisations sélectionnées",
                   permissions=['set_assurance'])
@@ -325,9 +340,7 @@ class OrganizationAdmin(ReadOnlyAdmin):
         return _action_form(
             self, request, queryset, AssuranceLevelForm, 'set_assurance_level_selected',
             "Fixer le niveau d'assurance", "Appliquer",
-            lambda data: _run_each(self, request, queryset, lambda org: services.set_organization_assurance_level(
-                request.user, org.pk, data['level'], data['reason_code'],
-            )),
+            lambda data: _run_each(self, request, queryset, lambda org: self._set_level(request, org, data)),
             intro="Le niveau d'assurance est interne : il n'est jamais affiché publiquement ni lié à un paiement.",
         )
 
@@ -411,7 +424,15 @@ class PrimaryAdminNominationAdmin(ReadOnlyAdmin):
     actions = ['approve_selected', 'reject_selected']
 
     def has_review_nomination_permission(self, request):
-        return request.user.has_perm(services.REVIEW_NOMINATION_PERMISSION)
+        return services.has_verification_permission(request.user, services.REVIEW_NOMINATION_PERMISSION)
+
+    def get_queryset(self, request):
+        """Les dossiers où le membre du personnel est en conflit d'intérêts (organisation créée, membre actuel ou
+        ancien, attente de confirmation, initiateur ou cible) ne lui sont pas présentés (revue S4)."""
+        conflicts = services.reviewer_conflict_organization_ids(request.user)
+        return super().get_queryset(request).exclude(
+            Q(organization_id__in=conflicts) | Q(initiated_by_id=request.user.pk) | Q(target_user_id=request.user.pk),
+        )
 
     def _decide(self, request, queryset, decision, action, title, label):
         return _action_form(
@@ -457,14 +478,23 @@ class HighAssuranceCategoryAdmin(admin.ModelAdmin):
     list_display = ('category_id', 'level', 'note', 'updated_at')
     list_filter = ('level',)
 
+    # Correction S4 : le niveau stocké des organisations concernées est persisté AVANT un abaissement, un changement de
+    # catégorie ou une suppression (le niveau acquis ne baisse que par le personnel Vérification), puis relevé APRÈS une
+    # inscription ou un relèvement (transaction et audit `reason=category` par organisation).
     def save_model(self, request, obj, form, change):
+        if change:
+            previous = HighAssuranceCategory.objects.filter(pk=obj.pk).values_list('category_id', flat=True).first()
+            if previous is not None:
+                services.persist_category_assurance_levels(previous)
         super().save_model(request, obj, form, change)
+        services.persist_category_assurance_levels(obj.category_id)
         record_audit(
             request.user, 'HIGH_ASSURANCE_CATEGORY_CHANGED', target=obj,
             details=f"category_id={obj.category_id}; level={obj.level}; created={str(not change).lower()}",
         )
 
     def delete_model(self, request, obj):
+        services.persist_category_assurance_levels(obj.category_id)
         record_audit(
             request.user, 'HIGH_ASSURANCE_CATEGORY_DELETED', target=obj, details=f"category_id={obj.category_id}",
         )
@@ -472,6 +502,7 @@ class HighAssuranceCategoryAdmin(admin.ModelAdmin):
 
     def delete_queryset(self, request, queryset):
         for obj in queryset:
+            services.persist_category_assurance_levels(obj.category_id)
             record_audit(
                 request.user, 'HIGH_ASSURANCE_CATEGORY_DELETED', target=obj, details=f"category_id={obj.category_id}",
             )

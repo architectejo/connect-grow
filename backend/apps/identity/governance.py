@@ -49,16 +49,15 @@ from .organizations import (
     membership_scope,
 )
 
-Nomination = PrimaryAdminNomination
 
-KIND_PROMOTE = Nomination.KIND_PROMOTE
-KIND_TRANSFER = Nomination.KIND_TRANSFER
+KIND_PROMOTE = PrimaryAdminNomination.KIND_PROMOTE
+KIND_TRANSFER = PrimaryAdminNomination.KIND_TRANSFER
 KINDS = (KIND_PROMOTE, KIND_TRANSFER)
 # Rôle que l'initiateur d'un remplacement prend à l'aboutissement (jamais OWNER ; `MEMBER` gardé en dernier choix,
 # Q-D2-3 : le contrat l'autorise).
 TRANSFER_SELF_ROLES = (ROLE_ADMIN, ROLE_EDITOR, ROLE_ANALYST, ROLE_MEMBER)
 
-OPEN_STATUSES = Nomination.OPEN_STATUSES
+OPEN_STATUSES = PrimaryAdminNomination.OPEN_STATUSES
 
 # Motifs fermés d'une invalidation (ADR 0010 §4.4).
 VOID_TARGET_LEFT = 'target_left'
@@ -170,16 +169,18 @@ def requires_enhanced_verification(organization) -> bool:
 def _mark_open_nominations_for_review(organization):
     """Un niveau devenu renforcé s'applique aux nominations pas encore acceptées (ADR 0010 §6.3). Le drapeau ne passe
     que de faux à vrai : il n'est jamais abaissé."""
-    Nomination.objects.filter(
-        organization=organization, status=Nomination.STATUS_PENDING_ACCEPTANCE, requires_review=False,
+    PrimaryAdminNomination.objects.filter(
+        organization=organization, status=PrimaryAdminNomination.STATUS_PENDING_ACCEPTANCE, requires_review=False,
     ).update(requires_review=True, updated_at=timezone.now())
 
 
 def raise_assurance_level_from_categories(organization):
-    """Relève le niveau STOCKÉ au niveau exigé par les catégories sensibles de l'organisation, jamais ne l'abaisse
-    (retirer une catégorie ne fait pas sortir de la revue). Dans la transaction de l'appelant (création ou
-    modification de l'organisation, verrou posé). Audit `ORG_ASSURANCE_LEVEL_CHANGED` (système, `reason=category`).
-    Renvoie vrai si le niveau a été relevé."""
+    """Persiste dans le niveau STOCKÉ le niveau exigé par les catégories sensibles ACTUELLES de l'organisation, sans
+    jamais l'abaisser : appelée AVANT tout ce qui pourrait faire baisser le niveau effectif (retrait d'une catégorie
+    par l'organisation, abaissement ou suppression d'une `HighAssuranceCategory`) et APRÈS tout ce qui peut le relever
+    (ajout d'une catégorie, inscription d'une catégorie sensible). Ainsi le niveau effectif ne baisse que par
+    `set_organization_assurance_level` (correction S4). Dans la transaction de l'appelant, organisation verrouillée.
+    Audit `ORG_ASSURANCE_LEVEL_CHANGED` (système, `reason=category`). Renvoie vrai si le niveau a été relevé."""
     wanted = _category_level(organization.pk)
     old = organization.assurance_level
     if _ASSURANCE_RANK[wanted] <= _ASSURANCE_RANK.get(old, 0):
@@ -193,6 +194,35 @@ def raise_assurance_level_from_categories(organization):
     )
     _mark_open_nominations_for_review(organization)
     return True
+
+
+def persist_category_assurance_levels(category_id) -> int:
+    """Pour chaque organisation qui porte la catégorie : persiste le niveau effectif dans le niveau stocké
+    (`raise_assurance_level_from_categories`), une transaction par organisation, verrou d'organisation en premier.
+    Appelée par l'admin des catégories sensibles AVANT un abaissement, un changement de catégorie ou une suppression
+    (le niveau acquis est conservé) et APRÈS une inscription ou un relèvement (les organisations concernées entrent en
+    vérification renforcée, y compris leurs nominations pas encore acceptées). Renvoie le nombre d'organisations
+    relevées. Idempotente."""
+    raised = 0
+    organization_ids = set(OrganizationCategory.objects.filter(category_id=category_id).values_list(
+        'organization_id', flat=True,
+    ))
+    for organization_id in sorted(organization_ids, key=str):
+        with transaction.atomic():
+            try:
+                organization = _lock_organization(organization_id)
+            except ContextDenied:
+                continue
+            raised += raise_assurance_level_from_categories(organization)
+    return raised
+
+
+def persist_all_category_assurance_levels() -> int:
+    """Rattrapage idempotent : toutes les catégories sensibles inscrites (commande, migration de données)."""
+    return sum(
+        persist_category_assurance_levels(category_id)
+        for category_id in HighAssuranceCategory.objects.values_list('category_id', flat=True)
+    )
 
 
 def _staff_interest_conflict(staff, organization_id, *user_ids) -> bool:
@@ -211,17 +241,65 @@ def _staff_interest_conflict(staff, organization_id, *user_ids) -> bool:
     ).exists()
 
 
+VERIFICATION_GROUP = 'Vérification'
+
+
+def has_verification_permission(staff, permission) -> bool:
+    """Décision d'autorité (nomination en revue, niveau d'assurance) : compte actif détenteur de la permission. Un
+    superutilisateur n'a PAS d'exception : il doit appartenir explicitement au groupe « Vérification » (décision du
+    chef de projet, revue S4 : séparation des fonctions)."""
+    if not (staff and staff.is_authenticated and staff.is_active):
+        return False
+    if staff.is_superuser:
+        return staff.groups.filter(name=VERIFICATION_GROUP).exists()
+    return staff.has_perm(permission)
+
+
 def _ensure_staff_permission(staff, permission, message):
-    if not (staff and staff.is_authenticated and staff.is_active and staff.has_perm(permission)):
+    if not has_verification_permission(staff, permission):
         raise ContextDenied(DENY_PERMISSION, message)
+
+
+class _InterestConflict(Exception):
+    """Conflit d'intérêts découvert SOUS VERROU : levée dans la transaction (rien n'est écrit), journalisée et
+    traduite en refus à l'extérieur, avec le même message que le premier contrôle (revue S4)."""
+
+
+def reviewer_conflict_organization_ids(staff) -> set:
+    """Organisations envers lesquelles ce membre du personnel est en conflit d'intérêts (créées, membre actuel ou
+    ancien, attente de confirmation) : trois requêtes, pour marquer la file sans requête par ligne."""
+    ids = set(Organization.objects.filter(created_by_id=staff.pk).values_list('pk', flat=True))
+    ids |= set(Membership.objects.filter(user_id=staff.pk).values_list('organization_id', flat=True))
+    ids |= set(OrganizationInvitation.objects.filter(
+        accepted_by_id=staff.pk, status=OrganizationInvitation.STATUS_AWAITING_CONFIRMATION,
+    ).values_list('organization_id', flat=True))
+    return ids
+
+
+def _assurance_conflict_error():
+    return OrganizationError(
+        "Vous ne pouvez pas décider pour une organisation dont vous êtes ou avez été membre, ou que vous avez "
+        "créée.",
+        'interest_conflict', status.HTTP_403_FORBIDDEN,
+    )
+
+
+def _assurance_conflict_denied(staff, organization):
+    record_audit(
+        staff, 'ORG_ASSURANCE_LEVEL_DENIED', target=organization, details="reason=interest_conflict",
+        context=(CONTEXT_ORGANIZATION, organization.pk),
+    )
+    return _assurance_conflict_error()
 
 
 def set_organization_assurance_level(staff, organization_id, level, reason_code) -> Organization:
     """Le personnel Vérification fixe le niveau d'assurance (permission `identity.set_assurance_level`, groupe
     « Vérification » ; ADR 0010 D6). C'est le SEUL chemin qui l'abaisse. Motif fermé (`ASSURANCE_REASONS`). Conflit
     d'intérêts (créateur, membre ou ancien membre, personne en attente de confirmation) : 403 `interest_conflict`,
-    refus journalisé. Audit `ORG_ASSURANCE_LEVEL_CHANGED` ; un niveau renforcé s'applique aux nominations pas encore
-    acceptées. Même niveau : aucun effet, aucune trace. Aucun paiement, aucun plan (règles 2 et 3)."""
+    refus journalisé (aussi s'il n'apparaît que sous verrou). Audit `ORG_ASSURANCE_LEVEL_CHANGED` ; un niveau renforcé
+    s'applique aux nominations pas encore acceptées. Même niveau : aucun effet, aucune trace. Le niveau EFFECTIF reste au
+    moins celui des catégories sensibles de l'organisation. Superutilisateur : seulement s'il est dans le groupe
+    « Vérification ». Aucun paiement, aucun plan (règles 2 et 3)."""
     _ensure_staff_permission(staff, SET_ASSURANCE_PERMISSION, "Vous n'avez pas le droit de fixer le niveau d'assurance.")
     if level not in ASSURANCE_LEVELS:
         raise serializers.ValidationError({'level': ["Niveau d'assurance inconnu."]})
@@ -230,29 +308,31 @@ def set_organization_assurance_level(staff, organization_id, level, reason_code)
     parsed = parse_uuid(organization_id)
     known = Organization.objects.filter(pk=parsed).first() if parsed is not None else None
     if known is not None and _staff_interest_conflict(staff, known.pk):
-        record_audit(
-            staff, 'ORG_ASSURANCE_LEVEL_DENIED', target=known, details="reason=interest_conflict",
-            context=(CONTEXT_ORGANIZATION, known.pk),
-        )
-        raise OrganizationError(
-            "Vous ne pouvez pas décider pour une organisation dont vous êtes ou avez été membre, ou que vous avez "
-            "créée.",
-            'interest_conflict', status.HTTP_403_FORBIDDEN,
-        )
-    with transaction.atomic():
-        organization = _lock_organization(organization_id)
-        old = organization.assurance_level
-        if old == level:
-            return organization
-        Organization.objects.filter(pk=organization.pk).update(assurance_level=level, updated_at=timezone.now())
-        organization.assurance_level = level
-        record_audit(
-            staff, 'ORG_ASSURANCE_LEVEL_CHANGED', target=organization,
-            details=f"old={old}; new={level}; reason={reason_code}", context=(CONTEXT_ORGANIZATION, organization.pk),
-        )
-        if level != Organization.ASSURANCE_STANDARD:
-            _mark_open_nominations_for_review(organization)
+        raise _assurance_conflict_denied(staff, known)
+    try:
+        with transaction.atomic():
+            organization = _lock_organization(organization_id)
+            if _staff_interest_conflict(staff, organization.pk):
+                raise _InterestConflict()
+            _apply_assurance_level(staff, organization, level, reason_code)
+    except _InterestConflict:
+        raise _assurance_conflict_denied(staff, known or organization)
     return organization
+
+
+def _apply_assurance_level(staff, organization, level, reason_code):
+    """Écriture du niveau sous verrou (même niveau : aucun effet, aucune trace)."""
+    old = organization.assurance_level
+    if old == level:
+        return
+    Organization.objects.filter(pk=organization.pk).update(assurance_level=level, updated_at=timezone.now())
+    organization.assurance_level = level
+    record_audit(
+        staff, 'ORG_ASSURANCE_LEVEL_CHANGED', target=organization,
+        details=f"old={old}; new={level}; reason={reason_code}", context=(CONTEXT_ORGANIZATION, organization.pk),
+    )
+    if level != Organization.ASSURANCE_STANDARD:
+        _mark_open_nominations_for_review(organization)
 
 
 # --- Lectures sans effet de bord ---------------------------------------------------------------------------------
@@ -266,7 +346,7 @@ def effective_nomination_status(nomination, now=None) -> str:
     """Statut présenté (contrat §7.3) : une nomination ouverte dont l'échéance est passée est `EXPIRED`."""
     now = now or timezone.now()
     if nomination.status in OPEN_STATUSES and nomination.expires_at <= now:
-        return Nomination.STATUS_EXPIRED
+        return PrimaryAdminNomination.STATUS_EXPIRED
     return nomination.status
 
 
@@ -310,7 +390,7 @@ def list_primary_admin_nominations(actor, organization_id, status_filter=None) -
     if status_filter not in (LIST_OPEN, LIST_CLOSED):
         raise serializers.ValidationError({'status': ["Statut inconnu : « open » ou « closed »."]})
     now = timezone.now()
-    rows = Nomination.objects.filter(organization=organization)
+    rows = PrimaryAdminNomination.objects.filter(organization=organization)
     if role not in (ROLE_OWNER, ROLE_ADMIN):
         rows = rows.filter(target_user_id=actor.pk)
     rows = rows.filter(_open_q(now)) if status_filter == LIST_OPEN else rows.exclude(_open_q(now))
@@ -324,16 +404,16 @@ def list_nominations_for_review(staff, status_filter=None):
     _ensure_staff_permission(
         staff, REVIEW_NOMINATION_PERMISSION, "Vous n'avez pas le droit d'examiner les nominations.",
     )
-    status_filter = status_filter or Nomination.STATUS_PENDING_REVIEW
-    statuses = [value for value, _ in Nomination.STATUS_CHOICES]
+    status_filter = status_filter or PrimaryAdminNomination.STATUS_PENDING_REVIEW
+    statuses = [value for value, _ in PrimaryAdminNomination.STATUS_CHOICES]
     if status_filter not in statuses:
         raise serializers.ValidationError({'status': ["Statut inconnu."]})
     now = timezone.now()
-    rows = Nomination.objects.all()
+    rows = PrimaryAdminNomination.objects.all()
     if status_filter in OPEN_STATUSES:
         rows = rows.filter(status=status_filter, expires_at__gt=now)
-    elif status_filter == Nomination.STATUS_EXPIRED:
-        rows = rows.filter(Q(status=Nomination.STATUS_EXPIRED) | Q(status__in=OPEN_STATUSES, expires_at__lte=now))
+    elif status_filter == PrimaryAdminNomination.STATUS_EXPIRED:
+        rows = rows.filter(Q(status=PrimaryAdminNomination.STATUS_EXPIRED) | Q(status__in=OPEN_STATUSES, expires_at__lte=now))
     else:
         rows = rows.filter(status=status_filter)
     return rows.select_related('organization', 'target_membership__user', 'initiated_by').order_by(
@@ -342,7 +422,7 @@ def list_nominations_for_review(staff, status_filter=None):
 
 
 def _reload(nomination_id):
-    return Nomination.objects.select_related('organization', 'target_membership__user', 'initiated_by').get(
+    return PrimaryAdminNomination.objects.select_related('organization', 'target_membership__user', 'initiated_by').get(
         pk=nomination_id,
     )
 
@@ -377,11 +457,11 @@ def _publish(organization, nomination, change, actor):
 def _void(actor, organization, nomination, reason, now):
     """`PENDING_* -> VOID` (conditionnel), audit `ORG_PRIMARY_ADMIN_NOMINATION_VOIDED`, événement `voided`. Renvoie
     vrai si cette requête l'a invalidée."""
-    done = Nomination.objects.filter(pk=nomination.pk, status__in=OPEN_STATUSES).update(
-        status=Nomination.STATUS_VOID, void_reason=reason, closed_at=now, closed_by=actor, updated_at=now,
+    done = PrimaryAdminNomination.objects.filter(pk=nomination.pk, status__in=OPEN_STATUSES).update(
+        status=PrimaryAdminNomination.STATUS_VOID, void_reason=reason, closed_at=now, closed_by=actor, updated_at=now,
     )
     if done:
-        nomination.status, nomination.void_reason = Nomination.STATUS_VOID, reason
+        nomination.status, nomination.void_reason = PrimaryAdminNomination.STATUS_VOID, reason
         _audit(actor, 'ORG_PRIMARY_ADMIN_NOMINATION_VOIDED', organization, nomination, reason=reason)
         _publish(organization, nomination, CHANGE_VOIDED, actor)
     return bool(done)
@@ -390,7 +470,7 @@ def _void(actor, organization, nomination, reason, now):
 def _void_where(actor, organization, reason, **filters) -> int:
     now = timezone.now()
     voided = 0
-    for nomination in Nomination.objects.filter(organization=organization, status__in=OPEN_STATUSES, **filters):
+    for nomination in PrimaryAdminNomination.objects.filter(organization=organization, status__in=OPEN_STATUSES, **filters):
         voided += _void(actor, organization, nomination, reason, now)
     return voided
 
@@ -410,7 +490,7 @@ def void_nominations_by_initiator(actor, organization, user_id, reason=VOID_INIT
 def void_all_for_user(actor, user_id, reason) -> int:
     """Interface pour la fermeture de compte (ADR 0012, ADR 0010 §15) : invalide toutes les nominations ouvertes où le
     compte est cible ou initiateur, une transaction par organisation, verrou d'organisation en premier."""
-    organization_ids = set(Nomination.objects.filter(
+    organization_ids = set(PrimaryAdminNomination.objects.filter(
         Q(target_user_id=user_id) | Q(initiated_by_id=user_id), status__in=OPEN_STATUSES,
     ).values_list('organization_id', flat=True))
     total = 0
@@ -472,12 +552,13 @@ def _resolve_target(actor, organization, membership_id) -> Membership:
 def create_primary_admin_nomination(
     actor, organization_id, membership_id, kind, my_new_role=None, confirm=False, password=None,
     after_authorization=None,
-) -> Nomination:
+) -> PrimaryAdminNomination:
     """Propose un membre comme administrateur principal (contrat §7.3.1). `PROMOTE` : un administrateur principal de
     plus ; `TRANSFER` : l'initiateur prend `my_new_role` à l'aboutissement. AUCUN rôle ne change ici.
 
-    Ordre : autorisation (`DENY_*`), champs (`kind`, `my_new_role`), cible (404, 400), quota par organisation
-    (`after_authorization`, compté après l'autorisation), ressaisie du mot de passe (AVANT le verrou), puis sous verrou
+    Ordre : autorisation (`DENY_*`), champs (`kind`, `my_new_role`), cible (404, 400), ressaisie du mot de passe (AVANT
+    le verrou), quota par organisation (`after_authorization`, compté seulement après une ressaisie réussie), puis sous
+    verrou
     : tout est revérifié, invariants « une nomination ouverte par cible » et « un remplacement ouvert par
     organisation » (409 `nomination_already_open`), `requires_review` (niveau effectif renforcé), échéance
     (`primary_admin_nomination_ttl_days`). Audit `ORG_PRIMARY_ADMIN_NOMINATION_REQUESTED` ; événement `requested`
@@ -486,23 +567,25 @@ def create_primary_admin_nomination(
     _authorize_primary_admin(actor, organization)
     initiator_new_role = _validate_kind(kind, my_new_role)
     _resolve_target(actor, organization, membership_id)
-    if after_authorization is not None:
-        after_authorization()
     _require_reauthentication(actor, organization, confirm, password, REAUTH_NOMINATE_PRIMARY_ADMIN)
+    if after_authorization is not None:
+        # Après l'autorisation ET une ressaisie réussie (revue S4) : des mots de passe faux ne consomment pas le quota de
+        # l'organisation.
+        after_authorization()
     with transaction.atomic():
         organization = _lock_organization(organization_id)
         _authorize_primary_admin(actor, organization)
         target = _resolve_target(actor, organization, membership_id)
         now = timezone.now()
-        open_rows = Nomination.objects.filter(_open_q(now), organization=organization)
+        open_rows = PrimaryAdminNomination.objects.filter(_open_q(now), organization=organization)
         if open_rows.filter(target_user_id=target.user_id).exists() or (
             kind == KIND_TRANSFER and open_rows.filter(kind=KIND_TRANSFER).exists()
         ):
             raise _already_open_error()
-        nomination = Nomination.objects.create(
+        nomination = PrimaryAdminNomination.objects.create(
             organization=organization, target_membership=target, target_user_id=target.user_id,
             initiated_by=actor, kind=kind, initiator_new_role=initiator_new_role,
-            status=Nomination.STATUS_PENDING_ACCEPTANCE,
+            status=PrimaryAdminNomination.STATUS_PENDING_ACCEPTANCE,
             requires_review=requires_enhanced_verification(organization),
             expires_at=now + timedelta(days=get_identity_settings().primary_admin_nomination_ttl_days),
         )
@@ -516,11 +599,11 @@ def create_primary_admin_nomination(
 
 # --- Application et revalidation ----------------------------------------------------------------------------------
 
-def _get_locked_nomination(organization, nomination_id, **filters) -> Nomination:
+def _get_locked_nomination(organization, nomination_id, **filters) -> PrimaryAdminNomination:
     """Nomination de CETTE organisation (verrou de ligne, après celui de l'organisation) ; sinon 404 uniforme."""
     parsed = parse_uuid(nomination_id)
     nomination = (
-        Nomination.objects.select_for_update().filter(pk=parsed, organization=organization, **filters).first()
+        PrimaryAdminNomination.objects.select_for_update().filter(pk=parsed, organization=organization, **filters).first()
         if parsed is not None else None
     )
     if nomination is None:
@@ -571,12 +654,12 @@ def _apply_nomination(actor, organization, nomination, now, **closing):
     `ORG_PRIMARY_ADMIN_NOMINATION_COMPLETED` (+ `ORG_OWNERSHIP_TRANSFERRED` pour `TRANSFER`, compatibilité des
     rapports) ; événement `completed`. Les autres nominations ouvertes de la cible sont invalidées (`superseded`) par
     `_apply_role_change`."""
-    taken = Nomination.objects.filter(pk=nomination.pk, status=nomination.status, expires_at__gt=now).update(
-        status=Nomination.STATUS_COMPLETED, closed_at=now, closed_by=actor, updated_at=now, **closing,
+    taken = PrimaryAdminNomination.objects.filter(pk=nomination.pk, status=nomination.status, expires_at__gt=now).update(
+        status=PrimaryAdminNomination.STATUS_COMPLETED, closed_at=now, closed_by=actor, updated_at=now, **closing,
     )
     if not taken:
         raise _not_pending_error()
-    nomination.status = Nomination.STATUS_COMPLETED
+    nomination.status = PrimaryAdminNomination.STATUS_COMPLETED
     extra = f"via=nomination; nomination={nomination.pk}"
     target = Membership.objects.get(pk=nomination.target_membership_id)
     _apply_role_change(
@@ -610,7 +693,7 @@ def _apply_nomination(actor, organization, nomination, now, **closing):
 
 # --- Côté cible : accepter, refuser --------------------------------------------------------------------------------
 
-def accept_primary_admin_nomination(user, organization_id, nomination_id, confirm=False) -> Nomination:
+def accept_primary_admin_nomination(user, organization_id, nomination_id, confirm=False) -> PrimaryAdminNomination:
     """La cible accepte (contrat §7.3.3) : `confirm: true` (pas de mot de passe : elle reçoit un rôle, elle n'en donne
     pas). Sous verrou : appelant membre (`DENY_*`), nomination de cette organisation qui le VISE (sinon 404
     identique), `PENDING_ACCEPTANCE` non échue (409), revalidation complète (cible, initiateur ; sinon `VOID` et 409).
@@ -621,11 +704,13 @@ def accept_primary_admin_nomination(user, organization_id, nomination_id, confir
     with transaction.atomic():
         organization = _lock_organization(organization_id)
         _authorize_member(user, organization, 'org.view_internal')
+        if not is_organization_operational(organization):
+            raise ContextDenied(DENY_OBJECT_STATE, "Cette organisation n'accepte pas cette action.")
         nomination = _get_locked_nomination(organization, nomination_id, target_user_id=user.pk)
         if confirm is not True:
             raise _confirmation_required_error()
         now = timezone.now()
-        if effective_nomination_status(nomination, now) != Nomination.STATUS_PENDING_ACCEPTANCE:
+        if effective_nomination_status(nomination, now) != PrimaryAdminNomination.STATUS_PENDING_ACCEPTANCE:
             raise _not_pending_error()
         voided = _revalidate(user, organization, nomination, now)
         if voided is None:
@@ -635,16 +720,16 @@ def accept_primary_admin_nomination(user, organization_id, nomination_id, confir
                 requires_review=str(review).lower(),
             )
             if review:
-                moved = Nomination.objects.filter(
-                    pk=nomination.pk, status=Nomination.STATUS_PENDING_ACCEPTANCE, expires_at__gt=now,
+                moved = PrimaryAdminNomination.objects.filter(
+                    pk=nomination.pk, status=PrimaryAdminNomination.STATUS_PENDING_ACCEPTANCE, expires_at__gt=now,
                 ).update(
-                    status=Nomination.STATUS_PENDING_REVIEW, requires_review=True, accepted_at=now,
+                    status=PrimaryAdminNomination.STATUS_PENDING_REVIEW, requires_review=True, accepted_at=now,
                     expires_at=now + timedelta(days=get_identity_settings().primary_admin_review_ttl_days),
                     updated_at=now,
                 )
                 if not moved:
                     raise _not_pending_error()
-                nomination.status, nomination.requires_review = Nomination.STATUS_PENDING_REVIEW, True
+                nomination.status, nomination.requires_review = PrimaryAdminNomination.STATUS_PENDING_REVIEW, True
                 _publish(organization, nomination, CHANGE_REVIEW_REQUESTED, user)
             else:
                 _apply_nomination(user, organization, nomination, now, accepted_at=now)
@@ -654,22 +739,24 @@ def accept_primary_admin_nomination(user, organization_id, nomination_id, confir
 
 
 def decline_primary_admin_nomination(user, organization_id, nomination_id):
-    """La cible refuse (contrat §7.3.3) : `PENDING_ACCEPTANCE -> DECLINED` (conditionnel). Mêmes refus que
-    l'acceptation. Audit `ORG_PRIMARY_ADMIN_NOMINATION_DECLINED` ; événement `declined`."""
+    """La cible refuse (contrat §7.3.3) : `PENDING_ACCEPTANCE -> DECLINED`, ou RETIRE son acceptation tant que la revue
+    est en cours (`PENDING_REVIEW -> DECLINED` : consentement révocable, décision du chef de projet, revue S4),
+    conditionnel. Mêmes refus d'accès que l'acceptation (sauf l'état opérationnel : refuser reste possible). Audit
+    `ORG_PRIMARY_ADMIN_NOMINATION_DECLINED` (`phase=acceptance|review`) ; événement `declined`."""
     with transaction.atomic():
         organization = _lock_organization(organization_id)
         _authorize_member(user, organization, 'org.view_internal')
         nomination = _get_locked_nomination(organization, nomination_id, target_user_id=user.pk)
         now = timezone.now()
-        done = effective_nomination_status(nomination, now) == Nomination.STATUS_PENDING_ACCEPTANCE and (
-            Nomination.objects.filter(
-                pk=nomination.pk, status=Nomination.STATUS_PENDING_ACCEPTANCE, expires_at__gt=now,
-            ).update(status=Nomination.STATUS_DECLINED, closed_at=now, closed_by=user, updated_at=now)
-        )
+        current = effective_nomination_status(nomination, now)
+        done = current in OPEN_STATUSES and PrimaryAdminNomination.objects.filter(
+            pk=nomination.pk, status=current, expires_at__gt=now,
+        ).update(status=PrimaryAdminNomination.STATUS_DECLINED, closed_at=now, closed_by=user, updated_at=now)
         if not done:
             raise _not_pending_error()
-        nomination.status = Nomination.STATUS_DECLINED
-        _audit(user, 'ORG_PRIMARY_ADMIN_NOMINATION_DECLINED', organization, nomination)
+        nomination.status = PrimaryAdminNomination.STATUS_DECLINED
+        phase = 'review' if current == PrimaryAdminNomination.STATUS_PENDING_REVIEW else 'acceptance'
+        _audit(user, 'ORG_PRIMARY_ADMIN_NOMINATION_DECLINED', organization, nomination, phase=phase)
         _publish(organization, nomination, CHANGE_DECLINED, user)
 
 
@@ -689,12 +776,12 @@ def cancel_primary_admin_nomination(actor, organization_id, nomination_id):
         if not (_is_primary_admin(membership) or nomination.initiated_by_id == actor.pk):
             raise ContextDenied(DENY_PERMISSION, "Vous ne pouvez pas annuler cette nomination.")
         now = timezone.now()
-        done = effective_nomination_status(nomination, now) in OPEN_STATUSES and Nomination.objects.filter(
+        done = effective_nomination_status(nomination, now) in OPEN_STATUSES and PrimaryAdminNomination.objects.filter(
             _open_q(now), pk=nomination.pk,
-        ).update(status=Nomination.STATUS_CANCELLED, closed_at=now, closed_by=actor, updated_at=now)
+        ).update(status=PrimaryAdminNomination.STATUS_CANCELLED, closed_at=now, closed_by=actor, updated_at=now)
         if not done:
             raise _not_pending_error()
-        nomination.status = Nomination.STATUS_CANCELLED
+        nomination.status = PrimaryAdminNomination.STATUS_CANCELLED
         _audit(actor, 'ORG_PRIMARY_ADMIN_NOMINATION_CANCELLED', organization, nomination)
         _publish(organization, nomination, CHANGE_CANCELLED, actor)
 
@@ -702,6 +789,8 @@ def cancel_primary_admin_nomination(actor, organization_id, nomination_id):
 # --- Revue par l'équipe Vérification ----------------------------------------------------------------------------
 
 def _interest_conflict_denied(staff, nomination):
+    """Refus pour conflit d'intérêts : journalisé HORS transaction, même réponse que le contrôle soit fait avant ou
+    sous le verrou."""
     record_audit(
         staff, 'ORG_PRIMARY_ADMIN_NOMINATION_REVIEW_DENIED', target=nomination,
         details=f"organization={nomination.organization_id}; reason=interest_conflict",
@@ -714,11 +803,12 @@ def _interest_conflict_denied(staff, nomination):
     )
 
 
-def review_primary_admin_nomination(staff, nomination_id, decision, reason_code) -> Nomination:
+def review_primary_admin_nomination(staff, nomination_id, decision, reason_code) -> PrimaryAdminNomination:
     """Décision de l'équipe Vérification sur une nomination `PENDING_REVIEW` (contrat §7.3.5). Permission
-    `identity.review_primaryadminnomination` (groupe « Vérification » seul) ; conflit d'intérêts (initiateur, cible,
+    `identity.review_primaryadminnomination` (groupe « Vérification » seul ; un superutilisateur doit en être membre) ;
+    conflit d'intérêts (initiateur, cible,
     créateur, membre ou ancien membre de l'organisation, personne en attente de confirmation) : 403 `DENY_PERMISSION`,
-    refus journalisé hors transaction. `APPROVE` : revalidation complète (cible, initiateur : sinon `VOID` et 409 ;
+    refus journalisé hors transaction (aussi s'il n'apparaît que sous verrou). `APPROVE` : revalidation complète (cible, initiateur : sinon `VOID` et 409 ;
     organisation suspendue ou archivée, cible indisponible : refus, la nomination reste en revue) puis aboutissement ;
     `REJECT` : `REJECTED`. Audit `ORG_PRIMARY_ADMIN_NOMINATION_REVIEWED` (`decision`, `review_reason`)."""
     _ensure_staff_permission(
@@ -729,30 +819,42 @@ def review_primary_admin_nomination(staff, nomination_id, decision, reason_code)
     if reason_code not in REVIEW_REASONS:
         raise serializers.ValidationError({'reason_code': ["Motif inconnu."]})
     parsed = parse_uuid(nomination_id)
-    known = Nomination.objects.filter(pk=parsed).first() if parsed is not None else None
+    known = PrimaryAdminNomination.objects.filter(pk=parsed).first() if parsed is not None else None
     if known is None:
         raise _not_found_error()
     if _staff_interest_conflict(staff, known.organization_id, known.initiated_by_id, known.target_user_id):
         raise _interest_conflict_denied(staff, known)
+    try:
+        voided = _review_locked(staff, known, decision, reason_code)
+    except _InterestConflict:
+        raise _interest_conflict_denied(staff, known)
+    if voided is not None:
+        raise _not_pending_error()
+    return _reload(known.pk)
+
+
+def _review_locked(staff, known, decision, reason_code):
+    """Corps transactionnel de la décision. Renvoie le motif d'invalidation éventuel (la transaction est alors
+    validée : l'invalidation est conservée)."""
     voided = None
     with transaction.atomic():
         organization = _lock_organization(known.organization_id)
         nomination = _get_locked_nomination(organization, known.pk)
         if _staff_interest_conflict(staff, organization.pk, nomination.initiated_by_id, nomination.target_user_id):
-            raise ContextDenied(DENY_PERMISSION, "Vous ne pouvez pas décider de cette nomination.")
+            raise _InterestConflict()
         now = timezone.now()
-        if effective_nomination_status(nomination, now) != Nomination.STATUS_PENDING_REVIEW:
+        if effective_nomination_status(nomination, now) != PrimaryAdminNomination.STATUS_PENDING_REVIEW:
             raise _not_pending_error()
         if decision == DECISION_REJECT:
-            done = Nomination.objects.filter(
-                pk=nomination.pk, status=Nomination.STATUS_PENDING_REVIEW, expires_at__gt=now,
+            done = PrimaryAdminNomination.objects.filter(
+                pk=nomination.pk, status=PrimaryAdminNomination.STATUS_PENDING_REVIEW, expires_at__gt=now,
             ).update(
-                status=Nomination.STATUS_REJECTED, reviewed_by=staff, review_reason=reason_code, closed_at=now,
+                status=PrimaryAdminNomination.STATUS_REJECTED, reviewed_by=staff, review_reason=reason_code, closed_at=now,
                 closed_by=staff, updated_at=now,
             )
             if not done:
                 raise _not_pending_error()
-            nomination.status = Nomination.STATUS_REJECTED
+            nomination.status = PrimaryAdminNomination.STATUS_REJECTED
             _audit(
                 staff, 'ORG_PRIMARY_ADMIN_NOMINATION_REVIEWED', organization, nomination, decision='reject',
                 review_reason=reason_code,
@@ -770,9 +872,7 @@ def review_primary_admin_nomination(staff, nomination_id, decision, reason_code)
                     review_reason=reason_code,
                 )
                 _apply_nomination(staff, organization, nomination, now, reviewed_by=staff, review_reason=reason_code)
-    if voided is not None:
-        raise _not_pending_error()
-    return _reload(nomination.pk)
+    return voided
 
 
 # --- Tâches planifiées -----------------------------------------------------------------------------------------
@@ -783,16 +883,16 @@ def expire_primary_admin_nominations(now=None) -> int:
     nomination, événement `expired` (l'initiateur doit savoir ; peu nombreuses). Idempotente. Renvoie leur nombre."""
     now = now or timezone.now()
     expired = 0
-    for pk in list(Nomination.objects.filter(status__in=OPEN_STATUSES, expires_at__lte=now).values_list(
+    for pk in list(PrimaryAdminNomination.objects.filter(status__in=OPEN_STATUSES, expires_at__lte=now).values_list(
         'pk', flat=True,
     )):
         with transaction.atomic():
-            done = Nomination.objects.filter(pk=pk, status__in=OPEN_STATUSES, expires_at__lte=now).update(
-                status=Nomination.STATUS_EXPIRED, closed_at=now, closed_by=None, updated_at=now,
+            done = PrimaryAdminNomination.objects.filter(pk=pk, status__in=OPEN_STATUSES, expires_at__lte=now).update(
+                status=PrimaryAdminNomination.STATUS_EXPIRED, closed_at=now, closed_by=None, updated_at=now,
             )
             if not done:
                 continue
-            nomination = Nomination.objects.select_related('organization').get(pk=pk)
+            nomination = PrimaryAdminNomination.objects.select_related('organization').get(pk=pk)
             _audit(None, 'ORG_PRIMARY_ADMIN_NOMINATION_EXPIRED', nomination.organization, nomination)
             _publish(nomination.organization, nomination, CHANGE_EXPIRED, None)
             expired += 1
@@ -806,10 +906,10 @@ def purge_closed_nominations(now=None) -> int:
     purged = 0
     while True:
         ids = list(
-            Nomination.objects.exclude(status__in=OPEN_STATUSES).filter(closed_at__lt=limit)
+            PrimaryAdminNomination.objects.exclude(status__in=OPEN_STATUSES).filter(closed_at__lt=limit)
             .values_list('pk', flat=True)[:PURGE_BATCH_SIZE]
         )
         if not ids:
             return purged
-        Nomination.objects.filter(pk__in=ids).delete()
+        PrimaryAdminNomination.objects.filter(pk__in=ids).delete()
         purged += len(ids)

@@ -821,11 +821,14 @@ def update_organization(actor, organization_id, **changes) -> Organization:
                 current = set(OrganizationCategory.objects.filter(
                     organization=organization).values_list('category_id', flat=True))
                 if current != set(values['category_ids']):
-                    _set_categories(organization, values['category_ids'])
-                    touched.append('category_ids')
-                    # Une catégorie sensible relève le niveau d'assurance stocké, jamais ne l'abaisse (ADR 0010 D6).
                     from .governance import raise_assurance_level_from_categories
 
+                    # Niveau d'assurance (ADR 0010 D6, correction S4) : le niveau effectif ACTUEL est d'abord persisté
+                    # (retirer une catégorie sensible ne fait jamais sortir de la vérification renforcée), puis celui
+                    # des nouvelles catégories ; seul le personnel Vérification l'abaisse.
+                    raise_assurance_level_from_categories(organization)
+                    _set_categories(organization, values['category_ids'])
+                    touched.append('category_ids')
                     raise_assurance_level_from_categories(organization)
             if not touched:
                 return organization

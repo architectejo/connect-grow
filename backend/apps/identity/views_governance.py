@@ -22,6 +22,7 @@ from .services import (
     accept_primary_admin_nomination, cancel_primary_admin_nomination, create_primary_admin_nomination,
     decline_primary_admin_nomination, effective_nomination_status, list_nominations_for_review,
     list_primary_admin_nominations, public_display_name, review_primary_admin_nomination,
+    reviewer_conflict_organization_ids,
 )
 from .throttles import (
     NominationCreateOrgThrottle, OrganizationSensitiveThrottle, OrganizationWriteThrottle, StaffReviewThrottle,
@@ -71,6 +72,8 @@ class NominationOrganizationSchemaSerializer(serializers.Serializer):
 @extend_schema_serializer(component_name='StaffPrimaryAdminNomination')
 class StaffNominationSchemaSerializer(NominationSchemaSerializer):
     organization = NominationOrganizationSchemaSerializer()
+    # Vrai si l'appelant est en conflit d'intérêts sur ce dossier (il ne peut pas en décider, revue S4).
+    reviewer_conflict = serializers.BooleanField()
 
 
 def _page_schema(name, item):
@@ -135,11 +138,15 @@ def serialize_nomination(nomination, actor, now, listing=None):
     }
 
 
-def serialize_staff_nomination(nomination, now):
+def serialize_staff_nomination(nomination, now, staff, conflict_organization_ids):
     """Élément de la file Vérification : objet de base (sans drapeaux propres à un membre) + organisation (avec son
-    niveau d'assurance, réservé au personnel)."""
+    niveau d'assurance, réservé au personnel) + `reviewer_conflict` (l'appelant ne peut pas décider de ce dossier)."""
     organization = nomination.organization
+    conflict = nomination.organization_id in conflict_organization_ids or staff.pk in (
+        nomination.initiated_by_id, nomination.target_user_id,
+    )
     return {
+        'reviewer_conflict': conflict,
         **serialize_nomination(nomination, None, now),
         'organization': {
             'id': str(organization.pk), 'name': organization.name, 'org_type': organization.org_type,
@@ -282,8 +289,9 @@ class StaffNominationsView(APIView):
         paginator = StandardPagination()
         page = paginator.paginate_queryset(queryset, request, view=self)
         now = timezone.now()
+        conflicts = reviewer_conflict_organization_ids(request.user)
         return _private(paginator.get_paginated_response(
-            [serialize_staff_nomination(nomination, now) for nomination in page],
+            [serialize_staff_nomination(nomination, now, request.user, conflicts) for nomination in page],
         ))
 
 
@@ -310,5 +318,7 @@ class StaffNominationDecisionView(APIView):
         nomination = review_primary_admin_nomination(
             request.user, nomination_id, data.get('decision'), data.get('reason_code'),
         )
-        return _private(Response(serialize_staff_nomination(nomination, timezone.now())))
+        return _private(Response(serialize_staff_nomination(
+            nomination, timezone.now(), request.user, reviewer_conflict_organization_ids(request.user),
+        )))
 

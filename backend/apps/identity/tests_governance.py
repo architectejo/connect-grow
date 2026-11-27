@@ -685,7 +685,8 @@ class ReviewTests(Base):
         body = login(self.reviewer).get(STAFF).json()
         self.assertEqual(body['count'], 1)
         row = body['results'][0]
-        self.assertEqual(set(row), NOMINATION_KEYS | {'organization'})
+        self.assertEqual(set(row), NOMINATION_KEYS | {'organization', 'reviewer_conflict'})
+        self.assertFalse(row['reviewer_conflict'])
         self.assertEqual(set(row['organization']), {'id', 'name', 'org_type', 'assurance_level'})
         self.assertFalse(row['can_cancel'] or row['is_mine'] or row['is_target_me'])
         self.assertEqual(login(self.reviewer).get(STAFF, {'status': 'INCONNU'}).status_code, 400)
@@ -1017,3 +1018,230 @@ class NoCommercialRightTests(TestCase):
                 continue
             for parameter in inspect.signature(func).parameters:
                 self.assertFalse(any(word in parameter.lower() for word in forbidden), (name, parameter))
+
+
+# --- Corrections de la relecture et de l'audit S4 (L1-01-B9) ------------------------------------------------------
+
+def verification_superuser(label, in_group=True):
+    user = User.objects.create_superuser(email=f'{label}@example.com', password=PASSWORD, full_name=f'Nom {label}')
+    if in_group:
+        call_command('setup_roles', verbosity=0)
+        user.groups.add(Group.objects.get(name='Vérification'))
+    return User.objects.get(pk=user.pk)
+
+
+class CategoryLevelPersistenceTests(Base):
+    """MAJEURE S4 : le niveau stocké ne baisse jamais par le retrait d'une catégorie ni par une modification de la
+    liste des catégories sensibles ; seul `set_organization_assurance_level` l'abaisse."""
+
+    def setUp(self):
+        super().setUp()
+        self.category = Category.objects.create(name='Mobile Money S4')
+        OrganizationCategory.objects.create(organization=self.org, category_id=self.category.pk)
+        self.root = verification_superuser('racine-s4')
+        self.client.force_login(self.root)
+
+    def stored(self):
+        return Organization.objects.get(pk=self.org.pk).assurance_level
+
+    def inscribe(self, level='ENHANCED'):
+        response = self.client.post('/admin/identity/highassurancecategory/add/', {
+            'category_id': str(self.category.pk), 'level': level, 'note': '',
+        })
+        self.assertEqual(response.status_code, 302)
+        return HighAssuranceCategory.objects.get(category_id=self.category.pk)
+
+    def test_inscription_raises_the_stored_level_and_the_open_nominations(self):
+        nomination = self.nominate()
+        self.assertFalse(nomination.requires_review)
+        self.inscribe()
+        self.assertEqual(self.stored(), 'ENHANCED')
+        self.assertTrue(N.objects.get(pk=nomination.pk).requires_review)
+        entry = AuditLog.objects.get(action='ORG_ASSURANCE_LEVEL_CHANGED')
+        self.assertEqual(entry.details, 'old=STANDARD; new=ENHANCED; reason=category')
+        self.assertTrue(AuditLog.objects.filter(action='HIGH_ASSURANCE_CATEGORY_CHANGED').exists())
+
+    def test_an_administrator_removing_the_category_cannot_leave_enhanced_verification(self):
+        HighAssuranceCategory.objects.create(category_id=self.category.pk, level='ENHANCED')  # inscrite après coup
+        self.assertEqual(self.stored(), 'STANDARD')  # état d'avant la correction : seul l'effectif était renforcé
+        services.update_organization(self.users[ADMIN], self.org.pk, category_ids=[])
+        self.assertEqual(self.stored(), 'ENHANCED')
+        self.assertTrue(self.nominate().requires_review)
+        _, second = self.add_owner()
+        response = login(self.owner).patch(
+            url_member(self.org, second), {'role': ADMIN, 'confirm': True, 'password': PASSWORD}, format='json',
+        )
+        self.assertEqual(response.json()['code'], 'primary_admin_change_requires_verification')
+
+    def test_lowering_or_deleting_the_category_keeps_the_acquired_level(self):
+        row = self.inscribe('PRE_VERIFICATION')
+        Organization.objects.filter(pk=self.org.pk).update(assurance_level='STANDARD')  # niveau non persisté
+        response = self.client.post(f'/admin/identity/highassurancecategory/{row.pk}/change/', {
+            'category_id': str(self.category.pk), 'level': 'ENHANCED', 'note': '',
+        })
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.stored(), 'PRE_VERIFICATION')
+        Organization.objects.filter(pk=self.org.pk).update(assurance_level='STANDARD')
+        response = self.client.post(f'/admin/identity/highassurancecategory/{row.pk}/delete/', {'post': 'yes'})
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(HighAssuranceCategory.objects.exists())
+        self.assertEqual(self.stored(), 'ENHANCED')  # niveau effectif au moment de la suppression
+        services.update_organization(self.owner, self.org.pk, category_ids=[])
+        self.assertEqual(self.stored(), 'ENHANCED')
+        verifier = staff_with('set_assurance_level', label='verif-abaisse')
+        services.set_organization_assurance_level(verifier, self.org.pk, 'STANDARD', 'documents_reviewed')
+        self.assertEqual(self.stored(), 'STANDARD')  # seul chemin d'abaissement
+
+    def test_catch_up_command_is_idempotent_and_audited(self):
+        HighAssuranceCategory.objects.create(category_id=self.category.pk, level='PRE_VERIFICATION')
+        nomination = self.nominate()
+        N.objects.filter(pk=nomination.pk).update(requires_review=False)
+        call_command('persist_assurance_levels', verbosity=0)
+        call_command('persist_assurance_levels', verbosity=0)
+        self.assertEqual(self.stored(), 'PRE_VERIFICATION')
+        self.assertEqual(AuditLog.objects.filter(action='ORG_ASSURANCE_LEVEL_CHANGED').count(), 1)
+        self.assertTrue(N.objects.get(pk=nomination.pk).requires_review)
+        self.assertEqual(services.persist_all_category_assurance_levels(), 0)
+
+
+class ReviewFixesS4Tests(Base):
+    def post(self, password=PASSWORD, target=EDITOR):
+        return login(self.owner).post(url_nominations(self.org), {
+            'membership_id': str(self.memberships[target].pk), 'kind': 'PROMOTE', 'confirm': True,
+            'password': password,
+        }, format='json')
+
+    def test_org_quota_is_counted_only_after_a_successful_reauthentication(self):
+        rates = {**SimpleRateThrottle.THROTTLE_RATES, 'nomination_create_org': '1/day'}
+        with mock.patch.object(SimpleRateThrottle, 'THROTTLE_RATES', rates):
+            for _ in range(2):
+                self.assertEqual(self.post(password='faux').status_code, 403)
+            self.assertEqual(self.post().status_code, 201)
+            self.assertEqual(self.post(target=ANALYST).status_code, 429)
+
+    def test_reauthentication_limiter_on_nomination_creation(self):
+        codes = [self.post(password='faux').status_code for _ in range(6)]
+        self.assertEqual(codes, [403] * 5 + [429])
+        self.assertEqual(self.post().status_code, 429)  # même le bon mot de passe, tant que le délai court
+        self.assertFalse(N.objects.exists())
+
+    def test_superuser_must_belong_to_the_verification_group(self):
+        self.enhance()
+        nomination = self.nominate()
+        services.accept_primary_admin_nomination(self.users[EDITOR], self.org.pk, nomination.pk, confirm=True)
+        outsider_root = verification_superuser('racine-hors-groupe', in_group=False)
+        self.assertRaisesCode(
+            DENY_PERMISSION, services.review_primary_admin_nomination, outsider_root, nomination.pk, 'APPROVE',
+            'authority_confirmed',
+        )
+        self.assertRaisesCode(
+            DENY_PERMISSION, services.set_organization_assurance_level, outsider_root, self.org.pk, 'STANDARD', 'other',
+        )
+        self.assertEqual(login(outsider_root).get(STAFF).status_code, 403)
+        member_root = verification_superuser('racine-verif')
+        services.review_primary_admin_nomination(member_root, nomination.pk, 'APPROVE', 'authority_confirmed')
+        self.assertEqual(self.role_of(EDITOR), OWNER)
+
+    def test_staff_queue_marks_conflicts_and_the_admin_hides_them(self):
+        self.enhance()
+        nomination = self.nominate()
+        services.accept_primary_admin_nomination(self.users[EDITOR], self.org.pk, nomination.pk, confirm=True)
+        reviewer = staff_with('review_primaryadminnomination', 'view_primaryadminnomination', label='verif-ancien')
+        Membership.objects.create(organization=self.org, user=reviewer, role=MEMBER, status=Membership.STATUS_REVOKED)
+        row = login(reviewer).get(STAFF).json()['results'][0]
+        self.assertTrue(row['reviewer_conflict'])
+        request = RequestFactory().get('/')
+        request.user = reviewer
+        queue = PrimaryAdminNominationAdmin(PrimaryAdminNomination, admin.site)
+        self.assertFalse(queue.get_queryset(request).exists())
+        request.user = staff_with('review_primaryadminnomination', 'view_primaryadminnomination', label='verif-libre')
+        self.assertEqual(list(queue.get_queryset(request)), [N.objects.get(pk=nomination.pk)])
+
+    def test_target_may_withdraw_its_acceptance_during_review(self):
+        self.enhance()
+        nomination = self.nominate()
+        services.accept_primary_admin_nomination(self.users[EDITOR], self.org.pk, nomination.pk, confirm=True)
+        response = login(self.users[EDITOR]).post(url_action(self.org, nomination, 'decline'))
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(self.status_of(nomination), N.STATUS_DECLINED)
+        self.assertIn('phase=review', AuditLog.objects.get(action='ORG_PRIMARY_ADMIN_NOMINATION_DECLINED').details)
+        reviewer = staff_with('review_primaryadminnomination', label='verif-trop-tard')
+        self.assertRaisesCode(
+            'nomination_not_pending', services.review_primary_admin_nomination, reviewer, nomination.pk, 'APPROVE',
+            'authority_confirmed',
+        )
+        self.assertEqual(self.role_of(EDITOR), EDITOR)
+
+    def test_failed_completion_leaves_everything_unchanged(self):
+        nomination = self.nominate()
+        audits, events = AuditLog.objects.count(), OutboxEvent.objects.count()
+        error = services.OrganizationError("x", 'last_effective_owner')
+        with mock.patch('apps.identity.governance._apply_role_change', side_effect=error):
+            response = login(self.users[EDITOR]).post(
+                url_action(self.org, nomination, 'accept'), {'confirm': True}, format='json',
+            )
+        self.assertEqual((response.status_code, response.json()['code']), (409, 'last_effective_owner'))
+        self.assertEqual(self.status_of(nomination), N.STATUS_PENDING_ACCEPTANCE)
+        self.assertEqual((self.role_of(EDITOR), self.role_of(OWNER)), (EDITOR, OWNER))
+        self.assertEqual((AuditLog.objects.count(), OutboxEvent.objects.count()), (audits, events))
+
+    def test_acceptance_requires_an_operational_organization(self):
+        nomination = self.nominate()
+        with mock.patch('apps.identity.governance.is_organization_operational', return_value=False):
+            self.assertRaisesCode(
+                DENY_OBJECT_STATE, services.accept_primary_admin_nomination, self.users[EDITOR], self.org.pk,
+                nomination.pk, confirm=True,
+            )
+        self.assertEqual(self.status_of(nomination), N.STATUS_PENDING_ACCEPTANCE)
+
+    def test_conflict_found_under_the_lock_is_journaled_with_the_same_answer(self):
+        self.enhance()
+        nomination = self.nominate()
+        services.accept_primary_admin_nomination(self.users[EDITOR], self.org.pk, nomination.pk, confirm=True)
+        reviewer = staff_with('review_primaryadminnomination', 'set_assurance_level', label='verif-course')
+        Membership.objects.create(organization=self.org, user=reviewer, role=MEMBER)  # pour la référence
+        first = self.assertRaisesCode(
+            DENY_PERMISSION, services.review_primary_admin_nomination, reviewer, nomination.pk, 'APPROVE', 'other',
+        )
+        Membership.objects.filter(organization=self.org, user=reviewer).delete()
+        with mock.patch('apps.identity.governance._staff_interest_conflict', side_effect=[False, True]):
+            under_lock = self.assertRaisesCode(
+                DENY_PERMISSION, services.review_primary_admin_nomination, reviewer, nomination.pk, 'APPROVE', 'other',
+            )
+        self.assertEqual(str(first.detail), str(under_lock.detail))
+        self.assertEqual(AuditLog.objects.filter(action='ORG_PRIMARY_ADMIN_NOMINATION_REVIEW_DENIED').count(), 2)
+        self.assertEqual(self.status_of(nomination), N.STATUS_PENDING_REVIEW)
+        with mock.patch('apps.identity.governance._staff_interest_conflict', side_effect=[False, True]):
+            self.assertRaisesCode(
+                'interest_conflict', services.set_organization_assurance_level, reviewer, self.org.pk, 'STANDARD',
+                'other',
+            )
+        self.assertTrue(AuditLog.objects.filter(action='ORG_ASSURANCE_LEVEL_DENIED').exists())
+        self.assertEqual(Organization.objects.get(pk=self.org.pk).assurance_level, 'ENHANCED')
+
+    def test_admin_actions_report_field_errors_and_level_differences(self):
+        from rest_framework import serializers as drf_serializers
+
+        from .admin import OrganizationAdmin, _run_each
+        model_admin = OrganizationAdmin(Organization, admin.site)
+        request = RequestFactory().post('/')
+        request.user = verification_superuser('racine-admin')
+        request._messages = mock.MagicMock()
+
+        def invalid(_):
+            raise drf_serializers.ValidationError({'level': ['x']})
+
+        _run_each(model_admin, request, [self.org], invalid)  # refus compté, pas d'erreur 500
+        category = Category.objects.create(name='Banques S4')
+        HighAssuranceCategory.objects.create(category_id=category.pk, level='ENHANCED')
+        OrganizationCategory.objects.create(organization=self.org, category_id=category.pk)
+        with mock.patch.object(model_admin, 'message_user') as message_user:
+            model_admin._set_level(
+                request, Organization.objects.get(pk=self.org.pk), {'level': 'STANDARD', 'reason_code': 'other'},
+            )
+        self.assertIn('niveau effectif ENHANCED', message_user.call_args[0][1])
+
+    def test_action_form_keeps_select_across(self):
+        from django.template.loader import get_template
+        source = get_template('admin/identity/action_form.html').template.source
+        self.assertIn('name="select_across"', source)

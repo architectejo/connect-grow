@@ -277,11 +277,12 @@ Changement de comportement existant : `POST organizations/<id>/leave/` peut main
   "requires_review": false,
   "created_at": "...", "expires_at": "...", "decided_at": null,
   "is_target_me": false,
+  "is_mine": true,
   "can_cancel": true
 }
 ```
 
-`status` est **effectif** : une nomination ouverte échue est présentée `EXPIRED`. `initiator_new_role` vaut `null` pour `PROMOTE`. `target.membership_id` peut désigner une appartenance terminée (nomination close) : le front n'en fait pas un lien. `can_cancel` : vrai si l'appelant est l'initiateur ou un Administrateur principal effectif et que la nomination est ouverte. Jamais de téléphone, d'e-mail, de nom complet ni d'identifiant de compte.
+`status` est **effectif** : une nomination ouverte échue est présentée `EXPIRED`. `initiator_new_role` vaut `null` pour `PROMOTE`. `target.membership_id` peut désigner une appartenance terminée (nomination close) : le front n'en fait pas un lien. `can_cancel` : vrai si l'appelant est l'initiateur ou un Administrateur principal effectif et que la nomination est ouverte. `is_mine` (ajout L1-01-B9, Q-D2-4) : vrai si l'appelant est l'initiateur (« Proposé(e) par vous »). Jamais de téléphone, d'e-mail, de nom complet ni d'identifiant de compte.
 
 #### 7.3.1 Créer
 
@@ -308,7 +309,7 @@ Changement de comportement existant : `POST organizations/<id>/leave/` peut main
 `POST ID organizations/<uuid:pk>/primary-admin-nominations/<uuid:nomination_id>/decline/` — pas de corps.
 
 - `accept` : `200` + `PrimaryAdminNomination` avec `status = COMPLETED` (la cible est Administrateur principal dès la requête suivante ; pour `TRANSFER`, l'initiateur a pris `initiator_new_role`) **ou** `status = PENDING_REVIEW` (organisation à vérification renforcée : aucun rôle ne change avant la décision de l'équipe Vérification).
-- `decline` : `204`.
+- `decline` : `204`. Depuis `PENDING_ACCEPTANCE` (refus) **ou** `PENDING_REVIEW` (la personne proposée **retire son acceptation** pendant la revue : consentement révocable, décision du chef de projet, revue S4 de L1-01-B9) ; la nomination passe à `DECLINED`.
 - Erreurs : `404 nomination_not_found` (inexistante, autre organisation, ou l'appelant n'est pas la cible : réponse identique) ; `409 nomination_not_pending` (décidée, annulée, échue, invalidée) ; `400 confirmation_required` (accept) ; `403 DENY_SECURITY` (compte restreint, organisation suspendue) ; `403 DENY_OBJECT_STATE` (archivée) ; `409 last_owner` / `409 last_effective_owner` (`TRANSFER` qui violerait un invariant : la nomination reste ouverte) ; `429`.
 
 #### 7.3.4 Annuler
@@ -317,7 +318,7 @@ Changement de comportement existant : `POST organizations/<id>/leave/` peut main
 
 #### 7.3.5 Revue par l'équipe Vérification (personnel ; aucun écran `frontend` en V1)
 
-- `GET ID staff/primary-admin-nominations/?status=PENDING_REVIEW` — permission `identity.review_primaryadminnomination`. Paginé. Élément : `PrimaryAdminNomination` **plus** `"organization": {"id", "name", "org_type", "assurance_level"}`.
+- `GET ID staff/primary-admin-nominations/?status=PENDING_REVIEW` — permission `identity.review_primaryadminnomination`. Paginé. Élément : `PrimaryAdminNomination` **plus** `"organization": {"id", "name", "org_type", "assurance_level"}` **et** `"reviewer_conflict": bool` (vrai si l'appelant est en conflit d'intérêts sur ce dossier et ne peut pas en décider ; L1-01-B9, revue S4). Un superutilisateur n'a aucune exception : il doit appartenir au groupe « Vérification » (décision du chef de projet).
 - `POST ID staff/primary-admin-nominations/<uuid:nomination_id>/decision/` — corps `{"decision": "APPROVE | REJECT", "reason_code": "authority_confirmed | authority_not_established | documents_required | conflict_detected | other"}`. `200` + objet. Erreurs : `403 DENY_PERMISSION` (permission absente **ou conflit d'intérêts** : réviseur membre actif de l'organisation, initiateur ou cible) ; `404 nomination_not_found` ; `409 nomination_not_pending` ; `400 {"decision": [...]}`, `400 {"reason_code": [...]}` ; `409 last_owner`, `409 last_effective_owner` ; `429`.
 
 ### 7.4 Invitations v2 (B7 ; amende la section 2)

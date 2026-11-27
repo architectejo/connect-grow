@@ -242,8 +242,9 @@ class OrganizationWriteThrottle(UserWriteThrottle):
 class OrganizationSensitiveThrottle(UserWriteThrottle):
     """Opérations sensibles d'équipe (création d'une nomination d'administrateur principal, rétrogradation d'un
     administrateur principal, confirmation d'une invitation Administrateur) : 10/h par compte (ADR 0008 §8.3,
-    ADR 0010 §9.3). Un PATCH de rôle n'est compté que s'il porte une ressaisie de mot de passe ou vise OWNER ; un
-    changement de rôle ordinaire ne relève que de `org_write`."""
+    ADR 0010 §9.3). Un PATCH de rôle n'est compté que s'il porte une ressaisie de mot de passe ou vise OWNER : un
+    `role=OWNER`, pourtant refusé (`use_primary_admin_nomination`), consomme le quota par choix assumé, pour rendre
+    coûteux le sondage de cette voie ; un changement de rôle ordinaire ne relève que de `org_write`."""
 
     scope = 'org_sensitive'
 

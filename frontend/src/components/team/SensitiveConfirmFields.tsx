@@ -12,7 +12,7 @@ interface SensitiveConfirmFieldsProps {
   idPrefix: string;
   value: SensitiveConfirmValue;
   onChange: (value: SensitiveConfirmValue) => void;
-  /** Libellé de la case (« Je confirme ce changement », « Je confirme le transfert d'administration principale »). */
+  /** Libellé de la case (« Je confirme ce changement », « Je confirme cette proposition »). */
   confirmLabel: string;
   /** Erreur de ressaisie (403 reauthentication_failed), reliée au champ mot de passe. */
   error?: string;
@@ -33,9 +33,9 @@ export function LoginUsernameField() {
 }
 
 /**
- * Case de confirmation et ressaisie du mot de passe, exigées par le serveur pour un transfert d'administration principale, une promotion vers
- * Administrateur principal et la rétrogradation d'un Administrateur principal. L'état reste dans la fenêtre qui l'utilise (mémoire du composant) :
- * le mot de passe n'est ni persisté, ni envoyé ailleurs que dans le corps de la requête.
+ * Case de confirmation et ressaisie du mot de passe, exigées par le serveur pour la proposition d'un administrateur principal
+ * (nomination), la rétrogradation d'un Administrateur principal et la confirmation d'un administrateur invité. L'état reste dans la
+ * fenêtre qui l'utilise (mémoire du composant) : le mot de passe n'est ni persisté, ni envoyé ailleurs que dans le corps de la requête.
  */
 export function SensitiveConfirmFields({ idPrefix, value, onChange, confirmLabel, error, disabled, passwordRef, withUsername = true }: SensitiveConfirmFieldsProps) {
   const { t } = useTranslation();

@@ -9,12 +9,14 @@ import { Table, TableBody, TableCaption, TableHead, TableHeader, TableRow } from
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { useMembers } from "@/hooks/use-organization-team";
+import { useNominations } from "@/hooks/use-primary-admin-nominations";
+import { hasOpenTransfer, openNominationTargets } from "@/lib/nominations";
 import type { TeamAction } from "@/lib/team";
 import { MemberRow } from "./MemberRow";
 
 // Les fenêtres sont chargées à l'ouverture, pas avec la page (réseau faible)
 const ChangeRoleDialog = lazy(() => import("./ChangeRoleDialog").then((m) => ({ default: m.ChangeRoleDialog })));
-const TransferOwnershipDialog = lazy(() => import("./TransferOwnershipDialog").then((m) => ({ default: m.TransferOwnershipDialog })));
+const NominatePrimaryAdminDialog = lazy(() => import("./NominatePrimaryAdminDialog").then((m) => ({ default: m.NominatePrimaryAdminDialog })));
 const RemoveMemberDialog = lazy(() => import("./RemoveMemberDialog").then((m) => ({ default: m.RemoveMemberDialog })));
 
 interface MembersPanelProps {
@@ -23,6 +25,8 @@ interface MembersPanelProps {
   onAnnounce: (message: string) => void;
   /** Titre de la liste, fourni par la page pour y placer le focus après une action de la section « À traiter ». */
   headingRef?: RefObject<HTMLHeadingElement>;
+  /** Proposition d'administrateur principal envoyée : la page place le focus sur le titre « À traiter ». */
+  onNominated?: () => void;
 }
 
 type OpenDialog = { action: TeamAction; member: OrganizationMember } | null;
@@ -31,11 +35,14 @@ type OpenDialog = { action: TeamAction; member: OrganizationMember } | null;
  * Liste paginée des membres (20 par page, « Voir plus ») et fenêtres d'action. Cartes sur mobile, tableau sur ordinateur.
  * Hors ligne : la liste déjà chargée reste affichée, les actions sont désactivées avec la raison.
  */
-export function MembersPanel({ org, onAnnounce, headingRef: externalHeadingRef }: MembersPanelProps) {
+export function MembersPanel({ org, onAnnounce, headingRef: externalHeadingRef, onNominated }: MembersPanelProps) {
   const { t } = useTranslation();
   const isMobile = useIsMobile();
   const online = useOnlineStatus();
   const query = useMembers(org.id);
+  // Même requête que la section « À traiter » (clé partagée, un seul appel) : badge « Proposé(e) » et menu de chaque ligne
+  const nominations = useNominations(org.id).data?.nominations ?? [];
+  const nominated = openNominationTargets(nominations);
   const [dialog, setDialog] = useState<OpenDialog>(null);
   const triggers = useRef(new Map<Uuid, HTMLButtonElement | null>());
   const internalHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -78,6 +85,7 @@ export function MembersPanel({ org, onAnnounce, headingRef: externalHeadingRef }
         member={member}
         actor={actor}
         layout={isMobile ? "card" : "row"}
+        openNominationTargets={nominated}
         online={online}
         offlineHintId={offlineId}
         triggerRef={(node) => {
@@ -147,12 +155,18 @@ export function MembersPanel({ org, onAnnounce, headingRef: externalHeadingRef }
             onAnnounce={onAnnounce}
           />
         )}
-        {dialog?.action === "transfer" && (
-          <TransferOwnershipDialog
+        {dialog?.action === "nominate" && (
+          <NominatePrimaryAdminDialog
             orgId={org.id}
-            target={dialog.member}
+            member={dialog.member}
+            transferBusy={hasOpenTransfer(nominations)}
             online={online}
             onClose={() => close(dialog.member.membership_id)}
+            onSent={() => {
+              // Le bouton ⋯ garde le focus le temps que la carte apparaisse, puis la page le place sur « À traiter »
+              close(dialog.member.membership_id);
+              onNominated?.();
+            }}
             onAnnounce={onAnnounce}
           />
         )}

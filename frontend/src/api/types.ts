@@ -640,26 +640,58 @@ export interface OrganizationMember {
     scope?: MembershipScope;
 }
 
-/** Corps du PATCH d'un rôle : `confirm` et `password` seulement pour une promotion vers OWNER ou la rétrogradation d'un OWNER. */
+/**
+ * Corps du PATCH d'un rôle (contrat §7.2) : jamais `OWNER` (refusé `400 use_primary_admin_nomination` : on passe par une
+ * nomination). `confirm` et `password` seulement pour la rétrogradation d'un Administrateur principal.
+ */
 export interface ChangeMemberRoleBody {
-    role: OrganizationRole;
+    role: AssignableRole;
     confirm?: true;
     password?: string;
 }
 
-/** Rôles que l'acteur peut prendre après un transfert (jamais OWNER ; MEMBER non proposé avant F5). */
-export type TransferNewRole = Exclude<OrganizationRole, "OWNER" | "MEMBER">;
+/** Rôles attribuables par « Changer le rôle » (contrat §7.2) : tous sauf Administrateur principal. */
+export type AssignableRole = Exclude<OrganizationRole, "OWNER">;
 
-export interface TransferOwnershipBody {
-    membership_id: Uuid;
-    my_new_role: TransferNewRole;
-    confirm: true;
-    password: string;
+// --- Nominations d'un Administrateur principal (contrat L1-01 §7.3, ADR 0010 D5) ---
+
+/** `PROMOTE` : un Administrateur principal de plus ; `TRANSFER` : l'initiateur prend `initiator_new_role` à l'aboutissement. */
+export type NominationKind = "PROMOTE" | "TRANSFER";
+/** Statut effectif : une nomination ouverte échue est présentée `EXPIRED` par le serveur. */
+export type NominationStatus = "PENDING_ACCEPTANCE" | "PENDING_REVIEW" | "COMPLETED" | "DECLINED" | "CANCELLED" | "REJECTED" | "EXPIRED" | "VOID";
+/** Rôle de repli de l'initiateur d'un `TRANSFER` (jamais `OWNER`). */
+export type NominationFallbackRole = AssignableRole;
+
+/**
+ * Objet `PrimaryAdminNomination` (clés exactes du contrat §7.3). `target.membership_id` ne sert qu'au badge de la ligne et
+ * n'est jamais affiché ; `nomination_id` non plus. `assurance_level` n'est jamais exposé (seulement `requires_review`).
+ */
+export interface PrimaryAdminNomination {
+    nomination_id: Uuid;
+    kind: NominationKind;
+    status: NominationStatus;
+    target: { membership_id: Uuid; display_name: string };
+    initiated_by_display_name: string;
+    initiator_new_role: NominationFallbackRole | null;
+    requires_review: boolean;
+    created_at: string;
+    expires_at: string;
+    decided_at: string | null;
+    /** La nomination vise l'appelant (lui seul peut accepter ou refuser). */
+    is_target_me: boolean;
+    /** L'appelant est l'initiateur (« Proposé(e) par vous », ajout B9). */
+    is_mine: boolean;
+    /** L'appelant peut annuler (initiateur ou Administrateur principal effectif, nomination ouverte). */
+    can_cancel: boolean;
 }
 
-export interface TransferOwnershipResult {
-    new_owner: OrganizationMember;
-    me: OrganizationMember;
+/** Corps de création (contrat §7.3.1) : `my_new_role` obligatoire pour `TRANSFER`, `null` pour `PROMOTE`. */
+export interface CreateNominationBody {
+    membership_id: Uuid;
+    kind: NominationKind;
+    my_new_role: NominationFallbackRole | null;
+    confirm: true;
+    password: string;
 }
 
 /** Corps de création/modification : jamais `status`, `id`, `my_role`, ni `org_type` en modification. */

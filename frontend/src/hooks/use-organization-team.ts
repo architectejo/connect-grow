@@ -12,8 +12,6 @@ import type {
   OrganizationInvitation,
   OrganizationMember,
   Paginated,
-  TransferOwnershipBody,
-  TransferOwnershipResult,
   Uuid,
 } from "@/api/types";
 import { useAuth } from "@/contexts/AuthContext";
@@ -34,6 +32,8 @@ export const teamKeys = {
   invitations: (orgId: Uuid) => [...organizationKeys.all, "invitations", orgId] as const,
   /** Demandes d'accès à confirmer (`?status=AWAITING_CONFIRMATION`) : sous le préfixe des invitations, invalidées avec lui. */
   awaiting: (orgId: Uuid) => [...organizationKeys.all, "invitations", orgId, "AWAITING_CONFIRMATION"] as const,
+  /** Nominations ouvertes d'un Administrateur principal (`primary-admin-nominations/?status=open`, contrat §7.3.2). */
+  nominations: (orgId: Uuid) => [...organizationKeys.all, "nominations", orgId] as const,
 };
 
 /** Demandes en attente de la personne qui a accepté (E17). La liste ne contient jamais de code. */
@@ -42,7 +42,6 @@ export const MY_AWAITING_INVITATIONS_KEY = ["my-awaiting-invitations"] as const;
 const base = (orgId: Uuid) => `accounts/organizations/${orgId}/`;
 export const membersUrl = (orgId: Uuid) => `${base(orgId)}members/`;
 export const memberUrl = (orgId: Uuid, membershipId: Uuid) => `${membersUrl(orgId)}${membershipId}/`;
-export const transferUrl = (orgId: Uuid) => `${base(orgId)}transfer-ownership/`;
 export const invitationsUrl = (orgId: Uuid) => `${base(orgId)}invitations/`;
 export const invitationUrl = (orgId: Uuid, invitationId: Uuid) => `${invitationsUrl(orgId)}${invitationId}/`;
 export const confirmInvitationUrl = (orgId: Uuid, invitationId: Uuid) => `${invitationUrl(orgId, invitationId)}confirm/`;
@@ -106,15 +105,22 @@ export function useChangeMemberRole(orgId: Uuid) {
       (await apiClient.patch<OrganizationMember>(memberUrl(orgId, membershipId), body)).data,
     gcTime: 0,
     retry: false,
-    // Rechargement en arrière-plan : la mutation n'attend pas la liste
+    // Rechargement en arrière-plan : la mutation n'attend pas la liste. Un changement de rôle invalide côté serveur la
+    // nomination qui visait ce membre (`target_role_changed`), et la rétrogradation d'un Administrateur principal celles
+    // qu'il avait lancées et l'autorité d'émetteur de ses invitations (`inviter_has_authority`) : tout se réaligne.
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: teamKeys.members(orgId) });
+      void queryClient.invalidateQueries({ queryKey: teamKeys.nominations(orgId) });
+      void queryClient.invalidateQueries({ queryKey: teamKeys.awaiting(orgId) });
     },
     onError: (error) => refreshAfterRefusal(queryClient, orgId, error),
   });
 }
 
-/** Retirer un membre (204). Ses invitations en attente sont révoquées par le serveur : la liste des invitations est rechargée. */
+/**
+ * Retirer un membre (204). Ses invitations en attente sont révoquées et la nomination qui le visait est invalidée par le
+ * serveur : invitations et nominations sont rechargées.
+ */
 export function useRemoveMember(orgId: Uuid) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -126,25 +132,7 @@ export function useRemoveMember(orgId: Uuid) {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: teamKeys.members(orgId) });
       void queryClient.invalidateQueries({ queryKey: teamKeys.invitations(orgId) });
-    },
-    onError: (error) => refreshAfterRefusal(queryClient, orgId, error),
-  });
-}
-
-/**
- * Transfert d'administration principale. Le rôle de l'acteur change : détail de l'organisation (`my_role`, capacités), liste des profils
- * (rôle mémorisé du profil actif) et liste des membres sont rechargés.
- */
-export function useTransferOwnership(orgId: Uuid) {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (body: TransferOwnershipBody) => (await apiClient.post<TransferOwnershipResult>(transferUrl(orgId), body)).data,
-    gcTime: 0,
-    retry: false,
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: teamKeys.members(orgId) });
-      void queryClient.invalidateQueries({ queryKey: organizationKeys.internal(orgId) });
-      void invalidateContexts(queryClient);
+      void queryClient.invalidateQueries({ queryKey: teamKeys.nominations(orgId) });
     },
     onError: (error) => refreshAfterRefusal(queryClient, orgId, error),
   });

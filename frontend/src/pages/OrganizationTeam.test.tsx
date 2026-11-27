@@ -28,7 +28,7 @@ beforeAll(async () => {
   await Promise.all([
     import("@/components/team/InviteDialog"),
     import("@/components/team/ChangeRoleDialog"),
-    import("@/components/team/TransferOwnershipDialog"),
+    import("@/components/team/NominatePrimaryAdminDialog"),
     import("@/components/team/RemoveMemberDialog"),
     import("@/components/team/RevokeInvitationDialog"),
   ]);
@@ -46,7 +46,7 @@ const analyst = identity.organization_internal_analyst as unknown as Organizatio
 const renderPage = (org: OrganizationInternal) => {
   current.org = org;
   vi.spyOn(apiClient, "get").mockImplementation(async (url: string) => {
-    if (url.endsWith("/invitations/")) return { data: { count: 0, next: null, previous: null, results: [] } };
+    if (url.endsWith("/invitations/") || url.endsWith("/primary-admin-nominations/")) return { data: { count: 0, next: null, previous: null, results: [] } };
     if (url.endsWith("/limits/")) return { data: { invitation_ttl_days: 7 } };
     return {
     data: {
@@ -179,7 +179,7 @@ describe("écran Équipe", () => {
     expect(JSON.stringify({ ...sessionStorage, ...localStorage })).not.toContain(TOKEN);
   });
 
-  it("région d'annonce unique aria-live=polite, vide au départ ; aucune requête d'invitations", async () => {
+  it("région d'annonce unique aria-live=polite, vide au départ ; analyste : membres et nominations (les siennes), aucune requête d'invitations", async () => {
     renderPage(analyst);
     await screen.findByText("Marie K.");
     const live = screen.getAllByRole("status");
@@ -187,8 +187,23 @@ describe("écran Équipe", () => {
     expect(live[0]).toHaveAttribute("aria-live", "polite");
     expect(within(live[0]).queryByText(/./)).not.toBeInTheDocument();
     const urls = vi.mocked(apiClient.get).mock.calls.map((c) => String(c[0]));
-    expect(urls.every((u) => u.endsWith("/members/"))).toBe(true);
+    expect(urls.every((u) => u.endsWith("/members/") || u.endsWith("/primary-admin-nominations/"))).toBe(true);
+    // Nominations (spec D2 §4.4) : tous les rôles, `?status=open`, une seule requête partagée par la section et la liste
+    const nominationCalls = vi.mocked(apiClient.get).mock.calls.filter((c) => String(c[0]).endsWith("/primary-admin-nominations/"));
+    expect(nominationCalls).toHaveLength(1);
+    expect(nominationCalls[0][1]).toEqual({ params: { status: "open" } });
     expect(urls.some((u) => u.endsWith("/invitations/"))).toBe(false);
+    // Section « À traiter » vide : absente
+    expect(screen.queryByRole("heading", { name: "À traiter" })).not.toBeInTheDocument();
+  });
+
+  it("tableau des rôles : note « Administrateur principal ne s'obtient jamais par invitation »", async () => {
+    renderPage(owner);
+    await screen.findByText("Marie K.");
+    fireEvent.click(screen.getByRole("button", { name: "Que peut faire chaque rôle ?" }));
+    expect(
+      await screen.findByText("Le rôle Administrateur principal ne s'obtient jamais par invitation : un administrateur principal propose la personne, qui doit accepter."),
+    ).toBeInTheDocument();
   });
 
   it("onglets : cibles de 44 px", async () => {

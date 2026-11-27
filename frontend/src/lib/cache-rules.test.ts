@@ -137,7 +137,6 @@ describe("espace d'une organisation, prestataire et pièces : jamais en cache ho
     `/api/v1/accounts/organizations/${ID}/members/`,
     `/api/v1/accounts/organizations/${ID}/members/?page=2`,
     `/api/v1/accounts/organizations/${ID}/members/${ID}/`,
-    `/api/v1/accounts/organizations/${ID}/transfer-ownership/`,
     `/api/v1/accounts/organizations/${ID}/invitations/`,
     `/api/v1/accounts/organizations/${ID}/invitations/?status=PENDING&page=2`,
     `/api/v1/accounts/organizations/${ID}/invitations/${ID}/`,
@@ -152,6 +151,13 @@ describe("espace d'une organisation, prestataire et pièces : jamais en cache ho
     "/api/v1/accounts/organization-invitations/awaiting/?page_size=10&page=2",
     `/api/v1/accounts/organization-invitations/${ID}/withdraw/`,
     `/api/v1/accounts/organization-invitations/${ID}/confirmation-code/`,
+    // Nominations d'un Administrateur principal (L1-01-F5) : noms abrégés, statut de revue
+    `/api/v1/accounts/organizations/${ID}/primary-admin-nominations/`,
+    `/api/v1/accounts/organizations/${ID}/primary-admin-nominations/?status=open`,
+    `/api/v1/accounts/organizations/${ID}/primary-admin-nominations/?status=open&page=2`,
+    `/api/v1/accounts/organizations/${ID}/primary-admin-nominations/${ID}/accept/`,
+    `/api/v1/accounts/organizations/${ID}/primary-admin-nominations/${ID}/decline/`,
+    `/api/v1/accounts/organizations/${ID}/primary-admin-nominations/${ID}/cancel/`,
     `/api/v1/accounts/organizations/${ID}/`,
     "/api/v1/accounts/organizations/limits/",
     "/api/v1/accounts/provider/",
@@ -180,7 +186,7 @@ describe("espace d'une organisation, prestataire et pièces : jamais en cache ho
     for (const path of [
       `/api/v1/accounts/organizations/${ID}/members/`,
       `/api/accounts/organizations/${ID}/members/${ID}/`,
-      `/api/v2/accounts/organizations/${ID}/transfer-ownership/`,
+      `/api/v2/accounts/organizations/${ID}/primary-admin-nominations/`,
     ]) {
       expect(match(path), path).toBe(true);
       expect(call(path), path).toBe(false);
@@ -195,6 +201,20 @@ describe("espace d'une organisation, prestataire et pièces : jamais en cache ho
       "/api/v1/accounts/organization-invitations/preview/",
       "/api/accounts/organization-invitations/accept/",
       "/api/v2/accounts/organization-invitations/decline/",
+    ]) {
+      expect(match(path), path).toBe(true);
+      expect(call(path), path).toBe(false);
+      expect(call(path, {}, "POST"), path).toBe(false);
+    }
+  });
+
+  it("les routes de nomination (liste, création, acceptation, refus, annulation) sont réseau seul, avec ou sans /v1/", () => {
+    for (const path of [
+      `/api/v1/accounts/organizations/${ID}/primary-admin-nominations/?status=open`,
+      `/api/accounts/organizations/${ID}/primary-admin-nominations/`,
+      `/api/v1/accounts/organizations/${ID}/primary-admin-nominations/${ID}/accept/`,
+      `/api/v2/accounts/organizations/${ID}/primary-admin-nominations/${ID}/decline/`,
+      `/api/v1/accounts/organizations/${ID}/primary-admin-nominations/${ID}/cancel/`,
     ]) {
       expect(match(path), path).toBe(true);
       expect(call(path), path).toBe(false);

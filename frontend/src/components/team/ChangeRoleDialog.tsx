@@ -2,7 +2,7 @@ import { useRef, useState, type FormEvent } from "react";
 import { Loader2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import type { OrganizationMember, OrganizationRole, Uuid } from "@/api/types";
+import type { AssignableRole, OrganizationMember, OrganizationRole, Uuid } from "@/api/types";
 import { FormAlert } from "@/components/auth/FormFields";
 import { ResponsiveDialog } from "@/components/common/ResponsiveDialog";
 import { Button } from "@/components/ui/button";
@@ -27,9 +27,10 @@ interface ChangeRoleDialogProps {
 const EMPTY: SensitiveConfirmValue = { confirmed: false, password: "" };
 
 /**
- * E6b : changer le rôle d'un membre. Étape 2 (case et mot de passe) seulement pour une promotion vers Administrateur
- * principal ou la rétrogradation d'un Administrateur principal. Un mot de passe inutile n'est jamais envoyé.
- * Le périmètre est affiché sous le titre (spec D2 §2.4) mais jamais choisi ni envoyé : le serveur le laisse inchangé.
+ * E6b : changer le rôle d'un membre (spec D2 §5). Administrateur principal n'est jamais proposé : on le devient par une
+ * nomination (« Proposer comme administrateur principal »). Étape 2 (case et mot de passe) seulement pour la rétrogradation
+ * d'un Administrateur principal (soi-même ou un autre, D7). Un mot de passe inutile n'est jamais envoyé. Le périmètre est
+ * affiché sous le titre (spec D2 §2.4) mais jamais choisi ni envoyé : le serveur le laisse inchangé.
  */
 export function ChangeRoleDialog({ orgId, member, actorRole, online, onClose, onAnnounce }: ChangeRoleDialogProps) {
   const { t } = useTranslation();
@@ -41,6 +42,8 @@ export function ChangeRoleDialog({ orgId, member, actorRole, online, onClose, on
   const [roleError, setRoleError] = useState<string>();
   const [passwordError, setPasswordError] = useState<string>();
   const [blocked, block] = useRateBlock();
+  /** 409 primary_admin_change_requires_verification : plus aucun envoi possible avant la fermeture (spec D2 §5.3). */
+  const [needsVerification, setNeedsVerification] = useState(false);
   const passwordRef = useRef<HTMLInputElement>(null);
   const strong = needsReauthentication(member.role, role);
   const pending = mutation.isPending;
@@ -53,7 +56,8 @@ export function ChangeRoleDialog({ orgId, member, actorRole, online, onClose, on
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
-    if (pending || blocked || !online || role === member.role) return;
+    // Administrateur principal n'est jamais envoyé par ce dialogue (contrat §7.2 : `use_primary_admin_nomination`)
+    if (pending || blocked || needsVerification || !online || role === member.role || role === "OWNER") return;
     if (strong && step === 1) {
       clearErrors();
       setStep(2);
@@ -62,7 +66,8 @@ export function ChangeRoleDialog({ orgId, member, actorRole, online, onClose, on
     if (strong && !isSensitiveConfirmComplete(secret)) return;
     clearErrors();
     try {
-      const body = strong ? { role, confirm: true as const, password: secret.password } : { role };
+      const newRole: AssignableRole = role;
+      const body = strong ? { role: newRole, confirm: true as const, password: secret.password } : { role: newRole };
       const updated = await mutation.mutateAsync({ membershipId: member.membership_id, body });
       setSecret(EMPTY);
       if (updated.role !== member.role) {
@@ -97,6 +102,11 @@ export function ChangeRoleDialog({ orgId, member, actorRole, online, onClose, on
           setStep(1);
           setRoleError(failure.message);
           break;
+        case "verification":
+          // Organisation à vérification renforcée (D7) : rien n'a changé ; on reste à l'étape 2, bouton désactivé
+          setFormError(failure.message);
+          setNeedsVerification(true);
+          break;
         default:
           setFormError(failure.message);
       }
@@ -105,7 +115,11 @@ export function ChangeRoleDialog({ orgId, member, actorRole, online, onClose, on
 
   const roles = assignableRoles(actorRole);
   const offlineId = "change-role-offline";
-  const submitDisabled = pending || blocked || !online || (step === 1 ? role === member.role : !isSensitiveConfirmComplete(secret));
+  const submitDisabled =
+    pending || blocked || needsVerification || !online || (step === 1 ? role === member.role : !isSensitiveConfirmComplete(secret));
+  // Cible Administrateur principal : son rôle actuel n'est pas dans la liste ; le focus initial va au premier choix
+  const focusFirst = !roles.some((option) => option === role);
+  const showNominateHint = actorRole === "OWNER" && member.role !== "OWNER";
 
   return (
     <ResponsiveDialog open onOpenChange={(next) => !next && !pending && onClose()} title={t("team.changeRoleTitle", { name: member.display_name })}>
@@ -129,7 +143,7 @@ export function ChangeRoleDialog({ orgId, member, actorRole, online, onClose, on
                 const id = `change-role-${option}`;
                 return (
                   <div key={option} className={cn("flex min-h-11 items-start gap-3 rounded-xl border p-3", option === role && "border-primary bg-primary/5")}>
-                    <RadioGroupItem id={id} value={option} autoFocus={option === role} className="mt-0.5" />
+                    <RadioGroupItem id={id} value={option} autoFocus={focusFirst ? option === roles[0] : option === role} className="mt-0.5" />
                     <Label htmlFor={id} className="flex-1 cursor-pointer space-y-0.5 text-sm">
                       <span className="block font-semibold">
                         {t(`role.${option}`)}
@@ -146,10 +160,11 @@ export function ChangeRoleDialog({ orgId, member, actorRole, online, onClose, on
                 {roleError}
               </p>
             )}
+            {showNominateHint && <p className="text-xs text-muted-foreground">{t("team.changeRoleNominateHint", { name: member.display_name })}</p>}
           </div>
         ) : (
           <div className="space-y-4">
-            <p className="text-sm">{t(role === "OWNER" ? "team.promoteOwnerBody" : "team.demoteOwnerBody", { name: member.display_name })}</p>
+            <p className="text-sm">{t("team.demoteOwnerBody", { name: member.display_name })}</p>
             <SensitiveConfirmFields
               idPrefix="change-role"
               value={secret}
@@ -159,7 +174,7 @@ export function ChangeRoleDialog({ orgId, member, actorRole, online, onClose, on
               }}
               confirmLabel={t("team.confirmChange")}
               error={passwordError}
-              disabled={pending}
+              disabled={pending || needsVerification}
               passwordRef={passwordRef}
             />
           </div>
@@ -178,7 +193,7 @@ export function ChangeRoleDialog({ orgId, member, actorRole, online, onClose, on
               type="button"
               variant="outline"
               className="min-h-11"
-              disabled={pending}
+              disabled={pending || needsVerification}
               onClick={() => {
                 clearErrors();
                 setSecret(EMPTY);

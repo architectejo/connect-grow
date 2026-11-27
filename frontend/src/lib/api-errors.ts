@@ -33,7 +33,6 @@ const BUSINESS_CODES = [
   "reauthentication_failed",
   "member_not_found",
   "user_unavailable",
-  "invalid_transfer",
   "use_leave",
   "confirmation_required",
   "password_required",
@@ -53,6 +52,13 @@ const BUSINESS_CODES = [
   "confirmation_code_exhausted",
   // Revue de création (L1-01-B8, contrat §7.4.1 et §7.7)
   "organization_under_review",
+  // Nominations d'un Administrateur principal (L1-01-B9, contrat §7.2, §7.3 et §7.7)
+  "use_primary_admin_nomination",
+  "primary_admin_change_requires_verification",
+  "invalid_nomination",
+  "nomination_already_open",
+  "nomination_not_found",
+  "nomination_not_pending",
 ] as const;
 export type BusinessCode = (typeof BUSINESS_CODES)[number];
 

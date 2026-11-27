@@ -1,7 +1,7 @@
 import type { Ref } from "react";
-import { ArrowRightLeft, MoreHorizontal, UserCog, UserMinus } from "lucide-react";
+import { Crown, MoreHorizontal, UserCog, UserMinus } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import type { OrganizationMember, OrganizationRole } from "@/api/types";
+import type { OrganizationMember, OrganizationRole, Uuid } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { memberActions, type TeamAction } from "@/lib/team";
@@ -10,6 +10,8 @@ interface MemberActionsMenuProps {
   actorRole: OrganizationRole;
   capabilities: readonly string[];
   target: OrganizationMember;
+  /** Appartenances déjà visées par une nomination ouverte : « Proposer comme administrateur principal » y est masqué. */
+  openNominationTargets?: ReadonlySet<Uuid>;
   /** Hors ligne : le déclencheur est désactivé (aucune action n'est mise en file). */
   disabled?: boolean;
   /** Reliée au texte « Reconnectez-vous… » quand `disabled` vient d'une coupure réseau. */
@@ -20,16 +22,17 @@ interface MemberActionsMenuProps {
 
 /**
  * Menu `⋯` d'une ligne. Les entrées suivent la matrice rôle de l'acteur / rôle de la cible (`memberActions`) :
- * aucun menu sur sa propre ligne, « Retirer » absent sur un administrateur principal. Les fenêtres sont montées par la page, hors du menu,
+ * aucun menu sur sa propre ligne, « Retirer » absent sur un administrateur principal, « Proposer comme administrateur principal »
+ * absent si une nomination ouverte vise déjà la personne. Les fenêtres sont montées par la page, hors du menu,
  * pour que le focus revienne au bouton à la fermeture.
  */
-export function MemberActionsMenu({ actorRole, capabilities, target, disabled, describedBy, triggerRef, onAction }: MemberActionsMenuProps) {
+export function MemberActionsMenu({ actorRole, capabilities, target, openNominationTargets, disabled, describedBy, triggerRef, onAction }: MemberActionsMenuProps) {
   const { t } = useTranslation();
-  const actions = memberActions({ role: actorRole, capabilities }, target);
+  const actions = memberActions({ role: actorRole, capabilities }, target, openNominationTargets);
   if (actions.length === 0) return null;
   const hasRemove = actions.includes("remove");
   const regular = actions.filter((action) => action !== "remove");
-  const icons = { changeRole: UserCog, transfer: ArrowRightLeft, remove: UserMinus } as const;
+  const icons = { changeRole: UserCog, nominate: Crown, remove: UserMinus } as const;
 
   return (
     <DropdownMenu>
@@ -53,7 +56,7 @@ export function MemberActionsMenu({ actorRole, capabilities, target, disabled, d
           return (
             <DropdownMenuItem key={action} className="min-h-11 gap-2" onSelect={() => onAction(action, target)}>
               <Icon className="h-4 w-4" aria-hidden />
-              {action === "transfer" ? t("team.transferTo", { name: target.display_name }) : t(`team.${action}`)}
+              {action === "nominate" ? t("team.nominate.menu") : t("team.changeRole")}
             </DropdownMenuItem>
           );
         })}

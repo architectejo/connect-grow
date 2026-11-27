@@ -176,14 +176,16 @@ describe("Section « À traiter » et carte de demande (E6, spec D2 §4.4, §4.5
     expect(titles).toEqual(["Marie K. a accepté l'invitation", "Jean T. a accepté l'invitation", "Une personne a accepté une invitation comme Administrateur"]);
   });
 
-  it("vide : section absente ; sans org.manage_members : aucune requête", async () => {
+  it("vide : section absente ; sans org.manage_members : aucune requête d'invitations (seulement les nominations, F5)", async () => {
     const { get } = renderSection([]);
     await waitFor(() => expect(get).toHaveBeenCalled());
     expect(screen.queryByRole("heading", { name: "À traiter" })).not.toBeInTheDocument();
     vi.restoreAllMocks();
     const second = renderSection([awaiting(INV1)], { ...ORG_FULL, capabilities: ["org.view_internal"] });
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-    expect(second.get).not.toHaveBeenCalled();
+    const urls = second.get.mock.calls.map((call) => String(call[0]));
+    expect(urls.some((url) => url.endsWith("/invitations/"))).toBe(false);
+    expect(urls.every((url) => url.endsWith("/primary-admin-nominations/"))).toBe(true);
   });
 
   it("erreur : ligne compacte « Impossible de vérifier… » + Réessayer", async () => {

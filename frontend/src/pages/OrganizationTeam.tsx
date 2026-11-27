@@ -20,7 +20,8 @@ const InviteDialog = lazy(() => import("@/components/team/InviteDialog").then((m
 type TeamTab = "members" | "invitations";
 
 /**
- * Équipe d'une organisation (L1-01, E6) : section « À traiter » (demandes d'accès à confirmer, F2-bis), membres, changement de rôle, retrait, transfert d'administration principale.
+ * Équipe d'une organisation (L1-01, E6) : section « À traiter » (nominations d'administrateur principal, F5 ; demandes d'accès
+ * à confirmer, F2-bis), membres, changement de rôle, proposition comme administrateur principal, retrait.
  * Pour les rôles qui gèrent les membres (`org.manage_members`) : bouton « Inviter une personne » et onglet « Invitations »
  * (requête à l'ouverture de l'onglet seulement). Une seule région `aria-live` annonce le résultat des actions.
  */
@@ -44,6 +45,17 @@ const OrganizationTeam = () => {
   };
   const invitations = useRef<InvitationsPanelHandle>(null);
   const membersHeading = useRef<HTMLHeadingElement>(null);
+  const pendingHeading = useRef<HTMLHeadingElement>(null);
+  /** Demande de focus sur « À traiter » après l'envoi d'une proposition (la carte y apparaît après rechargement). */
+  const [pendingFocus, setPendingFocus] = useState(0);
+  const requestPendingFocus = useCallback(() => setPendingFocus((n) => n + 1), []);
+  // Nomination acceptée et aboutie : le menu de la page change ; le titre de la page reçoit le focus
+  const focusPageTitle = useCallback(() => {
+    const title = document.querySelector<HTMLHeadingElement>("main h1") ?? document.querySelector<HTMLHeadingElement>("h1");
+    if (!title) return;
+    if (!title.hasAttribute("tabindex")) title.setAttribute("tabindex", "-1");
+    title.focus();
+  }, []);
   // Section « À traiter » disparue après une action : titre de la liste des membres (onglet Membres affiché d'abord)
   const focusMembers = useCallback(() => {
     setTab("members");
@@ -102,7 +114,14 @@ const OrganizationTeam = () => {
               {announcement}
             </div>
 
-            <TeamPendingActions org={org} onAnnounce={setAnnouncement} onFocusFallback={focusMembers} />
+            <TeamPendingActions
+              org={org}
+              onAnnounce={setAnnouncement}
+              onFocusFallback={focusMembers}
+              onRoleChanged={focusPageTitle}
+              focusRequest={pendingFocus}
+              headingRef={pendingHeading}
+            />
 
             {canManage ? (
               <Tabs value={tab} onValueChange={(next) => setTab(next as TeamTab)}>
@@ -115,14 +134,14 @@ const OrganizationTeam = () => {
                   </TabsTrigger>
                 </TabsList>
                 <TabsContent value="members">
-                  <MembersPanel org={org} onAnnounce={setAnnouncement} headingRef={membersHeading} />
+                  <MembersPanel org={org} onAnnounce={setAnnouncement} headingRef={membersHeading} onNominated={requestPendingFocus} />
                 </TabsContent>
                 <TabsContent value="invitations">
                   <InvitationsPanel ref={invitations} org={org} onAnnounce={setAnnouncement} onInvite={openInvite} canInvite={canInvite} inviteBlockedHintId={underReview ? reviewHintId : undefined} />
                 </TabsContent>
               </Tabs>
             ) : (
-              <MembersPanel org={org} onAnnounce={setAnnouncement} headingRef={membersHeading} />
+              <MembersPanel org={org} onAnnounce={setAnnouncement} headingRef={membersHeading} onNominated={requestPendingFocus} />
             )}
 
             <Suspense fallback={null}>
@@ -162,6 +181,7 @@ const OrganizationTeam = () => {
                     );
                   })}
                 </ul>
+                <p className="mt-3 text-sm text-muted-foreground">{t("team.rolesOwnerNote")}</p>
               </CollapsibleContent>
             </Collapsible>
           </div>

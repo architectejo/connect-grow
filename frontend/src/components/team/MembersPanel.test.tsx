@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
 import apiClient from "@/api/client";
-import type { OrganizationMember, OrganizationRole } from "@/api/types";
+import type { OrganizationMember, OrganizationRole, PrimaryAdminNomination } from "@/api/types";
 import { MembersPanel } from "./MembersPanel";
 
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ isAuthenticated: true }) }));
@@ -19,7 +19,7 @@ vi.setConfig({ testTimeout: 20_000 });
 beforeAll(async () => {
   // Les fenêtres sont chargées à l'ouverture (React.lazy) : on réchauffe les modules pour ne pas dépendre de la charge de la machine
   configure({ asyncUtilTimeout: 5000 });
-  await Promise.all([import("./ChangeRoleDialog"), import("./TransferOwnershipDialog"), import("./RemoveMemberDialog")]);
+  await Promise.all([import("./ChangeRoleDialog"), import("./NominatePrimaryAdminDialog"), import("./RemoveMemberDialog")]);
   // Radix (menu, radios) mesure ses éléments : jsdom n'a pas ResizeObserver
   globalThis.ResizeObserver ??= class {
     observe() {}
@@ -53,16 +53,40 @@ const apiError = (status: number, code?: string, headers: Record<string, string>
   response: { status, data: code ? { detail: "Message du serveur", code } : data, headers },
 });
 
-const renderPanel = (role: OrganizationRole, capabilities: string[], members: OrganizationMember[] = TEAM) => {
-  vi.spyOn(apiClient, "get").mockResolvedValue(page(members));
+const nominationOf = (target: OrganizationMember, extra: Partial<PrimaryAdminNomination> = {}): PrimaryAdminNomination => ({
+  nomination_id: `99999999-0000-4000-8000-00000000000${target.membership_id.slice(-1)}`,
+  kind: "PROMOTE",
+  status: "PENDING_ACCEPTANCE",
+  target: { membership_id: target.membership_id, display_name: target.display_name },
+  initiated_by_display_name: "Marie K.",
+  initiator_new_role: null,
+  requires_review: false,
+  created_at: "2026-11-27T08:00:00Z",
+  expires_at: "2026-12-04T08:00:00Z",
+  decided_at: null,
+  is_target_me: false,
+  is_mine: true,
+  can_cancel: true,
+  ...extra,
+});
+
+/** Réponses GET selon l'URL : nominations ouvertes (`primary-admin-nominations/`) ou membres. */
+const mockGet = (members: OrganizationMember[], nominations: PrimaryAdminNomination[] = []) =>
+  vi.spyOn(apiClient, "get").mockImplementation(async (url: string) =>
+    String(url).endsWith("/primary-admin-nominations/") ? { data: { count: nominations.length, next: null, previous: null, results: nominations } } : page(members),
+  );
+
+const renderPanel = (role: OrganizationRole, capabilities: string[], members: OrganizationMember[] = TEAM, nominations: PrimaryAdminNomination[] = []) => {
+  mockGet(members, nominations);
   const onAnnounce = vi.fn();
+  const onNominated = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
   const view = render(
     <QueryClientProvider client={client}>
-      <MembersPanel org={{ id: ORG, my_role: role, capabilities }} onAnnounce={onAnnounce} />
+      <MembersPanel org={{ id: ORG, my_role: role, capabilities }} onAnnounce={onAnnounce} onNominated={onNominated} />
     </QueryClientProvider>,
   );
-  return { ...view, onAnnounce, client };
+  return { ...view, onAnnounce, onNominated, client };
 };
 
 const trigger = (name: string) => screen.queryByRole("button", { name: `Actions pour ${name}` });
@@ -149,11 +173,11 @@ describe("liste des membres : affichage selon le rôle", () => {
     expect(document.getElementById(badge.getAttribute("aria-describedby") as string)).toHaveTextContent("ne peuvent pas agir actuellement");
   });
 
-  it("ne bloque jamais d'avance sur le dernier administrateur principal : le menu de l'autre administrateur principal reste complet", async () => {
+  it("ne bloque jamais d'avance sur le dernier administrateur principal : « Changer le rôle » reste proposé sur l'autre administrateur principal", async () => {
     renderPanel("OWNER", MANAGE, [{ ...ME_OWNER, is_last_effective_owner: true }, { ...CO_OWNER, is_last_effective_owner: false }]);
     await screen.findByText("Luc D.");
     const menu = await openMenu("Luc D.");
-    expect(within(menu).getAllByRole("menuitem")).toHaveLength(2);
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Changer le rôle"]);
   });
 });
 
@@ -179,11 +203,11 @@ describe("rôle Membre (contrat L1-01 §7.1, spec D2 §2.1 et §4.3)", () => {
     expect(screen.getByText("Dans l'équipe depuis septembre 2026")).toBeInTheDocument();
   });
 
-  it("un administrateur principal gère un membre : changer le rôle, transférer, retirer", async () => {
+  it("un administrateur principal gère un membre : changer le rôle, proposer comme administrateur principal, retirer", async () => {
     renderPanel("OWNER", MANAGE, [ME_OWNER, MEMBER]);
     await screen.findByText("Rose N.");
     const menu = await openMenu("Rose N.");
-    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Changer le rôle", "Transférer l'administration principale à Rose N.", "Retirer de l'équipe"]);
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Changer le rôle", "Proposer comme administrateur principal", "Retirer de l'équipe"]);
   });
 
   it("changer le rôle : Membre proposé en dernier, périmètre affiché sous le titre, jamais envoyé", async () => {
@@ -213,22 +237,42 @@ describe("rôle Membre (contrat L1-01 §7.1, spec D2 §2.1 et §4.3)", () => {
 });
 
 describe("menu d'actions d'un administrateur principal", () => {
-  it("cible non administrateur principal : changer le rôle, transférer, puis retirer après un séparateur destructif", async () => {
+  it("cible non administrateur principal : changer le rôle, proposer, puis retirer après un séparateur destructif ; aucun « transférer »", async () => {
     renderPanel("OWNER", MANAGE);
     await screen.findByText("Paul M.");
     expect(trigger("Marie K.")).not.toBeInTheDocument(); // pas de menu sur sa propre ligne
     const menu = await openMenu("Paul M.");
-    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Changer le rôle", "Transférer l'administration principale à Paul M.", "Retirer de l'équipe"]);
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Changer le rôle", "Proposer comme administrateur principal", "Retirer de l'équipe"]);
     expect(within(menu).getByRole("separator")).toBeInTheDocument();
+    expect(within(menu).queryByText(/Transférer/)).not.toBeInTheDocument();
   });
 
-  it("cible administrateur principal : pas de « Retirer », avec l'indication « changez d'abord son rôle »", async () => {
+  it("cible administrateur principal : ni « Retirer » ni « Proposer », avec l'indication « changez d'abord son rôle »", async () => {
     renderPanel("OWNER", MANAGE);
     await screen.findByText("Luc D.");
     const menu = await openMenu("Luc D.");
-    expect(within(menu).queryByRole("menuitem", { name: /Retirer/ })).not.toBeInTheDocument();
-    expect(within(menu).getAllByRole("menuitem")).toHaveLength(2);
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Changer le rôle"]);
     expect(screen.getByText("Pour retirer cet administrateur principal, changez d'abord son rôle.")).toBeInTheDocument();
+  });
+
+  it("nomination ouverte : badge « Proposé(e) administrateur principal » (icône et texte) sur la ligne, « Proposer » masqué", async () => {
+    renderPanel("OWNER", MANAGE, TEAM, [nominationOf(EDITOR)]);
+    await screen.findByText("Jean T.");
+    const row = screen.getByText("Jean T.").closest("tr") as HTMLElement;
+    expect(await within(row).findByText("Proposé(e) administrateur principal")).toBeInTheDocument();
+    expect(within(row).getByText("Proposé(e) administrateur principal").querySelector("svg")).not.toBeNull();
+    expect(screen.getAllByText("Proposé(e) administrateur principal")).toHaveLength(1);
+    const menu = await openMenu("Jean T.");
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Changer le rôle", "Retirer de l'équipe"]);
+    // Les identifiants servent à la correspondance, jamais affichés
+    expect(document.body.innerHTML).not.toContain(EDITOR.membership_id);
+  });
+
+  it("un administrateur voit le badge mais n'a jamais « Proposer »", async () => {
+    renderPanel("ADMIN", MANAGE, [CO_OWNER, { ...ADMIN, is_self: true }, EDITOR, ANALYST], [nominationOf(EDITOR, { is_mine: false, can_cancel: false })]);
+    expect(await screen.findByText("Proposé(e) administrateur principal")).toBeInTheDocument();
+    const menu = await openMenu("Awa B.");
+    expect(within(menu).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Changer le rôle", "Retirer de l'équipe"]);
   });
 
   it("le déclencheur a un nom accessible propre à la ligne et le menu s'ouvre au clavier (Entrée)", async () => {
@@ -260,45 +304,61 @@ describe("changer le rôle (E6b)", () => {
     expect(onAnnounce).toHaveBeenCalledWith("Le rôle de Jean T. est maintenant Analyste.");
   });
 
-  it("l'administrateur ne peut pas choisir Administrateur principal", async () => {
+  it("l'administrateur ne peut pas choisir Administrateur principal, et ne voit pas l'indication de nomination", async () => {
     renderPanel("ADMIN", MANAGE, [{ ...ADMIN, is_self: true }, EDITOR]);
     await screen.findByText("Jean T.");
     await pick("Jean T.", "Changer le rôle");
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getAllByRole("radio")).toHaveLength(4);
     expect(within(dialog).queryByRole("radio", { name: /^Administrateur principal/ })).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/Proposer comme administrateur principal/)).not.toBeInTheDocument();
   });
 
-  it("promotion vers Administrateur principal : étape 2 avec case et mot de passe, envoyés dans le corps seulement", async () => {
-    const patch = vi.spyOn(apiClient, "patch").mockResolvedValue({ data: { ...ADMIN, role: "OWNER" } });
+  it("l'administrateur principal non plus (spec D2 §5.1) : quatre rôles, indication « Proposer comme administrateur principal », un seul écran", async () => {
+    const patch = vi.spyOn(apiClient, "patch").mockResolvedValue({ data: { ...ADMIN, role: "EDITOR" } });
     renderPanel("OWNER", MANAGE);
     await screen.findByText("Paul M.");
     await pick("Paul M.", "Changer le rôle");
     const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("radio", { name: /^Administrateur principal/ }));
+    expect(within(dialog).getAllByRole("radio").map((radio) => radio.getAttribute("value"))).toEqual(["ADMIN", "EDITOR", "ANALYST", "MEMBER"]);
+    expect(within(dialog).queryByRole("radio", { name: /^Administrateur principal/ })).not.toBeInTheDocument();
+    expect(
+      within(dialog).getByText("Pour faire de Paul M. un administrateur principal, utilisez « Proposer comme administrateur principal » dans le menu de sa ligne."),
+    ).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("radio", { name: /Éditeur/ }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Enregistrer le rôle" }));
-    expect(patch).not.toHaveBeenCalled();
-    expect(within(dialog).getByText(/Paul M\. deviendra administrateur principal/)).toBeInTheDocument();
-    const confirmButton = within(dialog).getByRole("button", { name: "Confirmer le changement" });
-    expect(confirmButton).toBeDisabled();
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Je confirme ce changement" }));
-    expect(confirmButton).toBeDisabled(); // mot de passe encore vide
-    const password = within(dialog).getByLabelText("Votre mot de passe");
-    expect(password).toHaveAttribute("type", "password");
-    expect(password).toHaveAttribute("autocomplete", "current-password");
-    fireEvent.change(password, { target: { value: PASSWORD } });
-    expect(confirmButton).toBeEnabled();
-    fireEvent.click(confirmButton);
-    await waitFor(() =>
-      expect(patch).toHaveBeenCalledWith(`accounts/organizations/${ORG}/members/${ADMIN.membership_id}/`, { role: "OWNER", confirm: true, password: PASSWORD }),
-    );
-    // Le mot de passe n'est ni dans l'URL, ni dans un stockage
-    expect(JSON.stringify(patch.mock.calls.map((c) => c[0]))).not.toContain(PASSWORD);
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(JSON.stringify({ ...localStorage })).not.toContain(PASSWORD);
-    expect(JSON.stringify({ ...sessionStorage })).not.toContain(PASSWORD);
-    expect(window.location.href).not.toContain(PASSWORD);
-    expect(document.body.innerHTML).not.toContain(PASSWORD);
+    // Promotion ou rôle simple : jamais de mot de passe, jamais OWNER
+    await waitFor(() => expect(patch).toHaveBeenCalledWith(`accounts/organizations/${ORG}/members/${ADMIN.membership_id}/`, { role: "EDITOR" }));
+    expect(JSON.stringify(patch.mock.calls)).not.toContain("OWNER");
+  });
+
+  it("400 use_primary_admin_nomination (inatteignable) : texte qui renvoie vers la nomination, fenêtre ouverte", async () => {
+    vi.spyOn(apiClient, "patch").mockRejectedValue(apiError(400, "use_primary_admin_nomination"));
+    renderPanel("OWNER", MANAGE);
+    await screen.findByText("Jean T.");
+    await pick("Jean T.", "Changer le rôle");
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("radio", { name: /Analyste/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Enregistrer le rôle" }));
+    expect(await within(dialog).findByText("Pour nommer un administrateur principal, utilisez « Proposer comme administrateur principal ».")).toBeInTheDocument();
+  });
+
+  it("rétrogradation d'un autre administrateur principal : focus initial sur le premier rôle, texte de notification", async () => {
+    renderPanel("OWNER", MANAGE);
+    await screen.findByText("Luc D.");
+    await pick("Luc D.", "Changer le rôle");
+    const dialog = await screen.findByRole("dialog");
+    // Son rôle actuel n'est pas proposé : aucun choix coché, focus sur le premier
+    expect(within(dialog).getAllByRole("radio").every((radio) => radio.getAttribute("aria-checked") === "false")).toBe(true);
+    await waitFor(() => expect(within(dialog).getByRole("radio", { name: /^Administrateur(?! principal)/ })).toHaveFocus());
+    expect(within(dialog).queryByText(/Pour faire de Luc D\./)).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("radio", { name: /Membre/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Enregistrer le rôle" }));
+    expect(
+      within(dialog).getByText(
+        "Luc D. ne sera plus administrateur principal. Cette personne perdra la gestion des administrateurs, l'archivage de l'organisation et la possibilité de proposer un administrateur principal. Elle et tous les administrateurs principaux en seront informés.",
+      ),
+    ).toBeInTheDocument();
   });
 
   it("rétrogradation d'un administrateur principal : étape 2 avec le texte de rétrogradation ; « Retour » revient au choix", async () => {
@@ -310,7 +370,7 @@ describe("changer le rôle (E6b)", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Enregistrer le rôle" }));
     expect(within(dialog).getByText(/Luc D\. ne sera plus administrateur principal/)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Retour" }));
-    expect(within(dialog).getAllByRole("radio")).toHaveLength(5);
+    expect(within(dialog).getAllByRole("radio")).toHaveLength(4);
     expect(within(dialog).queryByLabelText("Votre mot de passe")).not.toBeInTheDocument();
   });
 
@@ -353,6 +413,39 @@ describe("changer le rôle (E6b)", () => {
     const dialog = await strongChange(error);
     expect(await within(dialog).findByText(new RegExp(text.replace(/[.()]/g, "\\$&")))).toBeInTheDocument();
     expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("409 primary_admin_change_requires_verification (D7) : message, mot de passe vidé, bouton désactivé jusqu'à la fermeture", async () => {
+    const dialog = await strongChange(apiError(409, "primary_admin_change_requires_verification"));
+    expect(
+      await within(dialog).findByText(
+        "Dans cette organisation, le changement de rôle d'un administrateur principal doit être traité par l'équipe Connecte+. Aucun changement n'a été fait.",
+      ),
+    ).toBeInTheDocument();
+    expect(within(dialog).getByLabelText("Votre mot de passe")).toHaveValue("");
+    // Même avec un nouveau mot de passe, rien ne peut plus partir
+    fireEvent.change(within(dialog).getByLabelText("Votre mot de passe"), { target: { value: PASSWORD } });
+    expect(within(dialog).getByRole("button", { name: "Confirmer le changement" })).toBeDisabled();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    // Aucun niveau de vérification affiché (règle 3)
+    expect(dialog.textContent).not.toMatch(/renforcée|vérifiée/i);
+  });
+
+  it("rétrogradation réussie d'un administrateur principal : nominations et demandes à confirmer rechargées", async () => {
+    vi.spyOn(apiClient, "patch").mockResolvedValue({ data: { ...CO_OWNER, role: "ADMIN" } });
+    renderPanel("OWNER", MANAGE);
+    await screen.findByText("Luc D.");
+    const get = vi.mocked(apiClient.get);
+    await pick("Luc D.", "Changer le rôle");
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("radio", { name: /^Administrateur(?! principal)/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Enregistrer le rôle" }));
+    fireEvent.click(within(dialog).getByRole("checkbox"));
+    fireEvent.change(within(dialog).getByLabelText("Votre mot de passe"), { target: { value: PASSWORD } });
+    const before = get.mock.calls.filter((c) => String(c[0]).endsWith("/primary-admin-nominations/")).length;
+    fireEvent.click(within(dialog).getByRole("button", { name: "Confirmer le changement" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(get.mock.calls.filter((c) => String(c[0]).endsWith("/primary-admin-nominations/")).length).toBeGreaterThan(before));
   });
 
   it("429 : message de patience, bouton désactivé", async () => {
@@ -400,99 +493,221 @@ describe("changer le rôle (E6b)", () => {
   });
 });
 
-describe("transférer l'administration principale (E6c)", () => {
-  const open = async () => {
-    renderPanel("OWNER", MANAGE);
+describe("proposer comme administrateur principal (E6f)", () => {
+  const open = async (nominations: PrimaryAdminNomination[] = []) => {
+    const view = renderPanel("OWNER", MANAGE, TEAM, nominations);
     await screen.findByText("Paul M.");
-    await pick("Paul M.", /Transférer l'administration principale/);
-    return screen.findByRole("dialog", { name: "Transférer l'administration principale à Paul M." });
+    await pick("Paul M.", "Proposer comme administrateur principal");
+    const dialog = await screen.findByRole("dialog", { name: "Proposer Paul M. comme administrateur principal" });
+    return { ...view, dialog };
+  };
+  const toStep2 = (dialog: HTMLElement, kind: RegExp = /Ajouter un administrateur principal/) => {
+    fireEvent.click(within(dialog).getByRole("radio", { name: kind }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continuer" }));
   };
   const fill = (dialog: HTMLElement) => {
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Je confirme le transfert d'administration principale" }));
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Je confirme cette proposition" }));
     fireEvent.change(within(dialog).getByLabelText("Votre mot de passe"), { target: { value: PASSWORD } });
   };
+  const send = (dialog: HTMLElement) => fireEvent.click(within(dialog).getByRole("button", { name: "Envoyer la proposition" }));
 
-  it("contenu : texte, rôle après transfert (Administrateur par défaut, jamais Administrateur principal), alternative ; focus initial « Annuler »", async () => {
-    const dialog = await open();
-    expect(within(dialog).getByText(/Paul M\. deviendra administrateur principal\. Vous ne serez plus administrateur principal/)).toBeInTheDocument();
-    expect(within(dialog).getByText(/utilisez plutôt « Changer le rôle »/)).toBeInTheDocument();
-    const radios = within(dialog).getAllByRole("radio");
-    expect(radios.map((r) => r.id)).toEqual(["transfer-role-ADMIN", "transfer-role-EDITOR", "transfer-role-ANALYST"]);
-    expect(within(dialog).getByRole("radio", { name: /^Administrateur(?! principal)/ })).toBeChecked();
-    expect(within(dialog).getByRole("radiogroup", { name: "Votre rôle après le transfert" })).toBeInTheDocument();
-    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Annuler" })).toHaveFocus());
-    expect(within(dialog).getByRole("button", { name: "Transférer l'administration principale" })).toBeDisabled();
+  it("étape 1 : aucun genre présélectionné, « Continuer » désactivé, déroulé en quatre étapes, focus sur le premier choix", async () => {
+    const { dialog } = await open();
+    const kinds = within(dialog).getByRole("radiogroup", { name: "Que souhaitez-vous faire ?" });
+    expect(within(kinds).getAllByRole("radio").every((radio) => radio.getAttribute("aria-checked") === "false")).toBe(true);
+    expect(within(dialog).getByText("Paul M. devient administrateur principal. Vous le restez aussi.")).toBeInTheDocument();
+    expect(within(dialog).getByText("Paul M. devient administrateur principal. Vous prenez le rôle choisi ci-dessous.")).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Continuer" })).toBeDisabled();
+    expect(within(dialog).getByRole("heading", { name: "Comment ça se passe" })).toBeInTheDocument();
+    expect(within(dialog).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
+      "Paul M. reçoit une notification et doit accepter.",
+      "Tous les administrateurs principaux sont informés à chaque étape.",
+      "Pour certaines organisations, l'équipe Connecte+ vérifie aussi la nomination avant qu'elle prenne effet.",
+      "Sans réponse avant l'échéance, la proposition expire. Vous pouvez l'annuler tant qu'elle n'a pas abouti.",
+    ]);
+    await waitFor(() => expect(within(dialog).getByRole("radio", { name: /Ajouter un administrateur principal/ })).toHaveFocus());
+    // Aucun mot de passe à l'étape 1 ; aucun plan ni prix (règle 2)
+    expect(within(dialog).queryByLabelText("Votre mot de passe")).not.toBeInTheDocument();
+    expect(dialog.textContent).not.toMatch(/plan|abonnement|prix|payant|\$|USD/i);
   });
 
-  it("succès : POST avec membership_id, my_new_role, confirm et mot de passe ; toast ; fermeture", async () => {
-    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ data: { new_owner: { ...ADMIN, role: "OWNER" }, me: { ...ME_OWNER, role: "EDITOR" } } });
-    const dialog = await open();
-    fireEvent.click(within(dialog).getByRole("radio", { name: /Éditeur/ }));
+  it("« Me remplacer » : rôle de repli Administrateur présélectionné, puis Éditeur, Analyste, Membre ; jamais Administrateur principal", async () => {
+    const { dialog } = await open();
+    expect(within(dialog).queryByRole("radiogroup", { name: "Votre rôle après le remplacement" })).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("radio", { name: /Me remplacer/ }));
+    const roles = within(dialog).getByRole("radiogroup", { name: "Votre rôle après le remplacement" });
+    expect(within(roles).getAllByRole("radio").map((radio) => radio.getAttribute("value"))).toEqual(["ADMIN", "EDITOR", "ANALYST", "MEMBER"]);
+    expect(within(roles).getByRole("radio", { name: /^Administrateur(?! principal)/ })).toBeChecked();
+  });
+
+  it("« Me remplacer » désactivé, avec la raison, si un remplacement est déjà en cours", async () => {
+    const { dialog } = await open([nominationOf(EDITOR, { kind: "TRANSFER", initiator_new_role: "ADMIN" })]);
+    const transfer = within(dialog).getByRole("radio", { name: /Me remplacer/ });
+    expect(transfer).toBeDisabled();
+    expect(document.getElementById(transfer.getAttribute("aria-describedby") as string)).toHaveTextContent("Un remplacement est déjà en cours dans l'organisation.");
+    expect(within(dialog).getByRole("radio", { name: /Ajouter un administrateur principal/ })).toBeEnabled();
+  });
+
+  it("« Ajouter » : étape 2 (récapitulatif, case, mot de passe, identifiant caché), POST PROMOTE avec my_new_role null ; toast, annonce, focus « À traiter »", async () => {
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ status: 201, data: nominationOf(ADMIN) });
+    const { dialog, onAnnounce, onNominated } = await open();
+    toStep2(dialog);
+    expect(within(dialog).getByText("Paul M. deviendra administrateur principal après son acceptation.")).toBeInTheDocument();
+    await waitFor(() => expect(within(dialog).getByRole("checkbox", { name: "Je confirme cette proposition" })).toHaveFocus());
+    const submit = within(dialog).getByRole("button", { name: "Envoyer la proposition" });
+    expect(submit).toBeDisabled();
+    // Identifiant de connexion caché pour le gestionnaire de mots de passe (déjà en place)
+    expect(dialog.querySelector('input[autocomplete="username"]')).not.toBeNull();
+    const password = within(dialog).getByLabelText("Votre mot de passe");
+    expect(password).toHaveAttribute("type", "password");
+    expect(password).toHaveAttribute("autocomplete", "current-password");
     fill(dialog);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Transférer l'administration principale" }));
+    expect(submit).toBeEnabled();
+    send(dialog);
     await waitFor(() =>
-      expect(post).toHaveBeenCalledWith(`accounts/organizations/${ORG}/transfer-ownership/`, {
+      expect(post).toHaveBeenCalledWith(`accounts/organizations/${ORG}/primary-admin-nominations/`, {
         membership_id: ADMIN.membership_id,
-        my_new_role: "EDITOR",
+        kind: "PROMOTE",
+        my_new_role: null,
         confirm: true,
         password: PASSWORD,
       }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(toast.success).toHaveBeenCalledWith("L'administration principale a été transférée à Paul M..");
+    const sent = "Proposition envoyée à Paul M.. Aucun rôle ne change avant sa réponse.";
+    expect(toast.success).toHaveBeenCalledWith(sent);
+    expect(onAnnounce).toHaveBeenCalledWith(sent);
+    expect(onNominated).toHaveBeenCalledTimes(1);
+    // Aucun appel à l'ancienne route
+    expect(post.mock.calls.some(([url]) => String(url).includes("transfer-ownership"))).toBe(false);
   });
 
-  it.each([
-    ["400 invalid_transfer", apiError(400, "invalid_transfer"), "Ce transfert n'est pas possible."],
-    ["400 user_unavailable", apiError(400, "user_unavailable"), "Ce changement n'est pas possible pour ce compte pour le moment."],
-    ["400 password_required", apiError(400, "password_required"), "Saisissez votre mot de passe pour continuer."],
-    ["400 confirmation_required", apiError(400, "confirmation_required"), "Cochez la case de confirmation"],
-  ])("%s : message dans la fenêtre", async (_label, error, text) => {
-    vi.spyOn(apiClient, "post").mockRejectedValue(error);
-    const dialog = await open();
+  it("« Me remplacer » avec Membre : récapitulatif « Vous prendrez alors le rôle Membre. », POST TRANSFER my_new_role MEMBER", async () => {
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ status: 201, data: nominationOf(ADMIN, { kind: "TRANSFER", initiator_new_role: "MEMBER" }) });
+    const { dialog } = await open();
+    fireEvent.click(within(dialog).getByRole("radio", { name: /Me remplacer/ }));
+    fireEvent.click(within(dialog).getByRole("radio", { name: /^Membre/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continuer" }));
+    expect(within(dialog).getByText(/Vous prendrez alors le rôle Membre\./)).toBeInTheDocument();
     fill(dialog);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Transférer l'administration principale" }));
-    expect(await within(dialog).findByText(new RegExp(text))).toBeInTheDocument();
+    send(dialog);
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(`accounts/organizations/${ORG}/primary-admin-nominations/`, {
+        membership_id: ADMIN.membership_id,
+        kind: "TRANSFER",
+        my_new_role: "MEMBER",
+        confirm: true,
+        password: PASSWORD,
+      }),
+    );
   });
 
-  it("403 reauthentication_failed : erreur sous le champ, mot de passe vidé et refocalisé, bouton désactivé tant qu'il est vide", async () => {
+  it("« Retour » revient à l'étape 1 en conservant le genre, et vide la case et le mot de passe", async () => {
+    const { dialog } = await open();
+    toStep2(dialog);
+    fill(dialog);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Retour" }));
+    expect(within(dialog).getByRole("radio", { name: /Ajouter un administrateur principal/ })).toBeChecked();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continuer" }));
+    expect(within(dialog).getByLabelText("Votre mot de passe")).toHaveValue("");
+    expect(within(dialog).getByRole("checkbox", { name: "Je confirme cette proposition" })).not.toBeChecked();
+  });
+
+  it("« Annuler » ferme sans appel et rend le focus au bouton ⋯", async () => {
+    const post = vi.spyOn(apiClient, "post");
+    const { dialog } = await open();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Annuler" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(post).not.toHaveBeenCalled();
+    await waitFor(() => expect(trigger("Paul M.")).toHaveFocus());
+  });
+
+  it("403 reauthentication_failed : erreur sous le champ, mot de passe vidé et refocalisé, case conservée", async () => {
     vi.spyOn(apiClient, "post").mockRejectedValue(apiError(403, "reauthentication_failed"));
-    const dialog = await open();
+    const { dialog } = await open();
+    toStep2(dialog);
     fill(dialog);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Transférer l'administration principale" }));
+    send(dialog);
     expect(await within(dialog).findByText("Mot de passe incorrect.")).toBeInTheDocument();
     const password = within(dialog).getByLabelText("Votre mot de passe");
     expect(password).toHaveValue("");
     await waitFor(() => expect(password).toHaveFocus());
-    expect(within(dialog).getByRole("button", { name: "Transférer l'administration principale" })).toBeDisabled();
+    expect(within(dialog).getByRole("checkbox")).toBeChecked();
+    expect(within(dialog).getByRole("button", { name: "Envoyer la proposition" })).toBeDisabled();
+  });
+
+  it("409 nomination_already_open : message, bouton désactivé jusqu'à la fermeture, nominations rechargées", async () => {
+    vi.spyOn(apiClient, "post").mockRejectedValue(apiError(409, "nomination_already_open"));
+    const { dialog } = await open();
+    const get = vi.mocked(apiClient.get);
+    const before = get.mock.calls.filter((c) => String(c[0]).endsWith("/primary-admin-nominations/")).length;
+    toStep2(dialog);
+    fill(dialog);
+    send(dialog);
+    expect(
+      await within(dialog).findByText(
+        "Une nomination est déjà en cours pour cette personne, ou un remplacement est déjà en cours dans l'organisation. Consultez « À traiter ».",
+      ),
+    ).toBeInTheDocument();
+    fireEvent.change(within(dialog).getByLabelText("Votre mot de passe"), { target: { value: PASSWORD } });
+    expect(within(dialog).getByRole("button", { name: "Envoyer la proposition" })).toBeDisabled();
+    await waitFor(() => expect(get.mock.calls.filter((c) => String(c[0]).endsWith("/primary-admin-nominations/")).length).toBeGreaterThan(before));
+  });
+
+  it.each([
+    ["400 invalid_nomination", apiError(400, "invalid_nomination"), "Cette personne est déjà administrateur principal."],
+    ["404 member_not_found", apiError(404, "member_not_found"), "Cette personne ne fait plus partie de l'équipe."],
+  ])("%s : fermeture, information, liste des membres rechargée", async (_label, error, text) => {
+    vi.spyOn(apiClient, "post").mockRejectedValue(error);
+    const { dialog } = await open();
+    const get = vi.mocked(apiClient.get);
+    const before = get.mock.calls.filter((c) => String(c[0]).endsWith("/members/")).length;
+    toStep2(dialog);
+    fill(dialog);
+    send(dialog);
+    await waitFor(() => expect(toast.info).toHaveBeenCalledWith(text));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(get.mock.calls.filter((c) => String(c[0]).endsWith("/members/")).length).toBeGreaterThan(before));
+  });
+
+  it("403 DENY_PERMISSION : fermeture avec « Seul un administrateur principal en activité… »", async () => {
+    vi.spyOn(apiClient, "post").mockRejectedValue(apiError(403, "DENY_PERMISSION"));
+    const { dialog } = await open();
+    toStep2(dialog);
+    fill(dialog);
+    send(dialog);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(toast.error).toHaveBeenCalledWith("Seul un administrateur principal en activité peut proposer une nomination.");
+  });
+
+  it.each([
+    ["400 user_unavailable", apiError(400, "user_unavailable"), "Cette proposition n'est pas possible pour ce compte pour le moment."],
+    ["400 password_required (inatteignable)", apiError(400, "password_required"), "Une erreur est survenue. Réessayez."],
+    ["400 {my_new_role} (inatteignable)", apiError(400, undefined, {}, { my_new_role: ["Choix invalide."] }), "Une erreur est survenue. Réessayez."],
+    ["403 DENY_SECURITY", apiError(403, "DENY_SECURITY"), "temporairement impossible"],
+    ["403 DENY_OBJECT_STATE", apiError(403, "DENY_OBJECT_STATE"), "n'est plus dans un état qui permet cette action"],
+    ["réseau coupé", { isAxiosError: true, message: "Network Error" }, "Connexion perdue. La proposition a peut-être été envoyée : vérifiez « À traiter » avant de réessayer."],
+  ])("%s : message dans la fenêtre, qui reste ouverte, choix conservés", async (_label, error, text) => {
+    vi.spyOn(apiClient, "post").mockRejectedValue(error);
+    const { dialog } = await open();
+    toStep2(dialog);
+    fill(dialog);
+    send(dialog);
+    expect(await within(dialog).findByText(new RegExp(text.replace(/[.()«»?]/g, "\\$&")))).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(within(dialog).getByRole("checkbox")).toBeChecked();
   });
 
   it("429 : message de patience, bouton désactivé, aucune relance automatique", async () => {
     const post = vi.spyOn(apiClient, "post").mockRejectedValueOnce(apiError(429, undefined, { "retry-after": "600" }));
-    const dialog = await open();
+    const { dialog } = await open();
+    toStep2(dialog);
     fill(dialog);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Transférer l'administration principale" }));
+    send(dialog);
     expect(await within(dialog).findByText("Trop de tentatives. Réessayez dans quelques minutes.")).toBeInTheDocument();
-    expect(within(dialog).getByRole("button", { name: "Transférer l'administration principale" })).toBeDisabled();
+    fireEvent.change(within(dialog).getByLabelText("Votre mot de passe"), { target: { value: PASSWORD } });
+    expect(within(dialog).getByRole("button", { name: "Envoyer la proposition" })).toBeDisabled();
     expect(post).toHaveBeenCalledTimes(1);
-  });
-
-  it("DENY_PERMISSION ferme la fenêtre avec le texte de refus", async () => {
-    vi.spyOn(apiClient, "post").mockRejectedValue(apiError(403, "DENY_PERMISSION"));
-    const dialog = await open();
-    fill(dialog);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Transférer l'administration principale" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Votre rôle ne permet pas cette action"));
-  });
-
-  it("404 member_not_found ferme la fenêtre avec l'information", async () => {
-    vi.spyOn(apiClient, "post").mockRejectedValue(apiError(404, "member_not_found"));
-    const dialog = await open();
-    fill(dialog);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Transférer l'administration principale" }));
-    await waitFor(() => expect(toast.info).toHaveBeenCalledWith("Cette personne ne fait plus partie de l'équipe."));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   });
 });
 
@@ -515,14 +730,17 @@ describe("le mot de passe de ressaisie n'est jamais conservé", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirmer le changement" }));
     return dialog;
   };
-  const fillTransfer = async () => {
-    renderPanel("OWNER", MANAGE);
+  let lastClient: QueryClient | undefined;
+  const fillNominate = async () => {
+    lastClient = renderPanel("OWNER", MANAGE).client;
     await screen.findByText("Paul M.");
-    await pick("Paul M.", /Transférer l'administration principale/);
-    const dialog = await screen.findByRole("dialog", { name: "Transférer l'administration principale à Paul M." });
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Je confirme le transfert d'administration principale" }));
+    await pick("Paul M.", "Proposer comme administrateur principal");
+    const dialog = await screen.findByRole("dialog", { name: "Proposer Paul M. comme administrateur principal" });
+    fireEvent.click(within(dialog).getByRole("radio", { name: /Me remplacer/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continuer" }));
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Je confirme cette proposition" }));
     fireEvent.change(within(dialog).getByLabelText("Votre mot de passe"), { target: { value: PASSWORD } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Transférer l'administration principale" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Envoyer la proposition" }));
     return dialog;
   };
 
@@ -543,33 +761,41 @@ describe("le mot de passe de ressaisie n'est jamais conservé", () => {
   it.each([
     ["réseau coupé", NETWORK],
     ["500", apiError(500)],
-  ])("transfert, %s : champ vidé et bouton désactivé", async (_label, error) => {
+  ])("proposition, %s : champ vidé et bouton désactivé, rien dans le DOM ni les stockages", async (_label, error) => {
     const post = vi.spyOn(apiClient, "post").mockRejectedValue(error);
-    const dialog = await fillTransfer();
+    const dialog = await fillNominate();
     await waitFor(() => expect(post).toHaveBeenCalled());
     await waitFor(() => expect(within(dialog).getByLabelText("Votre mot de passe")).toHaveValue(""));
-    expect(within(dialog).getByRole("button", { name: "Transférer l'administration principale" })).toBeDisabled();
+    expect(within(dialog).getByRole("button", { name: "Envoyer la proposition" })).toBeDisabled();
+    expect(document.body.innerHTML).not.toContain(PASSWORD);
     noTrace();
   });
 
-  it("une fenêtre rouverte après un échec a un champ de mot de passe vide", async () => {
+  it("une fenêtre de proposition rouverte après un échec repart de l'étape 1, case et mot de passe vides", async () => {
     vi.spyOn(apiClient, "post").mockRejectedValue(NETWORK);
-    const dialog = await fillTransfer();
+    const dialog = await fillNominate();
     await within(dialog).findByText(/Connexion perdue/);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Retour" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Annuler" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    await pick("Paul M.", /Transférer l'administration principale/);
-    const reopened = await screen.findByRole("dialog", { name: "Transférer l'administration principale à Paul M." });
+    await pick("Paul M.", "Proposer comme administrateur principal");
+    const reopened = await screen.findByRole("dialog", { name: "Proposer Paul M. comme administrateur principal" });
+    expect(within(reopened).queryByLabelText("Votre mot de passe")).not.toBeInTheDocument();
+    fireEvent.click(within(reopened).getByRole("radio", { name: /Ajouter un administrateur principal/ }));
+    fireEvent.click(within(reopened).getByRole("button", { name: "Continuer" }));
     expect(within(reopened).getByLabelText("Votre mot de passe")).toHaveValue("");
-    expect(within(reopened).getByRole("checkbox", { name: "Je confirme le transfert d'administration principale" })).not.toBeChecked();
+    expect(within(reopened).getByRole("checkbox", { name: "Je confirme cette proposition" })).not.toBeChecked();
   });
 
-  it("succès : aucune trace du mot de passe (stockages, DOM, URL, cache de mutations)", async () => {
-    vi.spyOn(apiClient, "post").mockResolvedValue({ data: { new_owner: { ...ADMIN, role: "OWNER" }, me: { ...ME_OWNER, role: "EDITOR" } } });
-    await fillTransfer();
+  it("succès de la proposition : aucune trace du mot de passe (stockages, DOM, URL, caches de requêtes et de mutations)", async () => {
+    vi.spyOn(apiClient, "post").mockResolvedValue({ status: 201, data: nominationOf(ADMIN, { kind: "TRANSFER", initiator_new_role: "ADMIN" }) });
+    await fillNominate();
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     noTrace();
     expect(document.body.innerHTML).not.toContain(PASSWORD);
+    const client = lastClient as QueryClient;
+    expect(JSON.stringify(client.getQueryCache().getAll().map((q) => [q.queryKey, q.state.data]))).not.toContain(PASSWORD);
+    await waitFor(() => expect(JSON.stringify(client.getMutationCache().getAll().map((m) => m.state.variables))).not.toContain(PASSWORD));
   });
 });
 
@@ -652,7 +878,14 @@ describe("états de la liste", () => {
   });
 
   it("erreur : message et « Réessayer » qui recharge", async () => {
-    const get = vi.spyOn(apiClient, "get").mockRejectedValueOnce(apiError(429)).mockResolvedValue(page(TEAM));
+    // Seules les lectures de membres comptent (la liste des nominations est une requête à part)
+    let memberCalls = 0;
+    vi.spyOn(apiClient, "get").mockImplementation(async (url: string) => {
+      if (String(url).endsWith("/primary-admin-nominations/")) return { data: { count: 0, next: null, previous: null, results: [] } };
+      memberCalls += 1;
+      if (memberCalls === 1) throw apiError(429);
+      return page(TEAM);
+    });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
@@ -662,7 +895,7 @@ describe("états de la liste", () => {
     expect(await screen.findByText("Impossible de charger l'équipe.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Réessayer" }));
     expect(await screen.findByText("Paul M.")).toBeInTheDocument();
-    expect(get).toHaveBeenCalledTimes(2);
+    expect(memberCalls).toBe(2);
   });
 
   it("vide : message dédié", async () => {
@@ -671,11 +904,12 @@ describe("états de la liste", () => {
   });
 
   it("« Voir plus de membres » charge la page suivante ; un échec garde la liste et affiche un message", async () => {
-    const get = vi
-      .spyOn(apiClient, "get")
-      .mockResolvedValueOnce(page([ME_OWNER, ADMIN], "http://x/?page=2"))
-      .mockRejectedValueOnce(apiError(429))
-      .mockResolvedValueOnce(page([EDITOR]));
+    const responses = [() => page([ME_OWNER, ADMIN], "http://x/?page=2"), () => Promise.reject(apiError(429)), () => page([EDITOR])];
+    let memberCalls = 0;
+    vi.spyOn(apiClient, "get").mockImplementation(async (url: string) => {
+      if (String(url).endsWith("/primary-admin-nominations/")) return { data: { count: 0, next: null, previous: null, results: [] } };
+      return responses[memberCalls++]();
+    });
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <MembersPanel org={{ id: ORG, my_role: "OWNER", capabilities: MANAGE }} onAnnounce={vi.fn()} />
@@ -687,7 +921,7 @@ describe("états de la liste", () => {
     expect(screen.getByText("Paul M.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Voir plus de membres" }));
     expect(await screen.findByText("Jean T.")).toBeInTheDocument();
-    expect(get).toHaveBeenCalledTimes(3);
+    expect(memberCalls).toBe(3);
     expect(screen.queryByRole("button", { name: "Voir plus de membres" })).not.toBeInTheDocument();
   });
 

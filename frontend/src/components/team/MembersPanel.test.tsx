@@ -374,6 +374,35 @@ describe("changer le rôle (E6b)", () => {
     expect(within(dialog).queryByLabelText("Votre mot de passe")).not.toBeInTheDocument();
   });
 
+  it("rétrogradation réussie : PATCH {role, confirm: true, password} exact ; aucune trace du mot de passe (stockages, URL, DOM, caches)", async () => {
+    const patch = vi.spyOn(apiClient, "patch").mockResolvedValue({ data: { ...CO_OWNER, role: "ADMIN" } });
+    const { client } = renderPanel("OWNER", MANAGE);
+    await screen.findByText("Luc D.");
+    await pick("Luc D.", "Changer le rôle");
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("radio", { name: /^Administrateur(?! principal)/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Enregistrer le rôle" }));
+    expect(patch).not.toHaveBeenCalled();
+    const confirmButton = within(dialog).getByRole("button", { name: "Confirmer le changement" });
+    expect(confirmButton).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Je confirme ce changement" }));
+    expect(confirmButton).toBeDisabled(); // mot de passe encore vide
+    const password = within(dialog).getByLabelText("Votre mot de passe");
+    expect(password).toHaveAttribute("type", "password");
+    expect(password).toHaveAttribute("autocomplete", "current-password");
+    fireEvent.change(password, { target: { value: PASSWORD } });
+    fireEvent.click(confirmButton);
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    expect(patch.mock.calls[0]).toEqual([`accounts/organizations/${ORG}/members/${CO_OWNER.membership_id}/`, { role: "ADMIN", confirm: true, password: PASSWORD }]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(JSON.stringify({ ...localStorage })).not.toContain(PASSWORD);
+    expect(JSON.stringify({ ...sessionStorage })).not.toContain(PASSWORD);
+    expect(window.location.href).not.toContain(PASSWORD);
+    expect(document.body.innerHTML).not.toContain(PASSWORD);
+    expect(JSON.stringify(client.getQueryCache().getAll().map((q) => [q.queryKey, q.state.data]))).not.toContain(PASSWORD);
+    await waitFor(() => expect(JSON.stringify(client.getMutationCache().getAll().map((m) => m.state.variables))).not.toContain(PASSWORD));
+  });
+
   const strongChange = async (error: unknown) => {
     const patch = vi.spyOn(apiClient, "patch").mockRejectedValue(error);
     renderPanel("OWNER", MANAGE);
@@ -574,7 +603,7 @@ describe("proposer comme administrateur principal (E6f)", () => {
       }),
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    const sent = "Proposition envoyée à Paul M.. Aucun rôle ne change avant sa réponse.";
+    const sent = "Proposition envoyée à Paul M. : aucun rôle ne change avant sa réponse.";
     expect(toast.success).toHaveBeenCalledWith(sent);
     expect(onAnnounce).toHaveBeenCalledWith(sent);
     expect(onNominated).toHaveBeenCalledTimes(1);
@@ -634,6 +663,53 @@ describe("proposer comme administrateur principal (E6f)", () => {
     await waitFor(() => expect(password).toHaveFocus());
     expect(within(dialog).getByRole("checkbox")).toBeChecked();
     expect(within(dialog).getByRole("button", { name: "Envoyer la proposition" })).toBeDisabled();
+  });
+
+  it("403 DENY_RELATION à la création : fenêtre fermée avec le texte de refus", async () => {
+    vi.spyOn(apiClient, "post").mockRejectedValue(apiError(403, "DENY_RELATION"));
+    const { dialog } = await open();
+    toStep2(dialog);
+    fill(dialog);
+    send(dialog);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("hors ligne : « Proposer » inaccessible (menu désactivé avec la raison)", async () => {
+    online.value = false;
+    renderPanel("OWNER", MANAGE);
+    await screen.findByText("Paul M.");
+    expect(trigger("Paul M.")).toBeDisabled();
+    expect(document.getElementById(trigger("Paul M.")?.getAttribute("aria-describedby") as string)).toHaveTextContent("Reconnectez-vous pour effectuer cette action.");
+  });
+
+  it("coupure pendant la proposition ouverte : « Envoyer » désactivé avec la raison, aucun appel", async () => {
+    const post = vi.spyOn(apiClient, "post");
+    const { dialog } = await open();
+    toStep2(dialog);
+    online.value = false;
+    // La saisie provoque un nouveau rendu ; la page relit alors l'état du réseau
+    fill(dialog);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Retour" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Annuler" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(trigger("Paul M.")).toBeDisabled();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("les lignes de choix sont des libellés englobants de 44 px ; après « Retour », le focus revient au choix courant", async () => {
+    const { dialog } = await open();
+    const transfer = within(dialog).getByRole("radio", { name: /Me remplacer/ });
+    const row = transfer.closest("label") as HTMLElement;
+    expect(row.className).toContain("min-h-11");
+    expect(row).toHaveTextContent("Me remplacer");
+    fireEvent.click(within(row).getByText("Me remplacer"));
+    expect(transfer).toBeChecked();
+    expect(within(dialog).getByRole("radio", { name: /^Membre/ }).closest("label")?.className).toContain("min-h-11");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Continuer" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Retour" }));
+    await waitFor(() => expect(within(dialog).getByRole("radio", { name: /Me remplacer/ })).toHaveFocus());
   });
 
   it("409 nomination_already_open : message, bouton désactivé jusqu'à la fermeture, nominations rechargées", async () => {

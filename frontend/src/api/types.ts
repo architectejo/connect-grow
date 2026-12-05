@@ -671,7 +671,8 @@ export interface PrimaryAdminNomination {
     kind: NominationKind;
     status: NominationStatus;
     target: { membership_id: Uuid; display_name: string };
-    initiated_by_display_name: string;
+    /** `null` si le compte de l'initiateur n'existe plus : texte de repli à l'écran. */
+    initiated_by_display_name: string | null;
     initiator_new_role: NominationFallbackRole | null;
     requires_review: boolean;
     created_at: string;

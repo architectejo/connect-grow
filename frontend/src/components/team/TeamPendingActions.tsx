@@ -43,7 +43,7 @@ const dialogItemId = (dialog: NonNullable<OpenDialog>): Uuid => ("invitation" in
  * 2. « Demandes d'accès à confirmer » (seulement avec `org.manage_members`) ;
  * 3. « Nominations en cours » (les autres nominations renvoyées par le serveur : annuler si `can_cancel`).
  * Rendue seulement si elle contient une carte, ou une erreur de chargement (ligne compacte + « Réessayer ») ; rien pendant le
- * chargement (on n'annonce pas une section peut-être vide).
+ * chargement (on n'annonce pas une section peut-être vide). Une fenêtre ouverte survit à la disparition de la section.
  */
 export function TeamPendingActions({ org, onAnnounce, onFocusFallback, onRoleChanged, focusRequest = 0, headingRef: externalHeadingRef }: TeamPendingActionsProps) {
   const { t } = useTranslation();
@@ -83,8 +83,15 @@ export function TeamPendingActions({ org, onAnnounce, onFocusFallback, onRoleCha
   const close = useCallback(() => {
     const id = dialog ? dialogItemId(dialog) : undefined;
     setDialog(null);
-    if (id) requestAnimationFrame(() => triggers.current.get(id)?.focus());
-  }, [dialog]);
+    if (!id) return;
+    requestAnimationFrame(() => {
+      // La carte a pu disparaître pendant que la fenêtre était ouverte (rechargement) : jamais de focus perdu sur la page
+      const trigger = triggers.current.get(id);
+      if (trigger?.isConnected) trigger.focus();
+      else if (headingRef.current?.isConnected) headingRef.current.focus();
+      else onFocusFallback();
+    });
+  }, [dialog, headingRef, onFocusFallback]);
 
   const done = useCallback(
     (status?: NominationStatus) => {
@@ -110,8 +117,6 @@ export function TeamPendingActions({ org, onAnnounce, onFocusFallback, onRoleCha
     },
     [dialog, cardCount, onFocusFallback, onRoleChanged, headingRef],
   );
-
-  if (!visible) return null;
 
   const setTrigger = (id: Uuid) => (node: HTMLButtonElement | null) => {
     if (node) triggers.current.set(id, node);
@@ -147,7 +152,9 @@ export function TeamPendingActions({ org, onAnnounce, onFocusFallback, onRoleCha
     );
   const retrying = (awaitingFailed && awaitingQuery.isFetching) || (nominationsFailed && nominationsQuery.isFetching);
 
-  return (
+  // Les fenêtres sont rendues hors de la section : un rechargement qui la vide ne les démonte pas à l'insu de la personne
+  // (elle garde le message et les ferme elle-même ; aucune ancienne fenêtre ne se rouvre plus tard)
+  const section = visible && (
     <section aria-labelledby={headingId} className="mb-6 space-y-3">
       <h2 id={headingId} ref={headingRef} tabIndex={-1} className="font-display text-lg font-bold outline-none">
         {t("team.pending.title")}
@@ -221,7 +228,12 @@ export function TeamPendingActions({ org, onAnnounce, onFocusFallback, onRoleCha
           </Button>
         </div>
       )}
+    </section>
+  );
 
+  return (
+    <>
+      {section}
       <Suspense fallback={null}>
         {dialog?.kind === "confirm" && (
           <ConfirmAdminInvitationDialog
@@ -253,6 +265,6 @@ export function TeamPendingActions({ org, onAnnounce, onFocusFallback, onRoleCha
           <CancelNominationDialog orgId={org.id} nomination={dialog.nomination} online={online} onClose={close} onDone={() => done()} onAnnounce={onAnnounce} />
         )}
       </Suspense>
-    </section>
+    </>
   );
 }

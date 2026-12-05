@@ -1,12 +1,12 @@
 import type { ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider, onlineManager } from "@tanstack/react-query";
+import { act, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { toast } from "sonner";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
 import apiClient from "@/api/client";
-import type { OrganizationInternal, OrganizationMember, PrimaryAdminNomination } from "@/api/types";
+import type { AwaitingConfirmationInvitation, OrganizationInternal, OrganizationMember, PrimaryAdminNomination } from "@/api/types";
 import identity from "@/api/__fixtures__/backend-identity.json";
 import OrganizationTeam from "@/pages/OrganizationTeam";
 
@@ -32,6 +32,8 @@ beforeAll(async () => {
     import("./NominatePrimaryAdminDialog"),
     import("./ChangeRoleDialog"),
     import("./RemoveMemberDialog"),
+    import("./ConfirmAdminInvitationDialog"),
+    import("./RejectAdminInvitationDialog"),
   ]);
   globalThis.ResizeObserver ??= class {
     observe() {}
@@ -76,7 +78,12 @@ const apiError = (status: number, code?: string, headers: Record<string, string>
 });
 
 /** État serveur simulé : chaque GET relit les listes courantes (les tests les modifient pour simuler l'effet d'une action). */
-const server = { members: [] as OrganizationMember[], nominations: [] as PrimaryAdminNomination[], nominationsError: false };
+const server = {
+  members: [] as OrganizationMember[],
+  nominations: [] as PrimaryAdminNomination[],
+  awaiting: [] as AwaitingConfirmationInvitation[],
+  nominationsError: false,
+};
 
 const renderPage = (org: OrganizationInternal) => {
   current.org = org;
@@ -85,19 +92,22 @@ const renderPage = (org: OrganizationInternal) => {
       if (server.nominationsError) throw apiError(500);
       return paged(server.nominations);
     }
-    if (url.endsWith("/invitations/")) return paged([]);
+    if (url.endsWith("/invitations/")) return paged(server.awaiting);
     if (url.endsWith("/limits/")) return { data: { invitation_ttl_days: 7 } };
     return paged(server.members);
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  const view = render(
+  const tree = () => (
     <MemoryRouter>
       <QueryClientProvider client={client}>
         <OrganizationTeam />
       </QueryClientProvider>
-    </MemoryRouter>,
+    </MemoryRouter>
   );
-  return { ...view, client };
+  const view = render(tree());
+  /** Nouveau rendu de la page : relit l'état du réseau simulé. */
+  const refresh = () => view.rerender(tree());
+  return { ...view, client, refresh };
 };
 
 const nominationGets = () => vi.mocked(apiClient.get).mock.calls.filter((c) => String(c[0]).endsWith("/primary-admin-nominations/")).length;
@@ -107,12 +117,16 @@ beforeEach(() => {
   online.value = true;
   server.members = [member(1, "Marie K.", "ANALYST", { is_self: true }), member(5, "Luc D.", "OWNER")];
   server.nominations = [];
+  server.awaiting = [];
   server.nominationsError = false;
   vi.mocked(toast.success).mockClear();
   vi.mocked(toast.error).mockClear();
   vi.mocked(toast.info).mockClear();
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  onlineManager.setOnline(true);
+  vi.restoreAllMocks();
+});
 
 describe("nomination qui me vise (variante target)", () => {
   const mine = (extra: Partial<PrimaryAdminNomination> = {}) =>
@@ -146,7 +160,7 @@ describe("nomination qui me vise (variante target)", () => {
     renderPage(analyst);
     expect(await screen.findByText("Luc D. prendra le rôle Éditeur.")).toBeInTheDocument();
     expect(screen.getByText("Remplacement d'un administrateur principal")).toBeInTheDocument();
-    expect(screen.getByText("Après votre acceptation, l'équipe Connecte+ vérifiera la nomination. Votre rôle ne changera qu'après sa décision.")).toBeInTheDocument();
+    expect(screen.getByText("Après votre acceptation, l'équipe Connecte+ vérifiera la nomination. Votre rôle ne changera qu'après sa décision. Tant qu'elle n'a pas décidé, vous pourrez retirer votre acceptation.")).toBeInTheDocument();
   });
 
   it("accepter, aboutie (COMPLETED) : alerte (focus « Pas maintenant »), POST {confirm: true} sans mot de passe, toast, annonce, focus sur le h1", async () => {
@@ -207,7 +221,11 @@ describe("nomination qui me vise (variante target)", () => {
     renderPage(analyst);
     fireEvent.click(await screen.findByRole("button", { name: "Retirer mon acceptation" }));
     const dialog = await screen.findByRole("alertdialog", { name: "Retirer votre acceptation ?" });
-    expect(within(dialog).getByText(/Luc D\. et les administrateurs principaux seront informés/)).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(
+        "La nomination prendra fin et votre rôle actuel ne changera pas. Pour la reprendre, il faudra une nouvelle proposition. Luc D. et les administrateurs principaux seront informés.",
+      ),
+    ).toBeInTheDocument();
     await waitFor(() => expect(within(dialog).getByRole("button", { name: "Garder mon acceptation" })).toHaveFocus());
     fireEvent.click(within(dialog).getByRole("button", { name: "Retirer mon acceptation" }));
     await waitFor(() => expect(post).toHaveBeenCalledWith(`accounts/organizations/${ORG}/primary-admin-nominations/${mine().nomination_id}/decline/`));
@@ -245,7 +263,7 @@ describe("nomination qui me vise (variante target)", () => {
     const before = nominationGets();
     server.nominations = [];
     fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Accepter" }));
-    await waitFor(() => expect(toast.info).toHaveBeenCalledWith("Cette nomination n'est plus en attente : elle a été annulée, a expiré ou n'est plus valable."));
+    await waitFor(() => expect(toast.info).toHaveBeenCalledWith("Cette nomination n'est plus en attente : elle a déjà été décidée, annulée ou invalidée, ou son échéance est passée."));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
     expect(nominationGets()).toBeGreaterThan(before);
   });
@@ -314,7 +332,7 @@ describe("nominations en cours (variante manager)", () => {
     const cards = within(group).getAllByRole("listitem");
     expect(within(cards[0]).getByRole("heading", { level: 4, name: "Jean T." })).toBeInTheDocument();
     expect(within(cards[0]).getByText("Proposé(e) par vous")).toBeInTheDocument();
-    expect(within(cards[0]).getByText("En attente de la réponse de Jean T..")).toBeInTheDocument();
+    expect(within(cards[0]).getByText("La réponse de Jean T. est attendue.")).toBeInTheDocument();
     expect(within(cards[0]).getByRole("button", { name: "Annuler la nomination de Jean T." })).toBeEnabled();
     expect(within(cards[1]).getByText("Proposé(e) par Luc D.")).toBeInTheDocument();
     expect(within(cards[1]).getByText("Luc D. prendra le rôle Administrateur.")).toBeInTheDocument();
@@ -367,7 +385,7 @@ describe("nominations en cours (variante manager)", () => {
     const dialog = await screen.findByRole("alertdialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Annuler la nomination" }));
     if (kind === "info") {
-      await waitFor(() => expect(toast.info).toHaveBeenCalledWith("Cette nomination n'est plus en attente : elle a été annulée, a expiré ou n'est plus valable."));
+      await waitFor(() => expect(toast.info).toHaveBeenCalledWith("Cette nomination n'est plus en attente : elle a déjà été décidée, annulée ou invalidée, ou son échéance est passée."));
     } else {
       expect(await within(dialog).findByText("Connexion perdue. Réessayez quand vous êtes reconnecté.")).toBeInTheDocument();
     }
@@ -391,8 +409,8 @@ describe("nominations en cours (variante manager)", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Envoyer la proposition" }));
     const heading = await screen.findByRole("heading", { level: 2, name: "À traiter" });
     await waitFor(() => expect(heading).toHaveFocus());
-    expect(liveRegion()).toHaveTextContent("Proposition envoyée à Jean T.. Aucun rôle ne change avant sa réponse.");
-    expect(screen.getByText("En attente de la réponse de Jean T..")).toBeInTheDocument();
+    expect(liveRegion()).toHaveTextContent("Proposition envoyée à Jean T. : aucun rôle ne change avant sa réponse.");
+    expect(screen.getByText("La réponse de Jean T. est attendue.")).toBeInTheDocument();
     expect(document.body.innerHTML).not.toContain("Mot-de-passe-42");
   });
 });
@@ -437,5 +455,194 @@ describe("états de la section « À traiter »", () => {
     await screen.findByText("Luc D.");
     await waitFor(() => expect(nominationGets()).toBe(1));
     expect(screen.queryByRole("heading", { name: "À traiter" })).not.toBeInTheDocument();
+  });
+});
+
+describe("fenêtre ouverte quand la section se vide (seule carte, erreur réseau, rechargement vide)", () => {
+  const NETWORK = { isAxiosError: true, message: "Network Error" };
+  const awaitingRequest: AwaitingConfirmationInvitation = {
+    invitation_id: "77777777-0000-4000-8000-000000000001",
+    role: "ADMIN",
+    status: "AWAITING_CONFIRMATION",
+    label: "",
+    created_at: "2026-11-24T08:00:00Z",
+    expires_at: "2026-12-01T08:00:00Z",
+    created_by_display_name: "Marie K.",
+    is_mine: true,
+    scope: { type: "ORGANIZATION", id: null },
+    accepted_at: "2026-11-25T13:05:00Z",
+    confirmation_expires_at: "2026-12-28T13:05:00Z",
+    accepted_by_display_name: "Rose N.",
+    accepted_by_phone_hint: "••47",
+    can_confirm: true,
+    inviter_has_authority: true,
+  };
+
+  /** La fenêtre reste, avec son message ; sa fermeture rend le focus à la liste ; elle ne se rouvre pas quand une carte revient. */
+  const checkSurvivesThenCloses = async (client: QueryClient, role: "dialog" | "alertdialog", keep: string, restore: () => void) => {
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "À traiter", hidden: true })).not.toBeInTheDocument());
+    const dialog = screen.getByRole(role);
+    fireEvent.click(within(dialog).getByRole("button", { name: keep }));
+    await waitFor(() => expect(screen.queryByRole(role)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.getByRole("heading", { name: "Membres de l'équipe" })).toHaveFocus());
+    restore();
+    await client.invalidateQueries();
+    expect(await screen.findByRole("heading", { name: "À traiter" })).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(screen.queryByRole(role)).not.toBeInTheDocument();
+  };
+
+  it("nomination : message conservé dans la fenêtre", async () => {
+    const mine = nomination(1, { is_target_me: true });
+    server.nominations = [mine];
+    vi.spyOn(apiClient, "post").mockRejectedValue(NETWORK);
+    const { client } = renderPage(analyst);
+    fireEvent.click(await screen.findByRole("button", { name: "Refuser" }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Refuser" }));
+    await within(dialog).findByText(/Rechargez la page/);
+    server.nominations = [];
+    await client.invalidateQueries();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Accepter la nomination", hidden: true })).not.toBeInTheDocument());
+    expect(within(screen.getByRole("alertdialog")).getByText(/Rechargez la page/)).toBeInTheDocument();
+    await checkSurvivesThenCloses(client, "alertdialog", "Garder la proposition", () => {
+      server.nominations = [mine];
+    });
+  });
+
+  it("rejet d'une demande d'accès : message conservé dans la fenêtre", async () => {
+    server.members = [member(1, "Marie K.", "OWNER", { is_self: true })];
+    server.awaiting = [awaitingRequest];
+    vi.spyOn(apiClient, "post").mockRejectedValue(NETWORK);
+    const { client } = renderPage(owner);
+    fireEvent.click(await screen.findByRole("button", { name: "Rejeter la demande de Rose N." }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Rejeter" }));
+    await within(dialog).findByText(/Connexion perdue/);
+    server.awaiting = [];
+    await client.invalidateQueries();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Rejeter la demande de Rose N.", hidden: true })).not.toBeInTheDocument());
+    expect(within(screen.getByRole("alertdialog")).getByText(/Connexion perdue/)).toBeInTheDocument();
+    await checkSurvivesThenCloses(client, "alertdialog", "Garder la demande", () => {
+      server.awaiting = [awaitingRequest];
+    });
+  });
+
+  it("confirmation d'une demande d'accès : message conservé dans la fenêtre", async () => {
+    server.members = [member(1, "Marie K.", "OWNER", { is_self: true })];
+    server.awaiting = [awaitingRequest];
+    vi.spyOn(apiClient, "post").mockRejectedValue(NETWORK);
+    const { client } = renderPage(owner);
+    fireEvent.click(await screen.findByRole("button", { name: "Confirmer l'accès de Rose N." }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Code à 6 chiffres"), { target: { value: "482913" } });
+    fireEvent.click(within(dialog).getByRole("checkbox"));
+    fireEvent.change(within(dialog).getByLabelText("Votre mot de passe"), { target: { value: "Mot-de-passe-42" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Confirmer l'accès" }));
+    await within(dialog).findByText(/Connexion perdue/);
+    server.awaiting = [];
+    await client.invalidateQueries();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Confirmer l'accès de Rose N.", hidden: true })).not.toBeInTheDocument());
+    expect(within(screen.getByRole("dialog")).getByText(/Connexion perdue/)).toBeInTheDocument();
+    await checkSurvivesThenCloses(client, "dialog", "Annuler", () => {
+      server.awaiting = [awaitingRequest];
+    });
+  });
+});
+
+describe("coupure réseau, hors ligne et retrait d'acceptation", () => {
+  const NETWORK = { isAxiosError: true, message: "Network Error" };
+  const mine = (extra: Partial<PrimaryAdminNomination> = {}) => nomination(1, { is_target_me: true, ...extra });
+
+  it("« Accepter » coupé puis reconnexion : nominations et membres relus, aucune relance de l'acceptation", async () => {
+    server.nominations = [mine()];
+    const post = vi.spyOn(apiClient, "post").mockRejectedValue(NETWORK);
+    renderPage(analyst);
+    fireEvent.click(await screen.findByRole("button", { name: "Accepter la nomination" }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Accepter" }));
+    await within(dialog).findByText(/Rechargez la page/);
+    const memberGets = () => vi.mocked(apiClient.get).mock.calls.filter((c) => String(c[0]).endsWith("/members/")).length;
+    const before = { nominations: nominationGets(), members: memberGets() };
+    // Le serveur avait bien pris la réponse en compte
+    server.nominations = [];
+    act(() => onlineManager.setOnline(false));
+    act(() => onlineManager.setOnline(true));
+    await waitFor(() => expect(nominationGets()).toBeGreaterThan(before.nominations));
+    await waitFor(() => expect(memberGets()).toBeGreaterThan(before.members));
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it("« Annuler la nomination » hors ligne : bouton désactivé avec la raison", async () => {
+    online.value = false;
+    server.members = [member(1, "Marie K.", "OWNER", { is_self: true })];
+    server.nominations = [nomination(2, { can_cancel: true })];
+    renderPage(owner);
+    const button = await screen.findByRole("button", { name: "Annuler la nomination de Jean T." });
+    expect(button).toBeDisabled();
+    expect(document.getElementById(button.getAttribute("aria-describedby") as string)).toHaveTextContent("Reconnectez-vous pour effectuer cette action.");
+  });
+
+  it("coupure pendant l'alerte d'annulation : bouton désactivé, aucun appel", async () => {
+    server.members = [member(1, "Marie K.", "OWNER", { is_self: true })];
+    server.nominations = [nomination(2, { can_cancel: true })];
+    const post = vi.spyOn(apiClient, "post");
+    const { refresh } = renderPage(owner);
+    fireEvent.click(await screen.findByRole("button", { name: "Annuler la nomination de Jean T." }));
+    await screen.findByRole("alertdialog");
+    online.value = false;
+    refresh();
+    const submit = within(screen.getByRole("alertdialog")).getByRole("button", { name: "Annuler la nomination" });
+    expect(submit).toBeDisabled();
+    expect(within(screen.getByRole("alertdialog")).getByText("Reconnectez-vous pour effectuer cette action.")).toBeInTheDocument();
+    fireEvent.click(submit);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  const openWithdraw = async () => {
+    server.nominations = [mine({ status: "PENDING_REVIEW", requires_review: true })];
+    renderPage(analyst);
+    fireEvent.click(await screen.findByRole("button", { name: "Retirer mon acceptation" }));
+    return screen.findByRole("alertdialog", { name: "Retirer votre acceptation ?" });
+  };
+  const submitWithdraw = (dialog: HTMLElement) => fireEvent.click(within(dialog).getByRole("button", { name: "Retirer mon acceptation" }));
+
+  it.each([
+    ["409 nomination_not_pending", apiError(409, "nomination_not_pending")],
+    ["404 nomination_not_found", apiError(404, "nomination_not_found")],
+  ])("retrait, %s : fermeture et « n'est plus en attente »", async (_label, error) => {
+    vi.spyOn(apiClient, "post").mockRejectedValue(error);
+    const dialog = await openWithdraw();
+    server.nominations = [];
+    submitWithdraw(dialog);
+    await waitFor(() => expect(toast.info).toHaveBeenCalledWith("Cette nomination n'est plus en attente : elle a déjà été décidée, annulée ou invalidée, ou son échéance est passée."));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    expect(toast.success).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["403 DENY_SECURITY", apiError(403, "DENY_SECURITY"), "temporairement impossible"],
+    ["403 DENY_OBJECT_STATE", apiError(403, "DENY_OBJECT_STATE"), "n'est plus dans un état qui permet cette action"],
+    ["429", apiError(429, undefined, { "retry-after": "600" }), "Trop de tentatives"],
+    ["réseau coupé", NETWORK, "Rechargez la page pour savoir si votre réponse a été prise en compte."],
+  ])("retrait, %s : message dans l'alerte, qui reste ouverte", async (_label, error, text) => {
+    const post = vi.spyOn(apiClient, "post").mockRejectedValue(error);
+    const dialog = await openWithdraw();
+    submitWithdraw(dialog);
+    expect(await within(dialog).findByText(new RegExp(text.replace(/[.()+?]/g, "\\$&")))).toBeInTheDocument();
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("initiateur inconnu (compte disparu) : textes de repli, jamais « null »", async () => {
+    server.members = [member(1, "Marie K.", "OWNER", { is_self: true })];
+    server.nominations = [mine({ initiated_by_display_name: null, kind: "TRANSFER", initiator_new_role: "EDITOR" }), nomination(2, { initiated_by_display_name: null })];
+    renderPage(owner);
+    expect(await screen.findByText(`La personne à l'origine de la proposition vous propose comme administrateur principal de « ${ORG_NAME} ».`)).toBeInTheDocument();
+    expect(screen.getByText("La personne à l'origine de la proposition prendra le rôle Éditeur.")).toBeInTheDocument();
+    expect(screen.getByText("Proposé(e) par un administrateur principal")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/null/);
   });
 });

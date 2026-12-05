@@ -50,29 +50,44 @@ export function useNominations(orgId: Uuid | undefined) {
   });
 }
 
-const refreshNominations = (queryClient: QueryClient, orgId: Uuid) => queryClient.invalidateQueries({ queryKey: teamKeys.nominations(orgId) });
+const refreshNominations = (queryClient: QueryClient, orgId: Uuid) => {
+  // Rechargement en arrière-plan, jamais renvoyé : la mutation (et la fenêtre) n'attend pas la liste
+  void queryClient.invalidateQueries({ queryKey: teamKeys.nominations(orgId) });
+};
+
+/** Mon rôle a changé, ou a peut-être changé (nomination acceptée) : tout ce qui en dépend se réaligne. */
+function refreshAfterRoleChange(queryClient: QueryClient, orgId: Uuid) {
+  refreshNominations(queryClient, orgId);
+  void queryClient.invalidateQueries({ queryKey: teamKeys.members(orgId) });
+  void queryClient.invalidateQueries({ queryKey: teamKeys.awaiting(orgId) });
+  void queryClient.invalidateQueries({ queryKey: organizationKeys.internal(orgId) });
+  void invalidateContexts(queryClient);
+}
 
 /** Après un refus : l'écran se réaligne sur la réalité (nominations, membres, rôle de l'acteur). */
 function refreshAfterNominationRefusal(queryClient: QueryClient, orgId: Uuid, error: unknown) {
   const code = getApiErrorCode(error);
-  if (code === "nomination_not_found" || code === "nomination_not_pending" || code === "nomination_already_open") {
-    void refreshNominations(queryClient, orgId);
+  if (code === "nomination_not_found" || code === "nomination_not_pending") {
+    // La nomination a pu être approuvée entre-temps : mon rôle, les profils et les membres sont peut-être différents
+    refreshAfterRoleChange(queryClient, orgId);
+  } else if (code === "nomination_already_open") {
+    refreshNominations(queryClient, orgId);
   } else if (code === "member_not_found" || code === "invalid_nomination" || code === "last_owner" || code === "last_effective_owner") {
-    void refreshNominations(queryClient, orgId);
+    refreshNominations(queryClient, orgId);
     void queryClient.invalidateQueries({ queryKey: teamKeys.members(orgId) });
   } else if (code === "DENY_PERMISSION" || code === "DENY_RELATION" || code === "DENY_OBJECT_STATE" || code === "DENY_SECURITY") {
-    void refreshNominations(queryClient, orgId);
+    refreshNominations(queryClient, orgId);
     void queryClient.invalidateQueries({ queryKey: teamKeys.members(orgId) });
     void queryClient.invalidateQueries({ queryKey: organizationKeys.internal(orgId) });
   }
 }
 
 /**
- * Après une coupure réseau sans réponse, l'action a peut-être abouti : les nominations sont rechargées au retour du réseau
+ * Après une coupure réseau sans réponse, l'action a peut-être abouti : `refresh` (par défaut les nominations) est lancé au retour du réseau
  * (un seul abonnement à `onlineManager`, désabonné ensuite) ou, au plus tard, au démontage du dialogue. Jamais de relance
  * de la mutation elle-même.
  */
-function useRefreshOnReconnect(orgId: Uuid) {
+function useRefreshOnReconnect(orgId: Uuid, refresh: (queryClient: QueryClient, orgId: Uuid) => void = refreshNominations) {
   const queryClient = useQueryClient();
   const pending = useRef<(() => void) | null>(null);
   const settle = () => {
@@ -80,7 +95,7 @@ function useRefreshOnReconnect(orgId: Uuid) {
     if (!unsubscribe) return;
     pending.current = null;
     unsubscribe();
-    void refreshNominations(queryClient, orgId);
+    refresh(queryClient, orgId);
   };
   const settleRef = useRef(settle);
   settleRef.current = settle;
@@ -113,25 +128,21 @@ export function useCreateNomination(orgId: Uuid) {
 }
 
 /**
- * Accepter une nomination qui me vise (`{confirm: true}`, sans mot de passe). `COMPLETED` : mon rôle a changé, l'organisation
- * (`my_role`, capacités), les profils, les membres et les nominations sont rechargés. `PENDING_REVIEW` : aucun rôle ne
- * change, seules les nominations sont rechargées.
+ * Accepter une nomination qui me vise (`{confirm: true}`, sans mot de passe). `COMPLETED` : mon rôle a changé, les nominations,
+ * les membres, les demandes à confirmer, l'organisation (`my_role`, capacités) et les profils sont rechargés ; de même après
+ * une coupure réseau sans réponse (l'issue est inconnue). `PENDING_REVIEW` : aucun rôle ne change, seules les nominations le sont.
  */
 export function useAcceptNomination(orgId: Uuid) {
   const queryClient = useQueryClient();
-  const watchReconnect = useRefreshOnReconnect(orgId);
+  const watchReconnect = useRefreshOnReconnect(orgId, refreshAfterRoleChange);
   return useMutation({
     mutationFn: async (nominationId: Uuid) =>
       (await apiClient.post<PrimaryAdminNomination>(nominationActionUrl(orgId, nominationId, "accept"), { confirm: true })).data,
     gcTime: 0,
     retry: false,
     onSuccess: (data) => {
-      void refreshNominations(queryClient, orgId);
-      if (data.status === "COMPLETED") {
-        void queryClient.invalidateQueries({ queryKey: teamKeys.members(orgId) });
-        void queryClient.invalidateQueries({ queryKey: organizationKeys.internal(orgId) });
-        void invalidateContexts(queryClient);
-      }
+      if (data.status === "COMPLETED") refreshAfterRoleChange(queryClient, orgId);
+      else refreshNominations(queryClient, orgId);
     },
     onError: (error) => {
       if (isNetworkError(error)) watchReconnect();

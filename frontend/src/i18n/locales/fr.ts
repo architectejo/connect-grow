@@ -40,7 +40,7 @@ const fr = {
     bannerOrganization: "Vous agissez au nom de {{name}} · {{role}}",
     switchToPersonal: "Passer au profil personnel",
     change: "Changer de profil",
-    switched: "Vous agissez maintenant : {{name}}.",
+    switched: "Profil actif : {{name}}",
     type: {
       USER: "Personnel",
       PROVIDER: "Prestataire",
@@ -424,8 +424,8 @@ const fr = {
       invalid_nomination: "Cette personne est déjà administrateur principal.",
       nomination_already_open:
         "Une nomination est déjà en cours pour cette personne, ou un remplacement est déjà en cours dans l'organisation. Consultez « À traiter ».",
-      nomination_not_found: "Cette nomination n'est plus en attente : elle a été annulée, a expiré ou n'est plus valable.",
-      nomination_not_pending: "Cette nomination n'est plus en attente : elle a été annulée, a expiré ou n'est plus valable.",
+      nomination_not_found: "Cette nomination n'est plus en attente : elle a déjà été décidée, annulée ou invalidée, ou son échéance est passée.",
+      nomination_not_pending: "Cette nomination n'est plus en attente : elle a déjà été décidée, annulée ou invalidée, ou son échéance est passée.",
     },
     lost: {
       title: "Votre profil actif a changé",
@@ -1123,7 +1123,7 @@ const fr = {
       summaryTransfer: "Vous prendrez alors le rôle {{role}}.",
       confirm: "Je confirme cette proposition",
       submit: "Envoyer la proposition",
-      sent: "Proposition envoyée à {{name}}. Aucun rôle ne change avant sa réponse.",
+      sent: "Proposition envoyée à {{name}} : aucun rôle ne change avant sa réponse.",
       unavailable: "Cette proposition n'est pas possible pour ce compte pour le moment.",
       denied: "Seul un administrateur principal en activité peut proposer une nomination.",
       network: "Connexion perdue. La proposition a peut-être été envoyée : vérifiez « À traiter » avant de réessayer.",
@@ -1180,12 +1180,14 @@ const fr = {
     transferNote: "{{initiator}} prendra le rôle {{role}}.",
     by: "Proposé(e) par {{name}}",
     byMe: "Proposé(e) par vous",
+    byUnknown: "Proposé(e) par un administrateur principal",
+    unknownInitiator: "La personne à l'origine de la proposition",
     target: {
       title: "Vous êtes proposé(e) comme administrateur principal",
       body: "{{initiator}} vous propose comme administrateur principal de « {{org}} ».",
       duties:
         "En acceptant, vous répondrez de l'organisation sur Connecte+ : vous pourrez gérer toute l'équipe, y compris les administrateurs, proposer d'autres administrateurs principaux et archiver l'organisation. Tous les administrateurs principaux seront informés de votre réponse.",
-      reviewNote: "Après votre acceptation, l'équipe Connecte+ vérifiera la nomination. Votre rôle ne changera qu'après sa décision.",
+      reviewNote: "Après votre acceptation, l'équipe Connecte+ vérifiera la nomination. Votre rôle ne changera qu'après sa décision. Tant qu'elle n'a pas décidé, vous pourrez retirer votre acceptation.",
       reviewTitle: "Votre nomination est en cours de vérification",
       reviewBody: "Vous avez accepté. L'équipe Connecte+ vérifie la nomination. Votre rôle actuel ne change pas avant sa décision.",
       accept: "Accepter la nomination",
@@ -1193,7 +1195,7 @@ const fr = {
       withdraw: "Retirer mon acceptation",
     },
     manager: {
-      waitingTarget: "En attente de la réponse de {{name}}.",
+      waitingTarget: "La réponse de {{name}} est attendue.",
       waitingReview: "{{name}} a accepté. L'équipe Connecte+ vérifie la nomination avant qu'elle prenne effet.",
       cancel: "Annuler la nomination",
       cancelAria: "Annuler la nomination de {{name}}",
@@ -1216,7 +1218,7 @@ const fr = {
     },
     withdraw: {
       title: "Retirer votre acceptation ?",
-      body: "La nomination prendra fin et votre rôle actuel ne changera pas. {{initiator}} et les administrateurs principaux seront informés.",
+      body: "La nomination prendra fin et votre rôle actuel ne changera pas. Pour la reprendre, il faudra une nouvelle proposition. {{initiator}} et les administrateurs principaux seront informés.",
       keep: "Garder mon acceptation",
       submit: "Retirer mon acceptation",
       done: "Acceptation retirée. Votre rôle ne change pas.",
@@ -1229,7 +1231,7 @@ const fr = {
       done: "Nomination annulée.",
       denied: "Vous ne pouvez plus annuler cette nomination.",
     },
-    gone: "Cette nomination n'est plus en attente : elle a été annulée, a expiré ou n'est plus valable.",
+    gone: "Cette nomination n'est plus en attente : elle a déjà été décidée, annulée ou invalidée, ou son échéance est passée.",
     network: "Connexion perdue. Rechargez la page pour savoir si votre réponse a été prise en compte.",
   },
   invitation: {

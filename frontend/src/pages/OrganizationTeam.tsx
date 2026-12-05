@@ -50,12 +50,8 @@ const OrganizationTeam = () => {
   const [pendingFocus, setPendingFocus] = useState(0);
   const requestPendingFocus = useCallback(() => setPendingFocus((n) => n + 1), []);
   // Nomination acceptée et aboutie : le menu de la page change ; le titre de la page reçoit le focus
-  const focusPageTitle = useCallback(() => {
-    const title = document.querySelector<HTMLHeadingElement>("main h1") ?? document.querySelector<HTMLHeadingElement>("h1");
-    if (!title) return;
-    if (!title.hasAttribute("tabindex")) title.setAttribute("tabindex", "-1");
-    title.focus();
-  }, []);
+  const pageTitle = useRef<HTMLHeadingElement>(null);
+  const focusPageTitle = useCallback(() => pageTitle.current?.focus(), []);
   // Section « À traiter » disparue après une action : titre de la liste des membres (onglet Membres affiché d'abord)
   const focusMembers = useCallback(() => {
     setTab("members");
@@ -89,6 +85,7 @@ const OrganizationTeam = () => {
           <div className="mx-auto max-w-4xl">
             <PageHeader
               title={t("team.title")}
+              titleRef={pageTitle}
               actions={
                 canInvite && (
                   <Button

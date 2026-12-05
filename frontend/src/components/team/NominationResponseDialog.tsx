@@ -46,7 +46,7 @@ export function NominationResponseDialog({ mode, orgId, orgName, nomination, onl
   const [blocked, block] = useRateBlock();
   const pending = mutation.isPending;
   const offlineId = useId();
-  const initiator = nomination.initiated_by_display_name;
+  const initiator = nomination.initiated_by_display_name || t("nomination.unknownInitiator");
 
   const run = async () => {
     if (pending || blocked || !online) return;

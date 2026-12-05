@@ -39,6 +39,10 @@ describe("textes de l'interface", () => {
     }
   });
 
+  it("aucun nom abrégé (« Paul M. ») n'est placé juste avant un point : jamais de double point à l'écran", () => {
+    expect(strings.filter(({ text }) => /\{\{(name|initiator|target)\}\}\./.test(text)).map(({ path }) => path)).toEqual([]);
+  });
+
   it("aucun « score de confiance » (règle 4)", () => {
     expect(strings.filter(({ text }) => /score de confiance|trust score|note globale/i.test(text)).map(({ path }) => path)).toEqual([]);
   });

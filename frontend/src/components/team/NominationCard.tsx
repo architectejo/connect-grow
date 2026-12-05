@@ -47,9 +47,10 @@ export function NominationCard({ nomination, variant, orgName, online, offlineHi
   const { t } = useTranslation();
   const offline = !online ? offlineHintId : undefined;
   const review = nomination.status === "PENDING_REVIEW";
+  const initiator = nomination.initiated_by_display_name || t("nomination.unknownInitiator");
   const transferNote =
     nomination.kind === "TRANSFER" && nomination.initiator_new_role ? (
-      <p className="text-sm">{t("nomination.transferNote", { initiator: nomination.initiated_by_display_name, role: t(`role.${nomination.initiator_new_role}`) })}</p>
+      <p className="text-sm">{t("nomination.transferNote", { initiator, role: t(`role.${nomination.initiator_new_role}`) })}</p>
     ) : null;
   const expires = <p className="text-sm text-muted-foreground">{t("nomination.expires", { date: formatDateTime(nomination.expires_at) })}</p>;
   const badges = (
@@ -73,7 +74,7 @@ export function NominationCard({ nomination, variant, orgName, online, offlineHi
           <p className="text-sm">{t("nomination.target.reviewBody")}</p>
         ) : (
           <>
-            <p className="text-sm">{t("nomination.target.body", { initiator: nomination.initiated_by_display_name, org: orgName })}</p>
+            <p className="text-sm">{t("nomination.target.body", { initiator, org: orgName })}</p>
             <p className="text-sm text-muted-foreground">{t("nomination.target.duties")}</p>
           </>
         )}
@@ -118,6 +119,9 @@ export function NominationCard({ nomination, variant, orgName, online, offlineHi
   }
 
   const target = nomination.target.display_name;
+  let proposedBy = t("nomination.byUnknown");
+  if (nomination.is_mine) proposedBy = t("nomination.byMe");
+  else if (nomination.initiated_by_display_name) proposedBy = t("nomination.by", { name: nomination.initiated_by_display_name });
   return (
     <li className="space-y-2 rounded-2xl border bg-card p-4">
       {badges}
@@ -125,7 +129,7 @@ export function NominationCard({ nomination, variant, orgName, online, offlineHi
         {target}
       </h4>
       <p className="text-sm text-muted-foreground">
-        {nomination.is_mine ? t("nomination.byMe") : t("nomination.by", { name: nomination.initiated_by_display_name })}
+        {proposedBy}
       </p>
       {transferNote}
       <p className="text-sm">{t(review ? "nomination.manager.waitingReview" : "nomination.manager.waitingTarget", { name: target })}</p>

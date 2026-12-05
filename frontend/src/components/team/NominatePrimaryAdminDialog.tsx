@@ -146,20 +146,27 @@ export function NominatePrimaryAdminDialog({ orgId, member, transferBusy, online
                   const id = `${ids}-kind-${option}`;
                   const busy = option === "TRANSFER" && transferBusy;
                   const key = option === "PROMOTE" ? "promote" : "transfer";
+                  // Le libellé englobe toute la ligne : cible tactile d'au moins 44 px
                   return (
-                    <div
+                    <Label
                       key={option}
-                      className={cn("flex min-h-11 items-start gap-3 rounded-xl border p-3", option === effectiveKind && "border-primary bg-primary/5", busy && "opacity-60")}
+                      htmlFor={id}
+                      className={cn(
+                        "flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border p-3 text-sm",
+                        option === effectiveKind && "border-primary bg-primary/5",
+                        busy && "cursor-not-allowed opacity-60",
+                      )}
                     >
                       <RadioGroupItem
                         id={id}
                         value={option}
                         disabled={busy}
-                        autoFocus={option === "PROMOTE"}
+                        // Premier affichage : premier choix ; après « Retour » : le choix courant
+                        autoFocus={option === (effectiveKind ?? "PROMOTE")}
                         aria-describedby={busy ? busyId : undefined}
                         className="mt-0.5"
                       />
-                      <Label htmlFor={id} className="flex-1 cursor-pointer space-y-0.5 text-sm">
+                      <span className="block flex-1 space-y-0.5">
                         <span className="block font-semibold">{t(`team.nominate.${key}`)}</span>
                         <span className="block font-normal text-muted-foreground">{t(`team.nominate.${key}Desc`, { name })}</span>
                         {busy && (
@@ -167,8 +174,8 @@ export function NominatePrimaryAdminDialog({ orgId, member, transferBusy, online
                             {t("team.nominate.transferBusy")}
                           </span>
                         )}
-                      </Label>
-                    </div>
+                      </span>
+                    </Label>
                   );
                 })}
               </RadioGroup>
@@ -183,13 +190,17 @@ export function NominatePrimaryAdminDialog({ orgId, member, transferBusy, online
                   {FALLBACK_ROLES.map((option) => {
                     const id = `${ids}-role-${option}`;
                     return (
-                      <div key={option} className={cn("flex min-h-11 items-start gap-3 rounded-xl border p-3", option === myRole && "border-primary bg-primary/5")}>
+                      <Label
+                        key={option}
+                        htmlFor={id}
+                        className={cn("flex min-h-11 cursor-pointer items-start gap-3 rounded-xl border p-3 text-sm", option === myRole && "border-primary bg-primary/5")}
+                      >
                         <RadioGroupItem id={id} value={option} className="mt-0.5" />
-                        <Label htmlFor={id} className="flex-1 cursor-pointer space-y-0.5 text-sm">
+                        <span className="block flex-1 space-y-0.5">
                           <span className="block font-semibold">{t(`role.${option}`)}</span>
                           <span className="block font-normal text-muted-foreground">{t(`role.${option}_desc`)}</span>
-                        </Label>
-                      </div>
+                        </span>
+                      </Label>
                     );
                   })}
                 </RadioGroup>

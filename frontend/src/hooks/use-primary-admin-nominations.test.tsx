@@ -163,10 +163,42 @@ describe("mutations de nomination", () => {
       expect.arrayContaining([
         JSON.stringify(teamKeys.nominations(ORG)),
         JSON.stringify(teamKeys.members(ORG)),
+        JSON.stringify(teamKeys.awaiting(ORG)),
         JSON.stringify(organizationKeys.internal(ORG)),
         JSON.stringify(contextsKeys.all),
       ]),
     );
+  });
+
+  it("accepter, réseau coupé : au retour du réseau, nominations, membres, demandes à confirmer, organisation et profils rechargés", async () => {
+    const post = vi.spyOn(apiClient, "post").mockRejectedValue(NETWORK);
+    const { result } = renderHook(() => useAcceptNomination(ORG), { wrapper: wrapperFor(client) });
+    await act(async () => {
+      await result.current.mutateAsync(N1).catch(() => undefined);
+    });
+    expect(invalidate).not.toHaveBeenCalled();
+    act(() => onlineManager.setOnline(false));
+    act(() => onlineManager.setOnline(true));
+    await waitFor(() =>
+      expect(invalidated()).toEqual(
+        [teamKeys.nominations(ORG), teamKeys.members(ORG), teamKeys.awaiting(ORG), organizationKeys.internal(ORG), contextsKeys.all].map((key) => JSON.stringify(key)),
+      ),
+    );
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("une mutation réussie n'attend pas le rechargement des listes", async () => {
+    invalidate.mockImplementation(() => new Promise<void>(() => undefined));
+    vi.spyOn(apiClient, "post").mockResolvedValue({ status: 204, data: "" });
+    const decline = renderHook(() => useDeclineNomination(ORG), { wrapper: wrapperFor(client) });
+    const cancel = renderHook(() => useCancelNomination(ORG), { wrapper: wrapperFor(client) });
+    const create = renderHook(() => useCreateNomination(ORG), { wrapper: wrapperFor(client) });
+    await act(async () => {
+      await decline.result.current.mutateAsync(N1);
+      await cancel.result.current.mutateAsync(N1);
+      await create.result.current.mutateAsync({ membership_id: M1, kind: "PROMOTE", my_new_role: null, confirm: true, password: "x" });
+    });
+    expect(invalidate).toHaveBeenCalledTimes(3);
   });
 
   it("accepter (PENDING_REVIEW) : aucun rôle ne change, seules les nominations sont rechargées", async () => {
@@ -191,7 +223,7 @@ describe("mutations de nomination", () => {
     expect(invalidated()).toEqual([JSON.stringify(teamKeys.nominations(ORG)), JSON.stringify(teamKeys.nominations(ORG))]);
   });
 
-  it("nomination_not_pending, nomination_not_found : nominations rechargées ; last_effective_owner : membres aussi", async () => {
+  it("nomination_not_pending, nomination_not_found (peut-être approuvée) : nominations, membres, organisation et profils rechargés ; last_effective_owner : membres aussi", async () => {
     const { result } = renderHook(() => useAcceptNomination(ORG), { wrapper: wrapperFor(client) });
     for (const [status, code] of [[409, "nomination_not_pending"], [404, "nomination_not_found"]] as const) {
       invalidate.mockClear();
@@ -199,7 +231,9 @@ describe("mutations de nomination", () => {
       await act(async () => {
         await result.current.mutateAsync(N1).catch(() => undefined);
       });
-      expect(invalidated()).toEqual([JSON.stringify(teamKeys.nominations(ORG))]);
+      expect(invalidated()).toEqual(
+        [teamKeys.nominations(ORG), teamKeys.members(ORG), teamKeys.awaiting(ORG), organizationKeys.internal(ORG), contextsKeys.all].map((key) => JSON.stringify(key)),
+      );
     }
     invalidate.mockClear();
     vi.spyOn(apiClient, "post").mockRejectedValueOnce(coded(409, "last_effective_owner"));

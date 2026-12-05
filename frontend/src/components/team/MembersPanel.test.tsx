@@ -81,12 +81,15 @@ const renderPanel = (role: OrganizationRole, capabilities: string[], members: Or
   const onAnnounce = vi.fn();
   const onNominated = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-  const view = render(
+  const tree = () => (
     <QueryClientProvider client={client}>
       <MembersPanel org={{ id: ORG, my_role: role, capabilities }} onAnnounce={onAnnounce} onNominated={onNominated} />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
-  return { ...view, onAnnounce, onNominated, client };
+  const view = render(tree());
+  /** Nouveau rendu de la liste : relit l'état du réseau simulé. */
+  const refresh = () => view.rerender(tree());
+  return { ...view, refresh, onAnnounce, onNominated, client };
 };
 
 const trigger = (name: string) => screen.queryByRole("button", { name: `Actions pour ${name}` });
@@ -686,15 +689,16 @@ describe("proposer comme administrateur principal (E6f)", () => {
 
   it("coupure pendant la proposition ouverte : « Envoyer » désactivé avec la raison, aucun appel", async () => {
     const post = vi.spyOn(apiClient, "post");
-    const { dialog } = await open();
+    const { dialog, refresh } = await open();
     toStep2(dialog);
-    online.value = false;
-    // La saisie provoque un nouveau rendu ; la page relit alors l'état du réseau
     fill(dialog);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Retour" }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Annuler" }));
-    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
-    expect(trigger("Paul M.")).toBeDisabled();
+    const submit = within(dialog).getByRole("button", { name: "Envoyer la proposition" });
+    expect(submit).toBeEnabled();
+    online.value = false;
+    refresh();
+    expect(submit).toBeDisabled();
+    expect(document.getElementById(submit.getAttribute("aria-describedby") as string)).toHaveTextContent("Reconnectez-vous pour effectuer cette action.");
+    fireEvent.submit(submit.closest("form") as HTMLFormElement);
     expect(post).not.toHaveBeenCalled();
   });
 

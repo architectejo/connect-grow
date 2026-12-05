@@ -174,6 +174,7 @@ export function useInvitations(orgId: Uuid | undefined, enabled = true) {
 export function useCreateInvitation(orgId: Uuid) {
   const queryClient = useQueryClient();
   return useMutation({
+    networkMode: "always", // jamais en pause puis exécutée au retour du réseau (action sensible)
     mutationFn: async (body: CreateInvitationBody) => (await apiClient.post<CreatedInvitation>(invitationsUrl(orgId), body)).data,
     gcTime: 0,
     retry: false,
@@ -188,6 +189,7 @@ export function useCreateInvitation(orgId: Uuid) {
 export function useRevokeInvitation(orgId: Uuid) {
   const queryClient = useQueryClient();
   return useMutation({
+    networkMode: "always", // jamais en pause puis exécutée au retour du réseau (action sensible)
     mutationFn: async (invitationId: Uuid) => {
       await apiClient.delete(invitationUrl(orgId, invitationId));
     },
@@ -247,6 +249,7 @@ export function useAcceptInvitation() {
   const { user } = useAuth();
   const accountId = user?.id;
   return useMutation({
+    networkMode: "always", // jamais en pause puis exécutée au retour du réseau (action sensible)
     mutationFn: async () => (await apiClient.post<InvitationAccepted>(invitationExchangeUrl("accept"), tokenBody(accountId))).data,
     gcTime: 0,
     retry: false,
@@ -266,6 +269,7 @@ export function useDeclineInvitation() {
   const { user } = useAuth();
   const accountId = user?.id;
   return useMutation({
+    networkMode: "always", // jamais en pause puis exécutée au retour du réseau (action sensible)
     mutationFn: async () => {
       await apiClient.post(invitationExchangeUrl("decline"), tokenBody(accountId));
     },
@@ -345,6 +349,7 @@ export function useConfirmInvitation(orgId: Uuid) {
   useEffect(() => () => settleRef.current(), []);
 
   return useMutation({
+    networkMode: "always", // jamais en pause puis exécutée au retour du réseau (action sensible)
     mutationFn: async ({ invitationId, body }: { invitationId: Uuid; body: ConfirmInvitationBody }) =>
       (await apiClient.post<OrganizationMember>(confirmInvitationUrl(orgId, invitationId), body)).data,
     gcTime: 0,
@@ -372,6 +377,7 @@ export function useConfirmInvitation(orgId: Uuid) {
 export function useRejectInvitation(orgId: Uuid) {
   const queryClient = useQueryClient();
   return useMutation({
+    networkMode: "always", // jamais en pause puis exécutée au retour du réseau (action sensible)
     mutationFn: async (invitationId: Uuid) => {
       await apiClient.post(rejectInvitationUrl(orgId, invitationId));
     },

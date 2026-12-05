@@ -116,6 +116,7 @@ export function useCreateNomination(orgId: Uuid) {
   const queryClient = useQueryClient();
   const watchReconnect = useRefreshOnReconnect(orgId);
   return useMutation({
+    networkMode: "always", // jamais en pause puis exécutée au retour du réseau (action sensible)
     mutationFn: async (body: CreateNominationBody) => (await apiClient.post<PrimaryAdminNomination>(nominationsUrl(orgId), body)).data,
     gcTime: 0,
     retry: false,
@@ -136,6 +137,7 @@ export function useAcceptNomination(orgId: Uuid) {
   const queryClient = useQueryClient();
   const watchReconnect = useRefreshOnReconnect(orgId, refreshAfterRoleChange);
   return useMutation({
+    networkMode: "always", // jamais en pause puis exécutée au retour du réseau (action sensible)
     mutationFn: async (nominationId: Uuid) =>
       (await apiClient.post<PrimaryAdminNomination>(nominationActionUrl(orgId, nominationId, "accept"), { confirm: true })).data,
     gcTime: 0,
@@ -159,6 +161,7 @@ export function useDeclineNomination(orgId: Uuid) {
   const queryClient = useQueryClient();
   const watchReconnect = useRefreshOnReconnect(orgId);
   return useMutation({
+    networkMode: "always", // jamais en pause puis exécutée au retour du réseau (action sensible)
     mutationFn: async (nominationId: Uuid) => {
       await apiClient.post(nominationActionUrl(orgId, nominationId, "decline"));
     },
@@ -177,6 +180,7 @@ export function useCancelNomination(orgId: Uuid) {
   const queryClient = useQueryClient();
   const watchReconnect = useRefreshOnReconnect(orgId);
   return useMutation({
+    networkMode: "always", // jamais en pause puis exécutée au retour du réseau (action sensible)
     mutationFn: async (nominationId: Uuid) => {
       await apiClient.post(nominationActionUrl(orgId, nominationId, "cancel"));
     },

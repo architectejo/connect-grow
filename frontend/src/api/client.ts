@@ -106,6 +106,9 @@ apiClient.interceptors.response.use(
     if (error.response?.status !== 401 || !original || original._retry || isPublicAuthEndpoint(original.url) || isLogoutEndpoint(original.url)) {
       return Promise.reject(error);
     }
+    // Rejeu UNIQUE (`_retry`), et seulement après un 401 suivi d'un rafraîchissement du jeton. Le premier appel a été refusé
+    // à l'authentification, avant tout traitement : le serveur n'a rien exécuté (ni essai de code compté, ni effet), donc
+    // rien n'est exécuté deux fois. Aucun autre rejeu : un échec réseau ou un autre statut n'est jamais relancé ici.
     original._retry = true;
 
     const result = await sharedRefresh();

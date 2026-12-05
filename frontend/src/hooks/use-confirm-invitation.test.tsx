@@ -30,8 +30,8 @@ const setup = () => {
 };
 
 /**
- * Échec réseau sans réponse. La mutation part en ligne : React Query met en pause une mutation lancée hors ligne
- * (`networkMode: "online"`), la coupure est donc simulée APRÈS l'échec.
+ * Échec réseau sans réponse. La mutation part en ligne ; la coupure est simulée APRÈS l'échec (le mode `always` des
+ * mutations sensibles est couvert par `sensitive-mutations-offline.test.tsx`).
  */
 const failByNetwork = async (hook: ReturnType<typeof setup>["hook"]) => {
   await act(async () => {

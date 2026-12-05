@@ -57,6 +57,7 @@ function refreshAfterGone(queryClient: ReturnType<typeof useQueryClient>, error:
 export function useRegenerateConfirmationCode() {
   const queryClient = useQueryClient();
   return useMutation({
+    networkMode: "always", // jamais en pause puis exécutée au retour du réseau (action sensible)
     mutationFn: async (invitationId: Uuid) => (await apiClient.post<NewConfirmationCode>(confirmationCodeUrl(invitationId))).data,
     gcTime: 0,
     retry: false,
@@ -68,6 +69,7 @@ export function useRegenerateConfirmationCode() {
 export function useWithdrawAwaitingInvitation() {
   const queryClient = useQueryClient();
   return useMutation({
+    networkMode: "always", // jamais en pause puis exécutée au retour du réseau (action sensible)
     mutationFn: async (invitationId: Uuid) => {
       await apiClient.post(withdrawAwaitingUrl(invitationId));
     },

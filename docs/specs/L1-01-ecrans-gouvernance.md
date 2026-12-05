@@ -7,6 +7,8 @@
 
 > **Révision du 26/11/2026 — code de rattachement (QG-2 tranché par la revue S3).** Une invitation Administrateur acceptée renvoie un **code à 6 chiffres** (`confirmation_code`) montré à la seule personne qui a accepté. Elle le communique de vive voix à la personne qui l'a invitée ; le confirmateur l'obtient **en l'appelant au numéro qu'il connaît**, puis saisit le code **et** son mot de passe. 5 codes faux rejettent la demande. La personne peut obtenir un nouveau code (l'ancien cesse de valoir). La liste des invitations porte `inviter_has_authority`. Sections modifiées : 1 (principe 8), 4.4, 4.5, 7.3, 8 (entièrement), 9.1, 9.3, 9.4, 11.2, 11.3 (nouvelle), 11.4, 11.5, 14, 15.1, 15.2, 15.3, 16.2, 17, 18, 19, 20, 21 (Q-D2-2 soldée, Q-D2-10 ajoutée). Contrat : §7.4, §7.4.5 à §7.4.7, §7.7 amendés.
 
+> **Révision du 05/12/2026 (F5, contrat §7.3.3).** Retrait de l'acceptation pendant la revue, nomination.byMe (is_mine), team.nominate.menu, noms abrégés et ponctuation.
+
 ### Ce que ce document remplace dans `L1-01-ecrans-equipe.md`
 
 | Section de D1 | Sort |
@@ -37,7 +39,7 @@ Tout le reste de D1 (structure de E6, CopyLinkField, gestion du jeton, accessibi
 | E6f | Proposer comme administrateur principal (**nouveau**, remplace E6c) | dialogue de E6 | `components/team/NominatePrimaryAdminDialog.tsx` | F5 |
 | E6g | Confirmer l'accès d'un administrateur invité, avec code de rattachement (**nouveau**) | dialogue de E6 | `components/team/ConfirmAdminInvitationDialog.tsx` | F2-bis |
 | E6h | Rejeter une demande d'accès (**nouveau**) | alerte de E6 | `components/team/RejectAdminInvitationDialog.tsx` | F2-bis |
-| E6i | Répondre à une nomination : accepter, refuser (**nouveau**) | alerte de E6 | `components/team/NominationResponseDialog.tsx` | F5 |
+| E6i | Répondre à une nomination : accepter, refuser, retirer son acceptation (**nouveau**) | alerte de E6 | `components/team/NominationResponseDialog.tsx` | F5 |
 | E6j | Annuler une nomination (**nouveau**) | alerte de E6 | `components/team/CancelNominationDialog.tsx` | F5 |
 | E15 | Page d'acceptation (amendée) : aperçu enrichi, écran « Demande envoyée » avec le code | `/organization-invitation` | `pages/OrganizationInvitation.tsx` | F2-bis |
 | E17 | Section « Demandes en attente de confirmation » (**nouvelle**) : nouveau code, retrait | section de `/profiles` | `components/profiles/AwaitingMembershipsSection.tsx`, `NewConfirmationCodeDialog.tsx`, `WithdrawAwaitingDialog.tsx` | F2-bis |
@@ -58,6 +60,7 @@ Tous les dialogues nouveaux sont chargés à l'ouverture (`React.lazy` + `Suspen
 6. **Une seule région `aria-live="polite"` par page** (E6 : celle qui existe ; `/profiles` : une nouvelle ; E15 : celle qui existe). Les erreurs sont en `role="alert"` dans leur dialogue ou leur carte.
 7. **Aucune action différée.** Hors ligne, les boutons sont désactivés avec `common.offlineAction` relié par `aria-describedby` ; rien n'est mis en file.
 8. **Le code de rattachement est un secret à usage unique** (révision du 26/11). Il n'est affiché qu'à la personne qui a accepté, dans la réponse qui le contient (202 ou « nouveau code ») ; il n'existe qu'en mémoire du composant qui l'affiche. **Jamais** dans : une région `aria-live`, un `toast`, un `title`, une URL, `localStorage`, `sessionStorage`, une clé ou un cache React Query (mutations avec `gcTime: 0`, résultat remis à zéro au démontage), `console.*`, un message d'erreur, un attribut `data-*`, le presse-papiers (aucun bouton « Copier » : on le dicte, on ne le colle pas dans une messagerie). Côté confirmateur, le code saisi est vidé après tout échec de code et à la fermeture du dialogue. Tests Vitest à sentinelle (valeur `"482913"` cherchée dans le stockage, le cache de requêtes, les régions vivantes et les toasts).
+9. **Noms abrégés et ponctuation.** Les noms reçus du serveur sont abrégés et finissent par un point (« Paul M. ») : aucun texte ne place `{{name}}`, `{{initiator}}` ou `{{target}}` juste avant un point (test Vitest sur `fr.ts`). Un initiateur absent (`initiated_by_display_name = null`) est remplacé par un texte de repli.
 
 ---
 
@@ -176,7 +179,7 @@ Inchangé (D1 §2.1). S'ajoute : traiter les demandes qui attendent une action d
 | **ADMIN** | aucun menu ; texte « Réservé aux administrateurs principaux » | Changer le rôle ; Retirer | idem | idem | idem | aucun menu |
 | **EDITOR, ANALYST, MEMBER** | aucun menu | aucun | aucun | aucun | aucun | aucun menu |
 
-- « Proposer comme administrateur principal » (icône `Crown`, `team.nominate`) est **masqué** si une nomination ouverte vise déjà ce membre (`openNominationTargets` contient `membership_id`, lu dans la liste des nominations, 4.6) ; la ligne affiche alors le badge « Proposé(e) administrateur principal » (`team.nominatedBadge`, icône `Crown` + texte).
+- « Proposer comme administrateur principal » (icône `Crown`, `team.nominate.menu`) est **masqué** si une nomination ouverte vise déjà ce membre (`openNominationTargets` contient `membership_id`, lu dans la liste des nominations, 4.6) ; la ligne affiche alors le badge « Proposé(e) administrateur principal » (`team.nominatedBadge`, icône `Crown` + texte).
 - « Retirer » : jamais sur un `OWNER` (inchangé, `owner_must_be_demoted`). Texte sous le badge : « Pour retirer cet administrateur principal, changez d'abord son rôle. » (`team.ownerRemoveHint`).
 - L'entrée « Transférer la propriété » et l'icône `ArrowRightLeft` disparaissent.
 - Badge `team.lastOwner` : « Seul administrateur principal actif » (règle d'affichage inchangée : `is_last_effective_owner === true`).
@@ -268,22 +271,22 @@ Justification : ce sont des actions attendues, signalées par notification avec 
 - Texte : « {{initiator}} vous propose comme administrateur principal de « {{org}} ». » (`nomination.target.body`).
 - Texte des responsabilités : `nomination.target.duties` : « En acceptant, vous répondrez de l'organisation sur Connecte+ : vous pourrez gérer toute l'équipe, y compris les administrateurs, proposer d'autres administrateurs principaux et archiver l'organisation. Tous les administrateurs principaux seront informés de votre réponse. »
 - Si `kind = TRANSFER` : `nomination.transferNote`.
-- Si `requires_review` : « Après votre acceptation, l'équipe Connecte+ vérifiera la nomination. Votre rôle ne changera qu'après sa décision. » (`nomination.target.reviewNote`).
+- Si `requires_review` : « Après votre acceptation, l'équipe Connecte+ vérifiera la nomination. Votre rôle ne changera qu'après sa décision. Tant qu'elle n'a pas décidé, vous pourrez retirer votre acceptation. » (`nomination.target.reviewNote`).
 - Échéance.
 - Boutons : « Accepter la nomination » (principal, ouvre E6i en mode accepter) ; « Refuser » (`outline`, ouvre E6i en mode refuser).
 
 **`PENDING_REVIEW` :**
 - `h4` : « Votre nomination est en cours de vérification » (`nomination.target.reviewTitle`).
 - Texte : « Vous avez accepté. L'équipe Connecte+ vérifie la nomination. Votre rôle actuel ne change pas avant sa décision. » (`nomination.target.reviewBody`) + échéance.
-- Aucun bouton.
+- Bouton « Retirer mon acceptation » (`nomination.target.withdraw`, `variant="outline"`, `min-h-11`, désactivé hors ligne avec `common.offlineAction`) : ouvre E6i en mode retrait.
 
 #### 4.6.3 Variante `manager` (Administrateur principal, administrateur)
 
 - Ligne 1 : badge de genre (`nomination.kind.*`) + badge d'état.
 - `h4` : « {{name}} » (`target.display_name`).
-- « Proposé(e) par {{name}} » (`nomination.by`). Le contrat n'expose pas « l'appelant est l'initiateur » ; on affiche toujours `initiated_by_display_name` (voir question Q-D2-4).
+- « Proposé(e) par vous » (`nomination.byMe`) si `is_mine`, sinon « Proposé(e) par {{name}} » (`nomination.by`) ; « Proposé(e) par un administrateur principal » (`nomination.byUnknown`) si le nom est absent.
 - TRANSFER : `nomination.transferNote`.
-- État `PENDING_ACCEPTANCE` : « En attente de la réponse de {{name}}. » (`nomination.manager.waitingTarget`). État `PENDING_REVIEW` : « {{name}} a accepté. L'équipe Connecte+ vérifie la nomination avant qu'elle prenne effet. » (`nomination.manager.waitingReview`).
+- État `PENDING_ACCEPTANCE` : « La réponse de {{name}} est attendue. » (`nomination.manager.waitingTarget`). État `PENDING_REVIEW` : « {{name}} a accepté. L'équipe Connecte+ vérifie la nomination avant qu'elle prenne effet. » (`nomination.manager.waitingReview`).
 - Échéance.
 - Bouton « Annuler la nomination » (`outline`, icône `X`, `aria-label` « Annuler la nomination de {{name}} ») **seulement si** `can_cancel === true` → E6j.
 
@@ -296,7 +299,7 @@ Aucune nomination close n'est affichée en V1 (le contrat le permet par `?status
 | Rôle Membre | `Member.role = "MEMBER"` |
 | Périmètre (dialogue de rôle) | `Member.scope` |
 | Demandes à confirmer | `Invitation.status = AWAITING_CONFIRMATION`, `role`, `scope`, `accepted_at`, `confirmation_expires_at`, `accepted_by_display_name`, `accepted_by_phone_hint`, `can_confirm`, `inviter_has_authority`, `created_by_display_name`, `is_mine`, `invitation_id` (jamais affiché). Le code de rattachement n'est **jamais** dans cet objet. |
-| Nominations | `PrimaryAdminNomination.kind`, `status`, `target.display_name`, `target.membership_id` (jamais affiché ; sert au badge de ligne), `initiated_by_display_name`, `initiator_new_role`, `requires_review`, `expires_at`, `is_target_me`, `can_cancel`, `nomination_id` (jamais affiché) |
+| Nominations | `PrimaryAdminNomination.kind`, `status`, `target.display_name`, `target.membership_id` (jamais affiché ; sert au badge de ligne), `initiated_by_display_name`, `initiator_new_role`, `requires_review`, `expires_at`, `is_target_me`, `is_mine`, `can_cancel`, `nomination_id` (jamais affiché) |
 | Nom de l'organisation (textes de nomination) | `OrganizationInternal.name` |
 | État de gouvernance | `OrganizationInternal.governance` |
 
@@ -348,7 +351,7 @@ Un Administrateur principal propose un membre de l'équipe comme Administrateur 
 1. Ligne d'un membre non `OWNER` → menu `⋯` → « Proposer comme administrateur principal ».
 2. Étape 1 : choix du genre (et du rôle de repli si `TRANSFER`), lecture du déroulé.
 3. Étape 2 : case de confirmation + mot de passe → `POST primary-admin-nominations/`.
-4. Succès (`201`) : fermeture, `toast` « Proposition envoyée à {{name}}. Aucun rôle ne change avant sa réponse. » (`team.nominate.sent`), annonce `aria-live` identique, invalidation de `nominations` ; la carte apparaît dans « À traiter » (groupe « Nominations en cours ») et le badge « Proposé(e) » sur la ligne ; focus sur le `h2` « À traiter ».
+4. Succès (`201`) : fermeture, `toast` « Proposition envoyée à {{name}} : aucun rôle ne change avant sa réponse. » (`team.nominate.sent`), annonce `aria-live` identique, invalidation de `nominations` ; la carte apparaît dans « À traiter » (groupe « Nominations en cours ») et le badge « Proposé(e) » sur la ligne ; focus sur le `h2` « À traiter ».
 5. Sortie anticipée : « Annuler » ferme sans appel ; focus rendu au bouton `⋯`.
 
 ### 6.3 Structure (`ResponsiveDialog`, feuille basse sur mobile, `dismissible` par défaut)
@@ -581,7 +584,7 @@ Le code est effacé de l'état au démontage de la page. Un rechargement de la p
 
 ## 10. E6i, E6j : répondre à une nomination, annuler une nomination (F5)
 
-### 10.1 E6i : `NominationResponseDialog` (`AlertDialog`, deux modes)
+### 10.1 E6i : `NominationResponseDialog` (`AlertDialog`, trois modes)
 
 **Mode accepter :**
 - Titre : « Devenir administrateur principal de « {{org}} » ? » (`nomination.accept.title`).
@@ -595,7 +598,7 @@ Le code est effacé de l'état au démontage de la page. Un rechargement de la p
 
 | Réponse | Affichage |
 |---|---|
-| `404 nomination_not_found`, `409 nomination_not_pending` | Fermeture ; `toast.info` « Cette nomination n'est plus en attente : elle a été annulée, a expiré ou n'est plus valable. » (`nomination.gone`) ; invalidation |
+| `404 nomination_not_found`, `409 nomination_not_pending` | Fermeture ; `toast.info` « Cette nomination n'est plus en attente : elle a déjà été décidée, annulée ou invalidée, ou son échéance est passée. » (`nomination.gone`) ; rechargement de `nominations`, de l'organisation, de `contexts` et de `members` (la nomination a pu être approuvée) |
 | `409 last_owner`, `409 last_effective_owner` | `FormAlert` : « La nomination ne peut pas aboutir pour le moment : l'organisation doit garder un administrateur principal disponible. Elle reste ouverte. » (`nomination.accept.invariant`) |
 | `403 DENY_SECURITY`, `DENY_OBJECT_STATE` | Flux existants |
 | `400 confirmation_required` | Inatteignable ; `errors.generic` |
@@ -608,6 +611,14 @@ Le code est effacé de l'état au démontage de la page. Un rechargement de la p
 - Boutons : « Garder la proposition » (focus initial) ; « Refuser » (destructif).
 - Succès `204` : `toast` « Nomination refusée. » (`nomination.decline.done`), invalidation, focus sur le `h2` « À traiter » ou le titre de la liste des membres.
 - Erreurs : comme le mode accepter (sans `last_*`).
+
+**Mode retrait (pendant la revue, `PENDING_REVIEW`) :**
+- Titre : « Retirer votre acceptation ? » (`nomination.withdraw.title`).
+- Texte : « La nomination prendra fin et votre rôle actuel ne changera pas. Pour la reprendre, il faudra une nouvelle proposition. {{initiator}} et les administrateurs principaux seront informés. » (`nomination.withdraw.body`).
+- Boutons : « Garder mon acceptation » (focus initial, `nomination.withdraw.keep`, ferme sans appel) ; « Retirer mon acceptation » (destructif, `nomination.withdraw.submit`). Pas de mot de passe.
+- Appel : `POST decline/` sans corps ; `204`, la nomination passe à `DECLINED` (contrat §7.3.3).
+- Succès : `toast` et annonce « Acceptation retirée. Votre rôle ne change pas. » (`nomination.withdraw.done`) ; invalidation de `nominations` ; focus sur le `h2` « À traiter » s'il reste des cartes, sinon sur le titre de la liste des membres.
+- Erreurs : `404 nomination_not_found`, `409 nomination_not_pending` : fermeture, `toast.info` `nomination.gone`, rechargement de `nominations`, de l'organisation, de `contexts` et de `members` (la nomination a pu être approuvée) ; `403 DENY_SECURITY`, `DENY_OBJECT_STATE` : flux existants ; `429` : `team.retryLater` ; réseau : `nomination.network`, sans relance (listes rechargées à la reconnexion).
 
 ### 10.2 E6j : `CancelNominationDialog` (`AlertDialog`)
 
@@ -793,7 +804,7 @@ Hors ligne : texte L0-09 §6.4 inchangé, mais la justification « soumise à un
 | `team.scopeLine` | Périmètre : {{scope}} |
 | `team.rolesOwnerNote` | Le rôle Administrateur principal ne s'obtient jamais par invitation : un administrateur principal propose la personne, qui doit accepter. |
 | `team.changeRoleNominateHint` | Pour faire de {{name}} un administrateur principal, utilisez « Proposer comme administrateur principal » dans le menu de sa ligne. |
-| `team.nominate` | Proposer comme administrateur principal |
+| `team.nominate.menu` | Proposer comme administrateur principal |
 | `team.nominatedBadge` | Proposé(e) administrateur principal |
 | `team.nominate.title` | Proposer {{name}} comme administrateur principal |
 | `team.nominate.kindLabel` | Que souhaitez-vous faire ? |
@@ -813,7 +824,7 @@ Hors ligne : texte L0-09 §6.4 inchangé, mais la justification « soumise à un
 | `team.nominate.summaryTransfer` | Vous prendrez alors le rôle {{role}}. |
 | `team.nominate.confirm` | Je confirme cette proposition |
 | `team.nominate.submit` | Envoyer la proposition |
-| `team.nominate.sent` | Proposition envoyée à {{name}}. Aucun rôle ne change avant sa réponse. |
+| `team.nominate.sent` | Proposition envoyée à {{name}} : aucun rôle ne change avant sa réponse. |
 | `team.nominate.unavailable` | Cette proposition n'est pas possible pour ce compte pour le moment. |
 | `team.nominate.denied` | Seul un administrateur principal en activité peut proposer une nomination. |
 | `team.nominate.network` | Connexion perdue. La proposition a peut-être été envoyée : vérifiez « À traiter » avant de réessayer. |
@@ -877,15 +888,24 @@ Hors ligne : texte L0-09 §6.4 inchangé, mais la justification « soumise à un
 | `nomination.expires` | Échéance : {{date}} |
 | `nomination.transferNote` | {{initiator}} prendra le rôle {{role}}. |
 | `nomination.by` | Proposé(e) par {{name}} |
+| `nomination.byMe` | Proposé(e) par vous |
+| `nomination.byUnknown` | Proposé(e) par un administrateur principal |
+| `nomination.unknownInitiator` | La personne à l'origine de la proposition |
 | `nomination.target.title` | Vous êtes proposé(e) comme administrateur principal |
 | `nomination.target.body` | {{initiator}} vous propose comme administrateur principal de « {{org}} ». |
 | `nomination.target.duties` | En acceptant, vous répondrez de l'organisation sur Connecte+ : vous pourrez gérer toute l'équipe, y compris les administrateurs, proposer d'autres administrateurs principaux et archiver l'organisation. Tous les administrateurs principaux seront informés de votre réponse. |
-| `nomination.target.reviewNote` | Après votre acceptation, l'équipe Connecte+ vérifiera la nomination. Votre rôle ne changera qu'après sa décision. |
+| `nomination.target.reviewNote` | Après votre acceptation, l'équipe Connecte+ vérifiera la nomination. Votre rôle ne changera qu'après sa décision. Tant qu'elle n'a pas décidé, vous pourrez retirer votre acceptation. |
 | `nomination.target.reviewTitle` | Votre nomination est en cours de vérification |
 | `nomination.target.reviewBody` | Vous avez accepté. L'équipe Connecte+ vérifie la nomination. Votre rôle actuel ne change pas avant sa décision. |
 | `nomination.target.accept` | Accepter la nomination |
 | `nomination.target.decline` | Refuser |
-| `nomination.manager.waitingTarget` | En attente de la réponse de {{name}}. |
+| `nomination.target.withdraw` | Retirer mon acceptation |
+| `nomination.withdraw.title` | Retirer votre acceptation ? |
+| `nomination.withdraw.body` | La nomination prendra fin et votre rôle actuel ne changera pas. Pour la reprendre, il faudra une nouvelle proposition. {{initiator}} et les administrateurs principaux seront informés. |
+| `nomination.withdraw.keep` | Garder mon acceptation |
+| `nomination.withdraw.submit` | Retirer mon acceptation |
+| `nomination.withdraw.done` | Acceptation retirée. Votre rôle ne change pas. |
+| `nomination.manager.waitingTarget` | La réponse de {{name}} est attendue. |
 | `nomination.manager.waitingReview` | {{name}} a accepté. L'équipe Connecte+ vérifie la nomination avant qu'elle prenne effet. |
 | `nomination.manager.cancel` | Annuler la nomination |
 | `nomination.manager.cancelAria` | Annuler la nomination de {{name}} |
@@ -906,7 +926,7 @@ Hors ligne : texte L0-09 §6.4 inchangé, mais la justification « soumise à un
 | `nomination.cancel.submit` | Annuler la nomination |
 | `nomination.cancel.done` | Nomination annulée. |
 | `nomination.cancel.denied` | Vous ne pouvez plus annuler cette nomination. |
-| `nomination.gone` | Cette nomination n'est plus en attente : elle a été annulée, a expiré ou n'est plus valable. |
+| `nomination.gone` | Cette nomination n'est plus en attente : elle a déjà été décidée, annulée ou invalidée, ou son échéance est passée. |
 | `nomination.network` | Connexion perdue. Rechargez la page pour savoir si votre réponse a été prise en compte. |
 | `invitation.preview.scope` | Périmètre |
 | `invitation.preview.access` | Accès |
@@ -1006,9 +1026,9 @@ Le garde `client-rules.test.ts` reste vert : aucun texte n'emploie « garanti »
 | `ConfirmationCodeDisplay` | Affichage du code (9.4, 11.3) : groupes de 3, lecture chiffre par chiffre, consigne ; point unique pour les tests de non-fuite | `code: string`, `headingId` |
 | `ConfirmationCodeInput` | Champ de saisie du code (E6g) : normalisation des chiffres, `autoComplete="off"`, erreurs | `value`, `onChange`, `error`, `disabled` |
 | `ConfirmAdminInvitationDialog`, `RejectAdminInvitationDialog` | Actions sensibles avec erreurs propres | `orgId`, `orgName`, `invitation`, `onClose`, `onDone`, `onAnnounce` |
-| `NominationCard` | Variantes `target` et `manager` | `nomination`, `variant`, `orgName`, `online`, `onAccept`, `onDecline`, `onCancel` |
+| `NominationCard` | Variantes `target` et `manager` | `nomination`, `variant`, `orgName`, `online`, `onAccept`, `onDecline`, `onWithdraw`, `onCancel` |
 | `NominatePrimaryAdminDialog` | Remplace `TransferOwnershipDialog` (deux genres, deux étapes) | `orgId`, `member`, `transferBusy: boolean`, `onClose`, `onAnnounce` |
-| `NominationResponseDialog` | Accepter / refuser, mêmes erreurs | `mode: "accept" \| "decline"`, `orgId`, `orgName`, `nomination`, … |
+| `NominationResponseDialog` | Accepter / refuser / retirer son acceptation, mêmes erreurs | `mode: "accept" \| "decline" \| "withdraw"`, `orgId`, `orgName`, `nomination`, … |
 | `CancelNominationDialog` | Alerte destructive simple | `orgId`, `nomination`, … |
 | `RoleAccessList` + `lib/role-access.ts` (`groupCapabilities`) | Traduction des codes de capacité en accès lisibles regroupés, testable (Vitest : chaque code de la matrice a un libellé) | `capabilities: string[]` |
 | `AwaitingMembershipsSection`, `NewConfirmationCodeDialog`, `WithdrawAwaitingDialog` | Section de `/profiles`, nouveau code, retrait | — |
@@ -1026,7 +1046,7 @@ Le garde `client-rules.test.ts` reste vert : aucun texte n'emploie « garanti »
 - **Cibles de 44 px** (`min-h-11 min-w-11`) : tous les boutons des cartes « À traiter », de E17, des dialogues, lignes de `RadioGroup` (label englobant), cases à cocher (label étendu), déclencheur du `Collapsible` des accès, champ du code (`min-h-11`).
 - **Focus :**
   - E6f, E6b : focus initial sur le premier radio ; étape 2 : sur la case à cocher ; fermeture : bouton `⋯` de la ligne.
-  - E6g : focus initial sur le **champ code** ; après un code faux : retour sur le champ code (vidé) ; après un mot de passe faux : sur le mot de passe. E6h, E6i, E6j, retrait E17, étape 1 du nouveau code : focus initial sur l'action sûre (« Garder… », « Pas maintenant »).
+  - E6g : focus initial sur le **champ code** ; après un code faux : retour sur le champ code (vidé) ; après un mot de passe faux : sur le mot de passe. E6h, E6i, E6j, retrait E17, étape 1 du nouveau code : focus initial sur l'action sûre (« Garder… », dont « Garder mon acceptation » au retrait ; « Pas maintenant »).
   - Après une action qui fait disparaître la carte déclencheuse (dont le rejet automatique après 5 codes faux) : `h2` « À traiter » (`tabIndex={-1}`) s'il reste des cartes, sinon titre de la liste des membres ; sur `/profiles` : `h2` de la section ou `h2` « Organisations ».
   - Après acceptation d'une nomination aboutie (`COMPLETED`) : le menu de la page change ; focus sur le `h1` de la page.
   - E15 écran 202 : focus sur le `h1` ; le bloc du code suit dans l'ordre de lecture. Étape 2 du nouveau code : focus sur le `h2` du bloc du code ; fermeture : bouton « Obtenir un nouveau code » de la carte.
@@ -1035,7 +1055,7 @@ Le garde `client-rules.test.ts` reste vert : aucun texte n'emploie « garanti »
   - **jamais** dans une région `aria-live`, un `toast`, un `aria-label` de bouton ni un `title` ; les annonces disent seulement « code affiché à l'écran » ;
   - saisie : `label` visible « Code à 6 chiffres », aide et erreur reliées par `aria-describedby` via `errorProps`, `aria-invalid` sur erreur ; pas de six cases séparées (un seul champ : plus simple au lecteur d'écran et au collage) ;
   - contraste : `text-foreground` sur `bg-card`, taille `text-4xl` (lisible à bout de bras pendant un appel).
-- **Une seule région `aria-live="polite"`** par page : E6 (existante) reçoit `team.nominate.sent`, `team.confirmInvite.done`, `team.confirmInvite.exhausted`, `team.rejectInvite.done`, `nomination.accept.done`/`review`, `nomination.decline.done`, `nomination.cancel.done` ; `/profiles` reçoit `profiles.awaiting.withdrawn`, `profiles.awaiting.newCodeAnnounce` (région nouvelle, `sr-only`) ; E15 : `invitation.awaiting.announce`. **Jamais** l'indice de téléphone ni le code ; le nom abrégé seulement dans `team.confirmInvite.done` (déjà visible à l'écran).
+- **Une seule région `aria-live="polite"`** par page : E6 (existante) reçoit `team.nominate.sent`, `team.confirmInvite.done`, `team.confirmInvite.exhausted`, `team.rejectInvite.done`, `nomination.accept.done`/`review`, `nomination.decline.done`, `nomination.withdraw.done`, `nomination.cancel.done` ; `/profiles` reçoit `profiles.awaiting.withdrawn`, `profiles.awaiting.newCodeAnnounce` (région nouvelle, `sr-only`) ; E15 : `invitation.awaiting.announce`. **Jamais** l'indice de téléphone ni le code ; le nom abrégé seulement dans `team.confirmInvite.done` (déjà visible à l'écran).
 - `GovernanceBanner` : sans rôle vivant (3.5).
 - **Indice de téléphone :** `aria-label` chiffre par chiffre (4.5).
 - **Couleur jamais seule :** badges d'état de nomination (icône + texte), « Confirmation requise », « Non confirmée à temps », avertissement `inviter_has_authority` (icône + texte), bannières (titre explicite).
@@ -1094,6 +1114,7 @@ Le garde `client-rules.test.ts` reste vert : aucun texte n'emploie « garanti »
 14. **Un seul champ de saisie pour le code** (pas six cases), `autoComplete="off"` : plus simple au lecteur d'écran, au collage, et sans suggestion des codes SMS du confirmateur.
 15. **Nouveau code en deux étapes** (avertissement « l'ancien ne fonctionnera plus », puis affichage non fermable par clic extérieur) depuis E17.
 16. **Consigne « appelez la personne au numéro que vous connaissez »** répétée sur la carte (E6), dans le dialogue (E6g) et dans l'avertissement du lien (E6a).
+17. **Retrait de l'acceptation pendant la revue** : bouton secondaire sur la carte, confirmé par une alerte, sans mot de passe.
 
 ## 21. Questions ouvertes
 

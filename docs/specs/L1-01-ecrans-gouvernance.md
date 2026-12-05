@@ -117,10 +117,10 @@ Composant `Alert` (pas de bouton de fermeture : l'état persiste tant que le ser
 
 | État | Icône (lucide) | Variante | Titre | Texte |
 |---|---|---|---|---|
-| `MISSING` | `ShieldAlert` | `Alert` avec bordure `border-warning/50` (pas `destructive` : ce n'est ni une sanction ni une erreur) | « Administration à régulariser » (`governance.missing.title`) | « Cette organisation n'a plus d'administrateur principal actif. Son administration doit être régularisée par l'équipe Connecte+. Elle n'apparaît plus publiquement en attendant. Aucun membre n'est promu automatiquement. » (`governance.missing.body`) |
+| `MISSING` | `ShieldAlert` | `Alert` avec bordure `border-warning/50` (pas `destructive` : ce n'est ni une sanction ni une erreur) | « Administration à régulariser » (`governance.missing.title`) | « Cette organisation n'a plus d'administrateur principal actif. Son administration doit être régularisée. Elle n'apparaît plus publiquement en attendant. » (`governance.missing.body` ; texte du contrat §7.6, aligné le 05/12/2026 : aucune mention de l'équipe Connecte+ ni d'aide tant que L1-21 n'existe pas) |
 | `under_review` | `Clock` | `Alert` par défaut | « Organisation en cours d'examen » (`governance.review.title`) | « Votre organisation est en cours d'examen par l'équipe Connecte+. Elle n'apparaît pas encore publiquement. Vous pouvez déjà la compléter. » (`governance.review.body`) |
 
-Lien d'aide (Q19 : pas de « contactez le support » sans lien fonctionnel) : sous le texte de `MISSING`, un lien « Comment régulariser l'administration » (`governance.missing.help`) **seulement si** une route d'aide est configurée (constante `HELP_LINKS.governance` dans `lib/help.ts`, `undefined` tant que L1-21 n'est pas livrée). Sans route, aucun lien et aucune phrase « contactez ». Voir question Q-D2-1.
+Lien d'aide : **aucun** dans la bannière `MISSING` tant que le module Aide et Support (L1-21) n'existe pas (Q19 ; décision du 05/12/2026 : le front n'affiche ni lien ni phrase « contactez »). Le jour où une route d'aide existera, elle s'ajoutera par une révision de cette section et du contrat §7.6.
 
 Le texte de `MISSING` ne dit jamais pourquoi (désactivation, sanction, fermeture de compte) et ne désigne personne.
 

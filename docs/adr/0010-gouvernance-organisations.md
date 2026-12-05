@@ -239,6 +239,7 @@ Une `AWAITING_CONFIRMATION` n'est pas révocable par `DELETE` (`409 invitation_n
 PENDING_ACCEPTANCE --accept (cible), requires_review faux--> COMPLETED      (rôles appliqués)
 PENDING_ACCEPTANCE --accept (cible), requires_review vrai--> PENDING_REVIEW
 PENDING_ACCEPTANCE --decline (cible)--> DECLINED
+PENDING_REVIEW --decline (cible, retrait de son acceptation)--> DECLINED
 PENDING_ACCEPTANCE | PENDING_REVIEW --cancel (initiateur ou tout Administrateur principal effectif)--> CANCELLED
 PENDING_REVIEW --approve (Vérification)--> COMPLETED                         (rôles appliqués)
 PENDING_REVIEW --reject (Vérification)--> REJECTED
@@ -388,7 +389,7 @@ Exigée pour : créer une nomination (les deux genres) ; confirmer une invitatio
 | `org_create_burst` (**nouveau**) | 2/heure | compte | idem ; **ne compte que les créations effectives** (vérifié avant, enregistré par la vue après succès : ni refus, ni double soumission idempotente) ; `org_create` compte toutes les tentatives, ce qui rend coûteux le sondage du plafond. Taux de repli en code (2/heure) tant que `settings.py` ne déclare pas l'entrée |
 | `org_sensitive` (existant) | 10/heure | compte | confirmation d'invitation, création de nomination, rétrogradation d'un Administrateur principal |
 | `org_write` (existant) | 30/heure | compte | rejet d'invitation, acceptation, refus, annulation de nomination, retrait d'adhésion en attente |
-| `nomination_create_org` (**nouveau**) | 5/jour | organisation (compté après autorisation, comme `invitation_create_org`) | création de nomination |
+| `nomination_create_org` (**nouveau**) | 5/jour | organisation (compté après autorisation et ressaisie du mot de passe réussie) | création de nomination |
 | `staff_review` (**nouveau**) | 300/heure | compte du personnel | décisions du personnel |
 
 Prérequis de production inchangé (D9 d'ADR 0008) : cache partagé entre processus.

@@ -286,7 +286,7 @@ Changement de comportement existant : `POST organizations/<id>/leave/` peut main
 
 #### 7.3.1 Créer
 
-`POST ID organizations/<uuid:pk>/primary-admin-nominations/` — appelant Administrateur principal effectif. Throttles `org_sensitive`, `nomination_create_org` (compté après autorisation).
+`POST ID organizations/<uuid:pk>/primary-admin-nominations/` — appelant Administrateur principal effectif. Throttles `org_sensitive`, `nomination_create_org` (compté après autorisation et ressaisie du mot de passe réussie).
 
 ```json
 {"membership_id": "uuid", "kind": "PROMOTE", "my_new_role": null, "confirm": true, "password": "..."}

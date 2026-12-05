@@ -1062,7 +1062,8 @@ class CategoryLevelPersistenceTests(Base):
         self.assertTrue(AuditLog.objects.filter(action='HIGH_ASSURANCE_CATEGORY_CHANGED').exists())
 
     def test_an_administrator_removing_the_category_cannot_leave_enhanced_verification(self):
-        HighAssuranceCategory.objects.create(category_id=self.category.pk, level='ENHANCED')  # inscrite après coup
+        # Inscrite sans passer par le service (`bulk_create` n'émet aucun signal) : état d'avant la correction.
+        HighAssuranceCategory.objects.bulk_create([HighAssuranceCategory(category_id=self.category.pk, level='ENHANCED')])
         self.assertEqual(self.stored(), 'STANDARD')  # état d'avant la correction : seul l'effectif était renforcé
         services.update_organization(self.users[ADMIN], self.org.pk, category_ids=[])
         self.assertEqual(self.stored(), 'ENHANCED')
@@ -1092,8 +1093,78 @@ class CategoryLevelPersistenceTests(Base):
         services.set_organization_assurance_level(verifier, self.org.pk, 'STANDARD', 'documents_reviewed')
         self.assertEqual(self.stored(), 'STANDARD')  # seul chemin d'abaissement
 
+    def legacy_row(self, level='PRE_VERIFICATION'):
+        """Catégorie inscrite sans que le niveau stocké ait été relevé."""
+        HighAssuranceCategory.objects.bulk_create([HighAssuranceCategory(category_id=self.category.pk, level=level)])
+        self.assertEqual(self.stored(), 'STANDARD')
+        return HighAssuranceCategory.objects.get(category_id=self.category.pk)
+
+    def test_direct_orm_deletion_keeps_the_level_and_is_audited(self):
+        for label, delete in (
+            ('instance', lambda row: row.delete()),
+            ('queryset', lambda row: HighAssuranceCategory.objects.filter(pk=row.pk).delete()),
+        ):
+            with self.subTest(label):
+                Organization.objects.filter(pk=self.org.pk).update(assurance_level='STANDARD')
+                AuditLog.objects.all().delete()
+                delete(self.legacy_row())
+                self.assertFalse(HighAssuranceCategory.objects.exists())
+                self.assertEqual(self.stored(), 'PRE_VERIFICATION')
+                self.assertTrue(AuditLog.objects.filter(action='ORG_ASSURANCE_LEVEL_CHANGED').exists())
+                self.assertIsNone(AuditLog.objects.get(action='HIGH_ASSURANCE_CATEGORY_DELETED').actor)
+
+    def test_direct_orm_changes_keep_the_level(self):
+        other = Category.objects.create(name='Autre S4')
+
+        def save(row):
+            row.category_id = other.pk
+            row.save()
+
+        for label, change in (
+            ('save', save),
+            ('update', lambda row: HighAssuranceCategory.objects.filter(pk=row.pk).update(level='ENHANCED')),
+            ('bulk_update', lambda row: (setattr(row, 'level', 'ENHANCED'),
+                                         HighAssuranceCategory.objects.bulk_update([row], ['level']))),
+        ):
+            with self.subTest(label):
+                HighAssuranceCategory.objects.all().delete()
+                Organization.objects.filter(pk=self.org.pk).update(assurance_level='STANDARD')
+                AuditLog.objects.all().delete()
+                change(self.legacy_row())
+                self.assertEqual(self.stored(), 'PRE_VERIFICATION')
+                self.assertTrue(AuditLog.objects.filter(action='HIGH_ASSURANCE_CATEGORY_CHANGED').exists())
+
+    def test_direct_orm_creation_raises_the_stored_level(self):
+        HighAssuranceCategory.objects.create(category_id=self.category.pk, level='ENHANCED')
+        self.assertEqual(self.stored(), 'ENHANCED')
+
+    def test_superuser_outside_the_group_cannot_change_the_review_thresholds(self):
+        model_admin = IdentitySettingsAdmin(IdentitySettings, admin.site)
+        request = RequestFactory().get('/')
+        request.user = verification_superuser('racine-seuils-hors', in_group=False)
+        readonly = model_admin.get_readonly_fields(request)
+        for field in IdentitySettings.CREATION_REVIEW_FIELDS:
+            self.assertIn(field, readonly)
+        self.assertNotIn('invitation_ttl_days', readonly)
+        row = IdentitySettings.get_solo()
+        self.client.force_login(request.user)
+        data = {
+            f.name: getattr(row, f.name) for f in IdentitySettings._meta.concrete_fields
+            if f.editable and not f.primary_key and getattr(row, f.name) is not False
+        }
+        data['org_creation_review_threshold'] = row.org_creation_review_threshold + 7
+        response = self.client.post(f'/admin/identity/identitysettings/{row.pk}/change/', data)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            IdentitySettings.get_solo().org_creation_review_threshold, row.org_creation_review_threshold,
+        )
+        request.user = self.root  # superutilisateur membre du groupe « Vérification »
+        self.assertNotIn('org_creation_review_threshold', model_admin.get_readonly_fields(request))
+
     def test_catch_up_command_is_idempotent_and_audited(self):
-        HighAssuranceCategory.objects.create(category_id=self.category.pk, level='PRE_VERIFICATION')
+        HighAssuranceCategory.objects.bulk_create(
+            [HighAssuranceCategory(category_id=self.category.pk, level='PRE_VERIFICATION')],
+        )
         nomination = self.nominate()
         N.objects.filter(pk=nomination.pk).update(requires_review=False)
         call_command('persist_assurance_levels', verbosity=0)

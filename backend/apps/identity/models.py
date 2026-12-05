@@ -731,6 +731,17 @@ class OrganizationCreationReview(Organization):
         verbose_name_plural = "File de revue : créations retenues"
 
 
+class HighAssuranceCategoryQuerySet(models.QuerySet):
+    """`update` (et `bulk_update`, qui passe par lui) n'émet aucun signal : le niveau d'assurance acquis est persisté
+    ici, avant et après, par le service de `governance` (correction S4). `save` et `delete` (instance ou queryset) sont
+    couverts par les signaux de `signals.py`."""
+
+    def update(self, **kwargs):
+        from .governance import update_high_assurance_categories
+
+        return update_high_assurance_categories(self, lambda: super(HighAssuranceCategoryQuerySet, self).update(**kwargs))
+
+
 class HighAssuranceCategory(BaseModel):
     """Catégorie sensible (ADR 0010 §4.6, règle 11) : une organisation qui la porte voit son niveau d'assurance relevé
     au moins à `level` (banques, Mobile Money, télécoms, ministères… : liste fournie par le client, saisie en
@@ -744,6 +755,8 @@ class HighAssuranceCategory(BaseModel):
     category_id = models.UUIDField(unique=True)
     level = models.CharField(max_length=20, choices=LEVEL_CHOICES, default=Organization.ASSURANCE_ENHANCED)
     note = models.CharField(max_length=120, blank=True, default='')
+
+    objects = HighAssuranceCategoryQuerySet.as_manager()
 
     class Meta:
         verbose_name = "Catégorie à vérification renforcée"

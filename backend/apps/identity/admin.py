@@ -478,35 +478,16 @@ class HighAssuranceCategoryAdmin(admin.ModelAdmin):
     list_display = ('category_id', 'level', 'note', 'updated_at')
     list_filter = ('level',)
 
-    # Correction S4 : le niveau stocké des organisations concernées est persisté AVANT un abaissement, un changement de
-    # catégorie ou une suppression (le niveau acquis ne baisse que par le personnel Vérification), puis relevé APRÈS une
-    # inscription ou un relèvement (transaction et audit `reason=category` par organisation).
+    # Toute écriture passe par le service unique de `governance` (niveau acquis conservé, audit ; correction S4).
     def save_model(self, request, obj, form, change):
-        if change:
-            previous = HighAssuranceCategory.objects.filter(pk=obj.pk).values_list('category_id', flat=True).first()
-            if previous is not None:
-                services.persist_category_assurance_levels(previous)
-        super().save_model(request, obj, form, change)
-        services.persist_category_assurance_levels(obj.category_id)
-        record_audit(
-            request.user, 'HIGH_ASSURANCE_CATEGORY_CHANGED', target=obj,
-            details=f"category_id={obj.category_id}; level={obj.level}; created={str(not change).lower()}",
-        )
+        services.save_high_assurance_category(request.user, obj)
 
     def delete_model(self, request, obj):
-        services.persist_category_assurance_levels(obj.category_id)
-        record_audit(
-            request.user, 'HIGH_ASSURANCE_CATEGORY_DELETED', target=obj, details=f"category_id={obj.category_id}",
-        )
-        super().delete_model(request, obj)
+        services.delete_high_assurance_category(request.user, obj)
 
     def delete_queryset(self, request, queryset):
         for obj in queryset:
-            services.persist_category_assurance_levels(obj.category_id)
-            record_audit(
-                request.user, 'HIGH_ASSURANCE_CATEGORY_DELETED', target=obj, details=f"category_id={obj.category_id}",
-            )
-        super().delete_queryset(request, queryset)
+            services.delete_high_assurance_category(request.user, obj)
 
 
 @admin.register(Membership)
@@ -587,7 +568,8 @@ class IdentitySettingsAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
 
     @staticmethod
     def _may_change_review_settings(request):
-        return request.user.has_perm(CREATION_REVIEW_SETTINGS_PERMISSION)
+        # Un superutilisateur n'a pas d'exception : groupe « Vérification » explicite (revue S4).
+        return services.has_verification_permission(request.user, CREATION_REVIEW_SETTINGS_PERMISSION)
 
     @staticmethod
     def _may_change_other_settings(request):

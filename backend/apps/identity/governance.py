@@ -199,7 +199,7 @@ def raise_assurance_level_from_categories(organization):
 def persist_category_assurance_levels(category_id) -> int:
     """Pour chaque organisation qui porte la catégorie : persiste le niveau effectif dans le niveau stocké
     (`raise_assurance_level_from_categories`), une transaction par organisation, verrou d'organisation en premier.
-    Appelée par l'admin des catégories sensibles AVANT un abaissement, un changement de catégorie ou une suppression
+    Appelée par le service des catégories sensibles AVANT un abaissement, un changement de catégorie ou une suppression
     (le niveau acquis est conservé) et APRÈS une inscription ou un relèvement (les organisations concernées entrent en
     vérification renforcée, y compris leurs nominations pas encore acceptées). Renvoie le nombre d'organisations
     relevées. Idempotente."""
@@ -223,6 +223,68 @@ def persist_all_category_assurance_levels() -> int:
         persist_category_assurance_levels(category_id)
         for category_id in HighAssuranceCategory.objects.values_list('category_id', flat=True)
     )
+
+
+# --- Catégories sensibles : service unique (inscrire, modifier, supprimer ; correction S4) -------------------------
+# Toute écriture passe par les trois crochets ci-dessous, qu'elle vienne de l'admin (`save_high_assurance_category`,
+# `delete_high_assurance_category`) ou de l'ORM direct (signaux de `signals.py` pour `save` et `delete`, queryset du
+# modèle pour `update`). `bulk_create` n'émet rien : il ne peut que relever le niveau effectif, persisté avant tout
+# retrait. Le SQL brut n'est pas couvert (interdit par le projet).
+
+def save_high_assurance_category(actor, row) -> HighAssuranceCategory:
+    """Inscrit ou modifie une catégorie sensible au nom de `actor` (journalisé)."""
+    row._audit_actor = actor
+    with transaction.atomic():
+        row.save()
+    return row
+
+
+def delete_high_assurance_category(actor, row):
+    """Supprime une catégorie sensible au nom de `actor` (journalisé) ; le niveau acquis est conservé."""
+    row._audit_actor = actor
+    with transaction.atomic():
+        row.delete()
+
+
+def _audit_category(row, action, extra=''):
+    record_audit(
+        getattr(row, '_audit_actor', None), action, target=row, details=f"category_id={row.category_id}{extra}",
+    )
+
+
+def before_high_assurance_category_saved(row):
+    """AVANT l'écriture d'une ligne existante : persiste le niveau exigé par son état ACTUEL en base (abaissement ou
+    changement de catégorie)."""
+    previous = HighAssuranceCategory.objects.filter(pk=row.pk).values_list('category_id', flat=True).first()
+    if previous is not None:
+        persist_category_assurance_levels(previous)
+
+
+def after_high_assurance_category_saved(row, created):
+    """APRÈS l'écriture : relève les organisations concernées et journalise le changement (acteur nul hors admin)."""
+    persist_category_assurance_levels(row.category_id)
+    _audit_category(row, 'HIGH_ASSURANCE_CATEGORY_CHANGED', f"; level={row.level}; created={str(created).lower()}")
+
+
+def before_high_assurance_category_deleted(row):
+    """AVANT la suppression (dans sa transaction) : le niveau acquis est recopié, puis la suppression journalisée."""
+    persist_category_assurance_levels(
+        HighAssuranceCategory.objects.filter(pk=row.pk).values_list('category_id', flat=True).first()
+        or row.category_id,
+    )
+    _audit_category(row, 'HIGH_ASSURANCE_CATEGORY_DELETED')
+
+
+def update_high_assurance_categories(queryset, apply_update) -> int:
+    """`QuerySet.update` : niveau persisté avant, écriture, puis relèvement et trace par ligne, une transaction."""
+    with transaction.atomic():
+        rows = list(queryset.values_list('pk', 'category_id'))
+        for _, category_id in rows:
+            persist_category_assurance_levels(category_id)
+        count = apply_update()
+        for row in HighAssuranceCategory.objects.filter(pk__in=[pk for pk, _ in rows]):
+            after_high_assurance_category_saved(row, created=False)
+    return count
 
 
 def _staff_interest_conflict(staff, organization_id, *user_ids) -> bool:

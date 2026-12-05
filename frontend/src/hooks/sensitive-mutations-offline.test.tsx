@@ -4,7 +4,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
 import apiClient from "@/api/client";
-import { useAcceptInvitation, useConfirmInvitation, useCreateInvitation, useDeclineInvitation, useRejectInvitation, useRevokeInvitation } from "./use-organization-team";
+import { useAcceptInvitation, useChangeMemberRole, useRemoveMember, useConfirmInvitation, useCreateInvitation, useDeclineInvitation, useRejectInvitation, useRevokeInvitation } from "./use-organization-team";
 import { clearInvitationToken, storeInvitationToken } from "@/lib/invitation-token";
 import { useAcceptNomination, useCancelNomination, useCreateNomination, useDeclineNomination } from "./use-primary-admin-nominations";
 import { useRegenerateConfirmationCode, useWithdrawAwaitingInvitation } from "./use-my-awaiting-invitations";
@@ -38,6 +38,8 @@ describe("mutations sensibles : jamais en pause hors ligne", () => {
     ["confirmer", () => useConfirmInvitation(ORG) as never, { invitationId: ID, body: { confirm: true, password: "x", code: "123456" } }],
     ["rejeter", () => useRejectInvitation(ORG) as never, ID],
     ["régénérer le code", () => useRegenerateConfirmationCode() as never, ID],
+    ["changer le rôle d'un membre", () => useChangeMemberRole(ORG) as never, { membershipId: ID, body: { role: "MEMBER" } }],
+    ["retirer un membre", () => useRemoveMember(ORG) as never, ID],
     ["retirer sa demande", () => useWithdrawAwaitingInvitation() as never, ID],
   ];
 
@@ -46,6 +48,8 @@ describe("mutations sensibles : jamais en pause hors ligne", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
     const post = vi.spyOn(apiClient, "post").mockRejectedValue(NETWORK);
     const del = vi.spyOn(apiClient, "delete").mockRejectedValue(NETWORK);
+    const patch = vi.spyOn(apiClient, "patch").mockRejectedValue(NETWORK);
+    const calls = () => post.mock.calls.length + del.mock.calls.length + patch.mock.calls.length;
     const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
     const { result } = renderHook(useHook, { wrapper });
     act(() => onlineManager.setOnline(false));
@@ -54,12 +58,12 @@ describe("mutations sensibles : jamais en pause hors ligne", () => {
       await Promise.resolve();
     });
     expect(result.current.isPaused).toBe(false);
-    expect(post.mock.calls.length + del.mock.calls.length).toBe(1);
+    expect(calls()).toBe(1);
     // Retour du réseau : aucune exécution supplémentaire
     act(() => onlineManager.setOnline(true));
     await act(async () => {
       await Promise.resolve();
     });
-    expect(post.mock.calls.length + del.mock.calls.length).toBe(1);
+    expect(calls()).toBe(1);
   });
 });

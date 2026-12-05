@@ -101,6 +101,7 @@ function refreshAfterRefusal(queryClient: QueryClient, orgId: Uuid, error: unkno
 export function useChangeMemberRole(orgId: Uuid) {
   const queryClient = useQueryClient();
   return useMutation({
+    networkMode: "always", // jamais en pause puis exécutée au retour du réseau (action sensible)
     mutationFn: async ({ membershipId, body }: { membershipId: Uuid; body: ChangeMemberRoleBody }) =>
       (await apiClient.patch<OrganizationMember>(memberUrl(orgId, membershipId), body)).data,
     gcTime: 0,
@@ -124,6 +125,7 @@ export function useChangeMemberRole(orgId: Uuid) {
 export function useRemoveMember(orgId: Uuid) {
   const queryClient = useQueryClient();
   return useMutation({
+    networkMode: "always", // jamais en pause puis exécutée au retour du réseau (action sensible)
     mutationFn: async (membershipId: Uuid) => {
       await apiClient.delete(memberUrl(orgId, membershipId));
     },

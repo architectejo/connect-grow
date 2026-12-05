@@ -14,6 +14,6 @@ Sous SQLite, `select_for_update` est sans effet et les écritures sont sérialis
 | MYSQL-06 | ADR 0008 (L1-01 B2b) | Acceptation concurrente à la rétrogradation ou au retrait de l'inviteur | L'acceptation échoue (404 uniforme) si l'autorité est perdue ; sinon l'invitation est acceptée avant le balayage | À faire |
 | MYSQL-07 | ADR 0006 §15 (L0-09) | Verrous de ligne de `last_owner` et conversion des anciens comptes entreprise (DDL non transactionnel) | Voir l'ADR 0006 §15 et journal du 09/11/2026 | À faire |
 | MYSQL-08 | ADR 0001 | Casse (collation), unicité des noms normalisés, emojis (utf8mb4) sur les champs indexés | Mêmes résultats que sur SQLite | À faire |
+| MYSQL-09 | ADR 0010 (L1-01 B10) | Promotion d'un administrateur principal en parallèle de la désactivation de son compte (READ COMMITTED) | L'état `primary_admin_state` est rattrapé au plus tard par `sync_organization_governance` (une heure) ; la visibilité publique reste correcte (recalculée) | À faire |
 
 Prérequis de production liés (voir ADR 0006 §18-19 et ADR 0008) : cache partagé entre processus pour les limiteurs, `NUM_PROXIES` et en-tête `X-Forwarded-For` réécrit par Nginx.
-| MYSQL-09 | ADR 0010 (L1-01 B10) | Promotion d'un administrateur principal en parallèle de la désactivation de son compte (READ COMMITTED) | L'état `primary_admin_state` est rattrapé au plus tard par `sync_organization_governance` (une heure) ; la visibilité publique reste correcte (recalculée) | À faire |

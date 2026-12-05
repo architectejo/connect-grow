@@ -16,3 +16,4 @@ Sous SQLite, `select_for_update` est sans effet et les écritures sont sérialis
 | MYSQL-08 | ADR 0001 | Casse (collation), unicité des noms normalisés, emojis (utf8mb4) sur les champs indexés | Mêmes résultats que sur SQLite | À faire |
 
 Prérequis de production liés (voir ADR 0006 §18-19 et ADR 0008) : cache partagé entre processus pour les limiteurs, `NUM_PROXIES` et en-tête `X-Forwarded-For` réécrit par Nginx.
+| MYSQL-09 | ADR 0010 (L1-01 B10) | Promotion d'un administrateur principal en parallèle de la désactivation de son compte (READ COMMITTED) | L'état `primary_admin_state` est rattrapé au plus tard par `sync_organization_governance` (une heure) ; la visibilité publique reste correcte (recalculée) | À faire |

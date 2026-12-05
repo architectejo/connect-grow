@@ -242,3 +242,10 @@ Une entrée par tâche terminée ou décision prise, la plus récente en haut.
 - **F6** (a775186, eb6bdf5, 22eeb8b) : bannière et badge « administration à régulariser » sans lien d'aide ni promesse de promotion, enfants d'`OrganizationPage` remontés à chaque changement d'organisation (fenêtres et saisies ne survivent plus), 14 mutations sensibles en `networkMode: "always"`. Vérifié : 1326 tests front, lint 0 erreur, build OK.
 - **Dettes** : erreur 500 possible sous SQLite en concurrence (verrou commun ADR 0009) ; fenêtre MySQL du cas MYSQL-09 ; bannière MISSING non affichée sur une organisation suspendue (contrat : `governance` absent de `unavailable`, à traiter en L1-17) ; taux des throttles `org_create_burst`, `nomination_create_org`, `staff_review` à déclarer dans `settings.py` ; `D:\tmp_f6.log` et `D:\tmp_b4.sqlite3` à supprimer à la main.
 - **Suite** : recette de L1-01 par qa-testeur, puis L1-17 (cycle de vie des organisations, spécifié).
+
+## 2026-12-05 (fin) — Recette L1-01 validée
+
+- **qa-testeur** : 8 scénarios exécutés sur un serveur réel et une base SQLite temporaire (21 comptes fictifs) : création et revue, équipe et rôle Membre, invitations avec code de rattachement, nominations, état « administration à régulariser », blocages de suppression, absence de fuites (196 entrées d'audit, 201 événements, 84 notifications). Aucune anomalie bloquante ni majeure. Rapport : `docs/suivi/RECETTE_L1-01.md`.
+- **Anomalies** : (mineure) le 429 de `org_create_burst` révèle la durée de la fenêtre, reporté en C0-429 car `exception_handler.py` appartient à une autre session non commitée ; (cosmétiques) contrat §7.6 et §7.3.4 alignés sur le comportement par le chef de projet.
+- **Cas navigateur seul** (focus, drawer mobile, lecteurs d'écran, bfcache, copie du lien) et MySQL : listés dans le rapport, à rejouer avant production.
+- **L1-01 est clôturée** (hors F3, en pause). Suite : L1-17.

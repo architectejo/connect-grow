@@ -314,7 +314,7 @@ Changement de comportement existant : `POST organizations/<id>/leave/` peut main
 
 #### 7.3.4 Annuler
 
-`POST ID organizations/<uuid:pk>/primary-admin-nominations/<uuid:nomination_id>/cancel/` — initiateur ou Administrateur principal effectif ; pas de corps ; `204`. Erreurs : `404 nomination_not_found` ; `409 nomination_not_pending` ; `403 DENY_PERMISSION` ; `429`.
+`POST ID organizations/<uuid:pk>/primary-admin-nominations/<uuid:nomination_id>/cancel/` — initiateur ou Administrateur principal effectif ; pas de corps ; `204`. Erreurs : `404 nomination_not_found` (inexistante, autre organisation, ou appelant ni initiateur ni Administrateur principal effectif : un éditeur ou un membre non visé reçoit ce 404) ; `409 nomination_not_pending` ; `403 DENY_PERMISSION` (autre refus de permission) ; `429`.
 
 #### 7.3.5 Revue par l'équipe Vérification (personnel ; aucun écran `frontend` en V1)
 
@@ -423,7 +423,7 @@ Le front ne garde aucune valeur par défaut de plafond d'organisations (`lib/org
 ```
 
   `primary_admin_state` (B10) : `MISSING` = aucun Administrateur principal effectif (compte actif, sans sanction bloquante) : « administration à régulariser », cumulable avec la suspension et l'archivage, aucune promotion automatique ; l'organisation n'est alors plus publique (annuaire, fiche, offres). Servi à tous les rôles membres. `under_review` (B8) : création retenue en revue ; tant qu'il est vrai, aucune invitation ne peut être créée ni acceptée (7.4.1, 7.4.4). Jamais `assurance_level`, jamais de seuil.
-- `GET ID contexts/` : chaque élément `ORGANIZATION` de `results` gagne la même clé `governance`. Les éléments de `unavailable` gardent **exactement** leurs 9 clés (ADR 0006 §21). `results` reste non paginé ; sa borne est le plafond technique interne.
+- `GET ID contexts/` : chaque élément `ORGANIZATION` de `results` gagne la même clé `governance`. Les éléments de `unavailable` gardent **exactement** leurs 9 clés (ADR 0006 §21). `results` n'est pas paginé au sens d'un parcours par pages (sa borne est le plafond technique interne), mais l'enveloppe `count`, `next` (toujours `null`) et `previous` (toujours `null`) est présente.
 - Textes front (i18n) : `MISSING` : « Cette organisation n'a plus d'administrateur principal actif. Son administration doit être régularisée. Elle n'apparaît plus publiquement en attendant. (Aucun renvoi vers l'aide tant que le module Aide et Support n'existe pas : décision Q19.) » ; `under_review` : « Votre organisation est en cours d'examen par l'équipe Connecte+. Elle n'apparaît pas encore publiquement. Vous pouvez déjà la compléter. »
 
 ### 7.7 Codes d'erreur ajoutés, modifiés ou supprimés

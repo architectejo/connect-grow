@@ -24,7 +24,10 @@ from apps.platform_core.services import publish_event
 
 from . import capabilities, verification
 from .models import Membership, Organization, ProviderProfile, User
-from .organizations import effective_owner_ids_by_organization, reject_awaiting_invitations_of_account
+from .organizations import (
+    STATE_CAUSE_ACCOUNT, effective_owner_ids_by_organization, lock_organizations_led_by, refresh_primary_admin_state,
+    reject_awaiting_invitations_of_account,
+)
 
 NO_CLAIMS_SUMMARY = {'complete': False, 'label': None}
 
@@ -114,8 +117,8 @@ def get_seller_context_public_flags(contexts: Iterable) -> dict:
     """`{(type, id): bool}` : le vendeur est-il public ? Source du recalcul de `Offer.seller_is_public`.
     `USER` : compte actif et sans sanction bloquante ; `PROVIDER` : profil ACTIVE et compte titulaire public ;
     `ORGANIZATION` : organisation ACTIVE, hors revue de création (`creation_review_status != PENDING`, ADR 0010 D8),
-    avec au moins un propriétaire actif, compte actif et sans sanction bloquante. Un contexte inconnu est non public.
-    Par lot."""
+    sans administration à régulariser (`primary_admin_state != MISSING`, D9) et avec au moins un propriétaire actif,
+    compte actif et sans sanction bloquante. Un contexte inconnu est non public. Par lot."""
     grouped = _pairs(contexts)
     flags = {}
 
@@ -140,7 +143,8 @@ def get_seller_context_public_flags(contexts: Iterable) -> dict:
         active_orgs = set(
             Organization.objects.filter(
                 pk__in=grouped[CONTEXT_ORGANIZATION], status=Organization.STATUS_ACTIVE,
-            ).exclude(creation_review_status=Organization.CREATION_REVIEW_PENDING).values_list('pk', flat=True)
+            ).exclude(creation_review_status=Organization.CREATION_REVIEW_PENDING)
+            .exclude(primary_admin_state=Organization.PRIMARY_ADMIN_MISSING).values_list('pk', flat=True)
         )
         # Une organisation dont tous les propriétaires actifs sont désactivés ou sous sanction bloquante n'est pas
         # publique (T9-1, audit M3) : le statut stocké de l'organisation n'est pas modifié.
@@ -395,6 +399,9 @@ def set_account_active(user_id, active: bool, actor=None) -> bool:
     prestataire (les offres suivent par `marketplace.sync_seller_visibility`). Idempotent : sans changement,
     aucun événement. Renvoie vrai si l'état a changé. Les sanctions (modération) passent par ici.
 
+    L'état de gouvernance des organisations dont le compte est administrateur principal est recalculé dans la même
+    transaction (ADR 0010 D9), organisations verrouillées avant le compte.
+
     Désactivation (sanction bloquante comprise) : les attentes de confirmation d'invitation créées par ce compte sont
     ensuite rejetées (décision S3, L1-01-B7), organisation par organisation, hors de cette transaction (ordre de
     verrouillage : organisation d'abord)."""
@@ -402,6 +409,7 @@ def set_account_active(user_id, active: bool, actor=None) -> bool:
     if parsed is None:
         return False
     with transaction.atomic():
+        lock_organizations_led_by(parsed)
         user = User.objects.select_for_update().filter(pk=parsed).first()
         if user is None or user.is_active == bool(active):
             return False
@@ -451,14 +459,14 @@ def announce_seller_context_removed(context_type, context_id) -> None:
 def announce_account_status(user_id, active: bool, actor=None) -> None:
     """Publie le changement de statut des contextes vendeur d'un compte (personnel, prestataire et organisations dont il est propriétaire) et le
     diffuse immédiatement aux abonnés, dans la transaction. À appeler dans `transaction.atomic()`. Sert aussi
-    à l'administration Django, qui peut modifier `is_active` directement."""
+    à l'administration Django, qui peut modifier `is_active` directement. L'état de gouvernance de ces organisations
+    est recalculé d'abord (la synchronisation de visibilité le lit)."""
     reason = STATUS_REASON_ACCOUNT_REACTIVATED if active else STATUS_REASON_ACCOUNT_DEACTIVATED
     contexts = [(CONTEXT_USER, 'user', user_id)]
-    # Organisations dont ce compte est propriétaire actif : leur visibilité dépend de leurs propriétaires.
-    for org_id in Membership.objects.filter(
-        user_id=user_id, role=capabilities.ROLE_OWNER, status=Membership.STATUS_ACTIVE,
-    ).values_list('organization_id', flat=True):
-        contexts.append((CONTEXT_ORGANIZATION, 'organization', org_id))
+    # Organisations dont ce compte est propriétaire actif : leur gouvernance et leur visibilité en dépendent.
+    for organization in lock_organizations_led_by(user_id):
+        refresh_primary_admin_state(organization, actor, STATE_CAUSE_ACCOUNT)
+        contexts.append((CONTEXT_ORGANIZATION, 'organization', organization.pk))
     provider_id = ProviderProfile.objects.filter(user_id=user_id).values_list('pk', flat=True).first()
     if provider_id is not None:
         contexts.append((CONTEXT_PROVIDER, 'provider', provider_id))

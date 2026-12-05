@@ -62,19 +62,16 @@ def get_category_ids_by_organization(organizations_list) -> dict:
     return {key: sorted(values, key=str) for key, values in result.items()}
 
 
-# État d'administration exposé tant que B10 (ADR 0010 D9) n'a pas livré `primary_admin_state` : contrat §7.6, « vaut
-# `OK` avant B10 ».
-PRIMARY_ADMIN_STATE_OK = 'OK'
-
-
-def governance_block(under_review) -> dict:
+def governance_block(under_review, primary_admin_state) -> dict:
     """Clé `governance` de `OrganizationInternal` et des éléments ORGANIZATION de `contexts/` (contrat §7.6). Réservée
-    aux membres : jamais `assurance_level`, jamais de seuil ni de cause de la revue."""
-    return {'primary_admin_state': PRIMARY_ADMIN_STATE_OK, 'under_review': bool(under_review)}
+    aux membres, tous rôles : jamais `assurance_level`, jamais de seuil ni de cause (revue, administration manquante)."""
+    return {'primary_admin_state': primary_admin_state, 'under_review': bool(under_review)}
 
 
 def get_organization_governance(organization) -> dict:
-    return governance_block(organization.creation_review_status == Organization.CREATION_REVIEW_PENDING)
+    return governance_block(
+        organization.creation_review_status == Organization.CREATION_REVIEW_PENDING, organization.primary_admin_state,
+    )
 
 
 def get_organization_limits() -> dict:
@@ -108,14 +105,15 @@ def public_organizations_queryset(params):
     une étiquette « vérifiée »."""
     # Même règle que `is_seller_context_public` (A7) : au moins un propriétaire actif, compte actif et sans sanction
     # bloquante ; sinon l'organisation n'est pas listée (ses offres sont masquées et sa fiche répond 404). Une
-    # organisation retenue en revue de création n'est pas listée non plus (ADR 0010 D8).
+    # organisation retenue en revue de création ou à l'administration à régulariser n'est pas listée non plus
+    # (ADR 0010 D8, D9).
     led = Membership.objects.filter(
         organization_id=OuterRef('pk'), role=capabilities.ROLE_OWNER, status=Membership.STATUS_ACTIVE,
         user__is_active=True,
     ).filter(~Exists(moderation_services.blocking_sanctions_for(OuterRef('user_id'))))
     queryset = Organization.objects.filter(status=Organization.STATUS_ACTIVE).exclude(
         creation_review_status=Organization.CREATION_REVIEW_PENDING,
-    ).filter(Exists(led))
+    ).exclude(primary_admin_state=Organization.PRIMARY_ADMIN_MISSING).filter(Exists(led))
 
     search = params.get('search')
     if search and len(search.strip()) > SEARCH_MAX_LENGTH:

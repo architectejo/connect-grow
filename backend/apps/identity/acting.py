@@ -290,6 +290,8 @@ class AvailableContext:
     # Revue de création en cours (ADR 0010 D8) : lue pour la clé `governance` des seuls éléments ORGANIZATION de
     # `results` (contrat §7.6) ; `unavailable` garde exactement ses 9 clés.
     under_review: bool = False
+    # État de gouvernance (ADR 0010 D9) : même clé `governance`, mêmes éléments.
+    primary_admin_state: str = Organization.PRIMARY_ADMIN_OK
 
 
 # Colonnes lues pour décrire un contexte d'organisation (rien d'autre ; le type de périmètre règle les capacités affichées).
@@ -297,6 +299,7 @@ _CONTEXT_FIELDS = (
     'role', 'scope_type', 'scope_id', 'organization__id', 'organization__name', 'organization__org_type',
     'organization__logo',
     'organization__legacy_business_profile_id', 'organization__status', 'organization__creation_review_status',
+    'organization__primary_admin_state',
 )
 
 
@@ -340,6 +343,7 @@ def get_contexts_for_user(user) -> list:
             capabilities=tuple(_membership_capabilities(membership)),
             migrated_from_business=org.legacy_business_profile_id is not None, status=Organization.STATUS_ACTIVE,
             under_review=org.creation_review_status == Organization.CREATION_REVIEW_PENDING,
+            primary_admin_state=org.primary_admin_state,
         ))
     return result
 

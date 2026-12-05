@@ -6,7 +6,7 @@ from django.contrib.auth.hashers import check_password, make_password
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
 from django.core.files.storage import FileSystemStorage
 from django.core.validators import MaxLengthValidator, MaxValueValidator, MinValueValidator, RegexValidator
-from django.db import models, transaction
+from django.db import NotSupportedError, models, transaction
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
 from django.db.models import F
@@ -511,6 +511,15 @@ class Organization(BaseModel):
         (ASSURANCE_PRE_VERIFICATION, "Vérification préalable"),
     )
 
+    # État de gouvernance (ADR 0010 D9, Q17) : MISSING = aucun administrateur principal effectif. Axe indépendant du
+    # statut (règle 8 : une organisation peut être à la fois suspendue et orpheline) ; aucune promotion automatique.
+    PRIMARY_ADMIN_OK = 'OK'
+    PRIMARY_ADMIN_MISSING = 'MISSING'
+    PRIMARY_ADMIN_STATE_CHOICES = (
+        (PRIMARY_ADMIN_OK, "Administration en place"),
+        (PRIMARY_ADMIN_MISSING, "Administration à régulariser"),
+    )
+
     name = models.CharField(max_length=255)
     org_type = models.CharField(max_length=30, choices=ORG_TYPE_CHOICES)
     description = models.TextField(blank=True, validators=[MaxLengthValidator(2000)])
@@ -533,6 +542,12 @@ class Organization(BaseModel):
     # (`HighAssuranceCategory`) ; jamais abaissé automatiquement. Renforcé = revue des nominations par l'équipe
     # Vérification (D5) et rétrogradation d'un autre administrateur principal refusée (D7).
     assurance_level = models.CharField(max_length=20, choices=ASSURANCE_CHOICES, default=ASSURANCE_STANDARD)
+    # Tenu à jour par `organizations.refresh_primary_admin_state` (transaction qui fait disparaître ou revenir le
+    # dernier administrateur principal effectif) et par la commande `sync_organization_governance`.
+    primary_admin_state = models.CharField(
+        max_length=10, choices=PRIMARY_ADMIN_STATE_CHOICES, default=PRIMARY_ADMIN_OK,
+    )
+    primary_admin_missing_since = models.DateTimeField(null=True, blank=True)
     # Motif normalisé, jamais de texte libre.
     suspension_reason = models.CharField(max_length=30, blank=True, default='')
     created_by = models.ForeignKey(
@@ -547,6 +562,7 @@ class Organization(BaseModel):
             models.Index(fields=['status', 'org_type'], name='org_status_type'),
             models.Index(fields=['name'], name='org_name'),
             models.Index(fields=['creation_review_status'], name='org_creation_review'),
+            models.Index(fields=['primary_admin_state', 'primary_admin_missing_since'], name='org_primary_admin_state'),
         ]
         permissions = [
             ('suspend_organization', "Peut suspendre et réactiver une organisation"),
@@ -734,7 +750,23 @@ class OrganizationCreationReview(Organization):
 class HighAssuranceCategoryQuerySet(models.QuerySet):
     """`update` (et `bulk_update`, qui passe par lui) n'émet aucun signal : le niveau d'assurance acquis est persisté
     ici, avant et après, par le service de `governance` (correction S4). `save` et `delete` (instance ou queryset) sont
-    couverts par les signaux de `signals.py`."""
+    couverts par les signaux de `signals.py`. `bulk_create` n'émet rien non plus : une insertion (avec ou sans
+    `ignore_conflicts`) ne peut que relever le niveau effectif, mais `update_conflicts=True` réécrirait une ligne
+    existante, donc pourrait l'abaisser sans le persister : il est refusé."""
+
+    def bulk_create(
+        self, objs, batch_size=None, ignore_conflicts=False, update_conflicts=False, update_fields=None,
+        unique_fields=None,
+    ):
+        if update_conflicts:
+            raise NotSupportedError(
+                "bulk_create(update_conflicts=True) est interdit sur les catégories à vérification renforcée : "
+                "modifiez-les par `save` ou `update`."
+            )
+        return super().bulk_create(
+            objs, batch_size=batch_size, ignore_conflicts=ignore_conflicts, update_fields=update_fields,
+            unique_fields=unique_fields,
+        )
 
     def update(self, **kwargs):
         from .governance import update_high_assurance_categories

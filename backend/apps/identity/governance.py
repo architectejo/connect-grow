@@ -43,10 +43,10 @@ from .models import (
     PrimaryAdminNomination, User,
 )
 from .organizations import (
-    OrganizationError, _apply_role_change, _authorize_member, _effective_owner_ids, _ensure_organization_usable,
-    _ensure_target_available, _get_member, _get_organization, _lock_organization, _publish_owners_changed,
-    _require_reauthentication, get_identity_settings, get_organization_for_member, is_organization_operational,
-    membership_scope,
+    STATE_CAUSE_SYNC, OrganizationError, _apply_role_change, _authorize_member, _effective_owner_ids,
+    _ensure_organization_usable, _ensure_target_available, _get_member, _get_organization, _lock_organization,
+    _publish_owners_changed, _require_reauthentication, effective_owner_ids_by_organization, get_identity_settings,
+    get_organization_for_member, is_organization_operational, membership_scope, refresh_primary_admin_state,
 )
 
 
@@ -104,6 +104,7 @@ LIST_OPEN = 'open'
 LIST_CLOSED = 'closed'
 
 PURGE_BATCH_SIZE = 500
+SYNC_BATCH_SIZE = 500
 
 
 # --- Erreurs ---------------------------------------------------------------------------------------------------
@@ -198,7 +199,9 @@ def raise_assurance_level_from_categories(organization):
 
 def persist_category_assurance_levels(category_id) -> int:
     """Pour chaque organisation qui porte la catégorie : persiste le niveau effectif dans le niveau stocké
-    (`raise_assurance_level_from_categories`), une transaction par organisation, verrou d'organisation en premier.
+    (`raise_assurance_level_from_categories`), un bloc atomique par organisation, verrou d'organisation en premier (ces
+    blocs ne sont que des points de sauvegarde quand l'appelant a déjà ouvert une transaction : services et signaux des
+    catégories sensibles).
     Appelée par le service des catégories sensibles AVANT un abaissement, un changement de catégorie ou une suppression
     (le niveau acquis est conservé) et APRÈS une inscription ou un relèvement (les organisations concernées entrent en
     vérification renforcée, y compris leurs nominations pas encore acceptées). Renvoie le nombre d'organisations
@@ -218,7 +221,9 @@ def persist_category_assurance_levels(category_id) -> int:
 
 
 def persist_all_category_assurance_levels() -> int:
-    """Rattrapage idempotent : toutes les catégories sensibles inscrites (commande, migration de données)."""
+    """Rattrapage idempotent de toutes les catégories sensibles inscrites (commande `persist_assurance_levels` ; aucune
+    migration de données ne l'appelle). Un bloc atomique par organisation, simple point de sauvegarde si l'appelant est
+    déjà en transaction."""
     return sum(
         persist_category_assurance_levels(category_id)
         for category_id in HighAssuranceCategory.objects.values_list('category_id', flat=True)
@@ -228,8 +233,9 @@ def persist_all_category_assurance_levels() -> int:
 # --- Catégories sensibles : service unique (inscrire, modifier, supprimer ; correction S4) -------------------------
 # Toute écriture passe par les trois crochets ci-dessous, qu'elle vienne de l'admin (`save_high_assurance_category`,
 # `delete_high_assurance_category`) ou de l'ORM direct (signaux de `signals.py` pour `save` et `delete`, queryset du
-# modèle pour `update`). `bulk_create` n'émet rien : il ne peut que relever le niveau effectif, persisté avant tout
-# retrait. Le SQL brut n'est pas couvert (interdit par le projet).
+# modèle pour `update`). `bulk_create` n'émet rien : une insertion ne peut que relever le niveau effectif, persisté
+# avant tout retrait ; `update_conflicts=True` (réécriture) est refusé par le queryset. Le SQL brut n'est pas couvert
+# (interdit par le projet).
 
 def save_high_assurance_category(actor, row) -> HighAssuranceCategory:
     """Inscrit ou modifie une catégorie sensible au nom de `actor` (journalisé)."""
@@ -975,3 +981,55 @@ def purge_closed_nominations(now=None) -> int:
             return purged
         PrimaryAdminNomination.objects.filter(pk__in=ids).delete()
         purged += len(ids)
+
+
+# --- État de gouvernance : resynchronisation planifiée (ADR 0010 §6.5, L1-01-B10) ------------------------------
+
+@dataclass(frozen=True)
+class GovernanceSync:
+    """Compte rendu de `sync_organization_governance`."""
+
+    states_changed: int
+    nominations_expired: int
+    nominations_purged: int
+
+
+def sync_primary_admin_states() -> int:
+    """Recalcule `primary_admin_state` de TOUTES les organisations (tous statuts : suspension et archivage se
+    cumulent), par lots, et ne corrige que les écarts : sanction posée ou échue sans passage par le service des comptes,
+    écriture directe en base, rattrapage de la migration. Chaque écart est revérifié sous verrou, dans sa propre
+    transaction ; la visibilité des offres suit (`owners_changed`). Aucun rôle ni statut ne change. Idempotente.
+    Renvoie le nombre d'états corrigés."""
+    changed = 0
+    last = None
+    while True:
+        rows = Organization.objects.order_by('pk')
+        if last is not None:
+            rows = rows.filter(pk__gt=last)
+        batch = list(rows.values_list('pk', 'primary_admin_state')[:SYNC_BATCH_SIZE])
+        if not batch:
+            return changed
+        last = batch[-1][0]
+        led = effective_owner_ids_by_organization([pk for pk, _ in batch])
+        for pk, state in batch:
+            if (pk in led) == (state == Organization.PRIMARY_ADMIN_OK):
+                continue
+            with transaction.atomic():
+                try:
+                    organization = _lock_organization(pk)
+                except ContextDenied:
+                    continue
+                if refresh_primary_admin_state(organization, None, STATE_CAUSE_SYNC):
+                    _publish_owners_changed(organization, None)
+                    changed += 1
+
+
+def sync_organization_governance(now=None) -> GovernanceSync:
+    """Tâche horaire de gouvernance (ADR 0010 §6.5) : états d'administration, expiration des nominations échues, purge
+    des nominations closes anciennes. Idempotente ; aucune promotion automatique (Q17)."""
+    now = now or timezone.now()
+    return GovernanceSync(
+        states_changed=sync_primary_admin_states(),
+        nominations_expired=expire_primary_admin_nominations(now),
+        nominations_purged=purge_closed_nominations(now),
+    )

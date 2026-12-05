@@ -47,8 +47,8 @@ _TYPES = (
     EventType('identity.organization_invitation_changed'),
     # ADR 0010 §7 : `organization_id`, `change`, `actor_id` ; UUID et codes seulement (jamais le nombre de créations ni
     # un seuil). L1-01-B8 : `change` vaut `creation_review` (création retenue en revue) ou `creation_review_cleared`
-    # (revue levée par le personnel) ; B10 ajoutera `primary_admin_missing`, `primary_admin_restored`. Abonné :
-    # `notifications.notify_governance_change`.
+    # (revue levée par le personnel) ; L1-01-B10 : `primary_admin_missing`, `primary_admin_restored` (entrée et sortie de
+    # l'état « administration à régulariser »). Abonné : `notifications.notify_governance_change`.
     EventType('identity.organization_governance_changed'),
     # ADR 0010 §7 (L1-01-B9) : nomination d'un administrateur principal. `organization_id`, `nomination_id`, `kind`
     # (PROMOTE, TRANSFER), `change` (requested, review_requested, completed, declined, cancelled, rejected, expired,

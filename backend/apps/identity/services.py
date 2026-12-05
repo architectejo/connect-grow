@@ -21,7 +21,7 @@ from .acting import (  # noqa: F401
 from .organizations import (  # noqa: F401
     OrganizationError, SUSPENSION_REASONS, add_member, assert_account_removable, assert_provider_removable,
     archive_organization, change_member_role, change_role, count_effective_owners, list_members, remove_member,
-    sole_effective_owner_id, TeamList, reject_awaiting_invitations_of_account,
+    sole_effective_owner_id, TeamList, reject_awaiting_invitations_of_account, lock_organizations_led_by,
     reject_awaiting_invitations_of_unavailable_inviters,
     count_active_owners, create_organization, create_organization_ex, get_active_role, get_identity_settings,
     get_organization_for_member, is_organization_operational,
@@ -38,7 +38,7 @@ from .governance import (  # noqa: F401
     purge_closed_nominations, requires_enhanced_verification, review_primary_admin_nomination,
     set_organization_assurance_level, void_all_for_user, has_verification_permission,
     persist_all_category_assurance_levels, persist_category_assurance_levels, reviewer_conflict_organization_ids,
-    delete_high_assurance_category, save_high_assurance_category,
+    delete_high_assurance_category, save_high_assurance_category, sync_organization_governance,
 )
 
 # Invitations d'équipe (ADR 0008) : façade publique.

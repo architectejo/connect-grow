@@ -58,6 +58,8 @@ class UserAdmin(admin.ModelAdmin):
         from . import services
 
         with transaction.atomic():
+            if change and 'is_active' in form.changed_data:
+                services.lock_organizations_led_by(obj.pk)  # organisations avant le compte (ADR 0010 §11)
             super().save_model(request, obj, form, change)
             if change and 'is_active' in form.changed_data:
                 # Modification directe de `is_active` : la visibilité des offres suit (ADR 0006, A7/A9).
@@ -304,8 +306,10 @@ class OrganizationAdmin(ReadOnlyAdmin):
     Niveau d'assurance (ADR 0010 D6) : interne, jamais public ; fixé par l'action dédiée (permission
     `identity.set_assurance_level`, groupe « Vérification », motif fermé, service audité)."""
 
-    list_display = ('name', 'org_type', 'status', 'creation_review_status', 'assurance_level', 'created_at')
-    list_filter = ('status', 'creation_review_status', 'assurance_level', 'org_type')
+    list_display = (
+        'name', 'org_type', 'status', 'creation_review_status', 'primary_admin_state', 'assurance_level', 'created_at',
+    )
+    list_filter = ('status', 'creation_review_status', 'primary_admin_state', 'assurance_level', 'org_type')
     search_fields = ('name',)
     exclude = ('logo', 'nif', 'created_by', 'legacy_business_profile_id')
     actions = [
@@ -316,7 +320,7 @@ class OrganizationAdmin(ReadOnlyAdmin):
         return request.user.has_perm('identity.suspend_organization')
 
     def has_review_creation_permission(self, request):
-        return request.user.has_perm(services.REVIEW_CREATION_PERMISSION)
+        return services.has_verification_permission(request.user, services.REVIEW_CREATION_PERMISSION)
 
     def has_set_assurance_permission(self, request):
         return services.has_verification_permission(request.user, services.SET_ASSURANCE_PERMISSION)
@@ -398,7 +402,7 @@ class OrganizationCreationReviewAdmin(ReadOnlyAdmin):
         return super().get_queryset(request).filter(creation_review_status=Organization.CREATION_REVIEW_PENDING)
 
     def has_review_creation_permission(self, request):
-        return request.user.has_perm(services.REVIEW_CREATION_PERMISSION)
+        return services.has_verification_permission(request.user, services.REVIEW_CREATION_PERMISSION)
 
     @admin.action(description="Lever la revue de création des organisations sélectionnées",
                   permissions=['review_creation'])

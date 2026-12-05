@@ -299,7 +299,8 @@ _NOMINATION_MESSAGES = {
         "avant qu'elle prenne effet."
     ),
     'completed': "La nomination d'un administrateur principal de « {name} » a abouti.",
-    'declined': "La nomination d'un administrateur principal de « {name} » a été refusée par la personne proposée.",
+    # Texte neutre : ce changement vaut aussi pour le retrait d'une acceptation pendant la vérification.
+    'declined': "La personne proposée n'a pas donné suite à la nomination d'administrateur principal de « {name} ».",
     'cancelled': "La nomination d'un administrateur principal de « {name} » a été annulée.",
     'rejected': "La nomination d'un administrateur principal de « {name} » n'a pas été approuvée par l'équipe Connecte+.",
     'expired': "La nomination d'un administrateur principal de « {name} » a expiré.",
@@ -477,8 +478,9 @@ def notify_governance_change(event):
     """Gouvernance d'une organisation (ADR 0010 §7). Textes neutres : jamais la cause de la revue, ni un nombre, ni un
     seuil (Q22), ni le nom d'un membre ou du personnel ; destinataires résolus À LA LIVRAISON.
     - `creation_review` : le créateur (auteur de l'événement), s'il est toujours membre actif ;
-    - `creation_review_cleared` : l'équipe active (hors auteur, membre du personnel).
-    Les autres valeurs (B10) ne produisent encore rien ici."""
+    - `creation_review_cleared` : l'équipe active (hors auteur, membre du personnel) ;
+    - `primary_admin_missing`, `primary_admin_restored` (D9, Q17) : l'équipe active, tous rôles (hors auteur) ; ni la
+      cause (départ, sanction, désactivation), ni la personne concernée."""
     payload = event.payload
     organization_id, change = _require(payload, 'organization_id', 'change')
     organization = _user_id(organization_id)
@@ -506,6 +508,13 @@ _GOVERNANCE_MESSAGES = {
     ),
     'creation_review_cleared': (
         "Examen terminé", "L'examen de « {name} » par l'équipe Connecte+ est terminé.",
+    ),
+    'primary_admin_missing': (
+        "Administration à régulariser",
+        "« {name} » n'a plus d'administrateur principal actif. L'administration doit être régularisée.",
+    ),
+    'primary_admin_restored': (
+        "Administration régularisée", "« {name} » a de nouveau un administrateur principal actif.",
     ),
 }
 

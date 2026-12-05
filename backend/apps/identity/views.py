@@ -3,6 +3,7 @@ import logging
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.http import FileResponse
+from drf_spectacular.utils import extend_schema
 from rest_framework import generics, permissions, serializers, status
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.response import Response
@@ -129,6 +130,13 @@ class ContextListView(APIView):
     permission_classes = [permissions.IsAuthenticated]
     throttle_classes = [ContextsListThrottle]
 
+    @extend_schema(
+        description=(
+            "Contextes activables (`results`) et organisations suspendues ou archivées du compte (`unavailable`). "
+            "Chaque élément `ORGANIZATION` de `results` porte, quel que soit le rôle, `governance` : "
+            "`{primary_admin_state: OK | MISSING, under_review: booléen}`. `MISSING` : administration à régulariser."
+        ),
+    )
     def get(self, request):
         def serialize(item):
             return {
@@ -143,7 +151,7 @@ class ContextListView(APIView):
         def serialize_result(item):
             data = serialize(item)
             if item.type == CONTEXT_ORGANIZATION:
-                data['governance'] = governance_block(item.under_review)  # contrat §7.6 ; jamais de seuil
+                data['governance'] = governance_block(item.under_review, item.primary_admin_state)  # contrat §7.6
             return data
 
         results = [serialize_result(item) for item in get_contexts_for_user(request.user)]

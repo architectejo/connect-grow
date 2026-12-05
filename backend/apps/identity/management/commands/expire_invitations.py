@@ -12,7 +12,7 @@
 5. Nominations d'administrateur principal ouvertes échues -> `EXPIRED` (trace `ORG_PRIMARY_ADMIN_NOMINATION_EXPIRED` et
    événement `expired` par nomination : l'initiateur et les administrateurs principaux sont prévenus) ; nominations
    closes depuis plus de `invitation_history_days` jours supprimées (l'audit reste). La commande planifiée
-   `sync_organization_governance` (L1-01-B10) pourra reprendre ce point.
+   `sync_organization_governance` fait le même travail (idempotent des deux côtés, ADR 0010 §6.5).
 L'expiration des invitations n'émet aucun événement de domaine (pas de notification de masse) ; seul le filet 4 en
 émet un (`rejected`) par attente rejetée, pour prévenir la personne."""
 from datetime import timedelta

@@ -166,7 +166,7 @@ class OrganizationViewSet(viewsets.ViewSet):
         operation_id='organizations_create',
         description=(
             "Crée une organisation dont l'appelant devient administrateur principal (201 + `OrganizationInternal`, "
-            "dont `governance.under_review`). Une création retenue en revue par l'équipe Connecte+ répond aussi 201. "
+            "dont `governance`). Une création retenue en revue par l'équipe Connecte+ répond aussi 201. "
             "Erreurs : 400 par champ ; 403 `phone_verification_required`, `DENY_SECURITY` ; "
             "409 `account_review_required` (refus neutre, sans valeur) ; 429 (`org_create`, `org_create_burst`, "
             "`Retry-After`, message générique)."
@@ -225,6 +225,13 @@ class OrganizationInternalView(APIView):
     acting_context_exempt = EXEMPT_REASON
     permission_classes = [permissions.IsAuthenticated]
 
+    @extend_schema(
+        description=(
+            "`OrganizationInternal`. `governance` est servi à tous les rôles : `primary_admin_state` (`OK`, ou "
+            "`MISSING` : aucun administrateur principal actif, administration à régulariser, organisation non "
+            "publique, aucune promotion automatique) et `under_review` (création en cours d'examen)."
+        ),
+    )
     def get(self, request, pk):
         organization, role = get_organization_for_member(request.user, pk)
         return _private(Response(serialize_internal(request, organization, role)))

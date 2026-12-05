@@ -65,9 +65,16 @@ STATUS_REASON_ARCHIVED = 'archived'
 STATUS_REASON_OWNERS_CHANGED = 'owners_changed'
 STATUS_REASON_CREATION_REVIEW_CLEARED = 'creation_review_cleared'
 
-# Changements portés par `identity.organization_governance_changed` (ADR 0010 §7 ; `primary_admin_*` : B10).
+# Changements portés par `identity.organization_governance_changed` (ADR 0010 §7).
 GOVERNANCE_CREATION_REVIEW = 'creation_review'
 GOVERNANCE_CREATION_REVIEW_CLEARED = 'creation_review_cleared'
+GOVERNANCE_PRIMARY_ADMIN_MISSING = 'primary_admin_missing'
+GOVERNANCE_PRIMARY_ADMIN_RESTORED = 'primary_admin_restored'
+
+# Origine d'un changement d'état de gouvernance (audit `ORG_PRIMARY_ADMIN_STATE_CHANGED`, `cause=`).
+STATE_CAUSE_MEMBERSHIP = 'membership'  # siège d'administrateur principal : départ, retrait, rôle, nomination
+STATE_CAUSE_ACCOUNT = 'account'  # désactivation (sanction bloquante comprise) ou réactivation d'un compte
+STATE_CAUSE_SYNC = 'sync'  # rattrapage de la commande `sync_organization_governance`
 
 REVIEW_CREATION_PERMISSION = 'identity.review_organization_creation'
 
@@ -178,6 +185,47 @@ def _effective_owner_ids(organization_id) -> set:
 
 def count_effective_owners(organization_id) -> int:
     return len(_effective_owner_ids(organization_id))
+
+
+# --- État de gouvernance (ADR 0010 D9, Q17) -------------------------------------------
+
+def refresh_primary_admin_state(organization, actor, cause=STATE_CAUSE_MEMBERSHIP) -> bool:
+    """Aligne `primary_admin_state` sur la définition unique de l'administrateur principal EFFECTIF. Dans la
+    transaction de l'appelant, organisation verrouillée. Ne touche NI au statut (la suspension se cumule et n'est
+    jamais levée) NI aux rôles : aucune promotion automatique (Q17). À chaque changement réel (mise à jour
+    conditionnelle, donc idempotent) : `primary_admin_missing_since` posé ou effacé, audit
+    `ORG_PRIMARY_ADMIN_STATE_CHANGED` et événement `identity.organization_governance_changed`. La visibilité des offres
+    est publiée par l'appelant (`seller_context_status_changed`), APRÈS cet appel. Renvoie vrai si l'état a changé."""
+    missing = count_effective_owners(organization.pk) == 0
+    old, new = Organization.PRIMARY_ADMIN_OK, Organization.PRIMARY_ADMIN_MISSING
+    if not missing:
+        old, new = new, old
+    now = timezone.now()
+    since = now if missing else None
+    changed = Organization.objects.filter(pk=organization.pk, primary_admin_state=old).update(
+        primary_admin_state=new, primary_admin_missing_since=since, updated_at=now,
+    )
+    if not changed:
+        return False
+    organization.primary_admin_state, organization.primary_admin_missing_since = new, since
+    record_audit(
+        actor, 'ORG_PRIMARY_ADMIN_STATE_CHANGED', target=organization, details=f"old={old}; new={new}; cause={cause}",
+        context=(CONTEXT_ORGANIZATION, organization.pk),
+    )
+    _publish_governance_change(
+        organization, GOVERNANCE_PRIMARY_ADMIN_MISSING if missing else GOVERNANCE_PRIMARY_ADMIN_RESTORED, actor,
+    )
+    return True
+
+
+def lock_organizations_led_by(user_id) -> list:
+    """Organisations dont ce compte occupe un siège d'administrateur principal (appartenance `OWNER` `ACTIVE`),
+    verrouillées dans un ordre stable. À appeler dans une transaction, AVANT de verrouiller ou d'écrire le compte
+    (ordre unique de l'ADR 0010 §11 : organisations, puis comptes)."""
+    ids = Membership.objects.filter(
+        user_id=user_id, role=ROLE_OWNER, status=Membership.STATUS_ACTIVE,
+    ).values_list('organization_id', flat=True)
+    return [_lock_organization(organization_id) for organization_id in sorted(ids, key=str)]
 
 
 def count_active_memberships(user_id) -> int:
@@ -947,7 +995,10 @@ def reactivate_organization(actor, organization_id) -> Organization:
 
 
 def _ensure_creation_review_permission(actor):
-    if not actor.is_active or not actor.has_perm(REVIEW_CREATION_PERMISSION):
+    """Groupe « Vérification » (ADR 0010 D8, séparation des fonctions) : un superutilisateur n'a aucune exception."""
+    from .governance import has_verification_permission
+
+    if not has_verification_permission(actor, REVIEW_CREATION_PERMISSION):
         raise ContextDenied(DENY_PERMISSION, "Vous n'avez pas le droit de lever la revue de création.")
 
 
@@ -1318,6 +1369,9 @@ def _apply_role_change(
     if capabilities.role_has_capability(old_role, 'org.manage_members'):
         # Il a pu inviter : ses invitations en attente sont revues dans la même transaction (ADR 0008 §5.1).
         sweep_invitations_of_inviter(actor, organization, membership.user_id, new_role=new_role, new_scope=scope)
+    if old_role != new_role and ROLE_OWNER in (old_role, new_role):
+        # Avant la publication de visibilité : la synchronisation des offres lit l'état de gouvernance.
+        refresh_primary_admin_state(organization, actor)
     if publish_owners and ROLE_OWNER in (old_role, new_role):
         _publish_owners_changed(organization, actor)
     return membership
@@ -1383,6 +1437,7 @@ def _end_membership(actor, organization, membership, end_reason, audit_action):
         # attentes) : ses attentes de confirmation sont rejetées (décision S3, L1-01-B7).
         reject_awaiting_invitations_of_inviter(actor, organization, membership.user_id)
     if old_role == ROLE_OWNER:
+        refresh_primary_admin_state(organization, actor)  # avant la publication de visibilité
         _publish_owners_changed(organization, actor)
     return membership
 

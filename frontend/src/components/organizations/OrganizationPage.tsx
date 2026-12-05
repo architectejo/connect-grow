@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { Fragment, useEffect, type ReactNode } from "react";
 import { Link, NavLink, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import type { OrganizationInternal } from "@/api/types";
@@ -108,7 +108,8 @@ export function OrganizationPage({ section, children, hideTabs }: OrganizationPa
         {/* E18 : sur toutes les sections, pour tous les rôles (contrat §7.6) */}
         <GovernanceBanner governance={query.data.governance} />
         {!hideTabs && <OrganizationTabs org={query.data} section={section} />}
-        {children(query.data)}
+        {/* Remontage à chaque organisation : fenêtres, saisies et mots de passe ne survivent jamais à un changement d'organisation */}
+        <Fragment key={query.data.id}>{children(query.data)}</Fragment>
       </>
     );
   }

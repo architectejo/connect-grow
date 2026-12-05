@@ -827,6 +827,11 @@ const fr = {
     offlineDraft: "Votre saisie est conservée. Reconnectez-vous pour créer l'organisation.",
   },
   governance: {
+    missing: {
+      title: "Administration à régulariser",
+      body: "Cette organisation n'a plus d'administrateur principal actif. Son administration doit être régularisée. Elle n'apparaît plus publiquement en attendant.",
+      badge: "Administration à régulariser",
+    },
     review: {
       title: "Organisation en cours d'examen",
       body: "Votre organisation est en cours d'examen par l'équipe Connecte+. Elle n'apparaît pas encore publiquement. Vous pouvez déjà la compléter.",

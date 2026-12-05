@@ -424,7 +424,7 @@ Le front ne garde aucune valeur par défaut de plafond d'organisations (`lib/org
 
   `primary_admin_state` (B10) : `MISSING` = aucun Administrateur principal effectif (compte actif, sans sanction bloquante) : « administration à régulariser », cumulable avec la suspension et l'archivage, aucune promotion automatique ; l'organisation n'est alors plus publique (annuaire, fiche, offres). Servi à tous les rôles membres. `under_review` (B8) : création retenue en revue ; tant qu'il est vrai, aucune invitation ne peut être créée ni acceptée (7.4.1, 7.4.4). Jamais `assurance_level`, jamais de seuil.
 - `GET ID contexts/` : chaque élément `ORGANIZATION` de `results` gagne la même clé `governance`. Les éléments de `unavailable` gardent **exactement** leurs 9 clés (ADR 0006 §21). `results` reste non paginé ; sa borne est le plafond technique interne.
-- Textes front (i18n) : `MISSING` : « Cette organisation n'a plus d'administrateur principal actif. Son administration doit être régularisée : contactez l'aide Connecte+. Elle n'apparaît plus publiquement en attendant. » ; `under_review` : « Votre organisation est en cours d'examen par l'équipe Connecte+. Elle n'apparaît pas encore publiquement. Vous pouvez déjà la compléter. »
+- Textes front (i18n) : `MISSING` : « Cette organisation n'a plus d'administrateur principal actif. Son administration doit être régularisée. Elle n'apparaît plus publiquement en attendant. (Aucun renvoi vers l'aide tant que le module Aide et Support n'existe pas : décision Q19.) » ; `under_review` : « Votre organisation est en cours d'examen par l'équipe Connecte+. Elle n'apparaît pas encore publiquement. Vous pouvez déjà la compléter. »
 
 ### 7.7 Codes d'erreur ajoutés, modifiés ou supprimés
 

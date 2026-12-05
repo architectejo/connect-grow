@@ -4,13 +4,13 @@ décision client Q17).
 - `Organization.primary_admin_state` (`OK` par défaut, `MISSING`) et `primary_admin_missing_since`, index
   `org_primary_admin_state` (sans `status`, ADR 0011).
 - Rattrapage : toute organisation, quel que soit son statut, sans appartenance `OWNER` `ACTIVE` d'un compte actif passe
-  à `MISSING`, datée de la migration. Aucun rôle ni statut ne change (aucune promotion, Q17). Les sanctions relèvent
+  à `MISSING`, datée du dernier mouvement d'un ancien siège d'administrateur principal (sinon de la migration). Aucun rôle ni statut ne change (aucune promotion, Q17). Les sanctions relèvent
   d'un autre domaine et ne sont pas lues ici : la première exécution de `sync_organization_governance` corrige.
 
 Retour arrière : retrait des deux colonnes et de l'index. Sans perte d'information qui ne se recalcule pas (hors date
 d'entrée dans l'état) : la visibilité publique reste calculée sur les administrateurs principaux effectifs."""
 from django.db import migrations, models
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, Max, OuterRef
 from django.utils import timezone
 
 
@@ -20,9 +20,15 @@ def mark_organizations_without_primary_admin(apps, schema_editor):
     led = Membership.objects.filter(
         organization_id=OuterRef('pk'), role='OWNER', status='ACTIVE', user__is_active=True,
     )
-    Organization.objects.filter(~Exists(led), primary_admin_state='OK').update(
-        primary_admin_state='MISSING', primary_admin_missing_since=timezone.now(),
-    )
+    now = timezone.now()
+    for organization in Organization.objects.filter(~Exists(led), primary_admin_state='OK'):
+        # Date d'entrée estimée : dernier mouvement d'un ancien siège d'administrateur principal (sinon, la migration).
+        last_move = Membership.objects.filter(organization_id=organization.pk, role='OWNER').aggregate(
+            last=Max('updated_at'),
+        )['last']
+        Organization.objects.filter(pk=organization.pk).update(
+            primary_admin_state='MISSING', primary_admin_missing_since=last_move or now,
+        )
 
 
 class Migration(migrations.Migration):

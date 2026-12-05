@@ -381,7 +381,7 @@ class ApiAndNotificationTests(Base):
         dispatch_outbox_now()  # destinataires résolus à la livraison : le compte sanctionné est alors inactif
         sanction.lift()
         dispatch_outbox_now()
-        team = {self.users[role].pk for role in (ADMIN, EDITOR, ANALYST, MEMBER)}
+        team = {self.users[ADMIN].pk}  # seuls les gestionnaires d'équipe ; ni éditeur, ni analyste, ni membre
         expected = {
             "Administration à régulariser": (
                 "« Atelier Orphelin » n'a plus d'administrateur principal actif. L'administration doit être "
@@ -396,6 +396,8 @@ class ApiAndNotificationTests(Base):
             rows = Notification.objects.filter(title=title)
             self.assertEqual({row.user_id for row in rows}, recipients, title)
             self.assertEqual({row.content for row in rows}, {content})
+        for role in (EDITOR, ANALYST, MEMBER):
+            self.assertFalse(Notification.objects.filter(user=self.users[role], title__startswith='Administration').exists())
         traces = ' '.join(self.state_audits()) + ' '.join(
             str(e.payload) for e in OutboxEvent.objects.filter(event_type=GOVERNANCE_EVENT)
         )
@@ -504,3 +506,14 @@ class B9ReviewFollowUpTests(Base):
         self.assertEqual(self.roles()[self.owner.pk], OWNER)
         self.assertEqual(PrimaryAdminNomination.objects.get(pk=nomination.pk).status, 'PENDING_ACCEPTANCE')
         self.assertEqual((AuditLog.objects.count(), OutboxEvent.objects.count()), (audits, events))
+
+
+class AccountDeletionTests(Base):
+    def test_deleting_the_last_primary_admin_of_an_archived_organization_is_caught_by_the_hourly_command(self):
+        services.archive_organization(self.owner, self.org.pk)
+        User.objects.get(pk=self.owner.pk).delete()
+        self.assertEqual(self.state(), OK)  # fenêtre acceptée (ADR 0010 §11)
+        self.assertEqual(services.sync_organization_governance().states_changed, 1)
+        self.assertEqual(self.state(), MISSING)
+        self.assertEqual(Organization.objects.get(pk=self.org.pk).status, 'ARCHIVED')
+        self.assertEqual(self.state_audits(), ['old=OK; new=MISSING; cause=sync'])

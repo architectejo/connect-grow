@@ -479,14 +479,17 @@ def notify_governance_change(event):
     seuil (Q22), ni le nom d'un membre ou du personnel ; destinataires résolus À LA LIVRAISON.
     - `creation_review` : le créateur (auteur de l'événement), s'il est toujours membre actif ;
     - `creation_review_cleared` : l'équipe active (hors auteur, membre du personnel) ;
-    - `primary_admin_missing`, `primary_admin_restored` (D9, Q17) : l'équipe active, tous rôles (hors auteur) ; ni la
-      cause (départ, sanction, désactivation), ni la personne concernée."""
+    - `primary_admin_missing`, `primary_admin_restored` (D9, Q17) : seulement les membres actifs qui gèrent l'équipe
+      (administrateurs principaux et administrateurs, `org.manage_members`), hors auteur : minimisation, un simple membre
+      ne doit pas pouvoir déduire qu'un administrateur principal a été sanctionné (la bannière, elle, est servie à tous) ;
+      ni la cause (départ, sanction, désactivation), ni la personne concernée."""
     payload = event.payload
     organization_id, change = _require(payload, 'organization_id', 'change')
     organization = _user_id(organization_id)
     if change not in _GOVERNANCE_MESSAGES:
         return
-    team = identity_services.get_organization_recipients(organization, CAP_LEAVE)
+    capability = 'org.manage_members' if change.startswith('primary_admin_') else CAP_LEAVE
+    team = identity_services.get_organization_recipients(organization, capability)
     actor = payload.get('actor_id')
     if change == 'creation_review':
         recipients = [r for r in team if str(r) == actor]

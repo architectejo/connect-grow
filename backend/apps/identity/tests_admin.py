@@ -96,7 +96,8 @@ class UserAdminHardeningTests(TestCase):
         call_command('setup_roles', verbosity=0)
         admin_codes = set(Group.objects.get(name='Administrateur').permissions.values_list('codename', flat=True))
         moderator_codes = set(Group.objects.get(name='Modérateur').permissions.values_list('codename', flat=True))
-        for codename in ('view_organization', 'suspend_organization', 'view_membership', 'view_identitysettings',
+        for codename in ('view_organization', 'impose_organizationrestriction', 'lift_organizationrestriction',
+                         'view_restrictioncategory', 'view_membership', 'view_identitysettings',
                          'change_identitysettings', 'change_organizationdocumentrequirement'):
             self.assertIn(codename, admin_codes, codename)
         for codename in ('change_organization', 'add_organization', 'delete_organization', 'change_membership',
@@ -106,10 +107,10 @@ class UserAdminHardeningTests(TestCase):
         staff = make_admin_user('chef@example.com')
         staff.groups.add(Group.objects.get(name='Administrateur'))
         staff = User.objects.get(pk=staff.pk)
-        self.assertTrue(staff.has_perm('identity.suspend_organization'))
+        self.assertTrue(staff.has_perm('identity.impose_organizationrestriction'))
         moderator = make_admin_user('modo@example.com')
         moderator.groups.add(Group.objects.get(name='Modérateur'))
-        self.assertFalse(User.objects.get(pk=moderator.pk).has_perm('identity.suspend_organization'))
+        self.assertFalse(User.objects.get(pk=moderator.pk).has_perm('identity.impose_organizationrestriction'))
         self.assertFalse(Permission.objects.filter(codename__endswith='businessprofile').exists())
         self.assertFalse(Permission.objects.filter(codename__endswith='businessprofilecategory').exists())
 

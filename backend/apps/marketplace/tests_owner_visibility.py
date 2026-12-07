@@ -29,7 +29,7 @@ class OwnerVisibilityTests(ContextBase):
         self.assertTrue(self.public())
         identity_services.set_account_active(self.member.pk, False)
         self.assertFalse(self.public())
-        self.assertEqual(Organization.objects.get(pk=self.org.pk).status, Organization.STATUS_ACTIVE)
+        self.assertEqual(Organization.objects.get(pk=self.org.pk).lifecycle_status, 'ACTIVE')
 
     def test_reactivation_makes_the_offers_public_again(self):
         identity_services.set_account_active(self.member.pk, False)

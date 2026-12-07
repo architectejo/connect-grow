@@ -23,6 +23,7 @@ from . import services
 from .admin import UserAdmin
 from .models import Membership, Organization, ProviderProfile, User
 from .tests_context_purge import PurgeBase
+from apps.identity.testing import set_org_status
 
 
 class DeletionGuardTests(PurgeBase):
@@ -283,7 +284,7 @@ class SuspendedOrganizationTests(PurgeBase):
     def test_sole_owner_of_a_suspended_organization_cannot_be_deleted(self):
         Membership.objects.filter(user=self.other_owner).delete()
         Membership.objects.filter(user=self.seller).update(role='OWNER')
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(self.org.pk, 'SUSPENDED')
         with self.assertRaises(services.OrganizationError) as caught:
             services.assert_account_removable(self.seller)
         self.assertEqual(caught.exception.detail.code, 'last_owner_account')
@@ -291,7 +292,7 @@ class SuspendedOrganizationTests(PurgeBase):
     def test_archived_organization_does_not_block(self):
         Membership.objects.filter(user=self.other_owner).delete()
         Membership.objects.filter(user=self.seller).update(role='OWNER')
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_ARCHIVED)
+        set_org_status(self.org.pk, 'ARCHIVED')
         services.assert_account_removable(self.seller)
 
     def test_guard_query_count_does_not_depend_on_the_number_of_organizations(self):
@@ -311,14 +312,14 @@ class SuspendedOrganizationTests(PurgeBase):
     def test_last_owner_message_of_a_suspended_organization_explains_the_way_out(self):
         Membership.objects.filter(user=self.other_owner).delete()
         Membership.objects.filter(user=self.seller).update(role='OWNER')
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(self.org.pk, 'SUSPENDED')
         with self.assertRaises(services.OrganizationError) as caught:
             services.leave_organization(self.seller, self.org.pk)
         self.assertEqual(caught.exception.detail.code, 'last_owner')
         self.assertIn('suspendue', str(caught.exception.detail))
         self.assertIn('support', str(caught.exception.detail))
         # Organisation active : message général inchangé.
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_ACTIVE)
+        set_org_status(self.org.pk, 'ACTIVE')
         with self.assertRaises(services.OrganizationError) as general:
             services.leave_organization(self.seller, self.org.pk)
         self.assertEqual(str(general.exception.detail), "Une organisation doit garder au moins un administrateur principal.")

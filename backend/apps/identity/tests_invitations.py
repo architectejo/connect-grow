@@ -30,6 +30,7 @@ from . import capabilities, invitations, services, tests_team as team
 from .models import IdentitySettings, Membership, Organization, OrganizationInvitation
 from .tests_invitations_base import SENTINEL_LABEL, make_invitation
 from .tests_route_guard import collect_unguarded_write_routes
+from apps.identity.testing import set_org_status
 
 OWNER, ADMIN, EDITOR, ANALYST = team.OWNER, team.ADMIN, team.EDITOR, team.ANALYST
 ORGS = team.ORGS
@@ -180,9 +181,9 @@ class CreateInvitationTests(InvBase):
         stranger = team.login(team.make_user('stranger'))
         response = stranger.post(url_invitations(self.org), {'role': EDITOR}, format='json')
         self.assertDenied(response, DENY_RELATION)
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(self.org.pk, 'SUSPENDED')
         self.assertDenied(self.create(), DENY_SECURITY)
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_ARCHIVED)
+        set_org_status(self.org.pk, 'ARCHIVED')
         self.assertDenied(self.create(), DENY_OBJECT_STATE)
         self.assertFalse(OrganizationInvitation.objects.exists())
 
@@ -482,10 +483,10 @@ class UniformResponseTests(InvBase):
         services.decline_invitation(other, token)
         out['declined'] = token
         org, owner, _, invitation, token = org_with_invite('suspended')
-        Organization.objects.filter(pk=org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(org.pk, 'SUSPENDED')
         out['org_suspended'] = token
         org, owner, _, invitation, token = org_with_invite('archived')
-        Organization.objects.filter(pk=org.pk).update(status=Organization.STATUS_ARCHIVED)
+        set_org_status(org.pk, 'ARCHIVED')
         out['org_archived'] = token
         org, owner, owner_membership, invitation, token = org_with_invite('inviter-gone')
         Membership.objects.filter(pk=owner_membership.pk).update(status=Membership.STATUS_REVOKED)
@@ -786,10 +787,10 @@ class AcceptInvitationTests(InvBase):
 
     def test_suspended_organization_keeps_the_invitation_pending_but_unusable(self):
         invitation, token = self.make()
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(self.org.pk, 'SUSPENDED')
         self.assertEqual(self.accept(token).json(), INVALID)
         self.assertEqual(self.fresh(invitation).status, 'PENDING')
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_ACTIVE)
+        set_org_status(self.org.pk, 'ACTIVE')
         self.assertEqual(self.accept(token).status_code, 200)
 
     def test_lapsed_but_unswept_invitation_is_unusable(self):

@@ -1,7 +1,26 @@
 """Réglages de la documentation OpenAPI (drf-spectacular, ADR 0007) : structure seulement, aucune donnée."""
+from drf_spectacular.openapi import AutoSchema
+from drf_spectacular.utils import OpenApiParameter
+from rest_framework import serializers
+from rest_framework.generics import GenericAPIView
+
 
 CONTEXT_HEADER_NAME = 'X-Context'
 CONTEXT_PARAMETER = 'ActiveContext'
+IDEMPOTENCY_HEADER_NAME = 'Idempotency-Key'
+IDEMPOTENCY_MIN_LENGTH = 8
+IDEMPOTENCY_MAX_LENGTH = 64
+
+# Voie unique : à passer à `extend_schema(parameters=[IDEMPOTENCY_KEY_PARAMETER])` sur chaque
+# opération qui exige la clé (obligatoire, 8 à 64 caractères). Aucun composant global : le paramètre
+# n'est pas applicable à toutes les opérations.
+IDEMPOTENCY_KEY_PARAMETER = OpenApiParameter(
+    name=IDEMPOTENCY_HEADER_NAME,
+    type={'type': 'string', 'minLength': IDEMPOTENCY_MIN_LENGTH, 'maxLength': IDEMPOTENCY_MAX_LENGTH},
+    location=OpenApiParameter.HEADER,
+    required=True,
+    description="Clé d'idempotence (8 à 64 caractères) : un rejeu avec la même clé ne crée aucun doublon.",
+)
 
 
 def only_v1_endpoints(endpoints, **kwargs):
@@ -29,11 +48,6 @@ def add_context_header(result, generator, request, public):
             if method in ('get', 'post', 'put', 'patch', 'delete'):
                 operation.setdefault('parameters', []).append(ref)
     return result
-
-
-from drf_spectacular.openapi import AutoSchema  # noqa: E402
-from rest_framework import serializers  # noqa: E402
-from rest_framework.generics import GenericAPIView  # noqa: E402
 
 
 class PayloadLibre(serializers.Serializer):

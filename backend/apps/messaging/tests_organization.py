@@ -17,6 +17,7 @@ from apps.notifications.models import Notification
 
 from . import services
 from .models import Conversation, Message
+from apps.identity.testing import set_org_status
 
 CONVERSATIONS = '/api/v1/interactions/conversations/'
 MESSAGES = '/api/v1/interactions/messages/'
@@ -194,7 +195,7 @@ class MessageAccessTests(OrgMessagingBase):
         self.assertEqual(self.client_for(owner).get(f'{CONVERSATIONS}{self.conversation.id}/').status_code, 404)
 
     def test_a_suspended_organization_closes_the_team_access(self):
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(self.org.pk, 'SUSPENDED')
         self.assertEqual(self.messages_of(self.team['OWNER']), [])
         self.assertEqual(self.write(self.team['OWNER']).status_code, 400)
 
@@ -364,9 +365,9 @@ class HardeningTests(OrgMessagingBase):
         self.assertEqual((orphan['sender_name'], orphan['is_me']), ('Utilisateur supprimé', False))
 
     def test_the_buyer_cannot_write_to_a_suspended_or_archived_organization(self):
-        for state, code in ((Organization.STATUS_SUSPENDED, 'DENY_SECURITY'), (Organization.STATUS_ARCHIVED, 'DENY_OBJECT_STATE')):
+        for state, code in (('SUSPENDED', 'DENY_SECURITY'), ('ARCHIVED', 'DENY_OBJECT_STATE')):
             with self.subTest(state=state):
-                Organization.objects.filter(pk=self.org.pk).update(status=state)
+                set_org_status(self.org.pk, state)
                 response = self.write(self.buyer, 'Allô ?')
                 self.assertEqual((response.status_code, response.json()['code']), (403, code))
         self.assertEqual(Message.objects.count(), 1)

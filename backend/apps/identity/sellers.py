@@ -116,7 +116,7 @@ def _public_name(full_name) -> str:
 def get_seller_context_public_flags(contexts: Iterable) -> dict:
     """`{(type, id): bool}` : le vendeur est-il public ? Source du recalcul de `Offer.seller_is_public`.
     `USER` : compte actif et sans sanction bloquante ; `PROVIDER` : profil ACTIVE et compte titulaire public ;
-    `ORGANIZATION` : organisation ACTIVE, hors revue de création (`creation_review_status != PENDING`, ADR 0010 D8),
+    `ORGANIZATION` : cycle de vie `ACTIVE` ou `DORMANT` sans mesure de masquage (`public_visibility_blocked`), hors revue de création (`creation_review_status != PENDING`, ADR 0010 D8),
     sans administration à régulariser (`primary_admin_state != MISSING`, D9) et avec au moins un propriétaire actif,
     compte actif et sans sanction bloquante. Un contexte inconnu est non public. Par lot."""
     grouped = _pairs(contexts)
@@ -142,7 +142,8 @@ def get_seller_context_public_flags(contexts: Iterable) -> dict:
     if grouped[CONTEXT_ORGANIZATION]:
         active_orgs = set(
             Organization.objects.filter(
-                pk__in=grouped[CONTEXT_ORGANIZATION], status=Organization.STATUS_ACTIVE,
+                pk__in=grouped[CONTEXT_ORGANIZATION], lifecycle_status__in=capabilities.OPERATIONAL_LIFECYCLES,
+                public_visibility_blocked=False,
             ).exclude(creation_review_status=Organization.CREATION_REVIEW_PENDING)
             .exclude(primary_admin_state=Organization.PRIMARY_ADMIN_MISSING).values_list('pk', flat=True)
         )
@@ -176,7 +177,8 @@ def org_capability_scope_q(capability):
 
 def get_user_context_roles(user_id) -> dict:
     """Contextes dans lesquels le compte peut agir, avec son rôle : `{(type, id): rôle ou None}`. `USER` (rôle
-    nul), `PROVIDER` s'il est actif (rôle nul), organisations ACTIVE dont il est membre actif. Deux requêtes,
+    nul), `PROVIDER` s'il est actif (rôle nul), organisations opérationnelles (`ACTIVE` ou `DORMANT`, sans suspension
+    totale) dont il est membre actif. Deux requêtes,
     sans cache. Sert à calculer « le demandeur peut modifier cette offre » pour toute une page sans N+1.
     Une appartenance limitée à une ville ou une unité (ADR 0010 D3) figure avec un rôle NUL : la personne reste
     membre (clé présente), mais aucune capacité de niveau organisation ne lui est reconnue (fermé par défaut)."""
@@ -189,9 +191,12 @@ def get_user_context_roles(user_id) -> dict:
     ).values_list('pk', flat=True).first()
     if provider_id is not None:
         roles[(CONTEXT_PROVIDER, provider_id)] = None
-    for organization_id, role, scope_type in Membership.objects.filter(
-        user_id=parsed, status=Membership.STATUS_ACTIVE, organization__status=Organization.STATUS_ACTIVE,
-    ).values_list('organization_id', 'role', 'scope_type'):
+    for organization_id, role, scope_type, measures in Membership.objects.filter(
+        user_id=parsed, status=Membership.STATUS_ACTIVE,
+        organization__lifecycle_status__in=capabilities.OPERATIONAL_LIFECYCLES,
+    ).values_list('organization_id', 'role', 'scope_type', 'organization__active_restriction_measures'):
+        if _suspended(measures):
+            continue
         roles[(CONTEXT_ORGANIZATION, organization_id)] = (
             role if scope_type == capabilities.SCOPE_ORGANIZATION else None
         )
@@ -218,11 +223,14 @@ def get_context_recipients(context_type, context_id, capability) -> list:
     elif context_type == CONTEXT_ORGANIZATION:
         roles = [role for role in capabilities.ROLES if capabilities.role_has_capability(role, capability)]
         accounts = sorted(
-            Membership.objects.filter(
-                org_capability_scope_q(capability),
-                organization_id=parsed, status=Membership.STATUS_ACTIVE, role__in=roles,
-                organization__status=Organization.STATUS_ACTIVE, user__is_active=True,
-            ).values_list('user_id', flat=True),
+            (
+                user_id for user_id, measures in Membership.objects.filter(
+                    org_capability_scope_q(capability),
+                    organization_id=parsed, status=Membership.STATUS_ACTIVE, role__in=roles,
+                    organization__lifecycle_status__in=capabilities.OPERATIONAL_LIFECYCLES, user__is_active=True,
+                ).values_list('user_id', 'organization__active_restriction_measures')
+                if not _suspended(measures)
+            ),
             key=str,
         )
     else:
@@ -256,18 +264,19 @@ def get_contact_accounts(contexts: Iterable) -> dict:
 
 
 def _organizations_with_team(org_ids) -> set:
-    """Organisations ACTIVE dont l'équipe a au moins un destinataire de messages (propriétaire ou administrateur
+    """Organisations opérationnelles dont l'équipe a au moins un destinataire de messages (propriétaire ou administrateur
     actif, compte actif). Une requête, quel que soit le nombre d'organisations."""
     if not org_ids:
         return set()
     roles = [role for role in capabilities.ROLES if capabilities.role_has_capability(role, 'message.reply')]
-    return set(
-        Membership.objects.filter(
+    return {
+        organization_id for organization_id, measures in Membership.objects.filter(
             org_capability_scope_q('message.reply'),
             organization_id__in=org_ids, status=Membership.STATUS_ACTIVE, role__in=roles,
-            organization__status=Organization.STATUS_ACTIVE, user__is_active=True,
-        ).values_list('organization_id', flat=True)
-    )
+            organization__lifecycle_status__in=capabilities.OPERATIONAL_LIFECYCLES, user__is_active=True,
+        ).values_list('organization_id', 'organization__active_restriction_measures')
+        if not _suspended(measures)
+    }
 
 
 def _valid_organization_phone_channels(org_ids) -> dict:
@@ -352,22 +361,39 @@ def get_context_contact_endpoint(context_type, context_id, channel):
     return ContactEndpoint(phone_e164=point.phone)
 
 
+def _suspended(measures) -> bool:
+    """Suspension totale dans le résumé dénormalisé (lu en Python, jamais filtré en SQL)."""
+    return capabilities.MEASURE_FULL_SUSPENSION in capabilities.parse_measures(measures)
+
+
 def ensure_seller_context_accepts_contact(context_type, context_id) -> None:
-    """Refuse les écritures d'un acheteur vers une organisation suspendue (`DENY_SECURITY`) ou archivée
+    """Refuse les écritures d'un acheteur vers une organisation suspendue (`DENY_SECURITY`), en fermeture ou archivée
     (`DENY_OBJECT_STATE`) : contact, échange, révélation, message. Sans effet pour un compte ou un prestataire (leur
-    visibilité passe par `seller_is_public`). Une requête."""
+    visibilité passe par `seller_is_public`). Une requête. Les mesures ciblées (`CONTACT_BLOCK`, `MESSAGING_BLOCK`) et le
+    paramètre `kind` arrivent avec L1-19-B2."""
     parsed = parse_uuid(context_id)
     if context_type != CONTEXT_ORGANIZATION or parsed is None:
         return
-    state = Organization.objects.filter(pk=parsed).values_list('status', flat=True).first()
-    if state == Organization.STATUS_SUSPENDED:
+    row = Organization.objects.filter(pk=parsed).values_list(
+        'lifecycle_status', 'active_restriction_measures',
+    ).first()
+    if row is None:
+        return
+    lifecycle_status, measures = row
+    if _suspended(measures):
         raise ContextDenied(DENY_SECURITY, "Cette organisation est suspendue.")
-    if state == Organization.STATUS_ARCHIVED:
-        raise ContextDenied(DENY_OBJECT_STATE, "Cette organisation est archivée.")
+    if lifecycle_status in (
+        capabilities.LIFECYCLE_CLOSING, capabilities.LIFECYCLE_ARCHIVED, capabilities.LIFECYCLE_ERASED,
+    ):
+        raise ContextDenied(
+            DENY_OBJECT_STATE,
+            "La fermeture de cette organisation est en cours." if lifecycle_status == capabilities.LIFECYCLE_CLOSING
+            else "Cette organisation est archivée.",
+        )
 
 
 def get_accessible_organization_ids(user_id, capability) -> set:
-    """Organisations ACTIVE dont le compte est membre actif avec cette capacité, pour un compte utilisable (actif,
+    """Organisations opérationnelles dont le compte est membre actif avec cette capacité, pour un compte utilisable (actif,
     sans sanction bloquante). Sert à l'accès par capacité des autres domaines (messagerie) sans N+1 : deux à trois
     requêtes. Aucun cache : une révocation est effective à l'appel suivant (ADR 0006, 6.2)."""
     from apps.common.contexts import ContextDenied
@@ -382,13 +408,18 @@ def get_accessible_organization_ids(user_id, capability) -> set:
     except ContextDenied:
         return set()
     roles = [role for role in capabilities.ROLES if capabilities.role_has_capability(role, capability)]
-    return set(
-        Membership.objects.filter(
+    # Même règle que les routes (`organization_gate`) : une capacité permise sous suspension ou fermeture (`org.leave`...)
+    # reste accessible ; le reste exige une organisation opérationnelle.
+    return {
+        organization_id
+        for organization_id, lifecycle_status, measures in Membership.objects.filter(
             org_capability_scope_q(capability),
             user_id=parsed, status=Membership.STATUS_ACTIVE, role__in=roles,
-            organization__status=Organization.STATUS_ACTIVE,
-        ).values_list('organization_id', flat=True)
-    )
+        ).exclude(organization__lifecycle_status=capabilities.LIFECYCLE_ERASED).values_list(
+            'organization_id', 'organization__lifecycle_status', 'organization__active_restriction_measures',
+        )
+        if capabilities.organization_gate(capability, lifecycle_status, measures) is None
+    }
 
 
 # --- État du compte (A9) ------------------------------------------------------------------------------------

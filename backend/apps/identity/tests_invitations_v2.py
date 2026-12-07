@@ -36,6 +36,7 @@ from .management.commands.expire_invitations import expire_invitations, purge_cl
 from .models import IdentitySettings, Membership, Organization, OrganizationInvitation, User
 from .tests_invitations import BASE, INVALID, INVITATION_KEYS, ORG_SCOPE, InvBase, _Capture, set_settings
 from .tests_invitations_base import SENTINEL_LABEL, make_invitation
+from apps.identity.testing import set_org_status
 
 OWNER, ADMIN, EDITOR, ANALYST, MEMBER = team.OWNER, team.ADMIN, team.EDITOR, team.ANALYST, 'MEMBER'
 ORGS = team.ORGS
@@ -544,9 +545,9 @@ class ConfirmTests(V2Base):
 
     def test_organization_state_is_checked(self):
         invitation, _ = self.awaiting()
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(self.org.pk, 'SUSPENDED')
         self.assertDenied(self.confirm(OWNER, invitation), DENY_SECURITY)
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_ARCHIVED)
+        set_org_status(self.org.pk, 'ARCHIVED')
         self.assertDenied(self.confirm(OWNER, invitation), DENY_OBJECT_STATE)
         self.assertFalse(self.is_member())
 
@@ -664,7 +665,7 @@ class ConfirmConcurrencyTests(V2Base):
     def test_confirmation_against_suspension(self):
         invitation, _ = self.awaiting()
         def suspend():
-            Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+            set_org_status(self.org.pk, 'SUSPENDED')
 
         with self.race(suspend):
             response = self.confirm(OWNER, invitation)
@@ -795,9 +796,9 @@ class MyAwaitingTests(V2Base):
 
     def test_withdrawal_is_allowed_on_a_suspended_organization_but_not_once_expired(self):
         invitation, _ = self.awaiting()
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(self.org.pk, 'SUSPENDED')
         self.assertEqual(self.invitee_client.post(url_withdraw(invitation.pk)).status_code, 204)
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_ACTIVE)
+        set_org_status(self.org.pk, 'ACTIVE')
         _, token = self.make(invite_role=ADMIN)
         self.assertEqual(self.accept(token).status_code, 202)
         late = OrganizationInvitation.objects.get(status='AWAITING_CONFIRMATION')

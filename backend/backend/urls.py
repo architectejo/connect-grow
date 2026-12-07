@@ -12,7 +12,11 @@ urlpatterns = [
     path('api/v1/marketplace/', include('apps.marketplace.urls')),
     path('api/v1/config/', include('apps.marketplace.urls_config')),
     path('api/v1/accounts/', include('apps.identity.urls')),
+    path('api/v1/', include('apps.follows.urls')),
     path('api/v1/payments/', include('apps.payments.urls')),
+    # Plans et droits commerciaux, promotions « Sponsorisé » : servis par l'app `payments` (démo, voir ADR 0009).
+    path('api/v1/entitlements/', include('apps.payments.urls_plans')),
+    path('api/v1/promotions/', include('apps.payments.urls_promotions')),
     # Interactions : servies par plusieurs domaines.
     path('api/v1/interactions/', include('apps.reviews.urls')),
     path('api/v1/interactions/', include('apps.marketplace.urls_interactions')),

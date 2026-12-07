@@ -21,6 +21,7 @@ from apps.platform_core.testing import dispatch_outbox_now
 
 from .models import ContactEvent, MarketplaceSettings
 from .tests_contexts import ContextBase
+from apps.identity.testing import set_org_status
 
 ORG_NUMBER = '+243891111111'
 MEMBER_NUMBERS = {'OWNER': '+243970000001', 'ADMIN': '+243970000002', 'EDITOR': '+243970000003', 'ANALYST': '+243970000004'}
@@ -300,7 +301,7 @@ class RevealTests(OrgContactBase):
 
     def test_a_suspended_organization_offer_is_not_revealable(self):
         self.open_phone_channels()
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(self.org.pk, 'SUSPENDED')
         type(self.offer).objects.filter(pk=self.offer.pk).update(seller_is_public=False)
         self.assertEqual(self.reveal('CALL').status_code, 404)
 
@@ -308,9 +309,9 @@ class RevealTests(OrgContactBase):
 class SuspendedOrganizationAndEventTests(OrgContactBase):
     def test_buyer_writes_to_a_suspended_or_archived_organization_are_refused(self):
         self.enable_exchange()
-        for state, code in ((Organization.STATUS_SUSPENDED, 'DENY_SECURITY'), (Organization.STATUS_ARCHIVED, 'DENY_OBJECT_STATE')):
+        for state, code in (('SUSPENDED', 'DENY_SECURITY'), ('ARCHIVED', 'DENY_OBJECT_STATE')):
             with self.subTest(state=state):
-                Organization.objects.filter(pk=self.org.pk).update(status=state)  # le drapeau de l'offre reste vrai
+                set_org_status(self.org.pk, state)  # le drapeau de l'offre reste vrai
                 contact = self.contact()
                 self.assertEqual((contact.status_code, contact.data['code']), (403, code))
                 exchange = self.client.post(reverse('exchange-list'), {'post': str(self.offer.id), 'message': 'Troc ?'})

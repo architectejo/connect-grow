@@ -36,6 +36,7 @@ EXPECTED_MATRIX = {
     'org.manage_roles': {OWNER, ADMIN},
     'org.archive': {OWNER},
     'org.verification_submit': {OWNER, ADMIN},
+    'org.view_restrictions': {OWNER, ADMIN},  # ADR 0011 D4 (L1-17-B1)
     'offer.view_internal': {OWNER, ADMIN, EDITOR, ANALYST},
     'offer.publish': {OWNER, ADMIN, EDITOR},
     'offer.edit': {OWNER, ADMIN, EDITOR},
@@ -66,7 +67,7 @@ class CapabilityMatrixTests(SimpleTestCase):
         self.assertEqual({k: set(v) for k, v in capabilities.CAPABILITIES.items()}, EXPECTED_MATRIX)
 
     def test_every_role_and_capability_pair(self):
-        self.assertEqual(capabilities.ROLES, (OWNER, ADMIN, EDITOR, ANALYST, MEMBER))  # 5 rôles x 16 capacités
+        self.assertEqual(capabilities.ROLES, (OWNER, ADMIN, EDITOR, ANALYST, MEMBER))  # 5 rôles x 17 capacités
         for capability, allowed in EXPECTED_MATRIX.items():
             for role in capabilities.ROLES:
                 with self.subTest(capability=capability, role=role):
@@ -111,7 +112,7 @@ class CapabilityMatrixTests(SimpleTestCase):
             services.leave_organization, services.create_primary_admin_nomination,
             services.accept_primary_admin_nomination, services.review_primary_admin_nomination,
             services.set_organization_assurance_level, services.archive_organization,
-            services.suspend_organization, services.reactivate_organization, services.get_active_role,
+            services.impose_restriction, services.lift_restriction, services.get_active_role,
         ]
         for func in functions:
             with self.subTest(func=func.__name__):
@@ -155,7 +156,7 @@ class TeamTestBase(TestCase):
     def staff_user(self):
         staff = make_user('staffer', is_staff=True)
         staff.user_permissions.add(
-            *Permission.objects.filter(codename__in=['suspend_organization', 'view_organization']),
+            *Permission.objects.filter(codename__in=['impose_organizationrestriction', 'lift_organizationrestriction', 'view_organization']),
         )
         return User.objects.get(pk=staff.pk)  # recharge le cache de permissions
 
@@ -185,7 +186,7 @@ class CreateOrganizationTests(TestCase):
             self.user, '  Atelier X  ', 'BOUTIQUE', description='Texte', nif='N1',
             category_ids=[category.pk, category.pk], city_id=city.pk, commune_id=commune.pk,
         )
-        self.assertEqual((org.name, org.org_type, org.status), ('Atelier X', 'BOUTIQUE', 'ACTIVE'))
+        self.assertEqual((org.name, org.org_type, org.lifecycle_status), ('Atelier X', 'BOUTIQUE', 'ACTIVE'))
         self.assertEqual(org.created_by, self.user)
         self.assertEqual(list(org.category_links.values_list('category_id', flat=True)), [category.pk])
         membership = Membership.objects.get(organization=org, user=self.user)
@@ -382,11 +383,11 @@ class MembershipRulesTests(TeamTestBase):
 
     def test_suspended_and_archived_organizations_refuse_team_actions(self):
         staff = self.staff_user()
-        services.suspend_organization(staff, self.org.pk, 'moderation')
+        services.impose_restriction(staff, self.org.pk, 'FULL_SUSPENSION', 'other')
         self.assertDenied('DENY_SECURITY', services.add_member, self.owner, self.org.pk, self.outsider.pk, EDITOR)
         self.assertDenied('DENY_SECURITY', services.change_member_role, self.owner, self.org.pk, self.editor.pk, ANALYST)
-        self.assertDenied('DENY_SECURITY', services.archive_organization, self.owner, self.org.pk)
-        services.reactivate_organization(staff, self.org.pk)
+        self.assertDenied('DENY_SECURITY', services.add_member, self.owner, self.org.pk, self.outsider.pk, EDITOR)
+        services.lift_all_suspensions(staff, self.org.pk, 'resolved')
         services.archive_organization(self.owner, self.org.pk)
         self.assertDenied('DENY_OBJECT_STATE', services.add_member, self.owner, self.org.pk, self.outsider.pk, EDITOR)
         # Quitter n'est jamais bloqué (amendement 1, Q-F4).
@@ -443,7 +444,7 @@ class LastOwnerTests(TeamTestBase):
 
     def test_leaving_is_allowed_from_a_suspended_organization(self):
         staff = self.staff_user()
-        services.suspend_organization(staff, self.org.pk, 'moderation')
+        services.impose_restriction(staff, self.org.pk, 'FULL_SUSPENSION', 'other')
         services.leave_organization(self.editor, self.org.pk)
         self.assertIsNone(self.role_of(self.editor))
 
@@ -535,8 +536,8 @@ class AuditAndEventTests(TeamTestBase):
 
     def test_status_events_for_suspend_reactivate_archive(self):
         staff = self.staff_user()
-        services.suspend_organization(staff, self.org.pk, 'verification')
-        services.reactivate_organization(staff, self.org.pk)
+        services.impose_restriction(staff, self.org.pk, 'FULL_SUSPENSION', 'other')
+        services.lift_all_suspensions(staff, self.org.pk, 'resolved')
         services.archive_organization(self.owner, self.org.pk)
         events = OutboxEvent.objects.filter(event_type='identity.seller_context_status_changed').order_by('created_at')
         self.assertEqual([e.payload['reason'] for e in events], ['suspended', 'reactivated', 'archived'])
@@ -544,49 +545,61 @@ class AuditAndEventTests(TeamTestBase):
             set(events[0].payload), {'context_type', 'context_id', 'reason', 'actor_id'},
         )
         self.assertEqual(events[0].payload['context_type'], CONTEXT_ORGANIZATION)
-        suspended = AuditLog.objects.get(action='ORG_SUSPENDED')
-        self.assertEqual(suspended.details, 'reason=verification')
+        imposed = AuditLog.objects.get(action='ORG_RESTRICTION_IMPOSED')
+        self.assertTrue(imposed.details.startswith(f"organization={self.org.pk}; measure=FULL_SUSPENSION; category=other"))
+        self.assertEqual(imposed.actor, staff)
+        self.assertEqual(AuditLog.objects.filter(action='ORG_RESTRICTION_LIFTED').count(), 1)
         self.org.refresh_from_db()
-        self.assertEqual(self.org.status, 'ARCHIVED')
-        self.assertEqual(self.org.suspension_reason, '')
+        self.assertEqual((self.org.lifecycle_status, self.org.active_restriction_measures), ('ARCHIVED', ''))
 
-    def test_suspension_needs_the_dedicated_permission_and_a_known_reason(self):
-        self.assertDenied('DENY_PERMISSION', services.suspend_organization, self.owner, self.org.pk, 'moderation')
+    def test_suspension_needs_the_dedicated_permission_and_valid_fields(self):
+        def impose(actor, **kw):
+            return services.impose_restriction(actor, self.org.pk, kw.pop('measure', 'FULL_SUSPENSION'),
+                                               kw.pop('category', 'other'), **kw)
+
+        self.assertDenied('DENY_PERMISSION', impose, self.owner)
         plain_staff = make_user('plainstaff', is_staff=True)
-        self.assertDenied('DENY_PERMISSION', services.suspend_organization, plain_staff, self.org.pk, 'moderation')
-        self.assertDenied('DENY_PERMISSION', services.reactivate_organization, self.owner, self.org.pk)
+        self.assertDenied('DENY_PERMISSION', impose, plain_staff)
+        self.assertDenied('DENY_PERMISSION', services.lift_restriction, self.owner, uuid.uuid4(), 'resolved')
         staff = self.staff_user()
         with self.assertRaises(ValidationError):
-            services.suspend_organization(staff, self.org.pk, 'parce que')
-        self.assertBusiness('invalid_status', services.reactivate_organization, staff, self.org.pk)
-        services.suspend_organization(staff, self.org.pk, 'legal')
-        self.assertBusiness('invalid_status', services.suspend_organization, staff, self.org.pk, 'legal')
+            impose(staff, category='inconnue')
+        with self.assertRaises(ValidationError):
+            impose(staff, measure='PUBLICATION_BLOCK')  # mesure ciblée : L1-19-B2
+        with self.assertRaises(ValidationError):
+            impose(staff, required_action='SUBMIT_DOCUMENTS')  # incompatible avec la suspension totale (C1)
+        self.assertBusiness('invalid_status', services.lift_all_suspensions, staff, self.org.pk, 'resolved')
+        # Deux suspensions coexistent ; lever l'une ne lève pas l'autre (Q17).
+        first = impose(staff)
+        impose(staff, communicated_reason='Autre cause')
+        services.lift_restriction(staff, first.pk, 'resolved')
+        self.org.refresh_from_db()
+        self.assertEqual(self.org.active_restriction_measures, 'FULL_SUSPENSION')
+        self.assertBusiness('invalid_status', services.lift_restriction, staff, first.pk, 'resolved')
 
-    def test_staff_never_reactivates_an_archived_organization(self):
+    def test_staff_can_stack_a_suspension_on_an_archived_organization_and_the_axes_stay_independent(self):
         staff = self.staff_user()
         services.archive_organization(self.owner, self.org.pk)
-        self.assertBusiness('invalid_status', services.reactivate_organization, staff, self.org.pk)
+        services.impose_restriction(staff, self.org.pk, 'FULL_SUSPENSION', 'other')
         self.org.refresh_from_db()
-        self.assertEqual(self.org.status, 'ARCHIVED')
-        # Même refus par l'action d'administration (compte en échec, statut inchangé).
-        from django.contrib.admin.sites import site
-        from django.test import RequestFactory
-
-        from .models import Organization
-        request = RequestFactory().post('/')
-        request.user, request._messages = staff, mock.Mock()
-        site._registry[Organization].reactivate_selected(request, Organization.objects.filter(pk=self.org.pk))
+        self.assertEqual((self.org.lifecycle_status, self.org.active_restriction_measures), ('ARCHIVED', 'FULL_SUSPENSION'))
+        services.lift_all_suspensions(staff, self.org.pk, 'resolved')
         self.org.refresh_from_db()
-        self.assertEqual(self.org.status, 'ARCHIVED')
-        self.assertFalse(AuditLog.objects.filter(action='ORG_REACTIVATED').exists())
+        self.assertEqual((self.org.lifecycle_status, self.org.active_restriction_measures), ('ARCHIVED', ''))
+        # Une organisation archivée n'est jamais annoncée « réactivée ».
+        reasons = OutboxEvent.objects.filter(event_type='identity.seller_context_status_changed').values_list(
+            'payload', flat=True)
+        self.assertNotIn('reactivated', [payload['reason'] for payload in reasons])
 
-    def test_staff_who_is_or_was_a_member_or_the_creator_cannot_reactivate(self):
+    def test_staff_who_is_or_was_a_member_or_the_creator_cannot_lift(self):
         other = make_user('autre-staff', is_staff=True)
-        other.user_permissions.add(Permission.objects.get(codename='suspend_organization'))
+        other.user_permissions.add(*Permission.objects.filter(
+            codename__in=['impose_organizationrestriction', 'lift_organizationrestriction']))
         other = User.objects.get(pk=other.pk)
         for who in ('member', 'former', 'creator'):
             staff = make_user(f'conflit-{who}', is_staff=True)
-            staff.user_permissions.add(Permission.objects.get(codename='suspend_organization'))
+            staff.user_permissions.add(*Permission.objects.filter(
+                codename__in=['impose_organizationrestriction', 'lift_organizationrestriction']))
             staff = User.objects.get(pk=staff.pk)
             if who == 'creator':
                 self.org.created_by = staff
@@ -596,19 +609,22 @@ class AuditAndEventTests(TeamTestBase):
                     organization=self.org, user=staff, role=ANALYST,
                     status=Membership.STATUS_ACTIVE if who == 'member' else Membership.STATUS_REVOKED,
                 )
-            services.suspend_organization(other, self.org.pk, 'moderation')
+            services.impose_restriction(other, self.org.pk, 'FULL_SUSPENSION', 'other')
             with self.assertRaises(services.OrganizationError) as caught:
-                services.reactivate_organization(staff, self.org.pk)
+                services.lift_all_suspensions(staff, self.org.pk, 'resolved')
             self.assertEqual((caught.exception.get_codes(), caught.exception.status_code), ('interest_conflict', 403))
+            with self.assertRaises(services.OrganizationError) as caught:
+                services.impose_restriction(staff, self.org.pk, 'FULL_SUSPENSION', 'other')
+            self.assertEqual(caught.exception.get_codes(), 'interest_conflict')
             self.org.refresh_from_db()
-            self.assertEqual(self.org.status, 'SUSPENDED', who)
-            denied = AuditLog.objects.filter(action='ORG_REACTIVATION_DENIED', actor=staff).get()
-            self.assertIn('old_status=SUSPENDED', denied.details)
+            self.assertEqual(self.org.active_restriction_measures, 'FULL_SUSPENSION', who)
+            denied = AuditLog.objects.filter(action='ORG_RESTRICTION_DENIED', actor=staff, details__contains='lift').get()
+            self.assertEqual(denied.details, 'reason=interest_conflict; operation=lift')
             self.assertEqual((denied.context_type, denied.context_id), ('ORGANIZATION', self.org.pk))
-            services.reactivate_organization(other, self.org.pk)  # un autre membre du personnel le peut
+            services.lift_all_suspensions(other, self.org.pk, 'resolved')  # un autre membre du personnel le peut
             self.org.created_by = None
             self.org.save(update_fields=['created_by'])
-        self.assertEqual(AuditLog.objects.filter(action='ORG_REACTIVATED', actor=other).count(), 3)
+        self.assertEqual(AuditLog.objects.filter(action='ORG_RESTRICTION_LIFTED', actor=other).count(), 3)
 
     def test_no_personal_data_in_audit_details_or_event_payloads(self):
         """Valeurs sentinelles : ni nom d'organisation, ni e-mail, ni téléphone ne sortent dans le journal ni l'outbox."""
@@ -621,8 +637,8 @@ class AuditAndEventTests(TeamTestBase):
         services.change_member_role(owner, org.pk, member.pk, ANALYST)
         services.revoke_member(owner, org.pk, member.pk)
         staff = self.staff_user()
-        services.suspend_organization(staff, org.pk, 'other')
-        services.reactivate_organization(staff, org.pk)
+        services.impose_restriction(staff, org.pk, 'FULL_SUSPENSION', 'other')
+        services.lift_all_suspensions(staff, org.pk, 'resolved')
         services.archive_organization(owner, org.pk)
         forbidden = [SENTINEL_NAME, SENTINEL_EMAIL, SENTINEL_PHONE, '+243999000222', 'Nom Secret', 'NIF-SENTINELLE',
                      'Description sentinelle', 'sentinel-owner@example.com']
@@ -714,9 +730,10 @@ class AdminTests(TestCase):
 
     def test_suspend_action_goes_through_the_service(self):
         response = self.client.post('/admin/identity/organization/', {
-            'action': 'suspend_selected', '_selected_action': [str(self.org.pk)], 'apply': '1', 'reason': 'moderation',
+            'action': 'suspend_selected', '_selected_action': [str(self.org.pk)], 'apply': '1', 'category': 'other',
+            'disclosure': 'LIMITED', 'communicated_reason': '', 'internal_note': '',
         })
         self.assertEqual(response.status_code, 302)
         self.org.refresh_from_db()
-        self.assertEqual(self.org.status, 'SUSPENDED')
-        self.assertTrue(AuditLog.objects.filter(action='ORG_SUSPENDED', context_id=self.org.pk).exists())
+        self.assertEqual(self.org.active_restriction_measures, 'FULL_SUSPENSION')
+        self.assertTrue(AuditLog.objects.filter(action='ORG_RESTRICTION_IMPOSED', context_id=self.org.pk).exists())

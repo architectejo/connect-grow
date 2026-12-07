@@ -27,7 +27,7 @@ from . import capabilities
 from .services import (
     archive_organization, change_role, create_organization_ex, get_active_role, get_category_ids_by_organization,
     get_internal_verification, get_organization_for_member, get_organization_governance, get_organization_limits,
-    get_verification_data,
+    get_verification_data, get_restriction_summary, is_name_locked, lifecycle_block, legacy_status, role_sees_origin,
     leave_organization, list_members, public_display_name, public_organizations_queryset, remove_member,
     sole_effective_owner_id, update_organization,
 )
@@ -102,7 +102,14 @@ def serialize_internal(request, organization, role):
         'city_id': str(organization.city_id) if organization.city_id else None,
         'commune_id': str(organization.commune_id) if organization.commune_id else None,
         'category_ids': [str(c) for c in category_ids],
-        'status': organization.status, 'created_at': _iso(organization.created_at),
+        # `status` : DÉPRÉCIÉ et DÉRIVÉ (contrat L1-17 §1.1), retiré par L1-19-B2 ; le front lit `lifecycle`/`restrictions`.
+        'status': legacy_status(organization), 'created_at': _iso(organization.created_at),
+        'lifecycle': _lifecycle(organization, role),
+        'restrictions': get_restriction_summary(organization),
+        'restricted_capabilities': capabilities.restricted_capabilities(
+            role, capabilities.ORGANIZATION_SCOPE, organization.active_restriction_measures,
+        ),
+        'name_locked': is_name_locked(organization),
         'my_role': role, 'capabilities': capabilities.capabilities_for_role(role),
         'migrated_from_business': organization.legacy_business_profile_id is not None,
         'governance': get_organization_governance(organization),
@@ -112,6 +119,12 @@ def serialize_internal(request, organization, role):
             'summary': verification['summary'],
         },
     }
+
+
+def _lifecycle(organization, role):
+    """Objet `Lifecycle` (contrat L1-17 §0.2) ; `origin` seulement pour les détenteurs de `org.view_restrictions`."""
+    block = lifecycle_block(organization, include_origin=role_sees_origin(role))
+    return {**block, 'since': _iso(block['since']), 'closure_effective_at': _iso(block['closure_effective_at'])}
 
 
 def _claim(claim):

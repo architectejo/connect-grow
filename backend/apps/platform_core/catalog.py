@@ -81,6 +81,18 @@ _TYPES = (
     EventType('reviews.review_posted', version=3),
     EventType('reviews.review_replied'),
     EventType('reviews.crossed_reviews_detected', version=2),
+    # L1-12 (ADR 0009 §10) : moteur de paiement générique. Charges utiles : UUID, codes et montants en chaîne décimale ;
+    # jamais de numéro de téléphone, de nom ni de secret. `transition_id` = identifiant de l'entrée du journal (clé de
+    # déduplication des abonnés). Abonnés : plans et promotions (`payments.events`), filtrés par `purpose_type`.
+    EventType('payments.payment_pending', no_subscriber=True),
+    EventType('payments.payment_succeeded'),
+    EventType('payments.payment_closed'),
+    EventType('payments.payment_flagged', no_subscriber=True),
+    EventType('payments.refund_changed'),
+    # DEMO-A : nouvelle publication dans le fil d'une organisation. `context_type`, `context_id`, `post_id` (UUID) ;
+    # aucun texte, aucun nom, aucun identifiant de compte. Abonné : `notifications.notify_followers_of_post`
+    # (une notification par abonné et par fenêtre, résolue à la livraison par `follows`).
+    EventType('follows.post_published'),
 )
 
 EVENT_TYPES = {t.name: t for t in _TYPES}

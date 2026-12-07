@@ -19,13 +19,13 @@ from .acting import (  # noqa: F401
 
 # Organisations et équipes (ADR 0006) : façade publique, les autres domaines n'importent jamais le sous-module.
 from .organizations import (  # noqa: F401
-    OrganizationError, SUSPENSION_REASONS, add_member, assert_account_removable, assert_provider_removable,
+    OrganizationError, add_member, assert_account_removable, assert_provider_removable,
     archive_organization, change_member_role, change_role, count_effective_owners, list_members, remove_member,
     sole_effective_owner_id, TeamList, reject_awaiting_invitations_of_account, lock_organizations_led_by,
     reject_awaiting_invitations_of_unavailable_inviters,
     count_active_owners, create_organization, create_organization_ex, get_active_role, get_identity_settings,
     get_organization_for_member, is_organization_operational,
-    leave_organization, reactivate_organization, revoke_member, suspend_organization,
+    leave_organization, revoke_member,
     update_organization, clear_organization_creation_review, REVIEW_CREATION_PERMISSION,
 )
 
@@ -53,7 +53,16 @@ from .invitations import (  # noqa: F401
 # Lectures des organisations : état de vérification dérivé, liste publique, limites (ADR 0006, 9.2 et 17.2).
 from .organization_reads import (  # noqa: F401
     get_category_ids_by_organization, get_internal_verification, get_organization_limits, get_verification_data,
-    public_organizations_queryset, governance_block, get_organization_governance,
+    is_name_locked, public_organizations_queryset, governance_block, get_organization_governance,
+)
+
+# Cycle de vie et restrictions des organisations (ADR 0011) : façade publique.
+from .lifecycle import (  # noqa: F401
+    legacy_status, lifecycle_block, lifecycle_origin, role_sees_origin,
+)
+from .restrictions import (  # noqa: F401
+    IMPOSE_PERMISSION, LIFT_PERMISSION, expire_organization_restrictions, get_restriction_summary, impose_restriction,
+    lift_all_suspensions, lift_restriction, sync_restriction_summaries,
 )
 
 # Vérification des organisations (ADR 0006, A6, 9.4) : façade publique.
@@ -196,8 +205,8 @@ def decide_kyc_document(document_id, reviewer, decision, reason=''):
         organization = Organization.objects.select_for_update().get(pk=doc.organization_id)
         if has_interest_conflict(doc, organization, reviewer):
             raise KycError(INTEREST_CONFLICT_MESSAGE, 403)
-        if organization.status != Organization.STATUS_ACTIVE:
-            # Une vérification ne s'accorde pas à une organisation suspendue ou archivée (règle 3).
+        if not is_organization_operational(organization):
+            # Une vérification ne s'accorde pas à une organisation suspendue, en fermeture ou archivée (règle 3).
             raise KycError("Cette organisation n'est pas active : la pièce ne peut pas être décidée.", 409)
 
         previous = doc.status
@@ -247,8 +256,8 @@ def get_full_names(ids: Iterable) -> dict:
 
 def acts_for_context(user_id, context_type, context_id) -> bool:
     """Vrai si ce compte agit pour le contexte désigné (ADR 0006, 7.1) : `USER` = soi-même ; `PROVIDER` =
-    titulaire du profil (même archivé) ; `ORGANIZATION` = membre ACTIF, de tout rôle, d'une organisation non
-    suspendue. Faux sinon (dont membre révoqué). Sert au refus « je ne note pas et ne contacte pas ma
+    titulaire du profil (même archivé) ; `ORGANIZATION` = membre ACTIF, de tout rôle, d'une organisation sans
+    suspension totale. Faux sinon (dont membre révoqué). Sert au refus « je ne note pas et ne contacte pas ma
     propre offre ». Aucun cache : relu en base à chaque appel.
 
     NE PAS L'UTILISER POUR AUTORISER UNE ÉCRITURE : elle ignore le rôle, l'état du compte et, contrairement
@@ -257,7 +266,8 @@ def acts_for_context(user_id, context_type, context_id) -> bool:
     from apps.common.contexts import CONTEXT_ORGANIZATION, CONTEXT_PROVIDER, CONTEXT_USER
     from apps.common.utils import parse_uuid
 
-    from .models import Membership, Organization, ProviderProfile
+    from . import capabilities as capabilities_module
+    from .models import Membership, ProviderProfile
 
     user_uuid, context_uuid = parse_uuid(user_id), parse_uuid(context_id)
     if user_uuid is None or context_uuid is None or user_id is None or context_id is None:
@@ -267,9 +277,13 @@ def acts_for_context(user_id, context_type, context_id) -> bool:
     if context_type == CONTEXT_PROVIDER:
         return ProviderProfile.objects.filter(pk=context_uuid, user_id=user_uuid).exists()
     if context_type == CONTEXT_ORGANIZATION:
-        return Membership.objects.filter(
+        measures = Membership.objects.filter(
             user_id=user_uuid, organization_id=context_uuid, status=Membership.STATUS_ACTIVE,
-        ).exclude(organization__status=Organization.STATUS_SUSPENDED).exists()
+        ).values_list('organization__active_restriction_measures', flat=True).first()
+        # Aucune appartenance : faux. Suspension totale : faux (lue en Python dans le résumé, jamais filtrée en SQL).
+        return measures is not None and capabilities_module.MEASURE_FULL_SUSPENSION not in (
+            capabilities_module.parse_measures(measures)
+        )
     return False
 
 

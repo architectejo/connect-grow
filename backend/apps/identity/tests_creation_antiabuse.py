@@ -127,7 +127,7 @@ class CreationReviewThresholdTests(Base):
         self.assertEqual([o.creation_review_status for o in organizations], [NONE] * 4 + [PENDING] * 2)
         # Créées, actives, et le créateur en est administrateur principal : la revue n'empêche pas l'usage interne.
         for organization in organizations[4:]:
-            self.assertEqual(organization.status, Organization.STATUS_ACTIVE)
+            self.assertEqual(organization.lifecycle_status, 'ACTIVE')
             self.assertEqual(services.get_active_role(self.creator.pk, organization.pk), OWNER)
 
     def test_threshold_and_window_are_settings(self):
@@ -221,12 +221,12 @@ class HardLimitTests(Base):
         set_settings(max_memberships_hard_limit=2)
         first, second = self.create_many(2)
         services.archive_organization(self.creator, first.pk)
-        services.suspend_organization(staff_with('suspend_organization'), second.pk, 'moderation')
+        services.impose_restriction(staff_with('impose_organizationrestriction', 'lift_organizationrestriction'), second.pk, 'FULL_SUSPENSION', 'other')
         with self.assertRaises(services.OrganizationError) as caught:
             self.create('Troisieme')
         self.assertEqual(caught.exception.get_codes(), 'account_review_required')
         services.leave_organization(self.creator, first.pk)  # départ d'une organisation archivée : permis
-        self.assertEqual(self.create('Troisieme').status, Organization.STATUS_ACTIVE)
+        self.assertEqual(self.create('Troisieme').lifecycle_status, 'ACTIVE')
         body = self.client.get(CONTEXTS).json()  # `unavailable` est borné par le même plafond
         self.assertEqual(len(body['results']) - 1 + len(body['unavailable']), 2)
 
@@ -341,14 +341,14 @@ class CreationApiTests(Base):
         set_settings(org_creation_review_threshold=2)
         normal, held = self.create('Normale'), self.create('Retenue')
         suspended = self.create('Suspendue')  # retenue elle aussi
-        services.suspend_organization(staff_with('suspend_organization'), suspended.pk, 'moderation')
+        services.impose_restriction(staff_with('impose_organizationrestriction', 'lift_organizationrestriction'), suspended.pk, 'FULL_SUSPENSION', 'other')
         body = self.client.get(CONTEXTS).json()
         flags = {item['id']: item.get('governance') for item in body['results']}
         self.assertEqual(flags[str(normal.pk)], {'primary_admin_state': 'OK', 'under_review': False})
         self.assertEqual(flags[str(held.pk)], {'primary_admin_state': 'OK', 'under_review': True})
         self.assertIsNone(flags[str(self.creator.pk)])  # contexte personnel : pas de clé
         self.assertEqual(len(body['unavailable']), 1)
-        self.assertEqual(len(body['unavailable'][0]), 9)  # `unavailable` garde exactement ses 9 clés
+        self.assertEqual(len(body['unavailable'][0]), 12)  # contrat L1-17 §1.2 : exactement 12 clés
         self.assertNotIn('governance', body['unavailable'][0])
 
     def test_a_held_organization_stays_editable_by_its_team(self):
@@ -449,7 +449,7 @@ class PublicVisibilityTests(Base):
         self.assertIn(str(self.held.pk), self.listed_ids())
         self.assertTrue(Offer.objects.get(pk=offer.pk).seller_is_public)
         entry = AuditLog.objects.get(action='ORG_CREATION_REVIEW_CLEARED')
-        self.assertEqual((entry.actor_id, entry.target_id, entry.details), (self.reviewer.pk, self.held.pk, 'status=ACTIVE'))
+        self.assertEqual((entry.actor_id, entry.target_id, entry.details), (self.reviewer.pk, self.held.pk, 'lifecycle=ACTIVE'))
         status_event = OutboxEvent.objects.get(event_type='identity.seller_context_status_changed')
         self.assertEqual(status_event.payload['reason'], 'creation_review_cleared')
         changes = list(OutboxEvent.objects.filter(
@@ -457,7 +457,7 @@ class PublicVisibilityTests(Base):
         self.assertEqual({c['change'] for c in changes}, {'creation_review', 'creation_review_cleared'})
 
     def test_a_suspended_held_organization_stays_hidden_after_the_review_is_cleared(self):
-        services.suspend_organization(staff_with('suspend_organization', label='susp'), self.held.pk, 'moderation')
+        services.impose_restriction(staff_with('impose_organizationrestriction', 'lift_organizationrestriction', label='susp'), self.held.pk, 'FULL_SUSPENSION', 'other')
         services.clear_organization_creation_review(self.reviewer, self.held.pk)
         self.assertFalse(services.is_seller_context_public('ORGANIZATION', self.held.pk))
         self.assertNotIn(str(self.held.pk), self.listed_ids())
@@ -469,7 +469,7 @@ class ClearReviewPermissionTests(Base):
         self.held = self.create_held()
 
     def test_permission_is_required_and_is_staff_or_suspension_right_is_not_enough(self):
-        for actor in (self.creator, make_user('simple', is_staff=True), staff_with('suspend_organization')):
+        for actor in (self.creator, make_user('simple', is_staff=True), staff_with('impose_organizationrestriction', 'lift_organizationrestriction')):
             with self.assertRaises(ContextDenied) as caught:
                 services.clear_organization_creation_review(actor, self.held.pk)
             self.assertEqual(caught.exception.get_codes(), DENY_PERMISSION)
@@ -527,7 +527,7 @@ class AdminQueueTests(Base):
         self.assertIn('creation_review_status', self.model_admin.list_filter)
         self.assertIn('creation_review_status', self.model_admin.list_display)
         allowed = staff_with('view_organization', 'review_organization_creation', label='file')
-        denied = staff_with('view_organization', 'suspend_organization', label='sans-revue')
+        denied = staff_with('view_organization', 'impose_organizationrestriction', 'lift_organizationrestriction', label='sans-revue')
         self.assertIn('clear_creation_review_selected', self.model_admin.get_actions(self.request_for(allowed)))
         self.assertNotIn('clear_creation_review_selected', self.model_admin.get_actions(self.request_for(denied)))
 

@@ -13,15 +13,33 @@ from rest_framework.views import exception_handler as drf_exception_handler
 
 
 class CodedAPIException(APIException):
-    """Refus métier portant un code machine stable que le front peut interpréter."""
+    """Refus métier portant un code machine stable que le front peut interpréter.
+
+    `extra` : champs additionnels du corps de réponse. Il ne doit JAMAIS contenir de donnée personnelle
+    ou sensible (responsabilité de l'appelant : le corps est renvoyé tel quel au client).
+    `extra` n'est fusionné que si `detail` est une chaîne (le corps est alors `{detail, code}`) ;
+    avec un `detail` de type dict ou liste (corps de validation par champ), `extra` est refusé
+    (`ValueError`) au lieu d'être ignoré silencieusement.
+    """
 
     status_code = status.HTTP_400_BAD_REQUEST
 
-    def __init__(self, detail, code, status_code=None, wait=None):
+    # Champs réservés : `extra` ne peut pas écraser `detail` ni `code`.
+    RESERVED_EXTRA_KEYS = ('detail', 'code')
+
+    def __init__(self, detail, code, status_code=None, wait=None, extra=None):
         if status_code is not None:
             self.status_code = status_code
         # `wait` (secondes) : DRF en fait l'en-tête `Retry-After` de la réponse (429).
         self.wait = wait
+        if extra and isinstance(detail, (dict, list, tuple)):
+            raise ValueError("`extra` n'est pris en charge que si `detail` est une chaîne.")
+        # `extra` : champs additionnels du corps (`{detail, code, **extra}`), ex. `{"payment_id": ...}`.
+        extra = dict(extra or {})
+        clash = [k for k in self.RESERVED_EXTRA_KEYS if k in extra]
+        if clash:
+            raise ValueError(f"`extra` ne peut pas redéfinir {', '.join(clash)}.")
+        self.extra = extra
         super().__init__(detail=detail, code=code)
 
 
@@ -36,6 +54,9 @@ def exception_handler(exc, context):
         code = _code_of(exc)
         if code:
             data['code'] = code
+    if isinstance(exc, CodedAPIException) and exc.extra and isinstance(data, dict):
+        for key, value in exc.extra.items():
+            data[key] = value
     return response
 
 

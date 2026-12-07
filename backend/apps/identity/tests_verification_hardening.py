@@ -133,12 +133,12 @@ class HardeningTests(VerificationBase):
     def test_reads_stay_allowed_on_suspended_and_archived_organizations_but_writes_are_refused(self):
         self.make_doc()
         staff = self.staff_user()
-        services.suspend_organization(staff, self.org.pk, 'moderation')
+        services.impose_restriction(staff, self.org.pk, 'FULL_SUSPENSION', 'other')
         self.client.force_authenticate(self.owner)
         for url in (self.base, self.verification_url):
             self.assertEqual(self.client.get(url).status_code, 200, url)
         self.assertEqual(self.post_doc(self.owner, IDN).status_code, 403)
-        services.reactivate_organization(staff, self.org.pk)
+        services.lift_all_suspensions(staff, self.org.pk, 'resolved')
         services.archive_organization(self.owner, self.org.pk)
         self.client.force_authenticate(self.owner)
         for url in (self.base, self.verification_url):
@@ -157,11 +157,11 @@ class HardeningTests(VerificationBase):
     def test_no_decision_on_a_document_of_a_suspended_or_archived_organization(self):
         staff = self.staff_user()
         doc = self.make_doc()
-        services.suspend_organization(staff, self.org.pk, 'moderation')
+        services.impose_restriction(staff, self.org.pk, 'FULL_SUSPENSION', 'other')
         with self.assertRaises(services.KycError) as caught:
             self.decide(doc, reviewer())
         self.assertEqual(caught.exception.status_code, 409)
-        services.reactivate_organization(staff, self.org.pk)
+        services.lift_all_suspensions(staff, self.org.pk, 'resolved')
         services.archive_organization(self.owner, self.org.pk)
         with self.assertRaises(services.KycError) as caught:
             self.decide(doc, reviewer('r2'), 'REFUSE', 'motif')

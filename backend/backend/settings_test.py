@@ -25,6 +25,7 @@ if len(sys.argv) < 2 or sys.argv[1] != 'test':
 _FORCED_ENV = {
     'SECRET_KEY': 'test-only-secret-key-not-for-production',
     'DEBUG': 'False',
+    'DJANGO_ENV': 'test',
     'DB_ENGINE': 'sqlite',
     'BEHIND_PROXY': 'False',
     'NUM_PROXIES': '0',

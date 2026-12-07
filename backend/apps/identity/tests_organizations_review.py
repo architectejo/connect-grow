@@ -75,7 +75,7 @@ class AdminTests(TeamTestBase):
         self.assertEqual(OrganizationDocumentRequirement.objects.filter(org_type='BOUTIQUE').count(), 0)
         self.assertEqual(AuditLog.objects.filter(action='DOC_REQUIREMENT_DELETED', actor=root).count(), 2)
 
-    def test_suspension_reason_is_chosen_in_an_intermediate_form(self):
+    def test_suspension_category_is_chosen_in_an_intermediate_form_and_the_service_runs(self):
         staff = self.staff_user()
         staff.is_staff = True
         staff.save()
@@ -84,13 +84,19 @@ class AdminTests(TeamTestBase):
         data = {'action': 'suspend_selected', '_selected_action': [str(self.org.pk)]}
         self.assertEqual(self.client.post(url, data).status_code, 200)
         self.org.refresh_from_db()
-        self.assertEqual(self.org.status, 'ACTIVE')
-        self.assertEqual(self.client.post(url, {**data, 'apply': '1', 'reason': 'caprice'}).status_code, 200)
+        self.assertEqual(self.org.active_restriction_measures, '')
+        self.assertEqual(self.client.post(url, {**data, 'apply': '1', 'category': 'inconnue'}).status_code, 200)
         self.org.refresh_from_db()
-        self.assertEqual(self.org.status, 'ACTIVE')
-        self.client.post(url, {**data, 'apply': '1', 'reason': 'legal'})
+        self.assertEqual(self.org.active_restriction_measures, '')
+        self.client.post(url, {
+            **data, 'apply': '1', 'category': 'other', 'disclosure': 'LIMITED',
+            'communicated_reason': 'Motif visible', 'internal_note': 'NOTE-INTERNE-SENTINELLE',
+        })
         self.org.refresh_from_db()
-        self.assertEqual((self.org.status, self.org.suspension_reason), ('SUSPENDED', 'legal'))
+        self.assertEqual(self.org.active_restriction_measures, 'FULL_SUSPENSION')
+        audit = AuditLog.objects.get(action='ORG_RESTRICTION_IMPOSED')
+        self.assertNotIn('NOTE-INTERNE-SENTINELLE', audit.details)
+        self.assertNotIn('Motif visible', audit.details)
 
     def test_failures_are_reported_as_a_warning(self):
         staff = self.staff_user()
@@ -99,7 +105,8 @@ class AdminTests(TeamTestBase):
         self.client.force_login(staff)
         response = self.client.post(
             '/admin/identity/organization/',
-            {'action': 'reactivate_selected', '_selected_action': [str(self.org.pk)]}, follow=True,
+            {'action': 'lift_suspension_selected', '_selected_action': [str(self.org.pk)], 'apply': '1',
+             'lift_reason': 'resolved'}, follow=True,
         )
         self.assertContains(response, "1 organisation(s) non modifiée(s)")
 
@@ -224,12 +231,13 @@ class ActorAndTargetTests(TeamTestBase):
     def test_last_owner_still_cannot_leave_an_active_organization(self):
         self.assertBusiness('last_owner', services.leave_organization, self.owner, self.org.pk)
 
-    def test_reactivation_audit_keeps_the_previous_state(self):
+    def test_lift_audit_keeps_the_measure_and_the_reason(self):
         staff = self.staff_user()
-        services.suspend_organization(staff, self.org.pk, 'verification')
-        services.reactivate_organization(staff, self.org.pk)
+        services.impose_restriction(staff, self.org.pk, 'FULL_SUSPENSION', 'verification_identity')
+        services.lift_all_suspensions(staff, self.org.pk, 'resolved')
         self.assertEqual(
-            AuditLog.objects.get(action='ORG_REACTIVATED').details, 'old_status=SUSPENDED; old_reason=verification',
+            AuditLog.objects.get(action='ORG_RESTRICTION_LIFTED').details,
+            f'organization={self.org.pk}; measure=FULL_SUSPENSION; reason=resolved',
         )
 
     def test_contact_rows_need_exactly_one_owner(self):

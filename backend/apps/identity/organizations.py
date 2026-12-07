@@ -26,8 +26,7 @@ from rest_framework import serializers, status
 from rest_framework.exceptions import ErrorDetail
 
 from apps.common.contexts import (
-    CONTEXT_ORGANIZATION, CONTEXT_PROVIDER, CONTEXT_USER, DENY_OBJECT_STATE, DENY_PERMISSION, DENY_RELATION,
-    DENY_SECURITY, ContextDenied,
+    CONTEXT_ORGANIZATION, CONTEXT_PROVIDER, CONTEXT_USER, DENY_PERMISSION, DENY_RELATION, DENY_SECURITY, ContextDenied,
 )
 from apps.common.exception_handler import CodedAPIException
 from apps.common.images import reencode_image, validate_image_pixels, validate_image_upload_size
@@ -36,16 +35,13 @@ from apps.moderation import services as moderation_services
 from apps.moderation.services import record_audit
 from apps.platform_core.services import publish_event
 
-from . import capabilities
+from . import capabilities, lifecycle
 from .capabilities import ROLE_OWNER, ROLES
 from .models import (
     IdentitySettings, KycDocument, Membership, Organization, OrganizationCategory, OrganizationInvitation, ORG_TYPES,
     ProviderProfile, User,
 )
 from .throttles import FailureLimiter
-
-# Motifs de suspension normalisés (jamais de texte libre, ADR 0006 §4.2).
-SUSPENSION_REASONS = ('moderation', 'verification', 'legal', 'other')
 
 NAME_MIN_LENGTH = 2
 NAME_MAX_LENGTH = 255
@@ -92,10 +88,16 @@ class OrganizationError(CodedAPIException):
         super().__init__(detail, code, status_code)
 
 
+def _is_suspended(organization) -> bool:
+    """Suspension totale en vigueur, lue dans le résumé dénormalisé (aucune requête)."""
+    return capabilities.MEASURE_FULL_SUSPENSION in capabilities.parse_measures(organization.active_restriction_measures)
+
+
 def _last_owner_error(organization=None):
-    """Refus `last_owner`. Pour une organisation SUSPENDED (le seul administrateur principal ne peut ni partir ni
-    changer de rôle), le message explique l'issue : attendre la levée de la suspension ou contacter le support."""
-    if organization is not None and organization.status == Organization.STATUS_SUSPENDED:
+    """Refus `last_owner`. Pour une organisation en suspension totale (le seul administrateur principal ne peut ni
+    partir ni changer de rôle), le message explique l'issue : attendre la levée de la suspension ou contacter le
+    support."""
+    if organization is not None and _is_suspended(organization):
         return OrganizationError(
             "Cette organisation est suspendue et vous en êtes le seul administrateur principal : vous ne pouvez pas "
             "la quitter ni changer votre rôle tant que la suspension n'est pas levée. Attendez la levée de la "
@@ -229,18 +231,20 @@ def lock_organizations_led_by(user_id) -> list:
 
 
 def count_active_memberships(user_id) -> int:
-    """Appartenances ACTIVE du compte, QUEL QUE SOIT le statut de l'organisation (base du plafond technique, ADR 0010
-    D8, correction S5) : créer puis archiver ne le contourne pas, et la liste `unavailable` de `contexts/`
-    (organisations suspendues ou archivées dont le compte reste membre) est bornée elle aussi. Seul un départ libère
-    une place."""
+    """Appartenances ACTIVE du compte, QUEL QUE SOIT le cycle de vie et les restrictions de l'organisation (base du
+    plafond technique, ADR 0010 D8, correction S5) : créer puis archiver ne le contourne pas, une suspension ne libère
+    rien, et la liste `unavailable` de `contexts/` est bornée elle aussi. Seul un départ libère une place. (ADR 0011
+    §6.1 excluait `ARCHIVED` : écart assumé, ce serait rouvrir le contournement S5 ; à confirmer.)"""
     return Membership.objects.filter(user_id=user_id, status=Membership.STATUS_ACTIVE).count()
 
 
 def is_organization_operational(organization) -> bool:
-    """Organisation « opérationnelle » (ADR 0011 §5, point unique) : elle accepte de nouvelles obligations
-    (invitations, nominations, création d'appartenance). Aujourd'hui `status == ACTIVE` ; L1-17 la réécrira
-    (`lifecycle_status in (ACTIVE, DORMANT)` et pas de `FULL_SUSPENSION`) sans toucher les appelants."""
-    return organization is not None and organization.status == Organization.STATUS_ACTIVE
+    """Organisation « opérationnelle » (ADR 0011 §6.1, point unique) : elle accepte de nouvelles obligations
+    (invitations, nominations, création d'appartenance) : cycle de vie `ACTIVE` ou `DORMANT` et pas de suspension
+    totale."""
+    return (
+        organization is not None and lifecycle.is_operational(organization) and not _is_suspended(organization)
+    )
 
 
 def get_active_role(user_id, organization_id):
@@ -263,21 +267,20 @@ def _lock_organization(organization_id) -> Organization:
         raise ContextDenied(DENY_RELATION, "Vous n'êtes pas membre de cette organisation.")
 
 
-def _ensure_organization_usable(organization, allow_archived=False, allow_inactive=False):
-    """`allow_inactive` : suspendue ou archivée tolérées (sortie volontaire) ; `allow_archived` : seule
-    l'archivée est tolérée (le dernier propriétaire peut transférer depuis une organisation archivée)."""
-    if allow_inactive:
-        return
-    if organization.status == Organization.STATUS_SUSPENDED:
-        raise ContextDenied(DENY_SECURITY, "Cette organisation est suspendue.")
-    if organization.status == Organization.STATUS_ARCHIVED and not allow_archived:
-        raise ContextDenied(DENY_OBJECT_STATE, "Cette organisation est archivée.")
+def _ensure_organization_usable(organization, capability):
+    """État de l'organisation pour cette capacité : règle unique `capabilities.organization_gate` (suspension totale,
+    puis cycle de vie), sans exception d'`allow_*` : seules les tables de capacités permises ouvrent quelque chose."""
+    denial = lifecycle.gate_denial(capability, organization.lifecycle_status, organization.active_restriction_measures)
+    if denial is not None:
+        raise denial
 
 
-def _authorize_member(actor, organization, capability, allow_inactive=False, allow_archived=False) -> Membership:
+def _authorize_member(actor, organization, capability, state_exempt_read=False) -> Membership:
     """Appartenance active de l'acteur, état de l'organisation, état du compte puis capacité, dans cet
     ordre. Un acteur désactivé ou restreint est refusé (`DENY_SECURITY`), sauf pour la sortie volontaire
-    (`org.leave`). `is_staff` et `is_superuser` n'ouvrent rien (ADR 0006, A5). Périmètre (ADR 0010 D3, fermé par
+    (`org.leave`). `state_exempt_read` : UNIQUE exception, réservée à la LECTURE de l'état de vérification et de la liste
+    des pièces, qui restent lisibles pour une organisation suspendue, en fermeture ou archivée (ADR 0006 T4 n°8, non
+    amendé par l'ADR 0011) ; les écritures passent toujours par la garde. `is_staff` et `is_superuser` n'ouvrent rien (ADR 0006, A5). Périmètre (ADR 0010 D3, fermé par
     défaut) : une appartenance limitée à une ville ou une unité n'exerce aucune capacité de niveau organisation
     (`DENY_PERMISSION`), sauf `org.leave`."""
     membership = Membership.objects.filter(
@@ -285,7 +288,8 @@ def _authorize_member(actor, organization, capability, allow_inactive=False, all
     ).first()
     if membership is None:
         raise ContextDenied(DENY_RELATION, "Vous n'êtes pas membre de cette organisation.")
-    _ensure_organization_usable(organization, allow_archived=allow_archived, allow_inactive=allow_inactive)
+    if not state_exempt_read:
+        _ensure_organization_usable(organization, capability)
     if capability != 'org.leave' and (not actor.is_active or moderation_services.is_user_restricted(actor.pk)):
         raise ContextDenied(DENY_SECURITY, "Votre compte ne permet pas cette action.")
     if not capabilities.role_has_capability(membership.role, capability):
@@ -651,7 +655,7 @@ DUPLICATE_SUBMISSION_WINDOW_SECONDS = 10
 def _recent_duplicate(creator, name, org_type):
     since = timezone.now() - timedelta(seconds=DUPLICATE_SUBMISSION_WINDOW_SECONDS)
     return Organization.objects.filter(
-        created_by=creator, name__iexact=name, org_type=org_type, status=Organization.STATUS_ACTIVE,
+        created_by=creator, name__iexact=name, org_type=org_type, lifecycle_status=capabilities.LIFECYCLE_ACTIVE,
         created_at__gte=since,
     ).order_by('created_at').first()
 
@@ -707,7 +711,7 @@ def create_organization_ex(
                 _ensure_pending_reviews_below_cap(creator.pk)
             organization = Organization(
                 name=name, org_type=org_type, description=description, nif=nif,
-                city_id=city_id, commune_id=commune_id, status=Organization.STATUS_ACTIVE, created_by=creator,
+                city_id=city_id, commune_id=commune_id, created_by=creator,
                 creation_review_status=(
                     Organization.CREATION_REVIEW_PENDING if held else Organization.CREATION_REVIEW_NONE
                 ),
@@ -914,83 +918,21 @@ def get_organization_for_member(actor, organization_id, capability='org.view_int
 
 
 def archive_organization(actor, organization_id) -> Organization:
-    """Archive l'organisation (propriétaire seulement, `org.archive`). Irréversible par l'API."""
+    """Archive l'organisation (administrateur principal, `org.archive`, permis aussi sous suspension, QL-3). Transition
+    `-> ARCHIVED` du cycle de vie (historique, audit, visibilité) ; ne lève ni ne pose aucune restriction (D2).
+    Remplacé par `closure/` en L1-17-B3 ; sans effet sur une organisation déjà archivée (`DENY_OBJECT_STATE`)."""
     with transaction.atomic():
         organization = _lock_organization(organization_id)
         _authorize_member(actor, organization, 'org.archive')
-        organization.status = Organization.STATUS_ARCHIVED
-        organization.save(update_fields=['status', 'updated_at'])
+        lifecycle.change_lifecycle(
+            organization, capabilities.LIFECYCLE_ARCHIVED, lifecycle.REASON_MEMBER_CLOSURE, actor,
+        )
         record_audit(
-            actor, 'ORG_ARCHIVED', target=organization, details=f"organization={organization.pk}",
+            actor, 'ORG_ARCHIVED', target=organization,
+            details=f"organization={organization.pk}; reason={lifecycle.REASON_MEMBER_CLOSURE}",
             context=(CONTEXT_ORGANIZATION, organization.pk),
         )
         _publish_status_change(organization, STATUS_REASON_ARCHIVED, actor)
-    return organization
-
-
-def _ensure_staff_permission(actor):
-    if not actor.is_active or not actor.has_perm('identity.suspend_organization'):
-        raise ContextDenied(DENY_PERMISSION, "Vous n'avez pas le droit de suspendre une organisation.")
-
-
-def suspend_organization(actor, organization_id, reason) -> Organization:
-    """Suspension par le personnel (permission `identity.suspend_organization`), motif normalisé."""
-    _ensure_staff_permission(actor)
-    if reason not in SUSPENSION_REASONS:
-        raise serializers.ValidationError({'reason': ["Motif de suspension inconnu."]})
-    with transaction.atomic():
-        organization = _lock_organization(organization_id)
-        if organization.status != Organization.STATUS_ACTIVE:
-            raise OrganizationError("Seule une organisation active peut être suspendue.", 'invalid_status')
-        organization.status = Organization.STATUS_SUSPENDED
-        organization.suspension_reason = reason
-        organization.save(update_fields=['status', 'suspension_reason', 'updated_at'])
-        record_audit(
-            actor, 'ORG_SUSPENDED', target=organization, details=f"reason={reason}",
-            context=(CONTEXT_ORGANIZATION, organization.pk),
-        )
-        _publish_status_change(organization, STATUS_REASON_SUSPENDED, actor)
-    return organization
-
-
-def reactivate_organization(actor, organization_id) -> Organization:
-    """Réactivation par le personnel d'une organisation SUSPENDUE. Une organisation archivée est un choix de ses
-    membres : le personnel ne la réactive jamais. Conflit d'intérêts : un acteur qui est ou a été membre de
-    l'organisation, ou qui l'a créée, ne la réactive pas (refus journalisé avec l'acteur et l'ancien statut)."""
-    _ensure_staff_permission(actor)
-    # Refus d'abord, hors transaction : la trace du refus ne doit pas être annulée avec lui.
-    known = Organization.objects.filter(pk=organization_id).first()
-    if known is not None and known.status == Organization.STATUS_SUSPENDED and (
-        known.created_by_id == actor.pk or Membership.objects.filter(organization=known, user_id=actor.pk).exists()
-    ):
-        record_audit(
-            actor, 'ORG_REACTIVATION_DENIED', target=known,
-            details=f"old_status={known.status}; reason=interest_conflict",
-            context=(CONTEXT_ORGANIZATION, known.pk),
-        )
-        raise OrganizationError(
-            "Vous ne pouvez pas réactiver une organisation dont vous êtes ou avez été membre, "
-            "ou que vous avez créée.",
-            'interest_conflict', status.HTTP_403_FORBIDDEN,
-        )
-    with transaction.atomic():
-        organization = _lock_organization(organization_id)
-        if organization.status == Organization.STATUS_ACTIVE:
-            raise OrganizationError("Cette organisation est déjà active.", 'invalid_status')
-        if organization.status == Organization.STATUS_ARCHIVED:
-            raise OrganizationError(
-                "Une organisation archivée ne peut pas être réactivée par le personnel.", 'invalid_status',
-            )
-        old_status, old_reason = organization.status, organization.suspension_reason
-        organization.status = Organization.STATUS_ACTIVE
-        organization.suspension_reason = ''
-        organization.save(update_fields=['status', 'suspension_reason', 'updated_at'])
-        record_audit(
-            actor, 'ORG_REACTIVATED', target=organization,
-            details=f"old_status={old_status}; old_reason={old_reason or '-'}",
-            context=(CONTEXT_ORGANIZATION, organization.pk),
-        )
-        _publish_status_change(organization, STATUS_REASON_REACTIVATED, actor)
     return organization
 
 
@@ -1006,8 +948,8 @@ def clear_organization_creation_review(actor, organization_id) -> Organization:
     """Levée de la revue de création par le personnel (permission `identity.review_organization_creation`, ADR 0010
     §6.4) : `PENDING -> CLEARED` par mise à jour conditionnelle sous verrou (une seule levée gagne), audit
     `ORG_CREATION_REVIEW_CLEARED`, événements de gouvernance (`creation_review_cleared`) et de visibilité (les offres de
-    l'organisation redeviennent publiques si elle l'est). Le refus d'une organisation douteuse passe par la suspension
-    (`suspend_organization`, motif `moderation`). Conflit d'intérêts : un acteur qui est ou a été membre de
+    l'organisation redeviennent publiques si elle l'est). Le refus d'une organisation douteuse passe par une restriction
+    (`restrictions.impose_restriction`). Conflit d'intérêts : un acteur qui est ou a été membre de
     l'organisation, qui l'a créée, ou qui attend la confirmation d'une invitation Administrateur sur elle, ne lève pas
     sa revue (refus journalisé). Organisation sans revue en cours :
     409 `invalid_status`."""
@@ -1041,7 +983,7 @@ def clear_organization_creation_review(actor, organization_id) -> Organization:
             raise OrganizationError("Cette organisation n'est pas en revue de création.", 'invalid_status')
         organization.refresh_from_db()
         record_audit(
-            actor, 'ORG_CREATION_REVIEW_CLEARED', target=organization, details=f"status={organization.status}",
+            actor, 'ORG_CREATION_REVIEW_CLEARED', target=organization, details=f"lifecycle={organization.lifecycle_status}",
             context=(CONTEXT_ORGANIZATION, organization.pk),
         )
         _publish_governance_change(organization, GOVERNANCE_CREATION_REVIEW_CLEARED, actor)
@@ -1302,7 +1244,7 @@ def _publish_owners_changed(organization, actor):
 def _effective_owners_before(organization, old_role):
     """Nombre de propriétaires effectifs AVANT une opération qui retire un siège de propriétaire. Sans objet
     (0) si l'organisation n'est pas active : la règle `last_effective_owner` ne la concerne pas."""
-    if old_role != ROLE_OWNER or organization.status != Organization.STATUS_ACTIVE:
+    if old_role != ROLE_OWNER or not is_organization_operational(organization):
         return 0
     return count_effective_owners(organization.pk)
 
@@ -1313,7 +1255,7 @@ def _ensure_not_orphaned(organization, effective_before) -> bool:
     ET a au moins une offre active. Sans offre active, l'opération est permise : renvoie vrai (organisation
     devenue orpheline, tracé `orphaned=true`). Lecture des offres par `marketplace.services` (import local :
     `marketplace` importe `identity.services`)."""
-    if organization.status != Organization.STATUS_ACTIVE or effective_before < 1:
+    if not is_organization_operational(organization) or effective_before < 1:
         return False
     if count_effective_owners(organization.pk) > 0:
         return False
@@ -1416,7 +1358,7 @@ def _end_membership(actor, organization, membership, end_reason, audit_action):
     orphaned = False
     if old_role == ROLE_OWNER:
         # Une organisation archivée n'a plus de vie active : son dernier propriétaire peut la quitter (tracé).
-        if organization.status != Organization.STATUS_ARCHIVED and count_active_owners(organization.pk) < 1:
+        if organization.lifecycle_status != capabilities.LIFECYCLE_ARCHIVED and count_active_owners(organization.pk) < 1:
             raise _last_owner_error(organization)
         orphaned = _ensure_not_orphaned(organization, effective_before)
     membership.status, membership.end_reason, membership.ended_at = Membership.STATUS_REVOKED, end_reason, now
@@ -1463,7 +1405,7 @@ def leave_organization(user, organization_id) -> Membership:
     pour une organisation suspendue ou archivée (ADR 0006, amendement 1, Q-F4) : jamais bloquée."""
     with transaction.atomic():
         organization = _lock_organization(organization_id)
-        membership = _authorize_member(user, organization, 'org.leave', allow_inactive=True)
+        membership = _authorize_member(user, organization, 'org.leave')
         return _end_membership(user, organization, membership, Membership.END_LEFT, 'MEMBERSHIP_REVOKED')
 
 
@@ -1688,14 +1630,16 @@ class AccountRemovalBlockers:
 
 def account_removal_blockers(user, limit=None) -> AccountRemovalBlockers:
     """Décision UNIQUE de suppression d'un compte (lue par `assert_account_removable` et par
-    `GET me/account-deletion-blockers/`) : organisations dont le compte est le seul propriétaire actif (active ou
-    suspendue), puis premier blocage « autre » (sanction bloquante, puis signalement grave). `limit` ne borne que
+    `GET me/account-deletion-blockers/`) : organisations non archivées dont le compte est le seul propriétaire actif
+    (suspendues comprises ; `status` dérivé : `SUSPENDED` ou `ACTIVE`), puis premier blocage « autre » (sanction bloquante, puis signalement grave). `limit` ne borne que
     la liste renvoyée (affichage), jamais la décision. Comptage seulement des autres membres, aucune identité."""
     owned = Membership.objects.filter(
         user_id=user.pk, role=ROLE_OWNER, status=Membership.STATUS_ACTIVE,
     ).values('organization_id')
     sole = Organization.objects.filter(
-        status__in=(Organization.STATUS_ACTIVE, Organization.STATUS_SUSPENDED), pk__in=owned,
+        lifecycle_status__in=(
+            capabilities.LIFECYCLE_ACTIVE, capabilities.LIFECYCLE_DORMANT, capabilities.LIFECYCLE_CLOSING,
+        ), pk__in=owned,
     ).annotate(
         owners=Count(
             'memberships', filter=Q(memberships__role=ROLE_OWNER, memberships__status=Membership.STATUS_ACTIVE),
@@ -1707,13 +1651,16 @@ def account_removal_blockers(user, limit=None) -> AccountRemovalBlockers:
         if organization.owners > 1:
             continue
         others = max(organization.active_members - 1, 0)
-        if organization.status == Organization.STATUS_SUSPENDED:
+        suspended = _is_suspended(organization)
+        if suspended:
             action = ACTION_WAIT_FOR_UNSUSPENSION
         elif others > 0:
             action = ACTION_TRANSFER_OWNERSHIP
         else:
             action = ACTION_ARCHIVE
-        rows.append(OrganizationBlocker(organization.pk, organization.name, organization.status, others, action))
+        rows.append(OrganizationBlocker(
+            organization.pk, organization.name, 'SUSPENDED' if suspended else 'ACTIVE', others, action,
+        ))
     other = None
     if moderation_services.is_user_restricted(user.pk):
         other = 'blocking_sanction'

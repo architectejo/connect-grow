@@ -1,8 +1,11 @@
 """Abonnés de `notifications` aux événements de domaine (ADR 0003). N'appellent que des `services.py`."""
 from datetime import datetime
 
+from django.db import transaction
+
 from apps.common.contexts import CONTEXT_ORGANIZATION, CONTEXT_PROVIDER, CONTEXT_USER
 from apps.common.utils import parse_uuid
+from apps.follows import services as follows_services
 from apps.identity import services as identity_services
 from apps.platform_core.registry import PermanentEventError, subscribe
 from apps.reviews import services as reviews_services
@@ -555,3 +558,25 @@ def notify_kyb_decision(event):
             user_id=recipient, notification_type=services.SYSTEM, title=title, content=content, link='/dashboard',
             context=(CONTEXT_ORGANIZATION, organization),
         )
+
+
+@subscribe('follows.post_published', name='notifications.notify_followers_of_post')
+def notify_followers_of_post(event):
+    """Nouvelle publication d'une organisation : une notification par abonné et par fenêtre (anti-spam, réglage de
+    `follows`). Les destinataires sont résolus et marqués À LA LIVRAISON, dans la même transaction que les
+    notifications (un échec ne perd aucun abonné). Texte neutre : ni le contenu de la publication, ni un nom de
+    membre ; notification personnelle de l'abonné (contexte nul)."""
+    context_type, context_id = _require(event.payload, 'context_type', 'context_id')
+    if context_type != CONTEXT_ORGANIZATION:
+        return
+    organization = _user_id(context_id)
+    with transaction.atomic():
+        recipients = follows_services.claim_post_notification_recipients(CONTEXT_ORGANIZATION, organization)
+        if not recipients:
+            return
+        content = "« {name} » a publié une nouvelle publication.".format(name=_organization_name(organization))
+        for recipient in recipients:
+            services.notify(
+                user_id=recipient, notification_type=services.SYSTEM, title="Nouvelle publication", content=content,
+                link=f'/seller/organization/{organization}',
+            )

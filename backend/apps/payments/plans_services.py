@@ -1,0 +1,455 @@
+"""Plans et droits commerciaux (L1-11) : catalogue, achat, activation, limites effectives.
+
+Règle 2 : un plan ouvre des capacités (quotas, niveau d'analytics), JAMAIS une permission, un rôle ni une
+vérification (règle 3) : aucune fonction de ce module ne lit ni n'écrit `identity` autrement que pour AUTORISER
+l'acheteur. Règle 7 : un droit ne devient ACTIF que par l'événement `payments.payment_succeeded` (le retour d'écran
+et la réponse de création ne l'activent jamais). Les paiements passent par `payments.services` (sens unique : le
+moteur ne connaît pas les plans).
+"""
+from datetime import timedelta
+from decimal import Decimal
+
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+from rest_framework.exceptions import NotFound
+
+from apps.common.contexts import CONTEXT_ORGANIZATION, DENY_PERMISSION, ContextDenied
+from apps.common.exception_handler import CodedAPIException
+from apps.common.locking import lock_row
+from apps.identity import capabilities as identity_capabilities
+from apps.identity import services as identity_services
+from apps.marketplace import services as marketplace_services
+from apps.moderation.services import record_audit
+from apps.platform_core.registry import PermanentEventError
+
+from . import conf, services as payment_services, states
+from .models import (
+    Entitlement, EntitlementHistory, HolderLock, Product, ProductVersion, Purchase,
+)
+
+CAP_PUB_LISTING = 'CAP-PUB-LISTING'
+CAP_PROMO_CREDIT = 'CAP-PROMO-CREDIT'
+CAP_ANALYTICS = 'CAP-ANALYTICS'
+CAP_TEAM_MEMBER = 'CAP-TEAM-MEMBER'
+LEVEL_ORDER = ('BASIC', 'STANDARD', 'ADVANCED')
+ORGANIZATION_ONLY = frozenset({CAP_TEAM_MEMBER})
+HOLDER_TYPES = ('USER', 'PROVIDER', 'ORGANIZATION')
+ORPHAN_PURCHASE_MINUTES = 30
+
+
+# --- Autorisation (jamais déduite d'un plan) ------------------------------------------------------------------
+
+def _billing_capability(kind):
+    return f'billing.{kind}'
+
+
+def _role_allows(role, kind):
+    return role == identity_capabilities.ROLE_OWNER or (kind == 'view' and role == identity_capabilities.ROLE_ADMIN)
+
+
+def ensure_billing(ctx, kind):
+    """`kind` : `purchase` (propriétaire) ou `view` (propriétaire et administrateur). Dès que `identity` déclare
+    `billing.*` (tâche E0), la matrice officielle prend le relais ; en attendant, repli par rôle. Aucun plan n'y
+    intervient. Les contextes personnel et prestataire : le titulaire a les deux."""
+    capability = _billing_capability(kind)
+    if capability in identity_capabilities.CAPABILITIES:
+        identity_services.authorize(ctx, capability)
+        return ctx
+    if ctx.type == CONTEXT_ORGANIZATION and not (
+            _role_allows(ctx.role, kind) and ctx.scope_type == identity_capabilities.SCOPE_ORGANIZATION):
+        raise ContextDenied(DENY_PERMISSION)
+    return ctx
+
+
+def ensure_billing_on(user, holder_type, holder_id, kind):
+    """Autorisation par objet d'après le contexte détenteur (jamais l'en-tête). 404 pour un tiers."""
+    capability = _billing_capability(kind)
+    resolver = capability if capability in identity_capabilities.CAPABILITIES else (
+        # Propriétaire et administrateur, lisible même organisation suspendue, jamais par un compte restreint.
+        'org.view_restrictions' if holder_type == CONTEXT_ORGANIZATION else 'offer.view_internal')
+    try:
+        ctx = identity_services.authorize_on(user, holder_type, holder_id, resolver)
+        ensure_billing(ctx, kind)
+    except ContextDenied:
+        raise NotFound("Introuvable.") from None
+    return ctx
+
+
+# --- Catalogue ---------------------------------------------------------------------------------------------------
+
+def published_version(product):
+    return product.versions.filter(status=ProductVersion.STATUS_PUBLISHED).order_by('-version').first()
+
+
+def is_purchasable(product, version, currency, holder_type=None) -> bool:
+    """Achetable : produit actif, version publiée, prix dans la devise, période définie, titulaire éligible, et pas une
+    donnée de démonstration en production."""
+    if product.is_free or not product.is_active or version is None or not version.period_days:
+        return False
+    if product.is_demo and conf.environment() == 'production':
+        return False
+    if not version.prices.filter(currency=currency).exists():
+        return False
+    return holder_type is None or holder_type in (version.eligible_holder_types or [])
+
+
+def _caps_of(version):
+    return list(version.capabilities.select_related('capability').order_by('capability__code'))
+
+
+def serialize_plan(product, version):
+    prices = list(version.prices.order_by('currency'))
+    return {
+        'code': product.code, 'family': product.family, 'name': version.name, 'description': version.description,
+        'version': version.version, 'period_days': version.period_days,
+        'eligible_holder_types': list(version.eligible_holder_types or []),
+        'is_demo': product.is_demo,
+        'prices': [{'currency': p.currency, 'amount': str(p.amount)} for p in prices],
+        'purchasable_currencies': [p.currency for p in prices if is_purchasable(product, version, p.currency)],
+        'capabilities': [_serialize_limit(c) for c in _caps_of(version)],
+    }
+
+
+def _serialize_limit(pvc):
+    return {
+        'code': pvc.capability.code, 'label': pvc.capability.label, 'limit_type': pvc.capability.limit_type,
+        'limit': pvc.limit_int, 'unlimited': pvc.unlimited, 'level': pvc.level_code or None,
+        'provisional': pvc.is_provisional,
+    }
+
+
+def list_plans(holder_type=None, currency=None):
+    """Plans vendables (le gratuit n'est pas listé : il apparaît dans le récapitulatif des droits)."""
+    hide_demo = conf.environment() == 'production'
+    out = []
+    for product in Product.objects.filter(is_active=True, is_free=False).order_by('sort_order', 'code'):
+        version = published_version(product)
+        if version is None or (product.is_demo and hide_demo):
+            continue
+        if holder_type and holder_type not in (version.eligible_holder_types or []):
+            continue
+        if currency and not version.prices.filter(currency=currency).exists():
+            continue
+        out.append(serialize_plan(product, version))
+    return out
+
+
+# --- Limites effectives (lecture seule : rien n'est supprimé en cas de rétrogradation) -------------------------------
+
+def _effective_entitlements(holder_type, holder_id, now=None):
+    now = now or timezone.now()
+    return list(Entitlement.objects.filter(
+        holder_type=holder_type, holder_id=holder_id, status=Entitlement.ACTIVE, starts_at__lte=now, expires_at__gt=now,
+    ).select_related('product_version__product'))
+
+
+def _free_version():
+    product = Product.objects.filter(is_free=True, is_active=True).first()
+    return (product, published_version(product)) if product else (None, None)
+
+
+def _usage(code, holder_type, holder_id):
+    if code == CAP_PUB_LISTING:
+        return marketplace_services.count_active_offers(holder_type, holder_id)
+    return None
+
+
+def get_effective_limits(holder_type, holder_id, now=None) -> dict:
+    """Pour chaque capacité active : limite effective = max(socle gratuit, droits effectifs). `used` n'est renseigné
+    que lorsqu'un module propriétaire expose l'occupation réelle (offres actives)."""
+    sources = {}
+    free_product, free_version = _free_version()
+    if free_version is not None:
+        for pvc in _caps_of(free_version):
+            sources.setdefault(pvc.capability.code, []).append((pvc, free_product, free_version, None, True))
+    for ent in _effective_entitlements(holder_type, holder_id, now):
+        for pvc in _caps_of(ent.product_version):
+            sources.setdefault(pvc.capability.code, []).append(
+                (pvc, ent.product_version.product, ent.product_version, ent, False))
+    limits = {}
+    for code, entries in sources.items():
+        if not entries[0][0].capability.is_active or (code in ORGANIZATION_ONLY and holder_type != CONTEXT_ORGANIZATION):
+            continue
+        best = max(entries, key=_rank)
+        pvc, product, version, ent, is_free = best
+        used = _usage(code, holder_type, holder_id)
+        limit = None if pvc.unlimited else pvc.limit_int
+        limits[code] = {
+            'code': code, 'label': pvc.capability.label, 'limit_type': pvc.capability.limit_type, 'limit': limit,
+            'unlimited': pvc.unlimited, 'level': pvc.level_code or None, 'used': used,
+            'remaining': (max(limit - used, 0) if limit is not None and used is not None else None),
+            'over_limit': bool(limit is not None and used is not None and used > limit),
+            'ui_state': 'FREE' if is_free else 'INCLUDED',
+            'provisional': pvc.is_provisional,
+            'source': {'product_code': product.code, 'product_name': version.name, 'version': version.version,
+                       'expires_at': ent.expires_at if ent else None},
+        }
+        if limit is not None and used is not None and used >= limit:
+            limits[code]['ui_state'] = 'LIMIT_REACHED'
+    return limits
+
+
+def _rank(entry):
+    pvc = entry[0]
+    if pvc.unlimited:
+        return (2, 0)
+    if pvc.level_code:
+        return (1, LEVEL_ORDER.index(pvc.level_code) if pvc.level_code in LEVEL_ORDER else -1)
+    return (1, pvc.limit_int or 0)
+
+
+def summary(ctx, *, full):
+    """Récapitulatif d'un contexte. Sans `billing.view` (`full=False`) : limites et usage seulement, jamais de prix,
+    de produit, d'échéance ni de paiement."""
+    limits = get_effective_limits(ctx.type, ctx.id)
+    capabilities = []
+    for item in limits.values():
+        entry = {k: v for k, v in item.items() if k != 'source'}
+        entry['upgrade_available'] = True
+        if full:
+            entry['source'] = item['source']
+        capabilities.append(entry)
+    body = {'holder': {'type': ctx.type, 'id': str(ctx.id)}, 'scope': 'full' if full else 'limited',
+            'capabilities': sorted(capabilities, key=lambda c: c['code'])}
+    if full:
+        body['current_entitlements'] = [
+            {'id': str(e.id), 'product_code': e.product_version.product.code, 'status': e.status,
+             'starts_at': e.starts_at, 'expires_at': e.expires_at}
+            for e in _effective_entitlements(ctx.type, ctx.id)
+        ]
+    return body
+
+
+# --- Achat -----------------------------------------------------------------------------------------------------------
+
+def holder_lock(holder_type, holder_id):
+    try:
+        with transaction.atomic():
+            lock, _ = HolderLock.objects.get_or_create(holder_type=holder_type, holder_id=holder_id)
+    except IntegrityError:
+        lock = HolderLock.objects.get(holder_type=holder_type, holder_id=holder_id)
+    return lock.pk
+
+
+def _history(entitlement, from_status, to_status, reason, source_ref=None):
+    try:
+        with transaction.atomic():
+            EntitlementHistory.objects.create(
+                entitlement=entitlement, from_status=from_status, to_status=to_status, reason=reason, source_ref=source_ref,
+            )
+    except IntegrityError:
+        pass  # transition déjà enregistrée pour cette source : rejeu sans effet
+
+
+def _audit(action, purchase, details='', actor=None):
+    record_audit(actor, action, target=purchase, details=details, context=(purchase.holder_type, purchase.holder_id))
+
+
+def create_purchase(*, user, ctx, product_code, currency, method, msisdn, idempotency_key):
+    """Achat d'un plan pour le contexte actif. Renvoie `(purchase, created)`. Aucun montant du client : le prix vient
+    de la base. T1 (droit PENDING, sous verrou du titulaire) puis T2 (paiement), sans transaction commune."""
+    ensure_billing(ctx, 'purchase')
+
+    def replay(existing):
+        """Même clé : mêmes paramètres exigés ; retransmet au besoin, sans jamais créer un second paiement."""
+        if (existing.product_code, existing.currency, existing.holder_type, existing.holder_id) != (
+                product_code, currency, ctx.type, ctx.id):
+            raise payment_services.IdempotencyConflict()
+        if existing.status == Purchase.OPEN and (
+                existing.payment_id is None or payment_services.needs_submission(existing.payment_id)):
+            _pay(existing, user, method, msisdn)
+        existing.refresh_from_db()
+        return existing, False
+
+    existing = Purchase.objects.filter(buyer_id=user.pk, idempotency_key=idempotency_key).first()
+    if existing is not None:
+        return replay(existing)
+    product = Product.objects.filter(code=product_code).first()
+    if product is None:
+        raise CodedAPIException("Plan introuvable.", 'product_not_found', 404)
+    version = published_version(product)
+    if not is_purchasable(product, version, currency):
+        raise CodedAPIException("Ce plan n'est pas encore en vente.", 'product_not_purchasable', 409)
+    if ctx.type not in (version.eligible_holder_types or []):
+        raise CodedAPIException("Ce plan n'est pas ouvert à ce type de compte.", 'holder_not_eligible', 409)
+    payment_services.precheck_payment(purpose_type=states.PURPOSE_PLAN, currency=currency, method=method)
+
+    lock_id = holder_lock(ctx.type, ctx.id)
+    with transaction.atomic():
+        lock_row(HolderLock, lock_id)
+        existing = Purchase.objects.filter(buyer_id=user.pk, idempotency_key=idempotency_key).first()
+        if existing is None:
+            open_purchase = Purchase.objects.filter(
+                holder_type=ctx.type, holder_id=ctx.id, product_code=product.code, status=Purchase.OPEN).first()
+            if open_purchase is not None:
+                raise CodedAPIException(
+                    "Un achat est déjà en cours pour ce plan.", 'purchase_already_open', 409,
+                    extra={'purchase_id': str(open_purchase.id)})
+            purchase = Purchase.objects.create(
+                holder_type=ctx.type, holder_id=ctx.id, buyer_id=user.pk, product_version=version,
+                product_code=product.code, currency=currency, price_paid=version.prices.get(currency=currency).amount,
+                idempotency_key=idempotency_key,
+            )
+            entitlement = Entitlement.objects.create(
+                holder_type=ctx.type, holder_id=ctx.id, product_version=version, purchase=purchase)
+            _history(entitlement, '', Entitlement.PENDING, 'purchase_created')
+            _audit('PURCHASE_CREATED', purchase, f'product={product.code}; currency={currency}', actor=user)
+    if existing is not None:
+        return replay(existing)
+    _pay(purchase, user, method, msisdn)
+    purchase.refresh_from_db()
+    return purchase, True
+
+
+def _pay(purchase, user, method, msisdn):
+    result = payment_services.create_payment(
+        idempotency_key=f'purchase:{purchase.id}', payer_user_id=user.pk, payer_context_type=purchase.holder_type,
+        payer_context_id=purchase.holder_id, purpose_type=states.PURPOSE_PLAN, purpose_id=purchase.id,
+        item_amount=purchase.price_paid, currency=purchase.currency, method=method, msisdn=msisdn,
+    )
+    Purchase.objects.filter(pk=purchase.pk, payment_id__isnull=True).update(payment_id=result.payment_id)
+
+
+def cancel_purchase(purchase_id, user):
+    """Annule un achat dont le paiement n'a jamais été soumis (INITIATED, sans référence fournisseur)."""
+    purchase = Purchase.objects.get(pk=purchase_id)
+    if purchase.status != Purchase.OPEN:
+        raise CodedAPIException("Cet achat ne peut plus être annulé.", 'payment_not_cancellable', 409)
+    if purchase.payment_id:
+        payment_services.cancel_payment(purchase.payment_id, user.pk)  # 409 si déjà transmis ou final
+    lock_id = holder_lock(purchase.holder_type, purchase.holder_id)
+    with transaction.atomic():
+        lock_row(HolderLock, lock_id)
+        if Purchase.objects.filter(pk=purchase.pk, status=Purchase.OPEN).update(
+                status=Purchase.CLOSED, close_reason='cancelled') == 0:
+            raise CodedAPIException("Cet achat ne peut plus être annulé.", 'payment_not_cancellable', 409)
+        for ent in Entitlement.objects.filter(purchase=purchase, status=Entitlement.PENDING):
+            Entitlement.objects.filter(pk=ent.pk, status=Entitlement.PENDING).update(
+                status=Entitlement.REVOKED, status_reason='cancelled')
+            _history(ent, Entitlement.PENDING, Entitlement.REVOKED, 'cancelled')
+        _audit('PURCHASE_CANCELLED', purchase, actor=user)
+    purchase.refresh_from_db()
+    return purchase
+
+
+# --- Abonnés aux événements de paiement (idempotents, filtrent `purpose_type`) -------------------------------------
+
+def _load_purchase(payload):
+    from apps.common.utils import parse_uuid
+
+    purchase_id = parse_uuid(payload.get('purpose_id'))
+    purchase = Purchase.objects.filter(pk=purchase_id).first() if purchase_id else None
+    if purchase is None:
+        raise PermanentEventError("achat inconnu")
+    return purchase
+
+
+def _activate(purchase, transition_id, *, reopen=False):
+    """À appeler sous le verrou du titulaire. Démarre à la fin du droit effectif du même produit (renouvellement sans
+    trou ni chevauchement), sinon tout de suite."""
+    now = timezone.now()
+    entitlement = Entitlement.objects.filter(purchase=purchase).order_by('created_at').first()
+    version = purchase.product_version
+    latest = Entitlement.objects.filter(
+        holder_type=purchase.holder_type, holder_id=purchase.holder_id, status=Entitlement.ACTIVE,
+        product_version__product_id=version.product_id, expires_at__gt=now,
+    ).exclude(pk=entitlement.pk).order_by('-expires_at').first()
+    starts = max(now, latest.expires_at) if latest else now
+    expires = starts + timedelta(days=version.period_days or 0)
+    from_status = entitlement.status
+    Entitlement.objects.filter(pk=entitlement.pk).update(
+        status=Entitlement.ACTIVE, status_reason='payment_succeeded', starts_at=starts, expires_at=expires)
+    _history(entitlement, from_status, Entitlement.ACTIVE, 'payment_succeeded', transition_id)
+    _audit('PAYMENT_LATE_CONFIRMATION_APPLIED' if reopen else 'ENTITLEMENT_ACTIVATED', purchase,
+           f'product={purchase.product_code}')
+
+
+def on_payment_succeeded(payload):
+    if payload.get('purpose_type') != states.PURPOSE_PLAN:
+        return
+    from apps.common.utils import parse_uuid
+
+    purchase = _load_purchase(payload)
+    payment = payment_services.get_payment(parse_uuid(payload.get('payment_id')))
+    if payment is None or payment.item_amount != purchase.price_paid or payment.currency != purchase.currency \
+            or Decimal(str(payload.get('total_amount'))) != purchase.price_paid:
+        # Jamais d'activation sur un montant discordant.
+        raise PermanentEventError("montant discordant")
+    transition_id = parse_uuid(payload.get('transition_id'))
+    lock_id = holder_lock(purchase.holder_type, purchase.holder_id)
+    with transaction.atomic():
+        lock_row(HolderLock, lock_id)
+        purchase = Purchase.objects.get(pk=purchase.pk)
+        if purchase.status == Purchase.COMPLETED:
+            return  # événement rejoué : aucun second droit
+        reopen = purchase.status == Purchase.CLOSED
+        Purchase.objects.filter(pk=purchase.pk, status=purchase.status).update(
+            status=Purchase.COMPLETED, close_reason='', paid_at=timezone.now(), payment_id=payment.id)
+        purchase.refresh_from_db()
+        _activate(purchase, transition_id, reopen=reopen)
+
+
+def on_payment_closed(payload):
+    if payload.get('purpose_type') != states.PURPOSE_PLAN:
+        return
+    purchase = _load_purchase(payload)
+    lock_id = holder_lock(purchase.holder_type, purchase.holder_id)
+    with transaction.atomic():
+        lock_row(HolderLock, lock_id)
+        if Purchase.objects.filter(pk=purchase.pk, status=Purchase.OPEN).update(
+                status=Purchase.CLOSED, close_reason='payment_closed') == 0:
+            return
+        for ent in Entitlement.objects.filter(purchase=purchase, status=Entitlement.PENDING):
+            Entitlement.objects.filter(pk=ent.pk, status=Entitlement.PENDING).update(
+                status=Entitlement.REVOKED, status_reason='payment_closed')
+            _history(ent, Entitlement.PENDING, Entitlement.REVOKED, 'payment_closed')
+        _audit('PURCHASE_CLOSED', purchase, 'reason=payment_closed')
+
+
+def on_refund_changed(payload):
+    """Remboursement TOTAL confirmé : le droit est suspendu (politique par défaut). Un remboursement partiel n'ôte
+    rien. L'état du paiement et celui du droit restent indépendants (règle 8)."""
+    if payload.get('purpose_type') != states.PURPOSE_PLAN or payload.get('refund_status') != states.R_REFUNDED:
+        return
+    if not payload.get('is_full'):
+        return
+    from apps.common.utils import parse_uuid
+
+    purchase = _load_purchase(payload)
+    lock_id = holder_lock(purchase.holder_type, purchase.holder_id)
+    with transaction.atomic():
+        lock_row(HolderLock, lock_id)
+        for ent in Entitlement.objects.filter(purchase=purchase, status=Entitlement.ACTIVE):
+            Entitlement.objects.filter(pk=ent.pk, status=Entitlement.ACTIVE).update(
+                status=Entitlement.SUSPENDED, status_reason='refunded')
+            _history(ent, Entitlement.ACTIVE, Entitlement.SUSPENDED, 'refunded', parse_uuid(payload.get('transition_id')))
+        _audit('ENTITLEMENT_SUSPENDED', purchase, 'reason=refunded')
+
+
+# --- Échéances (commande cron) ---------------------------------------------------------------------------------------
+
+def expire_entitlements(now=None) -> dict:
+    now = now or timezone.now()
+    expired = 0
+    for ent in Entitlement.objects.filter(status=Entitlement.ACTIVE, expires_at__lte=now):
+        if Entitlement.objects.filter(pk=ent.pk, status=Entitlement.ACTIVE).update(
+                status=Entitlement.EXPIRED, status_reason='period_elapsed'):
+            _history(ent, Entitlement.ACTIVE, Entitlement.EXPIRED, 'period_elapsed')
+            expired += 1
+    closed = 0
+    cutoff = now - timedelta(minutes=ORPHAN_PURCHASE_MINUTES)
+    for purchase in Purchase.objects.filter(status=Purchase.OPEN, payment_id__isnull=True, created_at__lte=cutoff):
+        payment = payment_services.find_payment_for_purpose(states.PURPOSE_PLAN, purchase.id)
+        if payment is not None:  # coupure entre le paiement et son rattachement : on rattache, on ne clôt pas
+            Purchase.objects.filter(pk=purchase.pk, payment_id__isnull=True).update(payment_id=payment.id)
+            continue
+        lock_id = holder_lock(purchase.holder_type, purchase.holder_id)
+        with transaction.atomic():
+            lock_row(HolderLock, lock_id)
+            if Purchase.objects.filter(pk=purchase.pk, status=Purchase.OPEN, payment_id__isnull=True).update(
+                    status=Purchase.CLOSED, close_reason='no_payment'):
+                for ent in Entitlement.objects.filter(purchase=purchase, status=Entitlement.PENDING):
+                    Entitlement.objects.filter(pk=ent.pk).update(status=Entitlement.REVOKED, status_reason='no_payment')
+                    _history(ent, Entitlement.PENDING, Entitlement.REVOKED, 'no_payment')
+                closed += 1
+    return {'expired': expired, 'orphans_closed': closed}

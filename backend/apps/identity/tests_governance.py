@@ -35,6 +35,7 @@ from .models import (
     HighAssuranceCategory, IdentitySettings, Membership, Organization, OrganizationCategory,
     OrganizationCreationReview, OrganizationInvitation, PrimaryAdminNomination, User,
 )
+from apps.identity.testing import set_org_status
 
 OWNER, ADMIN, EDITOR, ANALYST, MEMBER = (
     capabilities.ROLE_OWNER, capabilities.ROLE_ADMIN, capabilities.ROLE_EDITOR, capabilities.ROLE_ANALYST,
@@ -209,9 +210,9 @@ class CreationTests(Base):
         self.assertFalse(N.objects.exists())
 
     def test_suspended_and_archived_organizations_are_refused(self):
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(self.org.pk, 'SUSPENDED')
         self.assertEqual(self.post().json()['code'], DENY_SECURITY)
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_ARCHIVED)
+        set_org_status(self.org.pk, 'ARCHIVED')
         self.assertEqual(self.post().json()['code'], DENY_OBJECT_STATE)  # transfert depuis une archivée retiré
 
     def test_invalid_targets(self):
@@ -438,7 +439,7 @@ class AcceptanceTests(Base):
 
     def test_suspended_organization_refuses_acceptance(self):
         nomination = self.nominate()
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(self.org.pk, 'SUSPENDED')
         self.assertEqual(self.accept(nomination).json()['code'], DENY_SECURITY)
         self.assertEqual(self.status_of(nomination), N.STATUS_PENDING_ACCEPTANCE)
 
@@ -673,9 +674,9 @@ class ReviewTests(Base):
         self.assertEqual(self.role_of(EDITOR), EDITOR)
 
     def test_approval_refused_while_the_organization_is_suspended_or_the_target_unavailable(self):
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(self.org.pk, 'SUSPENDED')
         self.assertEqual(self.decide().json()['code'], DENY_SECURITY)
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_ACTIVE)
+        set_org_status(self.org.pk, 'ACTIVE')
         User.objects.filter(pk=self.users[EDITOR].pk).update(is_active=False)
         self.assertEqual(self.decide().json()['code'], 'user_unavailable')
         self.assertEqual(self.status_of(self.nomination), N.STATUS_PENDING_REVIEW)
@@ -783,7 +784,7 @@ class AssuranceLevelTests(Base):
     def test_only_the_verification_permission_sets_it_with_a_closed_reason_and_audit(self):
         self.assertRaisesCode(
             DENY_PERMISSION, services.set_organization_assurance_level,
-            staff_with('suspend_organization', label='admin-plateforme'), self.org.pk, 'ENHANCED', 'other',
+            staff_with('impose_organizationrestriction', 'lift_organizationrestriction', label='admin-plateforme'), self.org.pk, 'ENHANCED', 'other',
         )
         reviewer = staff_with('set_assurance_level', label='verif-niveau')
         with self.assertRaises(Exception):

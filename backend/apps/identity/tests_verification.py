@@ -183,9 +183,9 @@ class SubmissionTests(VerificationBase):
 
     def test_suspended_and_archived_organizations_refuse_deposit(self):
         staff = self.staff_user()
-        services.suspend_organization(staff, self.org.pk, 'moderation')
+        services.impose_restriction(staff, self.org.pk, 'FULL_SUSPENSION', 'other')
         self.assertEqual(self.post_doc(self.owner).data['code'], 'DENY_SECURITY')
-        services.reactivate_organization(staff, self.org.pk)
+        services.lift_all_suspensions(staff, self.org.pk, 'resolved')
         services.archive_organization(self.owner, self.org.pk)
         self.assertEqual(self.post_doc(self.owner).data['code'], 'DENY_OBJECT_STATE')
 

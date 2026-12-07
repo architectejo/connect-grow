@@ -1,7 +1,6 @@
 import uuid
 from collections import defaultdict
 from urllib.parse import quote
-from decimal import Decimal, InvalidOperation
 
 from django.conf import settings
 from django.core import signing
@@ -25,27 +24,13 @@ from apps.moderation.permissions import can_moderate
 from apps.common.utils import parse_uuid
 from apps.visibility import services as visibility_services
 
-from . import services
+from . import search, services
 from .models import ContactEvent, ExchangeProposal, Favorite, Offer
 from .permissions import HasOfferCapability
 from .serializers import (
     ContactEventSerializer, ExchangeProposalSerializer, FavoriteSerializer, OfferImageSerializer,
     OfferSerializer, ReceivedRevealSerializer, RevealRequestSerializer, RevealResponseSerializer,
 )
-
-PRICE_LIMIT = Decimal('99999999.99')  # borne de Offer.price (10 chiffres dont 2 décimales)
-
-
-def parse_price(value):
-    """Prix de filtre borné à la plage du champ ; None si la valeur n'est pas un nombre."""
-    try:
-        price = Decimal(value.strip())
-    except (InvalidOperation, AttributeError):
-        return None
-    if not price.is_finite():
-        return None
-    return max(-PRICE_LIMIT, min(PRICE_LIMIT, price)).quantize(Decimal('0.01'))
-
 
 ANON_COOKIE = 'anon_id'
 ANON_COOKIE_SALT = 'marketplace.anon_view'
@@ -120,7 +105,9 @@ class OfferViewSet(identity_services.ActingContextMixin, ActionScopedThrottleMix
             # contexte propriétaire et le rôle réel ; un tiers reçoit 403 `DENY_RELATION`.
             return Offer.objects.all().prefetch_related('images')
 
-        # On trie par le score de visibilité organique (E x R, ADR 0004) par défaut
+        # Tri : `sort` explicite (L1-06) ; sinon l'ancien `ordering` ; sinon score de visibilité organique (E x R,
+        # ADR 0004). La note n'est JAMAIS un critère par défaut (règle 4).
+        sort = search.read_sort(self.request.query_params) if self.action == 'list' else None
         ordering = self.request.query_params.get('ordering', '-visibility_score')
         if ordering not in self.ORDERINGS:
             ordering = '-visibility_score'
@@ -149,9 +136,14 @@ class OfferViewSet(identity_services.ActingContextMixin, ActionScopedThrottleMix
             queryset = self.apply_filters(queryset)
 
         queryset = queryset.prefetch_related('images')
+        if sort is not None:
+            # `rating` retombe sur la pertinence ici : l'ordre par note est calculé dans `list`.
+            return search.apply_sort(queryset, sort, self.get_near_commune())
         if ordering == '-visibility_score':
             # Pertinence : score stocké (E x R) x proximité D, appliquée dans le tri SQL.
             return services.order_by_relevance(queryset, self.get_near_commune())
+        if ordering in ('price', '-price'):
+            return search.order_by_price(queryset, descending=ordering == '-price')
         return queryset.order_by(ordering, '-created_at', 'id')
 
     def _own_contexts_filter(self):
@@ -175,65 +167,23 @@ class OfferViewSet(identity_services.ActingContextMixin, ActionScopedThrottleMix
         return near
 
     def apply_filters(self, queryset):
-        """Filtres dynamiques (CDC 3.2). Les référentiels vivent dans `catalog` : pas de
-        jointure, on résout en UUID via son service. Un identifiant invalide ne renvoie aucune offre."""
-        params = self.request.query_params
+        """Filtres de la recherche (L1-06, CDC 3.2 et 3.3) : voir `search.filter_offers` et le contrat DEMO-B."""
+        return search.filter_offers(queryset, self.request.query_params)
 
-        search = params.get('search')
-        if search:
-            queryset = queryset.filter(Q(title__icontains=search) | Q(description__icontains=search))
+    def list(self, request, *args, **kwargs):
+        if self.action == 'list' and search.read_sort(request.query_params) == search.SORT_RATING:
+            return self._list_by_rating()
+        return super().list(request, *args, **kwargs)
 
-        category = params.get('category')
-        if category:
-            category_uuid = parse_uuid(category)
-            queryset = queryset.filter(category_id=category_uuid) if category_uuid else queryset.none()
-
-        # Les filtres ville/lieu deviennent `commune_id IN (...)` : la liste est plafonnée
-        # par catalog.services (MAX_COMMUNE_IDS) pour rester sous la limite de variables SQLite.
-        location = params.get('location')
-        if location:
-            queryset = queryset.filter(commune_id__in=catalog_services.search_commune_ids(location))
-
-        city = params.get('city')
-        if city:
-            queryset = queryset.filter(commune_id__in=catalog_services.get_commune_ids_for_city(city))
-
-        commune = params.get('commune')
-        if commune:
-            commune_uuid = parse_uuid(commune)
-            queryset = queryset.filter(commune_id=commune_uuid) if commune_uuid else queryset.none()
-
-        if params.get('currency') in ('USD', 'CDF'):
-            queryset = queryset.filter(currency=params['currency'])
-
-        condition = params.get('condition')
-        if condition:
-            queryset = queryset.filter(condition=condition)
-
-        is_exchangeable = params.get('is_exchangeable')
-        # Troc désactivé : le filtre est ignoré (comme tout paramètre inconnu).
-        if is_exchangeable is not None and services.is_exchange_enabled():
-            queryset = queryset.filter(is_exchangeable=is_exchangeable.lower() == 'true')
-
-        for param, lookup in (('price_min', 'price__gte'), ('price_max', 'price__lte')):
-            if params.get(param):
-                price = parse_price(params[param])
-                queryset = queryset.filter(**{lookup: price}) if price is not None else queryset.none()
-
-        # `seller` désigne un IDENTIFIANT DE CONTEXTE vendeur (plus un compte) ; `seller_type` le précise
-        # (USER, PROVIDER, ORGANIZATION). Sans lui, n'importe quel type ; inconnu : liste vide.
-        seller = params.get('seller')
-        if seller:
-            seller_uuid = parse_uuid(seller)
-            seller_type = params.get('seller_type')
-            if seller_uuid is None or (
-                seller_type and seller_type not in (CONTEXT_USER, CONTEXT_PROVIDER, CONTEXT_ORGANIZATION)
-            ):
-                return queryset.none()
-            queryset = queryset.filter(seller_context_id=seller_uuid)
-            if seller_type:
-                queryset = queryset.filter(seller_context_type=seller_type)
-        return queryset
+    def _list_by_rating(self):
+        """`sort=rating` (tri explicite par note d'offre) : l'ordre est calculé hors SQL sur les identifiants,
+        la pagination porte sur cette liste, puis la page est chargée dans l'ordre."""
+        queryset = self.filter_queryset(self.get_queryset())
+        ordered_ids = search.order_ids_by_rating(queryset)
+        page_ids = self.paginate_queryset(ordered_ids)
+        rows = search.load_in_order(queryset, list(page_ids if page_ids is not None else ordered_ids))
+        serializer = self.get_serializer(rows, many=True)
+        return self.get_paginated_response(serializer.data) if page_ids is not None else Response(serializer.data)
 
     def create(self, request, *args, **kwargs):
         reject_server_owned_fields(request)

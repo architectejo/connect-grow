@@ -167,8 +167,9 @@ def _load_for_read(actor, organization_id, capability='org.view_internal'):
     except (Organization.DoesNotExist, ValueError, TypeError, DjangoValidationError):
         # Même refus qu'un non-membre : aucun oracle d'existence.
         raise ContextDenied(DENY_RELATION, "Vous n'êtes pas membre de cette organisation.")
-    # Lecture permise aussi pour une organisation suspendue ou archivée (les écritures restent refusées).
-    membership = _authorize_member(actor, organization, capability, allow_inactive=True)
+    # Lecture permise aussi pour une organisation suspendue, en fermeture ou archivée (ADR 0006 T4 n°8) ; les écritures
+    # (`submit`, `delete`) passent par la garde d'état.
+    membership = _authorize_member(actor, organization, capability, state_exempt_read=True)
     return organization, membership
 
 

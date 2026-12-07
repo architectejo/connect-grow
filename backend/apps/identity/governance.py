@@ -931,7 +931,7 @@ def _review_locked(staff, known, decision, reason_code):
         else:
             voided = _revalidate(staff, organization, nomination, now)
             if voided is None:
-                _ensure_organization_usable(organization)
+                _ensure_organization_usable(organization, 'org.manage_roles')
                 if not is_organization_operational(organization):
                     raise ContextDenied(DENY_OBJECT_STATE, "Cette organisation n'accepte pas cette action.")
                 _ensure_target_available(nomination.target_user_id)

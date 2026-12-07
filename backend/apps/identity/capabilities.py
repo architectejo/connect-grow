@@ -17,7 +17,9 @@ Points de lecture du rôle à réécrire le jour où une personne aura plusieurs
 import uuid
 from typing import NamedTuple, Optional
 
-from apps.common.contexts import CONTEXT_ORGANIZATION, CONTEXT_PROVIDER, CONTEXT_USER
+from apps.common.contexts import (
+    CONTEXT_ORGANIZATION, CONTEXT_PROVIDER, CONTEXT_USER, DENY_OBJECT_STATE, DENY_RELATION, DENY_SECURITY,
+)
 
 ROLE_OWNER = 'OWNER'
 ROLE_ADMIN = 'ADMIN'
@@ -56,6 +58,9 @@ CAPABILITIES = {
     'org.manage_roles': _OWNER_ADMIN,
     'org.archive': _OWNER,
     'org.verification_submit': _OWNER_ADMIN,
+    # Lire le détail des restrictions de son organisation (ADR 0011 D4) : jamais bloquée par une mesure, permise sous
+    # suspension, fermeture et archivage.
+    'org.view_restrictions': _OWNER_ADMIN,
     'offer.view_internal': _NOT_MEMBER,
     'offer.publish': _NOT_ANALYST,
     'offer.edit': _NOT_ANALYST,
@@ -194,3 +199,159 @@ def can_delegate(actor_role, actor_scope, target_role, target_scope) -> bool:
     ET si son périmètre couvre le périmètre visé : un administrateur limité à une branche ne crée pas un
     administrateur global (Q23). Ne reçoit ni plan ni droit commercial (règle 2)."""
     return can_manage_role_of(actor_role, target_role) and scope_covers(actor_scope, target_scope)
+
+
+# --- Cycle de vie et restrictions d'une organisation (ADR 0011 §4.2) ---------------------------------------------
+
+LIFECYCLE_ACTIVE = 'ACTIVE'
+LIFECYCLE_DORMANT = 'DORMANT'
+LIFECYCLE_CLOSING = 'CLOSING'
+LIFECYCLE_ARCHIVED = 'ARCHIVED'
+LIFECYCLE_ERASED = 'ERASED'
+LIFECYCLE_STATUSES = (LIFECYCLE_ACTIVE, LIFECYCLE_DORMANT, LIFECYCLE_CLOSING, LIFECYCLE_ARCHIVED, LIFECYCLE_ERASED)
+LIFECYCLE_CHOICES = (
+    (LIFECYCLE_ACTIVE, "Active"),
+    (LIFECYCLE_DORMANT, "Dormante"),
+    (LIFECYCLE_CLOSING, "Fermeture en cours"),
+    (LIFECYCLE_ARCHIVED, "Archivée"),
+    (LIFECYCLE_ERASED, "Effacée"),
+)
+# Cycles de vie « opérationnels » : l'organisation accepte de nouvelles obligations et reste publique.
+OPERATIONAL_LIFECYCLES = (LIFECYCLE_ACTIVE, LIFECYCLE_DORMANT)
+
+MEASURE_FULL_SUSPENSION = 'FULL_SUSPENSION'
+MEASURE_PUBLICATION_BLOCK = 'PUBLICATION_BLOCK'
+MEASURE_PUBLIC_VISIBILITY_HIDDEN = 'PUBLIC_VISIBILITY_HIDDEN'
+MEASURE_CONTACT_BLOCK = 'CONTACT_BLOCK'
+MEASURE_MESSAGING_BLOCK = 'MESSAGING_BLOCK'
+MEASURE_REVIEW_REPLY_BLOCK = 'REVIEW_REPLY_BLOCK'
+MEASURE_TEAM_CHANGES_BLOCK = 'TEAM_CHANGES_BLOCK'
+MEASURE_PROFILE_EDIT_BLOCK = 'PROFILE_EDIT_BLOCK'
+MEASURES = (
+    MEASURE_FULL_SUSPENSION, MEASURE_PUBLICATION_BLOCK, MEASURE_PUBLIC_VISIBILITY_HIDDEN, MEASURE_CONTACT_BLOCK,
+    MEASURE_MESSAGING_BLOCK, MEASURE_REVIEW_REPLY_BLOCK, MEASURE_TEAM_CHANGES_BLOCK, MEASURE_PROFILE_EDIT_BLOCK,
+)
+MEASURE_CHOICES = (
+    (MEASURE_FULL_SUSPENSION, "Suspension totale"),
+    (MEASURE_PUBLICATION_BLOCK, "Publication bloquée"),
+    (MEASURE_PUBLIC_VISIBILITY_HIDDEN, "Visibilité publique masquée"),
+    (MEASURE_CONTACT_BLOCK, "Contact bloqué"),
+    (MEASURE_MESSAGING_BLOCK, "Messagerie bloquée"),
+    (MEASURE_REVIEW_REPLY_BLOCK, "Réponse aux avis bloquée"),
+    (MEASURE_TEAM_CHANGES_BLOCK, "Changements d'équipe bloqués"),
+    (MEASURE_PROFILE_EDIT_BLOCK, "Modification du profil bloquée"),
+)
+# Mesures qui retirent la visibilité publique de l'organisation et de ses offres.
+PUBLIC_HIDING_MEASURES = (MEASURE_FULL_SUSPENSION, MEASURE_PUBLIC_VISIBILITY_HIDDEN)
+
+# Capacités retirées aux MEMBRES par chaque mesure CIBLÉE (la suspension totale a sa propre règle, ci-dessous).
+# Réduire l'exposition reste toujours permis : `offer.delete` et la mise en pause ne sont jamais retirées.
+MEASURE_BLOCKED_CAPABILITIES = {
+    MEASURE_FULL_SUSPENSION: frozenset(),
+    MEASURE_PUBLICATION_BLOCK: frozenset({'offer.publish', 'offer.edit'}),
+    MEASURE_PUBLIC_VISIBILITY_HIDDEN: frozenset(),
+    MEASURE_CONTACT_BLOCK: frozenset(),
+    MEASURE_MESSAGING_BLOCK: frozenset({'message.reply'}),
+    MEASURE_REVIEW_REPLY_BLOCK: frozenset({'review.reply'}),
+    MEASURE_TEAM_CHANGES_BLOCK: frozenset({'org.manage_members', 'org.manage_roles'}),
+    MEASURE_PROFILE_EDIT_BLOCK: frozenset({'org.edit_profile'}),
+}
+# Capacités qu'aucune mesure ciblée ne retire. Avec `MEASURE_BLOCKED_CAPABILITIES`, elles classent TOUTE capacité : un
+# test échoue si une capacité nouvelle n'est dans aucune des deux tables.
+UNRESTRICTABLE_CAPABILITIES = frozenset({
+    'org.view_internal', CAP_ORG_LEAVE, 'org.archive', 'org.verification_submit', 'org.view_restrictions',
+    'offer.view_internal', 'offer.delete', 'contact.view_requesters', 'contact.manage_channels', 'stats.view',
+})
+
+# Capacités qui restent exerçables selon l'état (avant toute restriction ciblée), par les rôles qui les détiennent.
+CAPABILITIES_UNDER_SUSPENSION = frozenset({CAP_ORG_LEAVE, 'org.view_restrictions', 'org.archive'})
+CAPABILITIES_BY_LIFECYCLE = {
+    LIFECYCLE_ACTIVE: None,  # toutes
+    LIFECYCLE_DORMANT: None,
+    LIFECYCLE_CLOSING: frozenset({
+        'org.view_internal', CAP_ORG_LEAVE, 'org.archive', 'org.view_restrictions', 'offer.view_internal', 'stats.view',
+    }),
+    LIFECYCLE_ARCHIVED: frozenset({CAP_ORG_LEAVE, 'org.view_restrictions'}),
+    LIFECYCLE_ERASED: frozenset(),
+}
+
+
+class UnknownMeasure(ValueError):
+    """Mesure absente de la liste fermée : erreur de programmation."""
+
+
+def parse_measures(value) -> frozenset:
+    """Ensemble de mesures depuis le résumé dénormalisé (`'A,B'`), une liste ou un ensemble. Une mesure inconnue lève
+    `UnknownMeasure` (jamais ignorée en silence)."""
+    if value is None or value == '':
+        return frozenset()
+    items = value.split(',') if isinstance(value, str) else list(value)
+    measures = frozenset(item.strip() for item in items if item and item.strip())
+    unknown = measures - set(MEASURES)
+    if unknown:
+        raise UnknownMeasure(sorted(unknown)[0])
+    return measures
+
+
+def format_measures(measures) -> str:
+    """Résumé dénormalisé : codes triés, séparés par des virgules."""
+    return ','.join(sorted(parse_measures(measures)))
+
+
+def organization_gate(capability, lifecycle_status, measures):
+    """Règle UNIQUE d'état d'une organisation pour un MEMBRE (ADR 0011 §4.2, contrôles 2 et 3 de l'ordre de
+    l'organisation) : code de refus ou `None`. Suspension totale : `DENY_SECURITY` sauf capacités permises ; cycle de
+    vie : `DENY_OBJECT_STATE` sauf capacités permises (`ERASED` : `DENY_RELATION`, plus aucune appartenance). N'examine
+    NI le rôle, NI le périmètre, NI le compte, NI les mesures ciblées (contrôle 6, `restricted_capabilities`). Capacité,
+    cycle de vie ou mesure inconnus : erreur de programmation."""
+    _check_capability(capability)
+    if lifecycle_status not in LIFECYCLE_STATUSES:
+        raise ValueError(f"Cycle de vie inconnu : {lifecycle_status!r}")
+    if lifecycle_status == LIFECYCLE_ERASED:
+        return DENY_RELATION
+    if MEASURE_FULL_SUSPENSION in parse_measures(measures) and capability not in CAPABILITIES_UNDER_SUSPENSION:
+        return DENY_SECURITY
+    allowed = CAPABILITIES_BY_LIFECYCLE[lifecycle_status]
+    if allowed is not None and capability not in allowed:
+        return DENY_OBJECT_STATE
+    return None
+
+
+def blocked_capabilities(measures) -> frozenset:
+    """Capacités retirées par l'ensemble des mesures ciblées."""
+    blocked = frozenset()
+    for measure in parse_measures(measures):
+        blocked |= MEASURE_BLOCKED_CAPABILITIES[measure]
+    return blocked
+
+
+def blocking_measure(capability, measures):
+    """Première mesure ciblée (ordre alphabétique) qui retire cette capacité, sinon `None` (câblée en L1-19-B2)."""
+    _check_capability(capability)
+    for measure in sorted(parse_measures(measures)):
+        if capability in MEASURE_BLOCKED_CAPABILITIES[measure]:
+            return measure
+    return None
+
+
+def _granted_in_scope(role, scope) -> list:
+    holder = Scope.of(*scope) if isinstance(scope, tuple) else ORGANIZATION_SCOPE
+    return [name for name in capabilities_for_role(role) if scope_allows(holder, name)]
+
+
+def restricted_capabilities(role, scope, measures) -> list:
+    """Capacités que le rôle et le périmètre donneraient mais que les seules mesures ciblées retirent (contrat L1-17
+    §1.1, QD-1) : jamais une capacité que le rôle n'a pas, jamais un refus dû au cycle de vie ou à la suspension totale.
+    Ordre alphabétique."""
+    blocked = blocked_capabilities(measures)
+    return [name for name in _granted_in_scope(role, scope) if name in blocked]
+
+
+def exercisable_capabilities(role, scope, lifecycle_status, measures) -> list:
+    """Capacités réellement exerçables : rôle, périmètre, cycle de vie, suspension et mesures ciblées appliqués (c'est
+    la même règle que celle des routes). Ordre alphabétique."""
+    blocked = blocked_capabilities(measures)
+    return [
+        name for name in _granted_in_scope(role, scope)
+        if name not in blocked and organization_gate(name, lifecycle_status, measures) is None
+    ]

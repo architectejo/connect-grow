@@ -15,6 +15,7 @@ from apps.platform_core.models import OutboxEvent
 from . import services
 from .models import Offer
 from .tests_contexts import ADMIN, OWNER, ContextBase
+from apps.identity.testing import set_org_status
 
 LOCMEM_CACHE = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'team-offers'}}
 ORGS = '/api/v1/accounts/organizations/'
@@ -129,7 +130,7 @@ class LastEffectiveOwnerWithOffersTests(ContextBase):
 
     def test_the_rule_ignores_a_suspended_organization(self):
         self.org_offer()
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(self.org.pk, 'SUSPENDED')
         self.assertEqual(self.leave().status_code, 204)
 
     def test_last_owner_guard_takes_precedence(self):

@@ -19,6 +19,7 @@ from apps.platform_core.testing import dispatch_outbox_now
 
 from . import capabilities, services
 from .models import Membership, Organization, OrganizationInvitation, User
+from apps.identity.testing import set_org_status
 
 PRIMARY_ADMIN = 'Administrateur principal'
 FORBIDDEN = re.compile(r'propri[ée]taire', re.IGNORECASE)
@@ -129,7 +130,7 @@ class ErrorMessageTests(TestCase):
         self.assertMessage(ctx.exception, 'last_owner')
 
     def test_last_owner_on_suspended_organization(self):
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(self.org.pk, 'SUSPENDED')
         with self.assertRaises(services.OrganizationError) as ctx:
             services.leave_organization(self.owner, self.org.pk)
         self.assertMessage(ctx.exception, 'last_owner')

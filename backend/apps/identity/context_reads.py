@@ -24,7 +24,7 @@ def get_capable_contexts(user_id, capability) -> set:
     """Contextes `(type, id)` pour lesquels ce compte détient la capacité, comme `can(...)` mais PAR LOT : au plus
     4 requêtes (état du compte : 2 ; profil prestataire : 1 ; appartenances : 1), quel que soit le nombre d'objets
     à tester. Le compte désactivé ou sous sanction bloquante n'a aucun droit (même garde que `authorize_on`).
-    Un contexte absent du résultat est refusé : organisation suspendue ou archivée, ancien membre, profil
+    Un contexte absent du résultat est refusé : organisation indisponible pour cette capacité (`organization_gate`), ancien membre, profil
     prestataire archivé, rôle sans la capacité (ex. analyste pour `review.reply`).
 
     Périmètre (ADR 0010 D3, fermé par défaut) : une appartenance limitée à une ville ou une unité figure avec un rôle
@@ -37,11 +37,26 @@ def get_capable_contexts(user_id, capability) -> set:
     capabilities.role_has_capability(capabilities.ROLE_OWNER, capability)  # capacité inconnue : erreur de programmation
     if not User.objects.filter(pk=parsed, is_active=True).exists() or is_user_restricted(parsed):
         return set()
-    return {
-        (context_type, context_id)
-        for (context_type, context_id), role in get_user_context_roles(parsed).items()
-        if capabilities.context_has_capability(context_type, role, capability)
-    }
+    result = set()
+    if capabilities.context_has_capability(CONTEXT_USER, None, capability):
+        result.add((CONTEXT_USER, parsed))
+    if capabilities.context_has_capability(CONTEXT_PROVIDER, None, capability):
+        for provider_id in ProviderProfile.objects.filter(
+            user_id=parsed, status=ProviderProfile.STATUS_ACTIVE,
+        ).values_list('pk', flat=True):
+            result.add((CONTEXT_PROVIDER, provider_id))
+    # Organisations : même règle que les routes (rôle, périmètre `ORGANIZATION`, puis `organization_gate`).
+    for organization_id, role, lifecycle_status, measures in Membership.objects.filter(
+        user_id=parsed, status=Membership.STATUS_ACTIVE, scope_type=capabilities.SCOPE_ORGANIZATION,
+    ).exclude(organization__lifecycle_status=capabilities.LIFECYCLE_ERASED).values_list(
+        'organization_id', 'role', 'organization__lifecycle_status', 'organization__active_restriction_measures',
+    ):
+        if (
+            capabilities.role_has_capability(role, capability)
+            and capabilities.organization_gate(capability, lifecycle_status, measures) is None
+        ):
+            result.add((CONTEXT_ORGANIZATION, organization_id))
+    return result
 
 
 def get_context_member_accounts(contexts: Iterable) -> dict:

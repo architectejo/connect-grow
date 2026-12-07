@@ -8,11 +8,12 @@ from apps.moderation.models import Sanction
 from . import capabilities, services
 from .models import Membership, Organization, ProviderProfile, User
 from .tests_organizations import EDITOR, OWNER, TeamTestBase
+from apps.identity.testing import new_org, set_org_status
 
 
 class CapableContextsTests(TeamTestBase):
     def test_batch_equals_can_for_every_capability_user_and_context(self):
-        other = Organization.objects.create(name='Autre', org_type='ONG', status='SUSPENDED')
+        other = new_org(status='SUSPENDED', name='Autre', org_type='ONG')
         Membership.objects.create(organization=other, user=self.owner, role=OWNER)
         profile = ProviderProfile.objects.create(user=self.editor, display_name='Prestataire')
         archived = ProviderProfile.objects.create(user=self.outsider, display_name='Archivé', status='ARCHIVED')
@@ -61,7 +62,7 @@ class CapableContextsTests(TeamTestBase):
 class RecipientsTests(TeamTestBase):
     def test_managers_of_an_organization_in_any_status(self):
         for org_status in ('ACTIVE', 'SUSPENDED', 'ARCHIVED'):
-            Organization.objects.filter(pk=self.org.pk).update(status=org_status)
+            set_org_status(self.org.pk, org_status)
             with self.subTest(status=org_status):
                 self.assertEqual(
                     set(services.get_organization_recipients(self.org.pk, 'org.manage_members')),
@@ -79,7 +80,7 @@ class RecipientsTests(TeamTestBase):
         self.assertEqual(services.get_organization_recipients('pas-un-uuid', 'org.manage_members'), [])
 
     def test_active_organization_ids_ignore_status_and_revoked_memberships(self):
-        Organization.objects.filter(pk=self.org.pk).update(status='SUSPENDED')
+        set_org_status(self.org.pk, 'SUSPENDED')
         self.assertEqual(services.get_active_organization_ids(self.editor.pk), {self.org.pk})
         Membership.objects.filter(user=self.editor).update(status='REVOKED')
         self.assertEqual(services.get_active_organization_ids(self.editor.pk), set())

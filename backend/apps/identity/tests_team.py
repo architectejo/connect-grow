@@ -21,6 +21,7 @@ from apps.platform_core.testing import dispatch_outbox_now
 from . import capabilities, organizations, services
 from .models import Membership, Organization, User
 from .tests_route_guard import collect_unguarded_write_routes
+from apps.identity.testing import set_org_status
 
 OWNER, ADMIN, EDITOR, ANALYST = capabilities.ROLE_OWNER, capabilities.ROLE_ADMIN, capabilities.ROLE_EDITOR, capabilities.ROLE_ANALYST
 ORGS = '/api/v1/accounts/organizations/'
@@ -182,11 +183,11 @@ class MemberListTests(TeamBase):
         self.assertEqual(APIClient().get(url_members(self.org)).status_code, 401)
 
     def test_suspended_archived_and_restricted(self):
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(self.org.pk, 'SUSPENDED')
         self.assertDenied(self.get(), DENY_SECURITY)
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_ARCHIVED)
+        set_org_status(self.org.pk, 'ARCHIVED')
         self.assertDenied(self.get(), DENY_OBJECT_STATE)
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_ACTIVE)
+        set_org_status(self.org.pk, 'ACTIVE')
         User.objects.filter(pk=self.users[EDITOR].pk).update(is_active=False)
         self.assertDenied(self.as_role(EDITOR).get(url_members(self.org)), DENY_SECURITY)
 
@@ -415,11 +416,11 @@ class ChangeRoleTests(TeamBase):
         )
 
     def test_suspended_archived_and_restricted_actor(self):
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(self.org.pk, 'SUSPENDED')
         self.assertDenied(self.patch(OWNER, EDITOR, ANALYST), DENY_SECURITY)
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_ARCHIVED)
+        set_org_status(self.org.pk, 'ARCHIVED')
         self.assertDenied(self.patch(OWNER, EDITOR, ANALYST), DENY_OBJECT_STATE)
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_ACTIVE)
+        set_org_status(self.org.pk, 'ACTIVE')
         Sanction.objects.create(
             user=self.users[ADMIN], sanction_type=Sanction.TYPE_BANNISSEMENT, reason='Test', issued_by=self.owner,
         ).apply()
@@ -553,9 +554,9 @@ class RemoveMemberTests(TeamBase):
         )
 
     def test_suspended_archived_and_non_member(self):
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(self.org.pk, 'SUSPENDED')
         self.assertDenied(self.delete(OWNER, EDITOR), DENY_SECURITY)
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_ARCHIVED)
+        set_org_status(self.org.pk, 'ARCHIVED')
         self.assertDenied(self.delete(OWNER, EDITOR), DENY_OBJECT_STATE)
         stranger = login(make_user('stranger'))
         self.assertDenied(stranger.delete(url_member(self.org, self.memberships[EDITOR])), DENY_RELATION)
@@ -614,7 +615,7 @@ class LeaveEffectiveOwnerTests(TeamBase):
         Sanction.objects.create(
             user=other, sanction_type=Sanction.TYPE_BANNISSEMENT, reason='Test', issued_by=self.users[ADMIN],
         ).apply()
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(self.org.pk, 'SUSPENDED')
         self.assertEqual(self.as_role(OWNER).post(f'{ORGS}{self.org.pk}/leave/').status_code, 204)
         self.assertNotIn(
             'orphaned', AuditLog.objects.filter(action='MEMBERSHIP_REVOKED').latest('created_at').details,

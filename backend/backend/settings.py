@@ -17,6 +17,16 @@ load_dotenv()
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+# Environnement d'exécution : 'dev', 'test' ou 'production'. Défaut SÛR : production si la variable
+# est absente ou vide (un oubli ne doit jamais ouvrir un mode de développement, ex. faux fournisseur
+# de paiement, ADR 0009 D13). Une valeur inconnue interrompt le démarrage (pas de repli silencieux).
+DJANGO_ENV_CHOICES = ('dev', 'test', 'production')
+DJANGO_ENV = (os.getenv('DJANGO_ENV') or 'production').strip().lower()
+if DJANGO_ENV not in DJANGO_ENV_CHOICES:
+    raise ImproperlyConfigured(
+        f"DJANGO_ENV='{DJANGO_ENV}' est invalide : valeurs admises {', '.join(DJANGO_ENV_CHOICES)}."
+    )
+
 # --- SÉCURITÉ CRITIQUE ---
 # DEBUG doit être à False en production pour ne pas exposer la structure de la DB en cas d'erreur
 DEBUG = os.getenv('DEBUG', 'False') == 'True'
@@ -71,6 +81,7 @@ INSTALLED_APPS = [
     'apps.reviews',
     'apps.payments',
     'apps.moderation',
+    'apps.follows',
 ]
 
 MIDDLEWARE = [
@@ -209,7 +220,7 @@ CORS_EXPOSE_HEADERS = ['Retry-After']
 
 # En-tête du contexte actif (ADR 0006, 6.1) : en plus des en-têtes par défaut de django-cors-headers,
 # sinon la requête préalable du navigateur le refuse.
-CORS_ALLOW_HEADERS = (*default_headers, 'x-context')
+CORS_ALLOW_HEADERS = (*default_headers, 'x-context', 'idempotency-key')
 
 # 3. Assure-toi que ces méthodes sont autorisées
 CORS_ALLOW_METHODS = [

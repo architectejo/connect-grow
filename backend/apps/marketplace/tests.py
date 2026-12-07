@@ -350,9 +350,11 @@ class OfferFilterTests(MarketplaceTestBase):
         self.assertIn(str(self.cheap_usd.id), ids)
         self.assertNotIn(str(self.expensive_cdf.id), ids)
 
-    def test_invalid_price_filter_does_not_fail(self):
-        self.assertEqual(self.ids(price_min='abc'), set())
-        self.assertEqual(self.ids(price_max='NaN'), set())
+    def test_invalid_price_filter_is_a_clear_400(self):
+        # DEMO-B : une valeur invalide n'est plus ignorée en silence.
+        for params in ({'price_min': 'abc'}, {'price_max': 'NaN'}):
+            response = self.client.get(reverse('offer-list'), params)
+            self.assertEqual((response.status_code, response.data['code']), (400, 'invalid_price'))
         # Valeur hors plage : bornée, sans erreur.
         self.assertEqual(self.ids(price_max='1' * 60), {str(self.cheap_usd.id), str(self.expensive_cdf.id)})
 
@@ -842,10 +844,14 @@ class CatalogDecouplingTests(MarketplaceTestBase):
 
     def test_malformed_filter_ids_return_nothing_instead_of_failing(self):
         self.make_offer()
-        for param in ('category', 'commune', 'city', 'seller'):
+        # Catégorie et ville acceptent aussi un slug : inconnu = liste vide. Commune et vendeur mal formés : 400 (DEMO-B).
+        for param in ('category', 'city'):
             response = self.client.get(reverse('offer-list'), {param: 'pas-un-uuid'})
             self.assertEqual(response.status_code, status.HTTP_200_OK, param)
             self.assertEqual(len(response.data), 0, param)
+        for param in ('commune', 'seller'):
+            response = self.client.get(reverse('offer-list'), {param: 'pas-un-uuid'})
+            self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST, param)
 
     def test_create_rejects_unknown_category_and_commune(self):
         self.client.force_authenticate(self.seller)
@@ -869,6 +875,8 @@ class ContractTests(MarketplaceTestBase):
             'main_image', 'images', 'views_count', 'likes_count',
             'shares_count', 'created_at', 'status', 'expires_at', 'visibility_score', 'visibility_rank',
             'offer_rating', 'seller_rating', 'is_favorited', 'favorites_count', 'is_trending', 'is_sponsored', 'allowed_channels',
+            'is_quote_only', 'seller_type', 'seller_type_label', 'seller_org_type', 'seller_org_type_label',
+            'canonical_path', 'canonical_url',
         })
         self.assertEqual(set(data['seller']), {
             'context_type', 'context_id', 'display_name', 'photo', 'org_type', 'verified_claims',

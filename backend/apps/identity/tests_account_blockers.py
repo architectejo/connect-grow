@@ -13,6 +13,7 @@ from apps.moderation.models import AuditLog, Report, Sanction
 
 from . import organizations, services
 from .models import Membership, Organization, User
+from apps.identity.testing import new_org, set_org_status
 
 URL = '/api/v1/accounts/me/account-deletion-blockers/'
 PASSWORD = 'x'
@@ -41,8 +42,8 @@ class BlockersBase(TestCase):
         cache.clear()
         self.user = make_user('moi')
 
-    def org(self, name='Boutique Aza', status=Organization.STATUS_ACTIVE, role='OWNER', members=(), user=None):
-        organization = Organization.objects.create(name=name, org_type='ENTREPRISE', status=status)
+    def org(self, name='Boutique Aza', status='ACTIVE', role='OWNER', members=(), user=None):
+        organization = new_org(status=status, name=name, org_type='ENTREPRISE')
         if role:
             Membership.objects.create(organization=organization, user=user or self.user, role=role)
         for member_role in members:
@@ -89,13 +90,13 @@ class BlockerCasesTests(BlockersBase):
         self.assertEqual((row['other_members_count'], row['suggested_action']), (0, 'archive'))
 
     def test_suspended_organization_waits_for_unsuspension_even_with_members(self):
-        self.org(status=Organization.STATUS_SUSPENDED, members=('ADMIN',))
+        self.org(status='SUSPENDED', members=('ADMIN',))
         row = self.body()['organizations'][0]
         self.assertEqual((row['status'], row['suggested_action']), ('SUSPENDED', 'wait_for_unsuspension'))
         self.assertEqual(row['other_members_count'], 1)
 
     def test_archived_organization_and_second_owner_do_not_block(self):
-        self.org(name='Archivée', status=Organization.STATUS_ARCHIVED)
+        self.org(name='Archivée', status='ARCHIVED')
         self.org(name='Deux', members=('OWNER',))
         self.assertEqual(self.body()['organizations'], [])
 
@@ -209,9 +210,9 @@ class SharedDecisionTests(BlockersBase):
         self.assert_consistent(self.user)
         organization = self.org(members=('ADMIN',))
         self.assert_consistent(self.user)
-        Organization.objects.filter(pk=organization.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(organization.pk, 'SUSPENDED')
         self.assert_consistent(self.user)
-        Organization.objects.filter(pk=organization.pk).update(status=Organization.STATUS_ARCHIVED)
+        set_org_status(organization.pk, 'ARCHIVED')
         self.assert_consistent(self.user)
         Sanction.objects.create(user=self.user, sanction_type='SUSPENSION_TEMPORAIRE', reason='x')
         self.assert_consistent(self.user)

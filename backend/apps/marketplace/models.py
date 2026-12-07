@@ -71,6 +71,17 @@ class MarketplaceSettings(SingletonSettingsModel):
         help_text="Active les propositions d'échange (troc) et l'indicateur « échangeable » des annonces.",
     )
 
+    # Partage et URL canoniques (L1-05, L1-09). `public_site_url` vide : repli sur PUBLIC_SITE_URL puis sur la
+    # première origine CORS (voir `services.get_public_site_url`).
+    public_site_url = models.CharField(
+        max_length=200, blank=True, default='',
+        help_text="Adresse publique du site (ex. https://connecteplus.cd), sans barre finale : base des URL canoniques.",
+    )
+    share_description_max_length = models.PositiveIntegerField(
+        default=160, validators=[MinValueValidator(40), MaxValueValidator(500)],
+        help_text="Longueur maximale (40 à 500) de la description renvoyée pour le partage (Open Graph).",
+    )
+
     class Meta:
         verbose_name = "Paramètres de la marketplace"
         verbose_name_plural = "Paramètres de la marketplace"
@@ -145,6 +156,8 @@ class Offer(BaseModel):
     )
     # CDC 2.3 : prix en USD ou en CDF, au choix du vendeur.
     currency = models.CharField(max_length=3, choices=CURRENCY_CHOICES, default='USD')
+    # « Sur devis » (CDC 3.3) : alternative au prix. Vrai, `price` vaut 0 et n'est jamais exposé.
+    is_quote_only = models.BooleanField(default=False)
 
     # Champs spécifiques aux produits
     condition = models.CharField(max_length=20, choices=CONDITION_CHOICES, null=True, blank=True)

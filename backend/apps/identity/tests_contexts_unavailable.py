@@ -10,12 +10,15 @@ from rest_framework.test import APIClient
 from apps.moderation.models import Sanction
 
 from .models import Membership, Organization
+from . import capabilities
 from .tests_acting_context import ADMIN, ANALYST, CONTEXTS_URL, EDITOR, OWNER, join, make_org, make_user
+from apps.identity.testing import set_org_status
 
 UNAVAILABLE_KEYS = {
     'type', 'id', 'name', 'role', 'org_type', 'photo', 'capabilities', 'migrated_from_business', 'status',
+    'lifecycle_status', 'restrictions', 'lifecycle_origin',
 }
-SUSPENDED, ARCHIVED = Organization.STATUS_SUSPENDED, Organization.STATUS_ARCHIVED
+SUSPENDED, ARCHIVED = 'SUSPENDED', 'ARCHIVED'
 
 
 class UnavailableBase(TestCase):
@@ -60,10 +63,25 @@ class UnavailableContractTests(UnavailableBase):
                     self.assertEqual(len(body['unavailable']), 1)
                     item = body['unavailable'][0]
                     self.assertEqual(set(item), UNAVAILABLE_KEYS)
+                    # Capacités exerçables (ADR 0011 §4.2) : suspendue = `org.leave` et, selon le rôle, ce que la table
+                    # des capacités permises ouvre ; archivée = `org.leave` et `org.view_restrictions`.
+                    expected_caps = {
+                        'SUSPENDED': {'org.leave', 'org.archive', 'org.view_restrictions'},
+                        'ARCHIVED': {'org.leave', 'org.view_restrictions'},
+                    }[org_status] & set(capabilities.capabilities_for_role(role))
                     self.assertEqual(item, {
                         'type': 'ORGANIZATION', 'id': str(org.pk), 'name': 'Atelier X', 'role': role,
-                        'org_type': 'ONG', 'photo': None, 'capabilities': ['org.leave'],
+                        'org_type': 'ONG', 'photo': None, 'capabilities': sorted(expected_caps),
                         'migrated_from_business': False, 'status': org_status,
+                        'lifecycle_status': 'ARCHIVED' if org_status == ARCHIVED else 'ACTIVE',
+                        'restrictions': {
+                            'suspended': org_status == SUSPENDED,
+                            'measures': ['FULL_SUSPENSION'] if org_status == SUSPENDED else [],
+                        },
+                        'lifecycle_origin': (
+                            'CONNECTE_PLUS' if org_status == ARCHIVED and 'org.view_restrictions' in
+                            capabilities.capabilities_for_role(role) else None
+                        ),
                     })
 
     def test_order_is_case_insensitive_by_name(self):
@@ -98,13 +116,13 @@ class UnavailableContractTests(UnavailableBase):
     def test_reactivated_organization_moves_back_to_results(self):
         org = make_org(status=SUSPENDED)
         join(org, self.user, EDITOR)
-        Organization.objects.filter(pk=org.pk).update(status=Organization.STATUS_ACTIVE)
+        set_org_status(org.pk, 'ACTIVE')
         body = self.body()
         self.assertEqual(body['unavailable'], [])
         self.assertEqual(len(body['results']), 2)
 
     def test_no_reason_date_author_member_or_nif_leaks(self):
-        org = make_org(name='Sentinelle', status=SUSPENDED, nif='NIF-SECRET-987', suspension_reason='legal')
+        org = make_org(name='Sentinelle', status=SUSPENDED, nif='NIF-SECRET-987')
         join(org, self.user, OWNER)
         join(org, make_user('collegue'), ADMIN)
         response = self.client.get(CONTEXTS_URL)

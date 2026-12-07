@@ -11,6 +11,8 @@ rattrapage de la migration 0024.
 import importlib
 import io
 import uuid
+from apps.identity.lifecycle import legacy_status
+from apps.identity.testing import new_org
 from datetime import timedelta
 from unittest import mock
 
@@ -249,29 +251,28 @@ class CumulationTests(Base):
         self.staff = make_user('moderation', is_staff=True, is_superuser=True)
 
     def test_suspended_then_orphaned_then_restored_stays_suspended(self):
-        services.suspend_organization(self.staff, self.org.pk, 'moderation')
+        services.impose_restriction(self.staff, self.org.pk, 'FULL_SUSPENSION', 'other')
         services.set_account_active(self.owner.pk, False)
         organization = Organization.objects.get(pk=self.org.pk)
-        self.assertEqual((organization.status, organization.primary_admin_state), ('SUSPENDED', MISSING))
+        self.assertEqual((legacy_status(organization), organization.primary_admin_state), ('SUSPENDED', MISSING))
         services.set_account_active(self.owner.pk, True)
         organization.refresh_from_db()
-        self.assertEqual((organization.status, organization.primary_admin_state), ('SUSPENDED', OK))
-        self.assertEqual(organization.suspension_reason, 'moderation')
+        self.assertEqual((legacy_status(organization), organization.primary_admin_state), ('SUSPENDED', OK))
         self.assertFalse(self.is_public())
 
     def test_lifting_the_suspension_does_not_regularize_the_administration(self):
         services.set_account_active(self.owner.pk, False)
-        services.suspend_organization(self.staff, self.org.pk, 'legal')
-        services.reactivate_organization(self.staff, self.org.pk)
+        services.impose_restriction(self.staff, self.org.pk, 'FULL_SUSPENSION', 'other')
+        services.lift_all_suspensions(self.staff, self.org.pk, 'resolved')
         organization = Organization.objects.get(pk=self.org.pk)
-        self.assertEqual((organization.status, organization.primary_admin_state), ('ACTIVE', MISSING))
+        self.assertEqual((legacy_status(organization), organization.primary_admin_state), ('ACTIVE', MISSING))
         self.assertFalse(self.is_public())
 
     def test_last_primary_admin_leaving_an_archived_organization(self):
         services.archive_organization(self.owner, self.org.pk)
         services.leave_organization(self.owner, self.org.pk)
         organization = Organization.objects.get(pk=self.org.pk)
-        self.assertEqual((organization.status, organization.primary_admin_state), ('ARCHIVED', MISSING))
+        self.assertEqual((legacy_status(organization), organization.primary_admin_state), ('ARCHIVED', MISSING))
 
 
 class NoAutomaticPromotionTests(Base):
@@ -342,13 +343,13 @@ class SyncCommandTests(Base):
 
     def test_every_batch_and_every_status_is_visited(self):
         orphans = [
-            Organization.objects.create(name=f'Orpheline {i}', org_type='ONG', status=status)
+            new_org(status=status, name=f'Orpheline {i}', org_type='ONG')
             for i, status in enumerate(('ACTIVE', 'SUSPENDED', 'ARCHIVED'))
         ]
         with mock.patch.object(governance, 'SYNC_BATCH_SIZE', 1):
             self.assertEqual(services.sync_organization_governance().states_changed, 3)
         self.assertEqual([self.state(o) for o in orphans], [MISSING] * 3)
-        self.assertEqual([Organization.objects.get(pk=o.pk).status for o in orphans], ['ACTIVE', 'SUSPENDED', 'ARCHIVED'])
+        self.assertEqual([legacy_status(Organization.objects.get(pk=o.pk)) for o in orphans], ['ACTIVE', 'SUSPENDED', 'ARCHIVED'])
         self.assertEqual(self.state(), OK)
 
     def test_expired_nominations_are_expired(self):
@@ -411,9 +412,9 @@ class MigrationBackfillTests(TestCase):
     def test_backfill_marks_only_organizations_without_an_active_primary_admin(self):
         led = Organization.objects.create(name='Dirigée', org_type='ONG')
         Membership.objects.create(organization=led, user=make_user('actif'), role=OWNER)
-        inactive = Organization.objects.create(name='Inactif', org_type='ONG', status='SUSPENDED')
+        inactive = new_org(status='SUSPENDED', name='Inactif', org_type='ONG')
         Membership.objects.create(organization=inactive, user=make_user('inactif', is_active=False), role=OWNER)
-        revoked = Organization.objects.create(name='Parti', org_type='ONG', status='ARCHIVED')
+        revoked = new_org(status='ARCHIVED', name='Parti', org_type='ONG')
         Membership.objects.create(organization=revoked, user=make_user('parti'), role=OWNER, status='REVOKED')
         Membership.objects.create(organization=revoked, user=make_user('admin'), role=ADMIN)
         self.migration.mark_organizations_without_primary_admin(django_apps, None)
@@ -422,7 +423,7 @@ class MigrationBackfillTests(TestCase):
         for organization in (inactive, revoked):
             self.assertEqual(rows[organization.pk].primary_admin_state, MISSING)
             self.assertIsNotNone(rows[organization.pk].primary_admin_missing_since)
-        self.assertEqual(rows[inactive.pk].status, 'SUSPENDED')
+        self.assertEqual(legacy_status(rows[inactive.pk]), 'SUSPENDED')
 
 
 # --- Reprises de la relecture de B9 ------------------------------------------------------------------------------
@@ -515,5 +516,5 @@ class AccountDeletionTests(Base):
         self.assertEqual(self.state(), OK)  # fenêtre acceptée (ADR 0010 §11)
         self.assertEqual(services.sync_organization_governance().states_changed, 1)
         self.assertEqual(self.state(), MISSING)
-        self.assertEqual(Organization.objects.get(pk=self.org.pk).status, 'ARCHIVED')
+        self.assertEqual(legacy_status(Organization.objects.get(pk=self.org.pk)), 'ARCHIVED')
         self.assertEqual(self.state_audits(), ['old=OK; new=MISSING; cause=sync'])

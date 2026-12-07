@@ -13,6 +13,7 @@ from apps.marketplace.tests import make_test_image
 from . import services
 from .models import Report
 from .tests import ModerationTestBase
+from apps.identity.testing import new_org, set_org_status
 
 REPORTS = '/api/v1/moderation/reports/'
 ROLES = ('OWNER', 'ADMIN', 'EDITOR', 'ANALYST')
@@ -59,7 +60,7 @@ class OrganizationReportTests(ModerationTestBase):
         self.assertIsNone(services.resolve_target_author('offer', self.offer.id))  # plusieurs auteurs : pas d'auteur unique
 
     def test_suspended_organization_does_not_allow_reporting_its_own_offer(self):
-        Organization.objects.filter(pk=self.org.pk).update(status='SUSPENDED')
+        set_org_status(self.org.pk, 'SUSPENDED')
         self.assertEqual(self.report(self.members['EDITOR']).status_code, 400)
         self.assertEqual(self.report(self.reporter).status_code, 201)
 
@@ -107,8 +108,8 @@ class AuthorsEquivalenceTests(ModerationTestBase):
 
     def test_batch_definition_matches_acts_for_context_for_every_context_and_user(self):
         active = Organization.objects.create(name='Active', org_type='ENTREPRISE')
-        suspended = Organization.objects.create(name='Suspendue', org_type='ENTREPRISE', status='SUSPENDED')
-        archived = Organization.objects.create(name='Archivée', org_type='ENTREPRISE', status='ARCHIVED')
+        suspended = new_org(status='SUSPENDED', name='Suspendue', org_type='ENTREPRISE')
+        archived = new_org(status='ARCHIVED', name='Archivée', org_type='ENTREPRISE')
         users = {role: User.objects.create_user(email=f'q-{role}@example.com', password='x', full_name=role) for role in ROLES}
         former = User.objects.create_user(email='former@example.com', password='x', full_name='Ancien')
         for org in (active, suspended, archived):

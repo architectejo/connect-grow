@@ -17,7 +17,8 @@ from apps.common.images import sanitize_uploaded_field, validate_image_pixels, v
 from apps.common.models import BaseModel, SingletonSettingsModel
 
 from .capabilities import (
-    ROLE_ADMIN, ROLE_ANALYST, ROLE_CHOICES, ROLE_EDITOR, ROLE_MEMBER, ROLE_OWNER, SCOPE_CHOICES, SCOPE_ORGANIZATION,
+    LIFECYCLE_ACTIVE, LIFECYCLE_CHOICES, MEASURE_CHOICES, ROLE_ADMIN, ROLE_ANALYST, ROLE_CHOICES, ROLE_EDITOR,
+    ROLE_MEMBER, ROLE_OWNER, SCOPE_CHOICES, SCOPE_ORGANIZATION,
 )
 from .kyc_files import kyc_upload_to
 
@@ -485,14 +486,6 @@ class Organization(BaseModel):
     """Entreprise, boutique, ONG ou organisateur d'événements (ADR 0006, 4.2). Le nom n'est pas
     unique (A12). Aucune logique métier ici : elle vit dans les services."""
 
-    STATUS_ACTIVE = 'ACTIVE'
-    STATUS_SUSPENDED = 'SUSPENDED'
-    STATUS_ARCHIVED = 'ARCHIVED'
-    STATUS_CHOICES = (
-        (STATUS_ACTIVE, "Active"),
-        (STATUS_SUSPENDED, "Suspendue"),
-        (STATUS_ARCHIVED, "Archivée"),
-    )
     CREATION_REVIEW_NONE = 'NONE'
     CREATION_REVIEW_PENDING = 'PENDING'
     CREATION_REVIEW_CLEARED = 'CLEARED'
@@ -532,7 +525,19 @@ class Organization(BaseModel):
     # Adresse générale seulement : références par UUID vers `catalog`.
     city_id = models.UUIDField(null=True, blank=True, db_index=True)
     commune_id = models.UUIDField(null=True, blank=True, db_index=True)
-    status = models.CharField(max_length=12, choices=STATUS_CHOICES, default=STATUS_ACTIVE)
+    # Cycle de vie (ADR 0011 D1, D2) : axe indépendant des restrictions, de la gouvernance et de la revue de création
+    # (règle 8). Plus aucun statut unique : une organisation peut être archivée ET suspendue ET sans administrateur
+    # principal. Écrit par les services de cycle de vie seulement (jamais par l'API ni par l'admin).
+    lifecycle_status = models.CharField(max_length=12, choices=LIFECYCLE_CHOICES, default=LIFECYCLE_ACTIVE)
+    lifecycle_changed_at = models.DateTimeField(default=timezone.now)
+    # Code de la dernière transition (`lifecycle.REASON_*`) : réduit à une origine pour les seuls administrateurs.
+    lifecycle_reason = models.CharField(max_length=30, blank=True, default='')
+    closure_effective_at = models.DateTimeField(null=True, blank=True)
+    # Résumé des restrictions EFFECTIVES, recalculé sous verrou à chaque pose, levée ou expiration
+    # (`restrictions.refresh_restriction_summary`) : codes de mesure triés, séparés par des virgules. Lu en Python,
+    # jamais filtré en SQL. `public_visibility_blocked` (suspension totale ou visibilité masquée) l'est, lui.
+    active_restriction_measures = models.CharField(max_length=255, blank=True, default='')
+    public_visibility_blocked = models.BooleanField(default=False)
     # Revue de création (ADR 0010 D8) : état propre, indépendant du statut (règle 8) ; PENDING = absente de l'annuaire
     # et des pages publiques jusqu'à la levée par le personnel. Jamais exposé avec sa cause (seuil caché, Q22).
     creation_review_status = models.CharField(
@@ -548,8 +553,6 @@ class Organization(BaseModel):
         max_length=10, choices=PRIMARY_ADMIN_STATE_CHOICES, default=PRIMARY_ADMIN_OK,
     )
     primary_admin_missing_since = models.DateTimeField(null=True, blank=True)
-    # Motif normalisé, jamais de texte libre.
-    suspension_reason = models.CharField(max_length=30, blank=True, default='')
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
     )
@@ -559,13 +562,13 @@ class Organization(BaseModel):
 
     class Meta:
         indexes = [
-            models.Index(fields=['status', 'org_type'], name='org_status_type'),
+            models.Index(fields=['lifecycle_status', 'org_type'], name='org_lifecycle_type'),
             models.Index(fields=['name'], name='org_name'),
             models.Index(fields=['creation_review_status'], name='org_creation_review'),
             models.Index(fields=['primary_admin_state', 'primary_admin_missing_since'], name='org_primary_admin_state'),
         ]
         permissions = [
-            ('suspend_organization', "Peut suspendre et réactiver une organisation"),
+            ('archive_organization_staff', "Peut archiver une organisation par décision du personnel"),
             ('review_organization_creation', "Peut lever la revue de création d'une organisation"),
             ('set_assurance_level', "Peut fixer le niveau d'assurance d'une organisation"),
         ]
@@ -587,6 +590,158 @@ class OrganizationCategory(BaseModel):
 
     class Meta:
         unique_together = ('organization', 'category_id')
+
+
+class RestrictionCategory(BaseModel):
+    """Catégorie de restriction (Q33), configurable dans le back-office (règle 11, ADR 0011 §4.3). Retrait par
+    `is_active = False` : une catégorie retirée reste lisible sur les restrictions passées (`PROTECT`)."""
+
+    code = models.CharField(max_length=40, unique=True)
+    label = models.CharField(max_length=120)
+    # Texte compréhensible, affiché aux administrateurs de l'organisation (« Ce que cela veut dire »).
+    explanation = models.TextField(blank=True, validators=[MaxLengthValidator(1000)])
+    default_required_action = models.CharField(max_length=30, default='CONTACT_SUPPORT')
+    position = models.PositiveSmallIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+    # Correspondance des anciens motifs de suspension : migration seulement.
+    legacy_code = models.CharField(max_length=30, blank=True, default='')
+
+    class Meta:
+        ordering = ('position', 'code')
+        verbose_name = "Catégorie de restriction"
+        verbose_name_plural = "Catégories de restriction"
+
+    def __str__(self):
+        return self.label
+
+
+class OrganizationRestriction(BaseModel):
+    """Restriction posée sur une organisation (ADR 0011 D3, §4.4) : suspension totale ou mesure ciblée. Plusieurs
+    restrictions actives coexistent, même de même mesure : lever l'une ne lève pas l'autre (Q17). Jamais supprimée
+    par l'application (historique). Aucune unicité conditionnelle : invariants en service, sous verrou d'organisation.
+    `internal_note` : PERSONNEL SEUL, jamais dans une réponse d'API, l'audit, l'outbox, une notification ni un journal."""
+
+    STATUS_ACTIVE = 'ACTIVE'
+    STATUS_LIFTED = 'LIFTED'
+    STATUS_EXPIRED = 'EXPIRED'
+    STATUS_CHOICES = (
+        (STATUS_ACTIVE, "En vigueur"),
+        (STATUS_LIFTED, "Levée"),
+        (STATUS_EXPIRED, "Échue"),
+    )
+    DISCLOSURE_STANDARD = 'STANDARD'
+    DISCLOSURE_LIMITED = 'LIMITED'
+    DISCLOSURE_CHOICES = (
+        (DISCLOSURE_STANDARD, "Standard"),
+        (DISCLOSURE_LIMITED, "Divulgation limitée"),
+    )
+    ACTION_NONE = 'NONE'
+    ACTION_CONTACT_SUPPORT = 'CONTACT_SUPPORT'
+    ACTION_SUBMIT_DOCUMENTS = 'SUBMIT_DOCUMENTS'
+    ACTION_REGULARIZE_GOVERNANCE = 'REGULARIZE_GOVERNANCE'
+    ACTION_REMOVE_CONTENT = 'REMOVE_CONTENT'
+    ACTION_UPDATE_PROFILE = 'UPDATE_PROFILE'
+    ACTION_AWAIT_REVIEW = 'AWAIT_REVIEW'
+    ACTION_CHOICES = (
+        (ACTION_NONE, "Aucune"),
+        (ACTION_CONTACT_SUPPORT, "Contacter l'aide"),
+        (ACTION_SUBMIT_DOCUMENTS, "Fournir des pièces"),
+        (ACTION_REGULARIZE_GOVERNANCE, "Régulariser l'administration"),
+        (ACTION_REMOVE_CONTENT, "Retirer un contenu"),
+        (ACTION_UPDATE_PROFILE, "Mettre à jour le profil"),
+        (ACTION_AWAIT_REVIEW, "Attendre l'examen"),
+    )
+    APPEAL_NONE = 'NONE'
+    APPEAL_SUPPORT_REQUEST = 'SUPPORT_REQUEST'
+    APPEAL_CHOICES = (
+        (APPEAL_NONE, "Aucun recours"),
+        (APPEAL_SUPPORT_REQUEST, "Demande à l'aide"),
+    )
+    SOURCE_STAFF = 'staff'
+    SOURCE_REPORT = 'report'
+    SOURCE_GOVERNANCE = 'governance'
+    SOURCE_RESTORATION = 'restoration'
+    SOURCE_LEGACY_STATUS = 'legacy_status'
+    SOURCE_CHOICES = (
+        (SOURCE_STAFF, "Personnel"),
+        (SOURCE_REPORT, "Signalement"),
+        (SOURCE_GOVERNANCE, "Gouvernance"),
+        (SOURCE_RESTORATION, "Restauration"),
+        (SOURCE_LEGACY_STATUS, "Ancien statut"),
+    )
+
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='restrictions')
+    measure = models.CharField(max_length=30, choices=MEASURE_CHOICES)
+    scope_type = models.CharField(max_length=20, choices=SCOPE_CHOICES, default=SCOPE_ORGANIZATION)
+    scope_id = models.UUIDField(null=True, blank=True)
+    category = models.ForeignKey(RestrictionCategory, on_delete=models.PROTECT, related_name='restrictions')
+    # Aucune donnée personnelle d'un tiers (consigne du formulaire, revue de sécurité).
+    communicated_reason = models.CharField(max_length=500, blank=True, default='')
+    disclosure = models.CharField(max_length=10, choices=DISCLOSURE_CHOICES, default=DISCLOSURE_STANDARD)
+    required_action = models.CharField(max_length=30, choices=ACTION_CHOICES, default=ACTION_CONTACT_SUPPORT)
+    required_action_detail = models.CharField(max_length=300, blank=True, default='')
+    appeal_mode = models.CharField(max_length=20, choices=APPEAL_CHOICES, default=APPEAL_SUPPORT_REQUEST)
+    appeal_deadline = models.DateTimeField(null=True, blank=True)
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=STATUS_ACTIVE)
+    starts_at = models.DateTimeField(default=timezone.now)
+    ends_at = models.DateTimeField(null=True, blank=True)
+    source_type = models.CharField(max_length=20, choices=SOURCE_CHOICES, default=SOURCE_STAFF)
+    # Identifiant d'un signalement ou d'une demande de restauration : UUID, sans clé étrangère.
+    source_id = models.UUIDField(null=True, blank=True)
+    internal_note = models.TextField(blank=True, default='', validators=[MaxLengthValidator(2000)])
+    imposed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    lifted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    lifted_at = models.DateTimeField(null=True, blank=True)
+    lift_reason = models.CharField(max_length=30, blank=True, default='')
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                check=(
+                    models.Q(scope_type=SCOPE_ORGANIZATION, scope_id__isnull=True)
+                    | (~models.Q(scope_type=SCOPE_ORGANIZATION) & models.Q(scope_id__isnull=False))
+                ),
+                name='orgrestr_scope_consistent',
+            ),
+        ]
+        indexes = [
+            models.Index(fields=['organization', 'status'], name='orgrestr_org_status'),
+            models.Index(fields=['status', 'ends_at'], name='orgrestr_status_ends'),
+        ]
+        permissions = [
+            ('impose_organizationrestriction', "Peut restreindre ou suspendre une organisation"),
+            ('lift_organizationrestriction', "Peut lever la restriction d'une organisation"),
+        ]
+        verbose_name = "Restriction d'organisation"
+        verbose_name_plural = "Restrictions d'organisation"
+
+    def __str__(self):
+        return f"Restriction {self.measure} ({self.status})"
+
+
+class OrganizationLifecycleTransition(BaseModel):
+    """Historique append-only du cycle de vie d'une organisation (ADR 0011 §4.5) : aucune mise à jour ni suppression
+    par l'application (admin en lecture seule). Survit à une purge éventuelle de l'`AuditLog`."""
+
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='lifecycle_transitions')
+    from_status = models.CharField(max_length=12)
+    to_status = models.CharField(max_length=12)
+    reason = models.CharField(max_length=30)
+    actor = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    # Demande de restauration ou de fermeture à l'origine de la transition (UUID).
+    request_id = models.UUIDField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['organization', 'created_at'], name='orglc_org_created')]
+
+    def __str__(self):
+        return f"{self.from_status} -> {self.to_status} ({self.reason})"
 
 
 class Membership(BaseModel):

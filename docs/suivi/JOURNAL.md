@@ -249,3 +249,20 @@ Une entrée par tâche terminée ou décision prise, la plus récente en haut.
 - **Anomalies** : (mineure) le 429 de `org_create_burst` révèle la durée de la fenêtre, reporté en C0-429 car `exception_handler.py` appartient à une autre session non commitée ; (cosmétiques) contrat §7.6 et §7.3.4 alignés sur le comportement par le chef de projet.
 - **Cas navigateur seul** (focus, drawer mobile, lecteurs d'écran, bfcache, copie du lien) et MySQL : listés dans le rapport, à rejouer avant production.
 - **L1-01 est clôturée** (hors F3, en pause). Suite : L1-17.
+
+## 2026-12-07 — Première vague de la démonstration client
+
+Consigne de l'utilisateur : développeurs seuls jusqu'à la démo ; relecture, audit, recette et design formel reportés.
+
+- **L1-17-B1** (dev-backend) : cycle de vie et suspension totale des organisations, migrations 0025-0026, retour arrière rejoué.
+- **DEMO-A** : page publique d'organisation, suivi, publications (app `follows`, front).
+- **DEMO-B** : « Sur devis », type de vendeur, recherche et tris, partage.
+- **DEMO-C** (dev-paiements, dev-frontend) : plans, paiements avec faux fournisseur, promotions « Sponsorisé ». `payments.Transaction` supprimé (migration 0002, refusée si la table n'est pas vide).
+- **Données de démo** : `seed_demo`, guide `docs/DEMO.md`.
+- **Vérifié** : 2557 tests backend (agent d'intégration), 447 relancés par le chef de projet (payments, follows, common), 1438 tests front, lint sans erreur, build ; achat de promotion joué sur un serveur réel (succès puis échec).
+- Les modifications non commitées de l'autre session (`settings*.py`, `.env.example`, `locking.py`, `exception_handler.py`, `openapi.py`, `tests_c0.py`, ADR 0009) sont commitées ici : le code en dépend.
+
+### À faire après la démo (obligatoire avant tout paiement réel ou mise en ligne)
+- Audit sécurité : paiements, suivi et publications, cycle de vie (dont lecture des pièces de vérification sous suspension).
+- Relecture de tout le lot, dont l'exception au test de frontières (`identity.0025` dépend de `moderation.0005`) et le lien WhatsApp `api.whatsapp.com`.
+- Recette QA, essais en navigateur, aperçus de partage côté serveur, quotas des plans non appliqués, ADR 0009 toujours « proposé ».

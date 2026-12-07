@@ -132,7 +132,9 @@ class ContextListView(APIView):
 
     @extend_schema(
         description=(
-            "Contextes activables (`results`) et organisations suspendues ou archivées du compte (`unavailable`). "
+            "Contextes activables (`results`) et organisations suspendues, en fermeture ou archivées du compte "
+            "(`unavailable`, 12 clés). Chaque élément `ORGANIZATION` de `results` porte `lifecycle_status`, `restrictions` "
+            "(`{suspended, measures}`) et `restricted_capabilities` ; `capabilities` ne liste que ce qui est exerçable. "
             "Chaque élément `ORGANIZATION` de `results` porte, quel que soit le rôle, `governance` : "
             "`{primary_admin_state: OK | MISSING, under_review: booléen}`. `MISSING` : administration à régulariser."
         ),
@@ -152,10 +154,22 @@ class ContextListView(APIView):
             data = serialize(item)
             if item.type == CONTEXT_ORGANIZATION:
                 data['governance'] = governance_block(item.under_review, item.primary_admin_state)  # contrat §7.6
+                # Contrat L1-17 §1.2 : cycle de vie, restrictions, capacités retirées par les seules mesures ciblées.
+                data['lifecycle_status'] = item.lifecycle_status
+                data['restrictions'] = {'suspended': item.suspended, 'measures': list(item.measures)}
+                data['restricted_capabilities'] = list(item.restricted_capabilities)
+            return data
+
+        def serialize_unavailable(item):
+            # Exactement 12 clés (contrat L1-17 §1.2) : jamais de catégorie, de motif, de date, d'auteur ni de membre.
+            data = serialize(item)
+            data['lifecycle_status'] = item.lifecycle_status
+            data['restrictions'] = {'suspended': item.suspended, 'measures': list(item.measures)}
+            data['lifecycle_origin'] = item.lifecycle_origin
             return data
 
         results = [serialize_result(item) for item in get_contexts_for_user(request.user)]
-        unavailable = [serialize(item) for item in get_unavailable_organizations(request.user)]
+        unavailable = [serialize_unavailable(item) for item in get_unavailable_organizations(request.user)]
         response = Response({
             'count': len(results), 'next': None, 'previous': None, 'results': results, 'unavailable': unavailable,
         })

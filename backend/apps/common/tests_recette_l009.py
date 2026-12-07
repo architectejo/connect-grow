@@ -228,7 +228,7 @@ class RoleMatrixTests(RecetteBase):
             with self.subTest(role=role):
                 self.assertEqual(self.api(self.team[role]).post(f'{ORGS}{self.org.pk}/archive/').status_code, 403)
         self.org.refresh_from_db()
-        self.assertEqual(self.org.status, Organization.STATUS_ACTIVE)
+        self.assertEqual(self.org.lifecycle_status, 'ACTIVE')
         self.assertEqual(self.api(self.team[OWNER]).post(f'{ORGS}{self.org.pk}/archive/').status_code, 200)
         self.assertTrue(AuditLog.objects.filter(action='ORG_ARCHIVED', actor=self.team[OWNER]).exists())
 
@@ -392,7 +392,14 @@ class VerificationRulesTests(RecetteBase):
         from apps.common.tests_privacy import iter_routes
         names = [str(pattern) for pattern in iter_routes()]
         offenders = [n for n in names if any(w in n.lower() for w in ('plan', 'subscription', 'upgrade', 'buy-badge'))]
-        self.assertEqual(offenders, [], offenders)
+        # L1-11 (DEMO-C) : seul le catalogue public des plans existe, et il est en LECTURE SEULE ; il n'écrit ni rôle ni
+        # pièce (étanchéité d'un achat : `apps.payments.tests_plans.EntitlementIsNotAPermissionTests`).
+        self.assertEqual(offenders, ['api/v1/entitlements/plans/'], offenders)
+        for method in ('post', 'put', 'patch', 'delete'):
+            for client in (self.api(), self.api(self.team[OWNER])):
+                with self.subTest(method=method):
+                    response = getattr(client, method)('/api/v1/entitlements/plans/', {})
+                    self.assertEqual(response.status_code, 405)
 
 
 # --- Règle 4 : notes par contexte, hors classement ------------------------------------------------
@@ -484,7 +491,7 @@ class UnavailableOrganizationTests(RecetteBase):
     def test_suspension_closes_the_context_hides_offers_and_keeps_data_and_leave(self):
         offer = self.org_offer()
         self.assertEqual(self.api().get(f'{POSTS}{offer.pk}/').status_code, 200)
-        identity_services.suspend_organization(self.staff_with_perm(), self.org.pk, next(iter(identity_services.SUSPENSION_REASONS)))
+        identity_services.impose_restriction(self.staff_with_perm(), self.org.pk, 'FULL_SUSPENSION', 'other')
         dispatch_outbox_now()
         member = self.team[OWNER]
         self.assertEqual(self.code(self.publish(member, ctx('ORGANIZATION', self.org.pk))), 'DENY_SECURITY')
@@ -496,38 +503,38 @@ class UnavailableOrganizationTests(RecetteBase):
         self.assertEqual(self.api(self.team[EDITOR]).post(f'{ORGS}{self.org.pk}/leave/').status_code, 204)
         self.assertTrue(Offer.objects.filter(pk=offer.pk).exists())
         # La réactivation par le personnel rend tout, sans réactiver un ancien membre.
-        identity_services.reactivate_organization(self.staff_with_perm(), self.org.pk)
+        identity_services.lift_all_suspensions(self.staff_with_perm(), self.org.pk, 'resolved')
         dispatch_outbox_now()
         self.assertEqual(self.api().get(f'{POSTS}{offer.pk}/').status_code, 200)
         self.assertEqual(Membership.objects.get(organization=self.org, user=self.team[EDITOR]).status, 'REVOKED')
 
     def staff_with_perm(self):
         from django.contrib.auth.models import Permission
-        perm = Permission.objects.get(codename='suspend_organization')
+        perm = Permission.objects.filter(codename__in=['impose_organizationrestriction', 'lift_organizationrestriction'])
         user, _ = User.objects.get_or_create(
             email='mod@example.com', defaults={'full_name': 'Moderateur', 'is_staff': True})
-        user.user_permissions.add(perm)
+        user.user_permissions.add(*perm)
         return User.objects.get(pk=user.pk)
 
     def test_only_staff_with_the_permission_can_suspend(self):
         for user in (self.team[OWNER], self.staff, self.outsider):
             with self.assertRaises(Exception) as caught:
-                identity_services.suspend_organization(user, self.org.pk, next(iter(identity_services.SUSPENSION_REASONS)))
+                identity_services.impose_restriction(user, self.org.pk, 'FULL_SUSPENSION', 'other')
             self.assertEqual(caught.exception.status_code, 403)
         self.org.refresh_from_db()
-        self.assertEqual(self.org.status, 'ACTIVE')
+        self.assertEqual(self.org.lifecycle_status, 'ACTIVE')
 
     def test_archived_organization_is_never_reactivated_by_staff_and_closes_every_write(self):
         self.api(self.team[OWNER]).post(f'{ORGS}{self.org.pk}/archive/')
         with self.assertRaises(Exception):
-            identity_services.reactivate_organization(self.staff_with_perm(), self.org.pk)
+            identity_services.lift_all_suspensions(self.staff_with_perm(), self.org.pk, 'resolved')
         self.assertEqual(self.code(self.publish(self.team[OWNER], ctx('ORGANIZATION', self.org.pk))), 'DENY_OBJECT_STATE')
         patch = self.api(self.team[OWNER]).patch(f'{ORGS}{self.org.pk}/', {'description': 'x y z'}, format='json')
         self.assertEqual(patch.status_code, 403)
         self.assertEqual(self.api(self.team[OWNER]).post(f'{ORGS}{self.org.pk}/archive/').status_code, 403)
 
     def test_suspended_organization_notifies_the_whole_team_not_the_outsider(self):
-        identity_services.suspend_organization(self.staff_with_perm(), self.org.pk, next(iter(identity_services.SUSPENSION_REASONS)))
+        identity_services.impose_restriction(self.staff_with_perm(), self.org.pk, 'FULL_SUSPENSION', 'other')
         dispatch_outbox_now()
         for role in ROLES:
             self.assertTrue(Notification.objects.filter(user=self.team[role]).exists(), role)

@@ -26,6 +26,11 @@ EXPECTED_PUBLIC = {
     ('get', 'api/v1/marketplace/posts/'),
     ('get', 'api/v1/marketplace/posts/<pk>/'),
     ('get', 'api/v1/marketplace/sellers/<context_type>/<context_id>/'),  # profil public d'un vendeur (ADR 0006, 9.7)
+    # Métadonnées de partage Open Graph (L1-09, DEMO-B) : lecture seule, données déjà publiques, même 404 pour tout refus.
+    ('get', 'api/v1/marketplace/sellers/<context_type>/<context_id>/share-meta/'),
+    ('get', 'api/v1/marketplace/posts/<pk>/share-meta/'),
+    ('get', 'api/v1/pages/organizations/<pk>/'),  # page publique d'organisation (DEMO-A)
+    ('get', 'api/v1/pages/organizations/<pk>/posts/'),  # fil public de l'organisation (DEMO-A)
     ('get', 'api/v1/moderation/forbidden-items/'),
     ('get', 'api/v1/moderation/forbidden-items/<pk>/'),
     ('get', 'api/v1/interactions/reviews/'),
@@ -38,6 +43,12 @@ EXPECTED_PUBLIC = {
     ('post', 'api/v1/accounts/logout/'),  # public : le refresh du corps prouve la session (L0-19)
     ('post', 'api/v1/accounts/otp/request/'),
     ('post', 'api/v1/accounts/password-reset/confirm/'),
+    # Paiements et promotions (DEMO-C) : webhook signé du fournisseur (public, authentifié par HMAC), catalogue des plans
+    # et des formules (lus en base), emplacements sponsorisés (aucune donnée personnelle).
+    ('post', 'api/v1/payments/webhooks/<provider>/'),
+    ('get', 'api/v1/entitlements/plans/'),
+    ('get', 'api/v1/promotions/packages/'),
+    ('get', 'api/v1/promotions/sponsored/'),
 }
 
 # Routes qui doivent figurer dans le parcours (garde contre un parcours qui raterait des vues).
@@ -146,7 +157,7 @@ class PermissionDefaultsTests(TestCase):
 # Tous les domaines (ADR 0002, R3) : aucun n'échappe au contrôle de découplage. Un nouveau module
 # doit être ajouté ici ; `test_every_installed_domain_is_covered` le rappelle.
 ALL_DOMAINS = {'catalog', 'identity', 'marketplace', 'visibility', 'reviews', 'messaging', 'notifications',
-               'moderation', 'payments', 'platform_core'}
+               'moderation', 'payments', 'platform_core', 'follows'}
 DECOUPLED_APPS = tuple(sorted(ALL_DOMAINS))
 APPS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -193,6 +204,10 @@ class DomainBoundariesTests(SimpleTestCase):
                     # Contraction T9-2 : `identity 0013` (suppression des profils) attend les gardes de `marketplace`
                     # et `visibility`, qui lisent les profils/organisations tant qu'ils existent.
                     if (label, name) == ('identity', '0013_remove_business_profile') and dep_label in ('marketplace', 'visibility'):
+                        continue
+                    # L1-17-B1 : dépendance d'ORDRE seulement. `moderation 0005` lit l'ancien `Organization.status` ; elle
+                    # doit s'exécuter avant que `identity 0025/0026` le retirent (aucune donnée de `moderation` lue ici).
+                    if (label, name, dep_label) == ('identity', '0025_organization_lifecycle_restrictions', 'moderation'):
                         continue
                     offenders.append(f'{label}.{name} -> {dep_label}.{dep_name}')
         self.assertEqual(offenders, [])
@@ -378,6 +393,8 @@ SCHEDULED_COMMANDS = {
     'purge_offer_trash', 'expire_offers', 'lift_expired_sanctions',
     'purge_otp_codes', 'refresh_daily_contacts', 'refresh_visibility_scores', 'purge_offer_views', 'dispatch_outbox', 'purge_outbox',
     'sync_seller_visibility', 'expire_invitations', 'sync_organization_governance',
+    'sync_organization_restrictions',
+    'expire_payments', 'poll_refunds', 'reconcile_payments', 'expire_entitlements', 'expire_promotions',
 }
 
 

@@ -88,6 +88,20 @@ def get_offer_ratings(offer_ids: Iterable) -> dict:
     return _summaries(rows, wanted, get_settings().min_reviews_to_display)
 
 
+def get_offer_ids_rated_at_least(minimum) -> list:
+    """Identifiants des offres dont la note AFFICHÉE (arrondie à 1 décimale, au moins `min_reviews_to_display`
+    avis visibles) atteint `minimum`. Sert le filtre EXPLICITE `min_rating` de la recherche (règle 4 : jamais
+    appliqué par défaut)."""
+    threshold = get_settings().min_reviews_to_display
+    rows = (
+        Review.objects.filter(is_hidden=False).order_by().values('offer_id')
+        .annotate(total=Sum('offer_rating'), n=Count('id')).filter(n__gte=max(threshold, 1))
+        .values_list('offer_id', 'total', 'n')
+    )
+    minimum = Decimal(str(minimum))
+    return [offer_id for offer_id, total, n in rows if Decimal(str(_rounded_average(total or 0, n))) >= minimum]
+
+
 def get_seller_ratings(context_type: str, context_ids: Iterable) -> dict:
     """Note vendeur de chaque contexte vendeur, `{context_id: RatingSummary}` (une requête). Seule
     la dernière note de chaque auteur compte (`counts_for_seller`) ; avis masqués exclus ; moyenne

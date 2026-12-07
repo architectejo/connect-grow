@@ -31,6 +31,7 @@ from apps.common.factories import make_test_image
 
 from .models import ContactEvent, Offer
 from .tests import MarketplaceTestBase
+from apps.identity.testing import set_org_status
 
 OWNER, ADMIN, EDITOR, ANALYST = 'OWNER', 'ADMIN', 'EDITOR', 'ANALYST'
 SENTINEL_PHONE = '+243811234567'
@@ -152,10 +153,10 @@ class CreationByContextTests(ContextBase):
 
     def test_suspended_and_archived_organizations_refuse(self):
         self.join(self.member, role=OWNER)
-        for org_status, code in ((Organization.STATUS_SUSPENDED, 'DENY_SECURITY'),
-                                 (Organization.STATUS_ARCHIVED, 'DENY_OBJECT_STATE')):
+        for org_status, code in (('SUSPENDED', 'DENY_SECURITY'),
+                                 ('ARCHIVED', 'DENY_OBJECT_STATE')):
             with self.subTest(status=org_status):
-                Organization.objects.filter(pk=self.org.pk).update(status=org_status)
+                set_org_status(self.org.pk, org_status)
                 response = self.create(self.member, ctx_header('ORGANIZATION', self.org.pk))
                 self.assertEqual((response.status_code, self.error_code(response)), (403, code))
         self.assertEqual(Offer.objects.count(), 0)
@@ -274,7 +275,7 @@ class ObjectAuthorizationTests(ContextBase):
     def test_suspended_organization_blocks_its_members(self):
         offer = self.org_offer(creator=self.member)
         self.join(self.member, role=OWNER)
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(self.org.pk, 'SUSPENDED')
         response = self.patch(self.member, offer, price=1)
         self.assertEqual((response.status_code, self.error_code(response)), (403, 'DENY_SECURITY'))
 
@@ -377,7 +378,7 @@ class ListsByContextTests(ContextBase):
             {'Offre active de l organisation'},
         )
         self.assertEqual(self.titles(self.client.get(url, {'seller': str(self.org.pk), 'seller_type': 'USER'})), set())
-        self.assertEqual(self.titles(self.client.get(url, {'seller': str(self.org.pk), 'seller_type': 'NOPE'})), set())
+        self.assertEqual(self.client.get(url, {'seller': str(self.org.pk), 'seller_type': 'NOPE'}).status_code, 400)
         self.assertEqual(self.titles(self.client.get(url, {'seller': str(uuid.uuid4())})), set())
         self.assertEqual(
             self.titles(self.client.get(url, {'seller': str(self.member.pk), 'seller_type': 'USER'})),
@@ -494,7 +495,7 @@ class SellerVisibilityTests(ContextBase):
         from apps.platform_core.registry import PermanentEventError
 
         offer = self.org_offer(creator=self.member)
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(self.org.pk, 'SUSPENDED')
         payload = {'context_type': 'ORGANIZATION', 'context_id': str(self.org.pk)}
         self.assertEqual(services.apply_seller_status_event(payload), 1)
         self.assertEqual(services.apply_seller_status_event(payload), 0)  # rejeu : rien à faire
@@ -510,7 +511,7 @@ class SellerVisibilityTests(ContextBase):
         self.join(self.member, role=OWNER)
         self.join(self.member, self.other_org, role=OWNER)
         suspended = self.org_offer(creator=self.member, title='Offre d une organisation suspendue')
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)  # sans événement
+        set_org_status(self.org.pk, 'SUSPENDED')  # sans événement
         user_offer = self.make_offer(title='Offre d un compte désactivé')
         User.objects.filter(pk=self.seller.pk).update(is_active=False)
         wrongly_hidden = self.org_offer(self.other_org, creator=self.member, seller_is_public=False, title='Cachée à tort')
@@ -545,7 +546,7 @@ class SellerVisibilityTests(ContextBase):
         # La création refuse déjà un compte restreint ; le calcul d'origine reste la source de vérité.
         self.join(self.member, role=OWNER)
         self.assertTrue(identity_services.is_seller_context_public('ORGANIZATION', self.org.pk))
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(self.org.pk, 'SUSPENDED')
         self.assertFalse(identity_services.is_seller_context_public('ORGANIZATION', self.org.pk))
 
 
@@ -585,6 +586,9 @@ class SellerObjectTests(ContextBase):
             'main_image', 'images', 'views_count', 'likes_count', 'shares_count', 'created_at', 'status', 'expires_at',
             'visibility_score', 'visibility_rank', 'offer_rating', 'seller_rating', 'is_favorited', 'favorites_count',
             'is_trending', 'is_sponsored', 'allowed_channels',
+            # DEMO-B (L1-05, L1-09) : champs additifs.
+            'is_quote_only', 'seller_type', 'seller_type_label', 'seller_org_type', 'seller_org_type_label',
+            'canonical_path', 'canonical_url',
         })
         for hidden in ('created_by', 'seller_is_public', 'seller_context_type', 'seller_context_id'):
             self.assertNotIn(hidden, data)

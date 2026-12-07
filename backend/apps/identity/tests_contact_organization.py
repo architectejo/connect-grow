@@ -20,6 +20,7 @@ from .models import (
     CONTACT_CONSENT_TEXT_VERSION, ContactConsent, ContactPoint, IdentitySettings, Membership, Organization,
     ProviderProfile, User,
 )
+from apps.identity.testing import set_org_status
 
 BASE = '/api/v1/accounts/contact-settings/'
 VERSION = CONTACT_CONSENT_TEXT_VERSION
@@ -142,7 +143,7 @@ class RolesTests(OrgContactBase):
         self.assert_code(self.put_phone(user, phone=ORG_NUMBER), 403, 'DENY_SECURITY')
 
     def test_a_suspended_organization_is_refused(self):
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(self.org.pk, 'SUSPENDED')
         self.assert_code(self.get(self.people['OWNER']), 403, 'DENY_SECURITY')
 
     def test_settings_are_isolated_between_contexts_of_one_account(self):
@@ -354,7 +355,7 @@ class AllowedChannelsTests(OrgContactBase):
         User.objects.filter(pk=self.people['OWNER'].pk).update(is_active=False)
         self.assertEqual(self.channels(), [])
         User.objects.filter(pk=self.people['OWNER'].pk).update(is_active=True)
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(self.org.pk, 'SUSPENDED')
         self.assertEqual(self.channels(), [])
 
     def test_the_result_has_an_entry_for_every_requested_context_and_costs_constant_queries(self):

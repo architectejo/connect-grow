@@ -25,6 +25,7 @@ from apps.visibility.models import DailyVisibilityCounter
 
 from .models import Offer
 from .tests_contexts import ANALYST, EDITOR, OWNER, ContextBase, _kyb_file, ctx_header
+from apps.identity.testing import new_org, set_org_status
 
 PROFILE_KEYS = {
     'context_type', 'context_id', 'display_name', 'photo', 'description', 'org_type', 'verified_claims',
@@ -212,10 +213,8 @@ class PublicProfileTests(ProfileBase):
 
 class UniformNotFoundTests(ProfileBase):
     def test_every_unavailable_context_gives_the_same_404(self):
-        archived = Organization.objects.create(name='Vieille orga', org_type='ONG', status=Organization.STATUS_ARCHIVED)
-        suspended = Organization.objects.create(
-            name='Orga suspendue', org_type='ONG', status=Organization.STATUS_SUSPENDED,
-        )
+        archived = new_org(status='ARCHIVED', name='Vieille orga', org_type='ONG')
+        suspended = new_org(status='SUSPENDED', name='Orga suspendue', org_type='ONG')
         other = User.objects.create_user(email='prov@example.com', password='x', full_name='Autre Prestataire')
         archived_provider = ProviderProfile.objects.create(
             user=other, display_name='Ancien profil', status=ProviderProfile.STATUS_ARCHIVED,
@@ -243,13 +242,13 @@ class UniformNotFoundTests(ProfileBase):
 
     def test_the_404_does_not_depend_on_what_exists(self):
         absent = self.client.get(profile_url('organization', uuid.uuid4())).content
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(self.org.pk, 'SUSPENDED')
         self.assertEqual(self.get('organization', self.org.pk).content, absent)
 
     def test_the_profile_comes_back_when_the_seller_is_public_again(self):
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(self.org.pk, 'SUSPENDED')
         self.assertEqual(self.get('organization', self.org.pk).status_code, 404)
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_ACTIVE)
+        set_org_status(self.org.pk, 'ACTIVE')
         self.assertEqual(self.get('organization', self.org.pk).status_code, 200)
 
     def test_a_person_or_provider_without_a_public_offer_has_no_public_page(self):
@@ -397,7 +396,7 @@ class SellerOffersListTests(ProfileBase):
 
     def test_offers_of_a_non_public_seller_are_not_listed(self):
         self.org_offer(creator=self.member)
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(self.org.pk, 'SUSPENDED')
         Offer.objects.filter(seller_context_id=self.org.pk).update(seller_is_public=False)
         dispatch_outbox_now()
         self.assertEqual(self.rows(seller=str(self.org.pk), seller_type='ORGANIZATION'), [])

@@ -17,6 +17,7 @@ from apps.platform_core.testing import dispatch_outbox_now
 
 from . import services
 from .models import Notification
+from apps.identity.testing import set_org_status
 
 URL = '/api/v1/interactions/notifications/'
 
@@ -120,7 +121,7 @@ class ApiContextTests(NotificationContextBase):
             user_id=self.owner.pk, notification_type=services.SYSTEM, title='x', content='c',
             context=('ORGANIZATION', self.org.pk),
         )
-        Organization.objects.filter(pk=self.org.pk).update(status='SUSPENDED')
+        set_org_status(self.org.pk, 'SUSPENDED')
         self.assertEqual(len(self.listing(self.owner).data), 1)
 
     def test_a_notification_of_an_organization_left_is_hidden_even_if_not_purged(self):
@@ -284,7 +285,7 @@ class StatusNotificationTests(NotificationContextBase):
         self.staff = self.staff_user()
 
     def test_suspension_and_reactivation_notify_the_whole_active_team(self):
-        identity_services.suspend_organization(self.staff, self.org.pk, 'moderation')
+        identity_services.impose_restriction(self.staff, self.org.pk, 'FULL_SUSPENSION', 'other')
         self.deliver()
         team = {self.owner.pk, self.admin.pk, self.editor.pk, self.analyst.pk}
         self.assertEqual({n.user_id for n in Notification.objects.all()}, team)
@@ -297,7 +298,7 @@ class StatusNotificationTests(NotificationContextBase):
         for member in (self.owner, self.editor, self.analyst):
             self.assertEqual(len(self.listing(member).data), 1)  # visible malgré la suspension
         Notification.objects.all().delete()
-        identity_services.reactivate_organization(self.staff, self.org.pk)
+        identity_services.lift_all_suspensions(self.staff, self.org.pk, 'resolved')
         self.deliver()
         self.assertEqual({n.title for n in Notification.objects.all()}, {'Organisation réactivée'})
         self.assertEqual({n.user_id for n in Notification.objects.all()}, team)
@@ -307,7 +308,7 @@ class StatusNotificationTests(NotificationContextBase):
         identity_services.revoke_member(self.owner, self.org.pk, self.editor.pk)
         User.objects.filter(pk=self.analyst.pk).update(is_active=False)
         self.settle()
-        identity_services.suspend_organization(self.staff, self.org.pk, 'legal')
+        identity_services.impose_restriction(self.staff, self.org.pk, 'FULL_SUSPENSION', 'other')
         self.deliver()
         self.assertEqual({n.user_id for n in Notification.objects.all()}, {self.owner.pk, self.admin.pk})
 
@@ -320,7 +321,7 @@ class StatusNotificationTests(NotificationContextBase):
 
     def test_no_active_member_means_nobody_is_notified_and_no_failure(self):
         User.objects.filter(pk__in=[self.owner.pk, self.admin.pk, self.editor.pk, self.analyst.pk]).update(is_active=False)
-        identity_services.suspend_organization(self.staff, self.org.pk, 'legal')
+        identity_services.impose_restriction(self.staff, self.org.pk, 'FULL_SUSPENSION', 'other')
         self.deliver()
         self.assertFalse(Notification.objects.exists())
         event = OutboxEvent.objects.filter(event_type='identity.seller_context_status_changed').latest('created_at')
@@ -381,7 +382,7 @@ class NonLeakTests(NotificationContextBase):
         identity_services.revoke_member(self.owner, self.org.pk, self.analyst.pk)
         doc = self.make_doc(RCCM)
         self.decide(doc, reviewer(), 'VALIDE')  # avant la suspension : on ne décide pas sur une organisation inactive
-        identity_services.suspend_organization(staff, self.org.pk, 'other')
+        identity_services.impose_restriction(staff, self.org.pk, 'FULL_SUSPENSION', 'other')
         self.deliver()
         types = (
             'identity.membership_changed', 'identity.seller_context_status_changed',

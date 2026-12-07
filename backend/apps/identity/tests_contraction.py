@@ -185,7 +185,7 @@ class ConvertedBaseTests(TransactionTestCase):
         Offer, Counter, Review = (apps.get_model(a, m) for a, m in (
             ('marketplace', 'Offer'), ('visibility', 'DailyVisibilityCounter'), ('reviews', 'Review')))
         return {
-            'organizations': sorted(Organization.objects.values_list('pk', 'name', 'status', 'legacy_business_profile_id')),
+            'organizations': sorted(Organization.objects.values_list('pk', 'name', 'legacy_business_profile_id')),
             'memberships': Membership.objects.count(), 'mappings': LegacyAccountMapping.objects.count(),
             'documents': sorted(KycDocument.objects.values_list('pk', 'organization_id', 'status', 'file')),
             'offers': sorted(Offer.objects.values_list('pk', 'seller_context_type', 'seller_context_id', 'created_by_id')),

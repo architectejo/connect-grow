@@ -95,18 +95,31 @@ class OfferSerializer(serializers.ModelSerializer):
     # Le Boost payant (lot 1) n'existe pas encore ; toujours False pour l'instant.
     is_sponsored = serializers.SerializerMethodField()
     allowed_channels = serializers.SerializerMethodField()
+    # « Sur devis » (L1-05) : alternative au prix ; `price` est alors null en lecture et interdit en écriture.
+    price = serializers.DecimalField(
+        max_digits=10, decimal_places=2, min_value=0, required=False, allow_null=True,
+        error_messages={'min_value': "Le prix ne peut pas être négatif."},
+    )
+    seller_type = serializers.SerializerMethodField()
+    seller_type_label = serializers.SerializerMethodField()
+    seller_org_type = serializers.SerializerMethodField()
+    seller_org_type_label = serializers.SerializerMethodField()
+    canonical_path = serializers.SerializerMethodField()
+    canonical_url = serializers.SerializerMethodField()
 
     class Meta:
         model = Offer
         fields = [
             'id', 'seller', 'seller_name', 'category', 'category_name',
             'commune', 'commune_name', 'post_type', 'title', 'description',
-            'price', 'currency', 'condition', 'stock', 'is_price_negotiable',
+            'price', 'is_quote_only', 'currency', 'condition', 'stock', 'is_price_negotiable',
             'is_exchangeable', 'main_image', 'images', 'views_count',
             'likes_count', 'shares_count', 'created_at',
             'status', 'expires_at', 'visibility_score', 'visibility_rank',
             'offer_rating', 'seller_rating', 'is_favorited', 'favorites_count', 'is_trending', 'is_sponsored',
             'is_hidden_by_moderation', 'allowed_channels',
+            'seller_type', 'seller_type_label', 'seller_org_type', 'seller_org_type_label',
+            'canonical_path', 'canonical_url',
         ]
         read_only_fields = [
             'is_hidden_by_moderation', 'seller', 'views_count', 'likes_count', 'shares_count',
@@ -188,6 +201,8 @@ class OfferSerializer(serializers.ModelSerializer):
 
     def to_representation(self, instance):
         data = super().to_representation(instance)
+        if instance.is_quote_only:
+            data['price'] = None
         # Le masquage par la modération n'est connu que du vendeur (L0-19), c'est-à-dire des comptes qui voient les
         # offres internes de ce contexte (`offer.view_internal` : pas un « Membre », ADR 0010 D2).
         self._cache(instance)  # charge `user_contexts` si l'objet est sérialisé seul
@@ -205,6 +220,31 @@ class OfferSerializer(serializers.ModelSerializer):
         if summary is None:
             return None
         return SellerSerializer(summary, context=self.context).data
+
+    def _seller_summary(self, obj):
+        return self._cache(obj)['sellers'].get((obj.seller_context_type, obj.seller_context_id))
+
+    def get_seller_type(self, obj):
+        return obj.seller_context_type
+
+    def get_seller_type_label(self, obj):
+        return services.SELLER_TYPE_LABELS.get(obj.seller_context_type)
+
+    def get_seller_org_type(self, obj):
+        summary = self._seller_summary(obj)
+        return summary.org_type if summary is not None else None
+
+    def get_seller_org_type_label(self, obj):
+        org_type = self.get_seller_org_type(obj)
+        return services.ORG_TYPE_LABELS.get(org_type, org_type) if org_type else None
+
+    def get_canonical_path(self, obj):
+        return services.offer_canonical_path(obj.id)
+
+    def get_canonical_url(self, obj):
+        if 'site_url' not in self.context:
+            self.context['site_url'] = services.get_public_site_url()
+        return f"{self.context['site_url']}{services.offer_canonical_path(obj.id)}"
 
     def get_seller_name(self, obj):
         summary = self._cache(obj)['sellers'].get((obj.seller_context_type, obj.seller_context_id))
@@ -235,6 +275,19 @@ class OfferSerializer(serializers.ModelSerializer):
         # CDC 3.2 : une offre porte au moins une photo (la principale).
         if self.instance is None and not attrs.get('main_image'):
             raise serializers.ValidationError({'main_image': "Une photo principale est requise."})
+        attrs = self._validate_price(attrs)
+        return attrs
+
+    def _validate_price(self, attrs):
+        """« Sur devis » : pas de prix (stocké 0, jamais exposé) ; sinon un prix est obligatoire."""
+        was_quote = self.instance.is_quote_only if self.instance is not None else False
+        quote = attrs.get('is_quote_only', was_quote)
+        if quote:
+            if attrs.get('price') is not None:
+                raise serializers.ValidationError({'price': "Une offre « Sur devis » n'a pas de prix."})
+            attrs['price'] = 0
+        elif attrs.get('price') is None and ('price' in attrs or self.instance is None or was_quote):
+            raise serializers.ValidationError({'price': "Indiquez un prix, ou cochez « Sur devis »."})
         return attrs
 
     def validate_category(self, value):

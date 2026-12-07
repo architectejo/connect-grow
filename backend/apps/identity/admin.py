@@ -26,7 +26,7 @@ from . import services
 from .permissions import REVIEW_KYC_PERMISSION
 from .models import (
     ContactConsent, HighAssuranceCategory, IdentitySettings, KycDocument, Membership, OtpCode,
-    Organization, OrganizationCreationReview, OrganizationDocumentRequirement, OrganizationInvitation,
+    Organization, OrganizationCreationReview, OrganizationRestriction, RestrictionCategory, OrganizationDocumentRequirement, OrganizationInvitation,
     PrimaryAdminNomination, ProviderProfile, User,
 )
 
@@ -238,13 +238,31 @@ class ReadOnlyAdmin(admin.ModelAdmin):
         return False
 
 
-class SuspensionReasonForm(forms.Form):
-    reason = forms.ChoiceField(
-        label="Motif", choices=[
-            ('moderation', "Modération"), ('verification', "Vérification"), ('legal', "Obligation légale"),
-            ('other', "Autre"),
-        ],
+class SuspensionForm(forms.Form):
+    """Suspension totale (ADR 0011) : catégorie configurable, motif communiqué, divulgation, note interne."""
+
+    category = forms.ChoiceField(label="Catégorie", choices=())
+    communicated_reason = forms.CharField(
+        label="Motif communiqué aux administrateurs", max_length=500, required=False, widget=forms.Textarea,
+        help_text="Ne mentionnez ni une autre personne, ni une sanction de compte, ni un moyen d'enquête.",
     )
+    disclosure = forms.ChoiceField(label="Divulgation", choices=OrganizationRestriction.DISCLOSURE_CHOICES)
+    internal_note = forms.CharField(
+        label="Note interne (personnel seul)", max_length=2000, required=False, widget=forms.Textarea,
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['category'].choices = [
+            (c.code, c.label) for c in RestrictionCategory.objects.filter(is_active=True)
+        ]
+
+
+class LiftSuspensionForm(forms.Form):
+    lift_reason = forms.ChoiceField(label="Motif de levée", choices=[
+        ('resolved', "Résolu"), ('appeal_upheld', "Recours accepté"), ('issued_in_error', "Posée par erreur"),
+        ('superseded', "Remplacée"), ('other', "Autre"),
+    ])
 
 
 class AssuranceLevelForm(forms.Form):
@@ -297,7 +315,7 @@ def _run_each(model_admin, request, queryset, func, noun="organisation(s)"):
 class OrganizationAdmin(ReadOnlyAdmin):
     """Lecture seule (ADR 0006, 11.4). Le personnel suspend et réactive par les actions ci-dessous, qui
     passent par les services (journal d'audit et événement de statut), réservées à la permission
-    `identity.suspend_organization`. Le nom et les coordonnées des membres ne sont pas affichés.
+    `identity.impose_organizationrestriction` et `identity.lift_organizationrestriction`. Le nom et les coordonnées des membres ne sont pas affichés.
 
     File de revue de création (ADR 0010 D8) : filtre « Revue de création : En revue » ; levée par l'action dédiée
     (permission `identity.review_organization_creation`, service audité). Le refus d'une organisation douteuse passe
@@ -307,17 +325,25 @@ class OrganizationAdmin(ReadOnlyAdmin):
     `identity.set_assurance_level`, groupe « Vérification », motif fermé, service audité)."""
 
     list_display = (
-        'name', 'org_type', 'status', 'creation_review_status', 'primary_admin_state', 'assurance_level', 'created_at',
+        'name', 'org_type', 'lifecycle_status', 'suspended', 'creation_review_status', 'primary_admin_state', 'assurance_level', 'created_at',
     )
-    list_filter = ('status', 'creation_review_status', 'primary_admin_state', 'assurance_level', 'org_type')
+    list_filter = ('lifecycle_status', 'public_visibility_blocked', 'creation_review_status', 'primary_admin_state', 'assurance_level', 'org_type')
     search_fields = ('name',)
     exclude = ('logo', 'nif', 'created_by', 'legacy_business_profile_id')
     actions = [
-        'suspend_selected', 'reactivate_selected', 'clear_creation_review_selected', 'set_assurance_level_selected',
+        'suspend_selected', 'lift_suspension_selected', 'clear_creation_review_selected',
+        'set_assurance_level_selected',
     ]
 
+    @admin.display(boolean=True, description="Suspendue")
+    def suspended(self, obj):
+        return services.get_restriction_summary(obj)['suspended']
+
     def has_suspend_permission(self, request):
-        return request.user.has_perm('identity.suspend_organization')
+        return request.user.has_perm(services.IMPOSE_PERMISSION)
+
+    def has_lift_permission(self, request):
+        return request.user.has_perm(services.LIFT_PERMISSION)
 
     def has_review_creation_permission(self, request):
         return services.has_verification_permission(request.user, services.REVIEW_CREATION_PERMISSION)
@@ -353,23 +379,26 @@ class OrganizationAdmin(ReadOnlyAdmin):
     def clear_creation_review_selected(self, request, queryset):
         self._run(request, queryset, lambda org: services.clear_organization_creation_review(request.user, org.pk))
 
-    @admin.action(description="Suspendre les organisations sélectionnées", permissions=['suspend'])
+    @admin.action(description="Suspendre (suspension totale) les organisations sélectionnées", permissions=['suspend'])
     def suspend_selected(self, request, queryset):
-        """Étape 1 : formulaire du motif normalisé ; étape 2 (`apply`) : suspension par le service."""
-        form = SuspensionReasonForm(request.POST if 'apply' in request.POST else None)
-        if 'apply' in request.POST and form.is_valid():
-            reason = form.cleaned_data['reason']
-            self._run(request, queryset, lambda org: services.suspend_organization(request.user, org.pk, reason))
-            return None
-        return TemplateResponse(request, 'admin/identity/suspend_reason.html', {
-            **self.admin_site.each_context(request), 'title': "Suspendre des organisations", 'form': form,
-            'organizations': queryset, 'opts': self.model._meta,
-            'selected': request.POST.getlist('_selected_action'),
-        })
+        return _action_form(
+            self, request, queryset, SuspensionForm, 'suspend_selected', "Suspendre des organisations", "Suspendre",
+            lambda data: self._run(request, queryset, lambda org: services.impose_restriction(
+                request.user, org.pk, 'FULL_SUSPENSION', data['category'],
+                communicated_reason=data['communicated_reason'], disclosure=data['disclosure'],
+                internal_note=data['internal_note'],
+            )),
+            intro="Ne mentionnez ni une autre personne, ni une sanction de compte, ni un moyen d'enquête.",
+        )
 
-    @admin.action(description="Réactiver les organisations sélectionnées", permissions=['suspend'])
-    def reactivate_selected(self, request, queryset):
-        self._run(request, queryset, lambda org: services.reactivate_organization(request.user, org.pk))
+    @admin.action(description="Lever la suspension des organisations sélectionnées", permissions=['lift'])
+    def lift_suspension_selected(self, request, queryset):
+        return _action_form(
+            self, request, queryset, LiftSuspensionForm, 'lift_suspension_selected', "Lever des suspensions", "Lever",
+            lambda data: self._run(
+                request, queryset, lambda org: services.lift_all_suspensions(request.user, org.pk, data['lift_reason']),
+            ),
+        )
 
     def _run(self, request, queryset, func):
         done = failed = 0
@@ -377,7 +406,7 @@ class OrganizationAdmin(ReadOnlyAdmin):
             try:
                 func(organization)
                 done += 1
-            except (ContextDenied, services.OrganizationError):
+            except (ContextDenied, services.OrganizationError, serializers.ValidationError):
                 failed += 1
         if done:
             self.message_user(request, f"{done} organisation(s) modifiée(s).", messages.SUCCESS)
@@ -391,8 +420,8 @@ class OrganizationCreationReviewAdmin(ReadOnlyAdmin):
     création, sans ouvrir le journal d'audit. Ni le nombre de créations du compte, ni le créateur, ni le NIF ne sont
     affichés. Levée par l'action dédiée (service audité, conflit d'intérêts contrôlé)."""
 
-    list_display = ('name', 'org_type', 'status', 'created_at')
-    list_filter = ('org_type', 'status')
+    list_display = ('name', 'org_type', 'lifecycle_status', 'created_at')
+    list_filter = ('org_type', 'lifecycle_status')
     search_fields = ('name',)
     ordering = ('created_at',)
     exclude = ('logo', 'nif', 'created_by', 'legacy_business_profile_id')
@@ -599,3 +628,14 @@ class IdentitySettingsAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
         if forbidden:  # défense en profondeur : un champ en lecture seule n'arrive normalement pas dans le formulaire
             raise PermissionDenied("Modification non autorisée de ces réglages.")
         super().save_model(request, obj, form, change)
+
+
+@admin.register(OrganizationRestriction)
+class OrganizationRestrictionAdmin(ReadOnlyAdmin):
+    """Restrictions en lecture seule ; la pose et la levée passent par les actions de `Organization` (services audités).
+    La note interne et l'auteur ne sont affichés qu'ici (personnel)."""
+
+    list_display = ('organization', 'measure', 'category', 'status', 'starts_at', 'ends_at')
+    list_filter = ('measure', 'status', 'category')
+    list_select_related = ('organization', 'category')
+    exclude = ('imposed_by', 'lifted_by')

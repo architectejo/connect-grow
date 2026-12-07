@@ -1209,3 +1209,89 @@ def order_by_relevance(queryset, near_commune_id=None, descending=True):
     if descending:
         return queryset.order_by(score.desc(), '-created_at', 'id')
     return queryset.order_by(score.asc(), 'created_at', 'id')
+
+
+# --- Partage : URL canoniques et métadonnées Open Graph (L1-05, L1-09) --------------------------------------
+
+SITE_NAME = "Connecte+"
+SHARE_LOCALE = 'fr_FR'
+SELLER_TYPE_LABELS = {CONTEXT_USER: "Particulier", CONTEXT_PROVIDER: "Prestataire", CONTEXT_ORGANIZATION: "Organisation"}
+ORG_TYPE_LABELS = {
+    'ENTREPRISE': "Entreprise", 'BOUTIQUE': "Boutique", 'ONG': "ONG", 'ORGANISATEUR_EVENEMENTS': "Organisateur d'événements",
+}
+
+
+def get_public_site_url() -> str:
+    """Base des URL absolues : réglage `public_site_url`, sinon `PUBLIC_SITE_URL`, sinon première origine CORS."""
+    from django.conf import settings as django_settings
+
+    url = MarketplaceSettings.get_solo().public_site_url.strip()
+    if not url:
+        url = (getattr(django_settings, 'PUBLIC_SITE_URL', '') or '').strip()
+    if not url:
+        origins = getattr(django_settings, 'CORS_ALLOWED_ORIGINS', None) or []
+        url = origins[0] if origins else ''
+    return url.rstrip('/')
+
+
+def offer_canonical_path(offer_id) -> str:
+    return f"/post/{offer_id}"
+
+
+def seller_canonical_path(context_type, context_id) -> str:
+    return f"/seller/{str(context_type).lower()}/{context_id}"
+
+
+def truncate_description(text: str, limit: int) -> str:
+    """Texte sur une ligne, d'au plus `limit` caractères ; « … » si coupé (coupe sur un mot quand c'est possible)."""
+    flat = ' '.join((text or '').split())
+    if len(flat) <= limit:
+        return flat
+    cut = flat[:limit - 1]
+    if ' ' in cut and flat[limit - 1] != ' ':
+        cut = cut.rsplit(' ', 1)[0]
+    return cut.rstrip(' ,;:.') + '…'
+
+
+@dataclass(frozen=True)
+class ShareMeta:
+    type: str
+    title: str
+    description: str
+    image_path: Optional[str]  # chemin relatif du média, rendu absolu par la vue
+    path: str  # chemin canonique, rendu absolu par la vue
+    extra: dict
+
+
+def get_offer_share_meta(offer_id) -> Optional[ShareMeta]:
+    """Métadonnées de partage d'une offre PUBLIQUE, ou None (404 uniforme) : inconnue, mal formée, en pause, vendue,
+    expirée (statut ou échéance passée), en corbeille, masquée par la modération, vendeur non public."""
+    parsed = parse_uuid(offer_id)
+    if parsed is None:
+        return None
+    offer = public_offers().filter(id=parsed, status=Offer.STATUS_ACTIVE).first()
+    if offer is None or (offer.expires_at is not None and offer.expires_at < timezone.now()):
+        return None
+    if offer.is_hidden_by_moderation:
+        return None
+    limit = MarketplaceSettings.get_solo().share_description_max_length
+    price = None if offer.is_quote_only else {'amount': f"{offer.price:.2f}", 'currency': offer.currency}
+    return ShareMeta(
+        type='offer', title=offer.title, description=truncate_description(offer.description, limit),
+        image_path=offer.main_image.url if offer.main_image else None, path=offer_canonical_path(offer.id),
+        extra={'price': price, 'is_quote_only': offer.is_quote_only},
+    )
+
+
+def get_seller_share_meta(context_type, context_id) -> Optional[ShareMeta]:
+    """Métadonnées de partage d'un vendeur public (mêmes règles de 404 que son profil public)."""
+    profile = get_public_seller_profile(context_type, context_id)
+    if profile is None:
+        return None
+    summary = profile.summary
+    limit = MarketplaceSettings.get_solo().share_description_max_length
+    return ShareMeta(
+        type='seller', title=summary.display_name, description=truncate_description(summary.description or '', limit),
+        image_path=summary.photo, path=seller_canonical_path(summary.context_type, summary.context_id),
+        extra={'org_type': summary.org_type},
+    )

@@ -22,6 +22,7 @@ from .models import (
     OrganizationDocumentRequirement, User,
 )
 from .tests_route_guard import collect_unguarded_write_routes
+from apps.identity.testing import new_org, set_org_status
 
 LOCMEM_CACHE = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'org-api-throttle'}}
 ORGS = '/api/v1/accounts/organizations/'
@@ -31,6 +32,7 @@ OWNER, ADMIN, EDITOR, ANALYST = capabilities.ROLE_OWNER, capabilities.ROLE_ADMIN
 INTERNAL_KEYS = {
     'id', 'name', 'org_type', 'description', 'logo', 'nif', 'city_id', 'commune_id', 'category_ids', 'status',
     'created_at', 'my_role', 'capabilities', 'migrated_from_business', 'verification', 'governance',
+    'lifecycle', 'restrictions', 'restricted_capabilities', 'name_locked',
 }
 VERIFICATION_KEYS = {'required', 'verified_claims', 'summary'}
 PUBLIC_KEYS = {
@@ -50,8 +52,8 @@ def make_user(label, **extra):
     return User.objects.create_user(email=f'{label}@example.com', password='x', **extra)
 
 
-def make_org(name='Atelier', org_type='ENTREPRISE', **extra):
-    return Organization.objects.create(name=name, org_type=org_type, **extra)
+def make_org(name='Atelier', org_type='ENTREPRISE', status='ACTIVE', **extra):
+    return new_org(status=status, name=name, org_type=org_type, **extra)
 
 
 def make_led_org(name='Atelier', org_type='ENTREPRISE', **extra):
@@ -335,9 +337,9 @@ class InternalTests(ApiBase):
 
     def test_suspended_and_archived_organizations(self):
         owner = self.login(self.members[OWNER])
-        Organization.objects.filter(pk=self.org.pk).update(status='SUSPENDED')
+        set_org_status(self.org.pk, 'SUSPENDED')
         self.assertDenied(owner.get(self.url), DENY_SECURITY)
-        Organization.objects.filter(pk=self.org.pk).update(status='ARCHIVED')
+        set_org_status(self.org.pk, 'ARCHIVED')
         self.assertDenied(owner.get(self.url), DENY_OBJECT_STATE)
         # non-membre d'abord, état ensuite : l'état n'est pas révélé à un tiers
         self.assertDenied(self.login(make_user('tiers')).get(self.url), DENY_RELATION)
@@ -446,11 +448,11 @@ class PatchTests(ApiBase):
         self.assertEqual(self.org.name, 'Atelier')
 
     def test_suspended_archived_and_restricted(self):
-        Organization.objects.filter(pk=self.org.pk).update(status='SUSPENDED')
+        set_org_status(self.org.pk, 'SUSPENDED')
         self.assertDenied(self.patch(name='Suspendue'), DENY_SECURITY)
-        Organization.objects.filter(pk=self.org.pk).update(status='ARCHIVED')
+        set_org_status(self.org.pk, 'ARCHIVED')
         self.assertDenied(self.patch(name='Archivée'), DENY_OBJECT_STATE)
-        Organization.objects.filter(pk=self.org.pk).update(status='ACTIVE')
+        set_org_status(self.org.pk, 'ACTIVE')
         Sanction.objects.create(user=self.members[OWNER], sanction_type='BANNISSEMENT', reason='x')
         self.assertDenied(self.patch(name='Banni'), DENY_SECURITY)
 
@@ -466,7 +468,7 @@ class PatchTests(ApiBase):
         response = self.patch(description='Ok', status='ARCHIVED', id=str(uuid.uuid4()), my_role=OWNER, verified_claims=['X'])
         self.assertEqual(response.status_code, 200)
         self.org.refresh_from_db()
-        self.assertEqual((self.org.status, response.json()['id']), ('ACTIVE', str(self.org.pk)))
+        self.assertEqual((self.org.lifecycle_status, response.json()['id']), ('ACTIVE', str(self.org.pk)))
 
     def test_name_is_locked_once_a_piece_is_validated(self):
         add_document(self.org, 'RCCM', KycDocument.STATUS_VALIDE)
@@ -660,7 +662,7 @@ class ArchiveAndLeaveTests(ApiBase):
         self.assertDenied(self.login(make_user('tiers')).post(self.base + 'archive/'), DENY_RELATION)
         self.assertEqual(APIClient().post(self.base + 'archive/').status_code, 401)
         self.org.refresh_from_db()
-        self.assertEqual(self.org.status, 'ACTIVE')
+        self.assertEqual(self.org.lifecycle_status, 'ACTIVE')
 
     def test_archiving_twice_is_refused_and_it_is_irreversible_by_the_api(self):
         self.as_(OWNER).post(self.base + 'archive/')
@@ -689,9 +691,9 @@ class ArchiveAndLeaveTests(ApiBase):
         self.assertEqual(self.as_(OWNER).post(self.base + 'leave/').status_code, 204)
 
     def test_leaving_is_allowed_on_a_suspended_or_archived_organization(self):
-        Organization.objects.filter(pk=self.org.pk).update(status='SUSPENDED')
+        set_org_status(self.org.pk, 'SUSPENDED')
         self.assertEqual(self.as_(EDITOR).post(self.base + 'leave/').status_code, 204)
-        Organization.objects.filter(pk=self.org.pk).update(status='ARCHIVED')
+        set_org_status(self.org.pk, 'ARCHIVED')
         self.assertEqual(self.as_(ANALYST).post(self.base + 'leave/').status_code, 204)
 
     def test_leave_is_allowed_to_a_restricted_account(self):

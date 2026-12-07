@@ -27,7 +27,9 @@ from apps.common.contexts import (
     DENY_RELATION, DENY_SECURITY, ActingContext, ContextDenied,
 )
 
-from . import capabilities
+from django.db.models import Q
+
+from . import capabilities, lifecycle
 from .models import Membership, Organization, ProviderProfile, User
 
 CONTEXT_HEADER = 'X-Context'
@@ -39,8 +41,8 @@ _VALID_TYPES = (CONTEXT_USER, CONTEXT_PROVIDER, CONTEXT_ORGANIZATION)
 # Messages uniformes : jamais de nom d'organisation ni d'information sur d'autres membres.
 MSG_MALFORMED = "Le contexte demandé est invalide."
 MSG_NOT_MEMBER = "Vous n'agissez pas pour ce contexte."
-MSG_SUSPENDED = "Cette organisation est suspendue."
-MSG_ARCHIVED = "Cette organisation est archivée."
+MSG_SUSPENDED = lifecycle.MSG_SUSPENDED
+MSG_ARCHIVED = lifecycle.MSG_ARCHIVED
 MSG_PROVIDER_ARCHIVED = "Ce profil de prestataire est archivé."
 MSG_FORBIDDEN = "Votre rôle ne permet pas cette action dans ce contexte."
 MSG_ACCOUNT_UNUSABLE = "Votre compte ne permet pas cette action."
@@ -77,19 +79,29 @@ def _provider_state(user_id, provider_id):
     return row[1]
 
 
+# Un contexte `X-Context` ne se résout que pour une organisation opérationnelle : la capacité n'est pas encore connue
+# au moment de la résolution, on applique donc la garde avec une capacité ordinaire (aucune des capacités permises
+# sous suspension, fermeture ou archivage). Les organisations indisponibles ne sont jamais des contextes activables
+# (contrat L1-17 §1.2) ; leurs capacités permises passent par `authorize_on`, par objet.
+_CONTEXT_PROBE_CAPABILITY = 'offer.publish'
+
+
 def _membership_state(user_id, organization_id):
-    """(rôle, statut de l'organisation, type de périmètre, identifiant de périmètre) pour une appartenance ACTIVE,
-    sinon None. Une requête (jointure)."""
+    """(rôle, cycle de vie, résumé des mesures, type de périmètre, identifiant de périmètre) pour une appartenance
+    ACTIVE, sinon None. Une requête (jointure)."""
     return Membership.objects.filter(
         user_id=user_id, organization_id=organization_id, status=Membership.STATUS_ACTIVE,
-    ).values_list('role', 'organization__status', 'scope_type', 'scope_id').first()
+    ).values_list(
+        'role', 'organization__lifecycle_status', 'organization__active_restriction_measures', 'scope_type', 'scope_id',
+    ).first()
 
 
-def _check_organization_status(org_status):
-    if org_status == Organization.STATUS_SUSPENDED:
-        raise ContextDenied(DENY_SECURITY, MSG_SUSPENDED)
-    if org_status == Organization.STATUS_ARCHIVED:
-        raise ContextDenied(DENY_OBJECT_STATE, MSG_ARCHIVED)
+def _check_organization_state(lifecycle_status, measures, capability=None):
+    """Garde d'état de l'organisation (`capabilities.organization_gate`, contrôles 2 et 3 de l'ordre) ; sans capacité
+    connue, la garde stricte du contexte (voir `_CONTEXT_PROBE_CAPABILITY`)."""
+    denial = lifecycle.gate_denial(capability or _CONTEXT_PROBE_CAPABILITY, lifecycle_status, measures)
+    if denial is not None:
+        raise denial
 
 
 def _ensure_actor_usable(user, capability=None):
@@ -130,8 +142,8 @@ def resolve_acting_context(user, raw_header=None, allow_restricted=False) -> Act
     state = _membership_state(user.pk, context_id)
     if state is None:
         raise ContextDenied(DENY_RELATION, MSG_NOT_MEMBER)
-    role, org_status, scope_type, scope_id = state
-    _check_organization_status(org_status)
+    role, lifecycle_status, measures, scope_type, scope_id = state
+    _check_organization_state(lifecycle_status, measures)
     return ActingContext(user.pk, CONTEXT_ORGANIZATION, context_id, role, scope_type=scope_type, scope_id=scope_id)
 
 
@@ -196,9 +208,9 @@ def authorize_on(
         state = _membership_state(user.pk, parsed) if parsed is not None else None
         if state is None:
             raise ContextDenied(DENY_RELATION, MSG_NOT_MEMBER)
-        _check_organization_status(state[1])
+        _check_organization_state(state[1], state[2], capability)
         ctx = ActingContext(
-            user.pk, CONTEXT_ORGANIZATION, parsed, state[0], scope_type=state[2], scope_id=state[3],
+            user.pk, CONTEXT_ORGANIZATION, parsed, state[0], scope_type=state[3], scope_id=state[4],
         )
     else:
         raise ContextDenied(DENY_CONTEXT, MSG_MALFORMED)
@@ -284,43 +296,62 @@ class AvailableContext:
     role: Optional[str]
     org_type: Optional[str]
     photo: Optional[str]  # URL relative du média, ou None
-    capabilities: tuple
+    capabilities: tuple  # capacités RÉELLEMENT exerçables (rôle, périmètre, cycle de vie, suspension, mesures)
     migrated_from_business: bool
-    status: str  # `results` : toujours ACTIVE ; `unavailable` : SUSPENDED ou ARCHIVED (explicite à la construction)
+    status: str  # `results` : toujours ACTIVE ; `unavailable` : dérivé (SUSPENDED ou ARCHIVED), déprécié (contrat §1.1)
     # Revue de création en cours (ADR 0010 D8) : lue pour la clé `governance` des seuls éléments ORGANIZATION de
-    # `results` (contrat §7.6) ; `unavailable` garde exactement ses 9 clés.
+    # `results` (contrat §7.6).
     under_review: bool = False
     # État de gouvernance (ADR 0010 D9) : même clé `governance`, mêmes éléments.
     primary_admin_state: str = Organization.PRIMARY_ADMIN_OK
+    # Cycle de vie et restrictions (ADR 0011, contrat L1-17 §1.2) : éléments ORGANIZATION seulement.
+    lifecycle_status: str = capabilities.LIFECYCLE_ACTIVE
+    measures: tuple = ()  # mesures des restrictions effectives, triées
+    suspended: bool = False
+    restricted_capabilities: tuple = ()  # retirées par les seules mesures ciblées (QD-1), disjointes de `capabilities`
+    lifecycle_origin: Optional[str] = None  # `MEMBERS`, `CONNECTE_PLUS`, `AUTOMATIC` ; nul sans `org.view_restrictions`
 
 
 # Colonnes lues pour décrire un contexte d'organisation (rien d'autre ; le type de périmètre règle les capacités affichées).
 _CONTEXT_FIELDS = (
     'role', 'scope_type', 'scope_id', 'organization__id', 'organization__name', 'organization__org_type',
     'organization__logo',
-    'organization__legacy_business_profile_id', 'organization__status', 'organization__creation_review_status',
+    'organization__legacy_business_profile_id', 'organization__lifecycle_status',
+    'organization__lifecycle_reason', 'organization__active_restriction_measures',
+    'organization__public_visibility_blocked', 'organization__creation_review_status',
     'organization__primary_admin_state',
 )
 
 
-def _membership_capabilities(membership) -> list:
-    """Capacités affichées pour une appartenance : celles du rôle que son périmètre permet d'exercer au niveau de
-    l'organisation, par la règle unique `capabilities.scope_allows` (sans périmètre visé = organisation entière). Un
-    périmètre `ORGANIZATION` les garde toutes ; un périmètre `CITY` ou `UNIT` ne garde que `org.leave` (fermé par
-    défaut, ADR 0010 D3) ; un périmètre mal formé ne garde, lui aussi, que `org.leave`."""
-    granted = capabilities.capabilities_for_context(CONTEXT_ORGANIZATION, membership.role)
-    holder = capabilities.Scope.of(membership.scope_type, membership.scope_id)
-    return [c for c in granted if capabilities.scope_allows(holder, c)]
+def _organization_context(membership, status_value) -> AvailableContext:
+    """Élément ORGANIZATION de `contexts/` : capacités exerçables par la MÊME règle que les routes
+    (`capabilities.exercisable_capabilities`), et celles que les seules mesures ciblées retirent."""
+    org = membership.organization
+    measures = capabilities.parse_measures(org.active_restriction_measures)
+    scope = (membership.scope_type, membership.scope_id)
+    origin = lifecycle.lifecycle_origin(org.lifecycle_reason) if lifecycle.role_sees_origin(membership.role) else None
+    return AvailableContext(
+        type=CONTEXT_ORGANIZATION, id=org.pk, name=org.name, role=membership.role, org_type=org.org_type,
+        photo=org.logo.url if org.logo else None,
+        capabilities=tuple(capabilities.exercisable_capabilities(membership.role, scope, org.lifecycle_status, measures)),
+        migrated_from_business=org.legacy_business_profile_id is not None, status=status_value,
+        under_review=org.creation_review_status == Organization.CREATION_REVIEW_PENDING,
+        primary_admin_state=org.primary_admin_state, lifecycle_status=org.lifecycle_status,
+        measures=tuple(sorted(measures)), suspended=capabilities.MEASURE_FULL_SUSPENSION in measures,
+        restricted_capabilities=tuple(capabilities.restricted_capabilities(membership.role, scope, measures)),
+        lifecycle_origin=origin,
+    )
 
 
 def get_contexts_for_user(user) -> list:
-    """Contextes que `user` peut activer : personnel, prestataire s'il est actif, organisations ACTIVE dont
-    il est membre actif (par nom). Deux requêtes, quel que soit le nombre d'organisations."""
+    """Contextes que `user` peut activer : personnel, prestataire s'il est actif, organisations OPÉRATIONNELLES dont il
+    est membre actif (cycle de vie `ACTIVE` ou `DORMANT` ET sans suspension totale ; une restriction ciblée ne retire pas
+    l'organisation), par nom. Deux requêtes, quel que soit le nombre d'organisations."""
     result = [AvailableContext(
         type=CONTEXT_USER, id=user.pk, name=user.full_name, role=None, org_type=None,
         photo=user.photo.url if user.photo else None,
         capabilities=tuple(capabilities.capabilities_for_context(CONTEXT_USER)), migrated_from_business=False,
-        status=Organization.STATUS_ACTIVE,
+        status='ACTIVE',
     )]
     provider = ProviderProfile.objects.filter(user_id=user.pk, status=ProviderProfile.STATUS_ACTIVE).first()
     if provider is not None:
@@ -328,44 +359,46 @@ def get_contexts_for_user(user) -> list:
             type=CONTEXT_PROVIDER, id=provider.pk, name=provider.display_name, role=None, org_type=None,
             photo=user.photo.url if user.photo else None,
             capabilities=tuple(capabilities.capabilities_for_context(CONTEXT_PROVIDER)),
-            migrated_from_business=False, status=Organization.STATUS_ACTIVE,
+            migrated_from_business=False, status='ACTIVE',
         ))
     memberships = (
         Membership.objects.filter(
-            user_id=user.pk, status=Membership.STATUS_ACTIVE, organization__status=Organization.STATUS_ACTIVE,
+            user_id=user.pk, status=Membership.STATUS_ACTIVE,
+            organization__lifecycle_status__in=capabilities.OPERATIONAL_LIFECYCLES,
         ).select_related('organization').only(*_CONTEXT_FIELDS).order_by(Lower('organization__name'), 'organization_id')
     )
     for membership in memberships:
-        org = membership.organization
-        result.append(AvailableContext(
-            type=CONTEXT_ORGANIZATION, id=org.pk, name=org.name, role=membership.role, org_type=org.org_type,
-            photo=org.logo.url if org.logo else None,
-            capabilities=tuple(_membership_capabilities(membership)),
-            migrated_from_business=org.legacy_business_profile_id is not None, status=Organization.STATUS_ACTIVE,
-            under_review=org.creation_review_status == Organization.CREATION_REVIEW_PENDING,
-            primary_admin_state=org.primary_admin_state,
-        ))
+        # La suspension se lit dans le résumé dénormalisé, en Python (jamais filtrée en SQL).
+        if capabilities.MEASURE_FULL_SUSPENSION in capabilities.parse_measures(
+            membership.organization.active_restriction_measures,
+        ):
+            continue
+        result.append(_organization_context(membership, 'ACTIVE'))
     return result
 
 
 def get_unavailable_organizations(user) -> list:
-    """Organisations SUSPENDED ou ARCHIVED dont `user` est membre ACTIF (ADR 0006, 9.1 : clé `unavailable`). Elles
-    ne sont jamais des contextes activables ; seule la capacité `org.leave` reste ouverte, quel que soit le rôle
-    (ADR 0006, 6.2). Une requête (jointure), tri par nom insensible à la casse puis identifiant. Ni motif, ni date,
-    ni auteur, ni liste de membres (CLAUDE.md, règle 10) : seul l'état est exposé."""
+    """Organisations dont `user` est membre ACTIF et qui sont en fermeture, archivées ou suspendues (contrat L1-17 §1.2,
+    clé `unavailable`). Elles ne sont jamais des contextes activables ; les capacités servies sont celles réellement
+    exerçables (`org.leave`, et selon l'état `org.view_restrictions`, `org.archive`…). Une requête (jointure), tri par nom
+    insensible à la casse puis identifiant. Ni motif, ni date, ni auteur, ni liste de membres (règle 10) : seuls l'état et
+    l'origine de la dernière transition (administrateurs seulement) sont exposés. Une organisation `ERASED` n'est jamais
+    servie."""
     memberships = (
         Membership.objects.filter(user_id=user.pk, status=Membership.STATUS_ACTIVE)
-        .exclude(organization__status=Organization.STATUS_ACTIVE)
+        .exclude(organization__lifecycle_status=capabilities.LIFECYCLE_ERASED)
+        .filter(
+            ~Q(organization__lifecycle_status__in=capabilities.OPERATIONAL_LIFECYCLES)
+            | Q(organization__public_visibility_blocked=True)
+        )
         .select_related('organization').only(*_CONTEXT_FIELDS)
         .order_by(Lower('organization__name'), 'organization_id')
     )
-    return [
-        AvailableContext(
-            type=CONTEXT_ORGANIZATION, id=m.organization.pk, name=m.organization.name, role=m.role,
-            org_type=m.organization.org_type, photo=m.organization.logo.url if m.organization.logo else None,
-            capabilities=(capabilities.CAP_ORG_LEAVE,),
-            migrated_from_business=m.organization.legacy_business_profile_id is not None,
-            status=m.organization.status,
-        )
-        for m in memberships
-    ]
+    result = []
+    for membership in memberships:
+        org = membership.organization
+        suspended = capabilities.MEASURE_FULL_SUSPENSION in capabilities.parse_measures(org.active_restriction_measures)
+        if org.lifecycle_status in capabilities.OPERATIONAL_LIFECYCLES and not suspended:
+            continue  # simple masquage de visibilité : l'organisation reste un contexte activable
+        result.append(_organization_context(membership, lifecycle.legacy_status(org)))
+    return result

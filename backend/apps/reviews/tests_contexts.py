@@ -17,6 +17,7 @@ from apps.platform_core.testing import dispatch_outbox_now
 from . import services
 from .models import Review
 from .tests import GOOD, REVIEWS_URL, ReviewsTestBase
+from apps.identity.testing import set_org_status
 
 OWNER, ADMIN, EDITOR, ANALYST = 'OWNER', 'ADMIN', 'EDITOR', 'ANALYST'
 SENTINEL_NAME = 'Sentinelle Membre'
@@ -94,7 +95,7 @@ class ReplyByRoleTests(ContextReviewBase):
     def test_suspended_and_archived_organizations_refuse_the_reply(self):
         review = self.org_review()
         for org_status, code in (('SUSPENDED', 'DENY_SECURITY'), ('ARCHIVED', 'DENY_OBJECT_STATE')):
-            Organization.objects.filter(pk=self.org.pk).update(status=org_status)
+            set_org_status(self.org.pk, org_status)
             with self.subTest(status=org_status):
                 response = self.reply(self.members[OWNER], review)
                 self.assertEqual((response.status_code, response.data['code']), (403, code))
@@ -279,7 +280,7 @@ class ReviewPostedRecipientsTests(ContextReviewBase):
 
     def test_suspended_organization_does_not_notify(self):
         self.post_review(self.org_offer())
-        Organization.objects.filter(pk=self.org.pk).update(status='SUSPENDED')
+        set_org_status(self.org.pk, 'SUSPENDED')
         dispatch_outbox_now()
         self.assertFalse(Notification.objects.exists())
 

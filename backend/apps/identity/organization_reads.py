@@ -74,6 +74,14 @@ def get_organization_governance(organization) -> dict:
     )
 
 
+def is_name_locked(organization) -> bool:
+    """Vrai si `PATCH name` renverrait `409 name_locked_by_verification` : une pièce de l'organisation est validée ou en
+    cours d'examen (contrat L1-17 §1.1). Une requête."""
+    return KycDocument.objects.filter(
+        organization=organization, status__in=(KycDocument.STATUS_VALIDE, KycDocument.STATUS_EN_ATTENTE),
+    ).exists()
+
+
 def get_organization_limits() -> dict:
     """Limites informatives pour le front (il ne code aucune limite). Rien de propre à l'utilisateur ;
     le serveur valide toujours. Aucun seuil anti-abus n'y figure (plafond technique, revue de création : ADR 0010 D8,
@@ -99,7 +107,7 @@ def _validated_exists(document_type=None):
 
 
 def public_organizations_queryset(params):
-    """Organisations ACTIVE, filtrées par `search` (nom et description), `org_type`, `claim` et
+    """Organisations ACTIVE et publiques, filtrées par `search` (nom et description), `org_type`, `claim` et
     `fully_verified` ; tri par nom (casse ignorée) puis identifiant. Toute valeur de filtre invalide est
     refusée (400) plutôt qu'ignorée : un filtre perdu afficherait des organisations non vérifiées sous
     une étiquette « vérifiée »."""
@@ -111,7 +119,11 @@ def public_organizations_queryset(params):
         organization_id=OuterRef('pk'), role=capabilities.ROLE_OWNER, status=Membership.STATUS_ACTIVE,
         user__is_active=True,
     ).filter(~Exists(moderation_services.blocking_sanctions_for(OuterRef('user_id'))))
-    queryset = Organization.objects.filter(status=Organization.STATUS_ACTIVE).exclude(
+    # Annuaire : seules les organisations ACTIVE (une dormante en sort, ADR 0011 D8) dont la visibilité publique n'est
+    # masquée ni par une suspension totale ni par une mesure de masquage.
+    queryset = Organization.objects.filter(
+        lifecycle_status=capabilities.LIFECYCLE_ACTIVE, public_visibility_blocked=False,
+    ).exclude(
         creation_review_status=Organization.CREATION_REVIEW_PENDING,
     ).exclude(primary_admin_state=Organization.PRIMARY_ADMIN_MISSING).filter(Exists(led))
 

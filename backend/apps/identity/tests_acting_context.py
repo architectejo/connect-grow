@@ -22,6 +22,7 @@ from apps.moderation.models import Sanction
 
 from . import capabilities, services
 from .models import Membership, Organization, ProviderProfile, User
+from apps.identity.testing import new_org, set_org_status
 
 OWNER, ADMIN, EDITOR, ANALYST = capabilities.ROLE_OWNER, capabilities.ROLE_ADMIN, capabilities.ROLE_EDITOR, capabilities.ROLE_ANALYST
 CONTEXTS_URL = '/api/v1/accounts/contexts/'
@@ -33,8 +34,8 @@ def make_user(label, **extra):
     return User.objects.create_user(email=f'{label}@example.com', password='x', full_name=f'Nom {label}', **extra)
 
 
-def make_org(name='Atelier', org_type='ENTREPRISE', status=Organization.STATUS_ACTIVE, **extra):
-    return Organization.objects.create(name=name, org_type=org_type, status=status, **extra)
+def make_org(name='Atelier', org_type='ENTREPRISE', status='ACTIVE', **extra):
+    return new_org(status=status, name=name, org_type=org_type, **extra)
 
 
 def join(org, user, role=OWNER, status=Membership.STATUS_ACTIVE):
@@ -105,7 +106,7 @@ class ResolutionTests(TestCase):
         self.assertEqual(caught.exception.get_codes(), DENY_OBJECT_STATE)
 
     def test_suspended_and_archived_organizations(self):
-        for org_status, code in ((Organization.STATUS_SUSPENDED, DENY_SECURITY), (Organization.STATUS_ARCHIVED, DENY_OBJECT_STATE)):
+        for org_status, code in (('SUSPENDED', DENY_SECURITY), ('ARCHIVED', DENY_OBJECT_STATE)):
             org = make_org(status=org_status)
             join(org, self.user)
             with self.subTest(status=org_status), self.assertRaises(ContextDenied) as caught:
@@ -162,9 +163,9 @@ class ActsForContextTests(TestCase):
         org = make_org()
         membership = join(org, self.user, EDITOR)
         self.assertTrue(services.acts_for_context(self.user.pk, CONTEXT_ORGANIZATION, org.pk))
-        Organization.objects.filter(pk=org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(org.pk, 'SUSPENDED')
         self.assertFalse(services.acts_for_context(self.user.pk, CONTEXT_ORGANIZATION, org.pk))
-        Organization.objects.filter(pk=org.pk).update(status=Organization.STATUS_ARCHIVED)
+        set_org_status(org.pk, 'ARCHIVED')
         self.assertTrue(services.acts_for_context(self.user.pk, CONTEXT_ORGANIZATION, org.pk))
         Membership.objects.filter(pk=membership.pk).update(status=Membership.STATUS_REVOKED)
         self.assertFalse(services.acts_for_context(self.user.pk, CONTEXT_ORGANIZATION, org.pk))
@@ -310,14 +311,14 @@ class ImmediateRevocationTests(TestCase):
 
     def test_organization_suspended_then_reactivated(self):
         self.assertEqual(self.call().status_code, 200)
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_SUSPENDED)
+        set_org_status(self.org.pk, 'SUSPENDED')
         response = self.call()
         self.assertEqual((response.status_code, response.data['code']), (403, DENY_SECURITY))
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_ACTIVE)
+        set_org_status(self.org.pk, 'ACTIVE')
         self.assertEqual(self.call().status_code, 200)
 
     def test_organization_archived(self):
-        Organization.objects.filter(pk=self.org.pk).update(status=Organization.STATUS_ARCHIVED)
+        set_org_status(self.org.pk, 'ARCHIVED')
         response = self.call()
         self.assertEqual((response.status_code, response.data['code']), (403, DENY_OBJECT_STATE))
 
@@ -372,12 +373,12 @@ class QueryBudgetTests(TestCase):
         for i in range(2):
             join(make_org(name=f'A{i}'), user)
         for i in range(2):
-            join(make_org(name=f'S{i}', status=Organization.STATUS_SUSPENDED), user)
+            join(make_org(name=f'S{i}', status='SUSPENDED'), user)
         with self.assertNumQueries(3):  # prestataire, organisations actives, organisations indisponibles
             client.get(CONTEXTS_URL)
         for i in range(6):
             join(make_org(name=f'B{i}'), user)
-            join(make_org(name=f'T{i}', status=Organization.STATUS_ARCHIVED), user)
+            join(make_org(name=f'T{i}', status='ARCHIVED'), user)
         with self.assertNumQueries(3):
             client.get(CONTEXTS_URL)
 
@@ -425,15 +426,18 @@ class ContextsEndpointTests(TestCase):
         join(beta, self.user, EDITOR)
         # Exclus : membership révoqué, organisation suspendue, organisation archivée, organisation étrangère.
         join(make_org(name='Revoquee'), self.user, status=Membership.STATUS_REVOKED)
-        join(make_org(name='Suspendue', status=Organization.STATUS_SUSPENDED), self.user)
-        join(make_org(name='Archivee', status=Organization.STATUS_ARCHIVED), self.user)
+        join(make_org(name='Suspendue', status='SUSPENDED'), self.user)
+        join(make_org(name='Archivee', status='ARCHIVED'), self.user)
         make_org(name='Etrangere')
         results = self.get().json()['results']
         self.assertEqual([r['type'] for r in results], ['USER', 'PROVIDER', 'ORGANIZATION', 'ORGANIZATION', 'ORGANIZATION'])
         self.assertEqual([r['name'] for r in results[2:]], ['alpha', 'Beta', 'Zeta'])
         for item in results:
             # Contrat §7.6 (L1-01-B8) : `governance` sur les seuls éléments ORGANIZATION.
-            extra = {'governance'} if item['type'] == 'ORGANIZATION' else set()
+            extra = (
+                {'governance', 'lifecycle_status', 'restrictions', 'restricted_capabilities'}
+                if item['type'] == 'ORGANIZATION' else set()
+            )
             self.assertEqual(set(item), self.EXPECTED_KEYS | extra)
         provider = results[1]
         self.assertEqual(provider['id'], str(profile.pk))

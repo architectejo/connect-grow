@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Building2, Heart, LayoutDashboard, LogOut, Menu, MessageSquare, Plus, Settings, ShoppingBag, Trash2, Users } from "lucide-react";
+import { Building2, Heart, Layers, LayoutDashboard, LogOut, Menu, MessageSquare, Plus, Settings, ShoppingBag, Trash2, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -26,6 +26,7 @@ import { Logo } from "./Logo";
 const primaryLinks = [
   { to: "/marketplace", key: "nav.marketplace", icon: ShoppingBag },
   { to: "/businesses", key: "nav.businesses", icon: Building2 },
+  { to: "/plans", key: "nav.plans", icon: Layers },
 ] as const;
 
 const Navbar = () => {
@@ -136,6 +137,11 @@ const Navbar = () => {
                     </Link>
                   </DropdownMenuItem>
                   <DropdownMenuItem asChild className="gap-2 rounded-lg py-2">
+                    <Link to="/following">
+                      <Users className="h-4 w-4" /> {t("nav.following")}
+                    </Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem asChild className="gap-2 rounded-lg py-2">
                     <Link to="/profiles">
                       <Users className="h-4 w-4" /> {t("context.myProfiles")}
                     </Link>
@@ -204,6 +210,7 @@ const Navbar = () => {
                     ? ([
                         { to: "/dashboard", key: "nav.dashboard", icon: LayoutDashboard },
                         { to: "/favorites", key: "nav.favorites", icon: Heart },
+                        { to: "/following", key: "nav.following", icon: Users },
                         { to: "/profiles", key: "context.myProfiles", icon: Users },
                         { to: "/settings", key: "nav.settings", icon: Settings },
                         { to: "/trash", key: "nav.trash", icon: Trash2 },

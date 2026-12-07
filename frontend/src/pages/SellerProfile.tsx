@@ -1,6 +1,6 @@
 import { Link, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Package, Share2, SearchX } from "lucide-react";
+import { Package, SearchX } from "lucide-react";
 import type { SellerContextType } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -13,15 +13,19 @@ import {
   PostGridSkeleton,
   RatingBlock,
   SellerTypeBadge,
+  ShareMenu,
   UserAvatar,
   VerifiedClaims,
 } from "@/components/common";
 import { useActiveContext } from "@/contexts/ActiveContextContext";
 import { useAuth } from "@/contexts/AuthContext";
-import { usePosts, useSellerProfile, useToggleFavorite } from "@/hooks/use-marketplace";
-import { shareLink } from "@/lib/contact";
+import { usePosts, useSellerProfile, useShareMeta, useToggleFavorite } from "@/hooks/use-marketplace";
+import { usePageMeta } from "@/hooks/use-page-meta";
 import { httpStatus } from "@/lib/errors";
 import { formatMonthYear } from "@/lib/format";
+import { mediaUrl } from "@/lib/media";
+import { sellerPath } from "@/lib/post";
+import { shareUrl } from "@/lib/share";
 
 const TYPES: Record<string, SellerContextType> = { user: "USER", provider: "PROVIDER", organization: "ORGANIZATION" };
 
@@ -42,6 +46,18 @@ const SellerProfile = () => {
     { enabled: !!type && !!id && profile.isSuccess },
   );
   const toggleFavorite = useToggleFavorite();
+  const { data: shareMeta } = useShareMeta(`sellers/${type?.toLowerCase()}/${id}`, !!type && !!id && profile.isSuccess);
+  const url = type && id ? shareUrl(shareMeta?.url, sellerPath(type, id)) : undefined;
+  usePageMeta(
+    profile.data && {
+      title: shareMeta?.title ?? profile.data.display_name,
+      description: shareMeta?.description ?? profile.data.description,
+      image: shareMeta?.image ?? mediaUrl(profile.data.photo),
+      url,
+      siteName: shareMeta?.site_name,
+      locale: shareMeta?.locale,
+    },
+  );
 
   if (!type) return <SellerNotFound />;
 
@@ -102,15 +118,12 @@ const SellerProfile = () => {
                   <Link to={editPath}>{t("seller.editMine")}</Link>
                 </Button>
               )}
-              <Button
-                variant="outline"
-                size="icon"
+              <ShareMenu
+                url={url!}
+                title={t("seller.shareTitle", { name: seller.display_name })}
+                label={t("seller.share")}
                 className="h-10 w-10"
-                aria-label={t("seller.share")}
-                onClick={() => shareLink({ title: t("seller.shareTitle", { name: seller.display_name }), url: window.location.href })}
-              >
-                <Share2 />
-              </Button>
+              />
             </div>
           </div>
 

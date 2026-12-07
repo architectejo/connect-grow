@@ -11,7 +11,6 @@ import { ArchiveOrganizationCard, LeaveOrganizationCard } from "@/components/org
 import { OrganizationPage } from "@/components/organizations/OrganizationPage";
 import { useActiveContext } from "@/contexts/ActiveContextContext";
 import { capabilityLabelKeys } from "@/lib/organization-form";
-import { sellerPath } from "@/lib/post";
 
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
   const id = useId();
@@ -104,7 +103,7 @@ function Overview({ org }: { org: OrganizationInternal }) {
           </div>
           <div className="mt-3 flex flex-wrap gap-3">
             <Button asChild variant="link" className="h-auto p-0">
-              <Link to={sellerPath("ORGANIZATION", org.id)}>{t("org.home.seePublic")}</Link>
+              <Link to={`/organizations/${org.id}/page`}>{t("org.home.seePublic")}</Link>
             </Button>
             {org.capabilities.includes("org.edit_profile") && (
               <Button asChild variant="link" className="h-auto p-0">

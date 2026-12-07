@@ -1,5 +1,12 @@
 import type { AvailableContext, Post, PostBadge, Seller, SellerContextType, Uuid } from "@/api/types";
 import i18n from "@/i18n";
+import { formatPrice } from "@/lib/format";
+
+/** Prix d'une offre en toutes lettres : « Sur devis » quand elle n'a pas de prix, sinon le montant avec sa devise. */
+export function offerPriceLabel(post: Pick<Post, "price" | "currency" | "is_quote_only">): string {
+  if (post.is_quote_only || post.price === null) return i18n.t("price.quoteOnly");
+  return formatPrice(post.price, post.currency);
+}
 
 /** Badges d'une annonce, dans l'ordre d'affichage. */
 export function getPostBadges(post: Post): PostBadge[] {

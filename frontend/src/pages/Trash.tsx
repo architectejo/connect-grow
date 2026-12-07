@@ -19,7 +19,7 @@ import { ScopeLine } from "@/components/profiles/ScopeLine";
 import { useCan } from "@/contexts/ActiveContextContext";
 import { EmptyState, ErrorState, ImageWithFallback, PageHeader } from "@/components/common";
 import { usePostLifecycle, useTrash } from "@/hooks/use-account";
-import { formatPrice } from "@/lib/format";
+import { offerPriceLabel } from "@/lib/post";
 
 /** Corbeille (CDC 3.10) : restauration ou suppression définitive ; purge automatique à 30 jours. */
 const Trash = () => {
@@ -60,7 +60,7 @@ const Trash = () => {
                 <ImageWithFallback src={post.main_image} alt="" wrapperClassName="h-16 w-16 shrink-0 rounded-xl opacity-70 grayscale" />
                 <div className="min-w-0">
                   <p className="line-clamp-1 font-semibold">{post.title}</p>
-                  <p className="text-sm text-muted-foreground">{formatPrice(post.price, post.currency)}</p>
+                  <p className="text-sm text-muted-foreground">{offerPriceLabel(post)}</p>
                 </div>
               </div>
               {canManage && (

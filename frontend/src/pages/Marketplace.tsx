@@ -3,48 +3,62 @@ import { Link, Navigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useInView } from "react-intersection-observer";
 import { ArrowUpDown, Plus, Search, SearchX, SlidersHorizontal, X } from "lucide-react";
-import type { PostOrdering, SellerContextType } from "@/api/types";
+import type { SellerContextType } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { AppShell } from "@/components/layout/AppShell";
 import { EmptyState, ErrorState, PageHeader, PostCard, PostGrid, PostGridSkeleton } from "@/components/common";
+import { SponsoredResults } from "@/components/billing/SponsoredResults";
 import { ActiveFilters } from "@/components/marketplace/ActiveFilters";
 import { FiltersPanel } from "@/components/marketplace/FiltersPanel";
-import { DEFAULT_ORDERING, usePostFilters } from "@/components/marketplace/use-post-filters";
-import { useCategories, usePosts, useToggleFavorite } from "@/hooks/use-marketplace";
+import { usePostFilters } from "@/components/marketplace/use-post-filters";
+import { useDebouncedCallback } from "@/hooks/use-debounced-callback";
+import { useCategories, usePostSearch, useToggleFavorite } from "@/hooks/use-marketplace";
 import { isRateLimited, rateLimitMessage } from "@/lib/errors";
 import { sellerPath } from "@/lib/post";
+import { DEFAULT_SORT, POST_SORTS, SEARCH_PAGE_SIZE, searchErrorMessage } from "@/lib/search";
 import { cn } from "@/lib/utils";
 
-// L'API renvoie toute la liste : on l'affiche par tranches pour ne charger les images qu'au défilement
-const PAGE_SIZE = 12;
-
-const orderings: { value: PostOrdering; labelKey: string }[] = [
-  { value: "-visibility_score", labelKey: "marketplace.sort.recommended" },
-  { value: "-created_at", labelKey: "marketplace.sort.recent" },
-  { value: "price", labelKey: "marketplace.sort.priceAsc" },
-  { value: "-price", labelKey: "marketplace.sort.priceDesc" },
-];
+const SEARCH_DEBOUNCE = 400;
 
 const Marketplace = () => {
   const { t } = useTranslation();
   const { filters, setFilters, resetFilters, activeCount } = usePostFilters();
   const { data: categories = [] } = useCategories();
-  const { data: posts = [], isLoading, isError, error, isFetching, refetch } = usePosts(filters);
+  const { data, isLoading, isError, error, isFetching, refetch, hasNextPage, fetchNextPage, isFetchingNextPage, isFetchNextPageError } =
+    usePostSearch(filters);
+  const posts = data?.pages.flatMap((page) => page.results) ?? [];
+  const total = data?.pages[0]?.count ?? 0;
   const toggleFavorite = useToggleFavorite();
 
   const [searchInput, setSearchInput] = useState(filters.search ?? "");
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [sheetOpen, setSheetOpen] = useState(false);
-  const { ref: sentinelRef, inView } = useInView({ rootMargin: "400px" });
+  // Défilement infini : la sentinelle est remontée après chaque page, donc un seul chargement par apparition
+  const { ref: sentinelRef } = useInView({
+    rootMargin: "400px",
+    onChange: (inView) => {
+      if (inView && !isFetching && !isFetchNextPageError) void fetchNextPage();
+    },
+  });
 
-  useEffect(() => setSearchInput(filters.search ?? ""), [filters.search]);
-  // Nouvelle recherche : on repart de la première tranche
-  useEffect(() => setVisibleCount(PAGE_SIZE), [filters]);
+  // La saisie est appliquée après une courte pause ; elle remplace l'entrée d'historique courante
+  const { run: searchLater, cancel } = useDebouncedCallback(
+    (value: string) => setFilters({ search: value.trim() || undefined }, { replace: true }),
+    SEARCH_DEBOUNCE,
+  );
+
+  // Retour arrière ou réinitialisation : le champ suit l'URL (sans retirer une espace en cours de frappe)
   useEffect(() => {
-    if (inView && visibleCount < posts.length) setVisibleCount((count) => count + PAGE_SIZE);
-  }, [inView, visibleCount, posts.length]);
+    cancel();
+    setSearchInput((current) => (current.trim() === (filters.search ?? "") ? current : (filters.search ?? "")));
+  }, [filters.search, cancel]);
+
+  const reset = () => {
+    cancel();
+    setSearchInput("");
+    resetFilters();
+  };
 
   // Ancien lien « boutique » : la vitrine d'un vendeur a désormais sa propre page
   if (filters.seller) {
@@ -54,6 +68,7 @@ const Marketplace = () => {
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
+    cancel();
     setFilters({ search: searchInput.trim() || undefined });
   };
 
@@ -64,14 +79,17 @@ const Marketplace = () => {
       ? selectedCategory.name
       : t("marketplace.allPosts");
   const hasRefinements = activeCount > 0 || !!filters.search;
-  const visiblePosts = posts.slice(0, visibleCount);
+  const sort = filters.sort || DEFAULT_SORT;
+  const invalidFilters = isError ? searchErrorMessage(error) : null;
+  const priceSortWithoutCurrency =
+    (sort === "price_asc" || sort === "price_desc") && !filters.currency && !filters.price_min && !filters.price_max;
 
   return (
     <AppShell>
       <PageHeader
         eyebrow={t("marketplace.eyebrow")}
         title={title}
-        description={isLoading ? t("marketplace.searching") : t("marketplace.inCity", { count: posts.length })}
+        description={isLoading ? t("marketplace.searching") : t(filters.city ? "marketplace.count" : "marketplace.inCity", { count: total })}
         className="mb-5"
       />
 
@@ -81,7 +99,10 @@ const Marketplace = () => {
           <Search className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-muted-foreground" aria-hidden />
           <input
             value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
+            onChange={(e) => {
+              setSearchInput(e.target.value);
+              searchLater(e.target.value);
+            }}
             placeholder={t("marketplace.searchPlaceholder")}
             aria-label={t("marketplace.searchLabel")}
             enterKeyHint="search"
@@ -91,6 +112,7 @@ const Marketplace = () => {
             <button
               type="button"
               onClick={() => {
+                cancel();
                 setSearchInput("");
                 setFilters({ search: undefined });
               }}
@@ -126,19 +148,19 @@ const Marketplace = () => {
                 <FiltersPanel filters={filters} onChange={setFilters} />
               </div>
               <SheetFooter className="flex-row gap-2 border-t p-4 pb-safe">
-                <Button variant="ghost" onClick={resetFilters} disabled={activeCount === 0}>
+                <Button variant="ghost" onClick={reset} disabled={activeCount === 0}>
                   {t("common.reset")}
                 </Button>
                 <Button className="flex-1" onClick={() => setSheetOpen(false)}>
-                  {isFetching ? t("marketplace.searchingShort") : t("marketplace.seeResults", { count: posts.length })}
+                  {isFetching ? t("marketplace.searchingShort") : t("marketplace.seeResults", { count: total })}
                 </Button>
               </SheetFooter>
             </SheetContent>
           </Sheet>
 
           <Select
-            value={filters.ordering ?? DEFAULT_ORDERING}
-            onValueChange={(ordering) => setFilters({ ordering })}
+            value={sort}
+            onValueChange={(value) => setFilters({ sort: value })}
           >
             <SelectTrigger className="h-12 flex-1 gap-2 rounded-xl bg-card shadow-soft sm:w-52 sm:flex-none" aria-label={t("marketplace.sortLabel")}>
               <ArrowUpDown className="h-4 w-4 shrink-0 text-primary" aria-hidden />
@@ -147,7 +169,7 @@ const Marketplace = () => {
               </span>
             </SelectTrigger>
             <SelectContent className="rounded-xl">
-              {orderings.map((option) => (
+              {POST_SORTS.map((option) => (
                 <SelectItem key={option.value} value={option.value}>
                   {t(option.labelKey)}
                 </SelectItem>
@@ -188,7 +210,7 @@ const Marketplace = () => {
             <div className="flex items-center justify-between">
               <h2 className="text-base font-bold">{t("marketplace.refine")}</h2>
               {activeCount > 0 && (
-                <button type="button" onClick={resetFilters} className="text-sm font-semibold text-primary hover:underline">
+                <button type="button" onClick={reset} className="text-sm font-semibold text-primary hover:underline">
                   {t("common.reset")}
                 </button>
               )}
@@ -198,26 +220,40 @@ const Marketplace = () => {
         </aside>
 
         <section aria-live="polite" aria-busy={isFetching} className="min-w-0 space-y-4">
-          <ActiveFilters filters={filters} onChange={setFilters} onReset={resetFilters} />
+          <ActiveFilters filters={filters} onChange={setFilters} onReset={reset} />
+
+          {priceSortWithoutCurrency && <p className="text-sm text-muted-foreground">{t("marketplace.priceSortNote")}</p>}
+          {sort === "rating" && <p className="text-sm text-muted-foreground">{t("marketplace.ratingSortNote")}</p>}
 
           {isLoading ? (
-            <PostGridSkeleton count={PAGE_SIZE} className="lg:grid-cols-3" />
-          ) : isError ? (
+            <PostGridSkeleton count={SEARCH_PAGE_SIZE} className="lg:grid-cols-3" />
+          ) : invalidFilters ? (
+            <div role="alert">
+              <EmptyState
+                icon={SearchX}
+                title={t("marketplace.invalidTitle")}
+                description={invalidFilters}
+                action={
+                  <Button variant="outline" onClick={reset}>
+                    {t("common.reset")}
+                  </Button>
+                }
+              />
+            </div>
+          ) : isError && posts.length === 0 ? (
             <ErrorState
               description={isRateLimited(error) ? rateLimitMessage(error) : undefined}
-              onRetry={() => refetch()}
+              onRetry={() => void refetch()}
               isRetrying={isFetching}
             />
           ) : posts.length === 0 ? (
             <EmptyState
               icon={SearchX}
               title={t("marketplace.emptyTitle")}
-              description={
-                hasRefinements ? t("marketplace.emptyFiltered") : t("marketplace.emptyNone")
-              }
+              description={hasRefinements ? t("marketplace.emptyFiltered") : t("marketplace.emptyNone")}
               action={
                 hasRefinements ? (
-                  <Button variant="outline" onClick={resetFilters}>
+                  <Button variant="outline" onClick={reset}>
                     {t("marketplace.widenSearch")}
                   </Button>
                 ) : (
@@ -231,18 +267,27 @@ const Marketplace = () => {
             />
           ) : (
             <>
-              <PostGrid className={cn("lg:grid-cols-3 transition-opacity", isFetching && "opacity-60")}>
-                {visiblePosts.map((post) => (
-                  <PostCard key={post.id} post={post} isFavorite={post.is_favorited} onToggleFavorite={toggleFavorite} />
-                ))}
+              <PostGrid className={cn("lg:grid-cols-3 transition-opacity", isFetching && !isFetchingNextPage && "opacity-60")}>
+                {/* Emplacements « Sponsorisé » intercalés : l'ordre organique reste celui du serveur */}
+                <SponsoredResults items={posts} excludeIds={[]} city={filters.city} category={filters.category}>
+                  {(post) => <PostCard post={post} isFavorite={post.is_favorited} onToggleFavorite={toggleFavorite} />}
+                </SponsoredResults>
               </PostGrid>
-              {visibleCount < posts.length && (
-                <div ref={sentinelRef}>
-                  <PostGridSkeleton count={3} className="lg:grid-cols-3" />
+              {isFetchingNextPage && <PostGridSkeleton count={3} className="lg:grid-cols-3" />}
+              {hasNextPage && !isFetchingNextPage && (
+                <div ref={sentinelRef} className="flex flex-col items-center gap-2 py-4">
+                  {isFetchNextPageError && (
+                    <p role="alert" className="text-sm text-destructive">
+                      {t("marketplace.loadMoreFailed")}
+                    </p>
+                  )}
+                  <Button variant="outline" onClick={() => void fetchNextPage()}>
+                    {isFetchNextPageError ? t("states.retry") : t("marketplace.loadMore")}
+                  </Button>
                 </div>
               )}
-              {visibleCount >= posts.length && posts.length > PAGE_SIZE && (
-                <p className="py-6 text-center text-sm text-muted-foreground">{t("marketplace.seenAll", { count: posts.length })}</p>
+              {!hasNextPage && total > SEARCH_PAGE_SIZE && (
+                <p className="py-6 text-center text-sm text-muted-foreground">{t("marketplace.seenAll", { count: total })}</p>
               )}
             </>
           )}

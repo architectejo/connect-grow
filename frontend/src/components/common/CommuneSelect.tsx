@@ -16,6 +16,8 @@ interface CommuneSelectProps {
   /** Propose « toutes les communes » (filtres) ; à désactiver pour un champ obligatoire. */
   allowAll?: boolean;
   invalid?: boolean;
+  /** Limite la liste aux communes de cette ville. */
+  cityId?: string;
   /** Nom accessible quand aucun <label> n'est relié au champ. */
   "aria-label"?: string;
 }
@@ -29,11 +31,13 @@ export function CommuneSelect({
   id,
   allowAll = true,
   invalid,
+  cityId,
   "aria-label": ariaLabel,
 }: CommuneSelectProps) {
   const { t } = useTranslation();
   const placeholder = placeholderProp ?? t("common.allCommunes");
-  const { data: cities = [], isLoading } = useCities();
+  const { data: allCities = [], isLoading } = useCities();
+  const cities = cityId ? allCities.filter((city) => city.id === cityId) : allCities;
 
   return (
     <Select

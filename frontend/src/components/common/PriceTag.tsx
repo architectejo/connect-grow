@@ -10,7 +10,8 @@ const sizes = {
 } as const;
 
 interface PriceTagProps {
-  amount: string | number;
+  /** `null` : offre « Sur devis » (ni montant ni devise). */
+  amount: string | number | null;
   currency?: Currency;
   negotiable?: boolean;
   size?: keyof typeof sizes;
@@ -24,9 +25,9 @@ export function PriceTag({ amount, currency = "USD", negotiable, size = "md", cl
   return (
     <div className={cn("flex flex-wrap items-baseline gap-x-2 gap-y-1", className)}>
       <span className={cn("font-display font-extrabold tracking-tight text-foreground tabular-nums", sizes[size])}>
-        {formatPrice(amount, currency)}
+        {amount === null ? t("price.quoteOnly") : formatPrice(amount, currency)}
       </span>
-      {negotiable && (
+      {negotiable && amount !== null && (
         <span className="rounded-full bg-secondary px-2 py-0.5 text-[11px] font-semibold text-secondary-foreground">
           {t("price.negotiable")}
         </span>

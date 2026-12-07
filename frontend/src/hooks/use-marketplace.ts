@@ -1,4 +1,4 @@
-import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import i18n from "@/i18n";
@@ -13,12 +13,14 @@ import type {
   PublicOrganization,
   SellerContextType,
   SellerProfileData,
+  ShareMeta,
   Uuid,
   ViewStatPoint,
 } from "@/api/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { loginPath } from "@/lib/auth-paths";
 import { apiErrorMessage, shouldRetryQuery } from "@/lib/errors";
+import { searchRequestParams, toSearchPage } from "@/lib/search";
 
 export const marketplaceKeys = {
   all: ["marketplace"] as const,
@@ -26,6 +28,8 @@ export const marketplaceKeys = {
   cities: () => [...marketplaceKeys.all, "cities"] as const,
   postLists: () => [...marketplaceKeys.all, "posts"] as const,
   posts: (filters: PostFilters, limit?: number) => [...marketplaceKeys.postLists(), filters, limit ?? null] as const,
+  search: (filters: PostFilters) => [...marketplaceKeys.postLists(), "search", filters] as const,
+  shareMeta: (path: string) => [...marketplaceKeys.all, "share-meta", path] as const,
   post: (id: Uuid) => [...marketplaceKeys.all, "post", id] as const,
   myPosts: () => [...marketplaceKeys.all, "my-posts"] as const,
   postStats: (id: Uuid) => [...marketplaceKeys.all, "post-stats", id] as const,
@@ -64,6 +68,30 @@ export function usePosts(filters: PostFilters = {}, limit?: number, options: { e
     },
     placeholderData: keepPreviousData,
     enabled: options.enabled ?? true,
+  });
+}
+
+/** Recherche paginée de la marketplace : `page` est toujours envoyé pour obtenir l'enveloppe (DEMO-B §4). */
+export function usePostSearch(filters: PostFilters) {
+  return useInfiniteQuery({
+    queryKey: marketplaceKeys.search(filters),
+    queryFn: async ({ pageParam }) =>
+      toSearchPage((await apiClient.get("marketplace/posts/", { params: searchRequestParams(filters, pageParam) })).data),
+    initialPageParam: 1,
+    getNextPageParam: (last, _pages, lastPage) => (last.next ? lastPage + 1 : undefined),
+    placeholderData: keepPreviousData,
+    retry: shouldRetryQuery,
+  });
+}
+
+/** Métadonnées de partage publiques d'une offre ou d'un vendeur (lecture seule, aucun compteur). */
+export function useShareMeta(path: string, enabled: boolean) {
+  return useQuery({
+    queryKey: marketplaceKeys.shareMeta(path),
+    queryFn: async () => (await apiClient.get<ShareMeta>(`marketplace/${path}/share-meta/`)).data,
+    enabled,
+    staleTime: REFERENCE_STALE_TIME,
+    retry: false,
   });
 }
 
@@ -145,7 +173,12 @@ function setFavoriteInCache(queryClient: QueryClient, postId: Uuid, favorited: b
         }
       : post;
 
-  queryClient.setQueriesData<Post[]>({ queryKey: marketplaceKeys.postLists() }, (posts) => posts?.map(patch));
+  // Deux formes en cache sous la même clé : tableaux (accueil, vitrines) et pages de la recherche
+  queryClient.setQueriesData<Post[] | InfiniteData<Paginated<Post>>>({ queryKey: marketplaceKeys.postLists() }, (data) => {
+    if (!data) return data;
+    if (Array.isArray(data)) return data.map(patch);
+    return { ...data, pages: data.pages.map((page) => ({ ...page, results: page.results.map(patch) })) };
+  });
   queryClient.setQueryData<Post>(marketplaceKeys.post(postId), (post) => (post ? patch(post) : post));
 }
 

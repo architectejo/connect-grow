@@ -59,6 +59,12 @@ const BUSINESS_CODES = [
   "nomination_already_open",
   "nomination_not_found",
   "nomination_not_pending",
+  // Suivi et publications d'une page (DEMO-A, contrat §1.3, §1.4, §2)
+  "cannot_follow_own_context",
+  "follow_limit_reached",
+  "post_limit_reached",
+  "not_following",
+  "post_not_found",
 ] as const;
 export type BusinessCode = (typeof BUSINESS_CODES)[number];
 
@@ -102,8 +108,9 @@ export interface DescribeOptions {
 export function describeApiError(error: unknown, options: DescribeOptions = {}): string {
   const t = i18n.t.bind(i18n);
   if (isNetworkError(error)) return t("errors.network");
-  if (isRateLimited(error)) return rateLimitMessage(error);
   const code = apiErrorCode(error);
+  // `post_limit_reached` est un 429 métier (limite quotidienne) : son texte dédié prime sur « Trop de tentatives »
+  if (isRateLimited(error) && code !== "post_limit_reached") return rateLimitMessage(error);
   if (httpStatus(error) === 403 && isDenyCode(code)) {
     if (code === "DENY_PERMISSION") return t(options.inOrganization ? "errors.deny.PERMISSION.org" : "errors.deny.PERMISSION.generic");
     return t(`errors.deny.${code.replace("DENY_", "")}.action`);

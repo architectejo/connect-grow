@@ -1,11 +1,11 @@
 import { lazy, Suspense, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, ChevronRight, Clock, Eye, Heart, Lightbulb, MapPin, Pencil, Repeat, SearchX, Share2 } from "lucide-react";
+import { ArrowLeft, ChevronRight, Clock, Eye, Heart, Lightbulb, MapPin, Pencil, Repeat, SearchX } from "lucide-react";
 import type { Post } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AppShell } from "@/components/layout/AppShell";
-import { EmptyState, ErrorState, PostCard, PostGrid, PriceTag, RatingBlock, SellerCard, StatusBadge } from "@/components/common";
+import { EmptyState, ErrorState, PostCard, PostGrid, PriceTag, RatingBlock, SellerCard, ShareMenu, StatusBadge } from "@/components/common";
 import { ContactActions } from "@/components/post/ContactActions";
 import { useTranslation } from "react-i18next";
 import { useFeatures } from "@/hooks/use-features";
@@ -14,12 +14,14 @@ import { PostGallery } from "@/components/post/PostGallery";
 import { ReviewsSection } from "@/components/post/ReviewsSection";
 import { useActiveContext } from "@/contexts/ActiveContextContext";
 import { useAuth } from "@/contexts/AuthContext";
-import { usePost, usePosts, useToggleFavorite } from "@/hooks/use-marketplace";
+import { usePost, usePosts, useShareMeta, useToggleFavorite } from "@/hooks/use-marketplace";
+import { usePageMeta } from "@/hooks/use-page-meta";
 import { loginPath } from "@/lib/auth-paths";
-import { shareLink } from "@/lib/contact";
 import { allowedChannelsOf } from "@/lib/contact-reveal";
 import { formatCount, formatRelativeDate } from "@/lib/format";
+import { mediaUrl } from "@/lib/media";
 import { getPostBadges, offerAccess, sellerDisplayName } from "@/lib/post";
+import { shareUrl } from "@/lib/share";
 import { cn } from "@/lib/utils";
 
 // Graphique réservé au vendeur : Recharts (≈100 Ko) n'est téléchargé que par lui
@@ -85,6 +87,19 @@ const PostDetail = () => {
   const { exchangeEnabled } = useFeatures();
   const exchangeable = exchangeEnabled && !!post?.is_exchangeable;
 
+  const { data: shareMeta } = useShareMeta(`posts/${id}`, !!post);
+  const url = post ? shareUrl(shareMeta?.url ?? post.canonical_url, post.canonical_path ?? `/post/${post.id}`) : undefined;
+  usePageMeta(
+    post && {
+      title: shareMeta?.title ?? post.title,
+      description: shareMeta?.description ?? post.description,
+      image: shareMeta?.image ?? mediaUrl(post.main_image),
+      url,
+      siteName: shareMeta?.site_name,
+      locale: shareMeta?.locale,
+    },
+  );
+
   const notFound = (error as { response?: { status?: number } } | null)?.response?.status === 404;
 
   if (isLoading) {
@@ -124,7 +139,11 @@ const PostDetail = () => {
   const sellerName = sellerDisplayName(post.seller);
   const badges = getPostBadges(post);
   const requireAuth = (open: () => void) => () => (isAuthenticated ? open() : navigate(loginPath(`/post/${post.id}`)));
-  const share = () => shareLink({ title: post.title, text: t("postDetail.shareText", { title: post.title }), url: window.location.href });
+  const shareProps = {
+    url: url!,
+    title: post.title,
+    text: t("postDetail.shareText", { title: post.title }),
+  };
 
   return (
     <AppShell className="pt-16 md:pt-24">
@@ -151,9 +170,7 @@ const PostDetail = () => {
           <ArrowLeft aria-hidden /> {t("common.back")}
         </Button>
         <div className="flex">
-          <Button variant="ghost" size="icon" onClick={share} aria-label={t("postDetail.share")}>
-            <Share2 />
-          </Button>
+          <ShareMenu {...shareProps} variant="ghost" label={t("postDetail.share")} />
           {!isOwner && (
             <Button
               variant="ghost"
@@ -225,9 +242,7 @@ const PostDetail = () => {
                     {post.is_favorited ? t("postDetail.inFavorites") : t("postDetail.favorite")}
                   </Button>
                 )}
-                <Button variant="outline" size="icon" className="h-10 w-10 shrink-0" onClick={share} aria-label={t("postDetail.shareLabel")}>
-                  <Share2 />
-                </Button>
+                <ShareMenu {...shareProps} className="h-10 w-10 shrink-0" label={t("postDetail.shareLabel")} />
               </div>
             </section>
 
@@ -290,7 +305,7 @@ const PostDetail = () => {
                 post.condition && { label: t("postDetail.details.condition"), value: t(`badge.${post.condition}`) },
                 post.category_name && { label: t("postDetail.details.category"), value: post.category_name },
                 post.post_type === "PRODUIT" && post.stock !== undefined && { label: t("postDetail.details.quantity"), value: String(post.stock) },
-                { label: t("postDetail.details.currency"), value: post.currency === "CDF" ? t("postDetail.details.cdf") : t("postDetail.details.usd") },
+                !post.is_quote_only && { label: t("postDetail.details.currency"), value: post.currency === "CDF" ? t("postDetail.details.cdf") : t("postDetail.details.usd") },
                 exchangeEnabled && { label: t("exchange.summaryLabel"), value: post.is_exchangeable ? t("exchange.accepted") : t("exchange.no") },
               ]
                 .filter((item): item is { label: string; value: string } => !!item)

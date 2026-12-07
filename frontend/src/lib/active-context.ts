@@ -162,6 +162,7 @@ export function isContextDependentQuery(queryKey: readonly unknown[]): boolean {
   if (root === "account") return second === "dashboard" || second === "trash" || second === "contact-settings";
   if (root === "marketplace") return second === "my-posts";
   if (root === "messages") return true;
+  if (root === "billing") return true; // paiements, achats, promotions du profil (jamais le catalogue public)
   if (root === "interactions") return second === "reveals-received";
   return false;
 }

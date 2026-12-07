@@ -46,6 +46,9 @@ export function isContextScopedRequest(method: string | undefined, url: string |
   if (normalized === "accounts/contact-settings" || normalized.startsWith("accounts/contact-settings/")) return true;
   if (verb === "GET" && normalized === "interactions/contacts/reveals/received") return true; // « qui a demandé »
   if (verb === "GET" && normalized === "interactions/conversations") return true; // boîte de messages
+  // Facturation « de mon profil » (L1-11, L1-12, DEMO-C) : listes et achats. Les lectures par objet et les catalogues publics n'envoient rien.
+  if ((normalized === "entitlements/purchases" || normalized === "promotions") && (verb === "GET" || verb === "POST")) return true;
+  if (verb === "GET" && (normalized === "entitlements/summary" || normalized === "payments/payments")) return true;
   return false;
 }
 

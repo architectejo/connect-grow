@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Eye, ExternalLink, Heart, MoreVertical, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { Eye, ExternalLink, Heart, Megaphone, MoreVertical, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import type { Post } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -19,7 +19,9 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { AccessDenied, EmptyState, ErrorState, ImageWithFallback } from "@/components/common";
 import { useActiveContext, useCan } from "@/contexts/ActiveContextContext";
 import { usePostLifecycle } from "@/hooks/use-account";
-import { formatCount, formatPrice, formatRelativeDate } from "@/lib/format";
+import { billingAccess } from "@/lib/billing";
+import { formatCount, formatRelativeDate } from "@/lib/format";
+import { offerPriceLabel } from "@/lib/post";
 
 interface MyPostsListProps {
   posts: Post[];
@@ -38,6 +40,7 @@ export function MyPostsList({ posts, isLoading, isError, isDenied = false, onRet
   const canPublish = useCan("offer.publish");
   const canEdit = useCan("offer.edit");
   const canDelete = useCan("offer.delete");
+  const canPromote = billingAccess(active).canBuy;
   // Après la migration d'un ancien compte entreprise, les offres vivent sous l'organisation : on le dit à la place d'un vide trompeur
   // Une organisation suspendue ou archivée n'est plus dans le sélecteur : on renvoie vers son état (L0-09 UX-SUSP 4.4)
   const unavailableHint = active.type === "USER" && unavailable.length > 0;
@@ -142,7 +145,7 @@ export function MyPostsList({ posts, isLoading, isError, isDenied = false, onRet
                 <Link to={`/post/${post.id}`} className="line-clamp-1 font-semibold hover:text-primary">
                   {post.title}
                 </Link>
-                <p className="mt-0.5 font-display text-sm font-bold tabular-nums">{formatPrice(post.price, post.currency)}</p>
+                <p className="mt-0.5 font-display text-sm font-bold tabular-nums">{offerPriceLabel(post)}</p>
                 <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
                   <span className="flex items-center gap-1">
                     <Eye className="h-3.5 w-3.5" aria-hidden /> {formatCount(post.views_count)}
@@ -160,6 +163,13 @@ export function MyPostsList({ posts, isLoading, isError, isDenied = false, onRet
               </div>
 
               <div className="hidden shrink-0 gap-1 sm:flex">
+                {canPromote && (!post.status || post.status === "ACTIVE") && (
+                  <Button asChild variant="ghost" size="icon" aria-label={t("pay.promote.actionNamed", { title: post.title })}>
+                    <Link to={`/promote/offer/${post.id}`}>
+                      <Megaphone />
+                    </Link>
+                  </Button>
+                )}
                 {canEdit && (
                   <Button asChild variant="ghost" size="icon" aria-label={t("dashboardPage.myPosts.editLabel", { title: post.title })}>
                     <Link to={`/edit-post/${post.id}`}>
@@ -192,6 +202,13 @@ export function MyPostsList({ posts, isLoading, isError, isDenied = false, onRet
                       <ExternalLink className="h-4 w-4" /> {t("dashboardPage.myPosts.view")}
                     </Link>
                   </DropdownMenuItem>
+                  {canPromote && (!post.status || post.status === "ACTIVE") && (
+                    <DropdownMenuItem asChild className="gap-2">
+                      <Link to={`/promote/offer/${post.id}`}>
+                        <Megaphone className="h-4 w-4" /> {t("pay.promote.action")}
+                      </Link>
+                    </DropdownMenuItem>
+                  )}
                   {canEdit && (
                     <DropdownMenuItem asChild className="gap-2">
                       <Link to={`/edit-post/${post.id}`}>

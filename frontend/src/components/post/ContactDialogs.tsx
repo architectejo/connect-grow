@@ -10,8 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { ImageWithFallback } from "@/components/common/ImageWithFallback";
-import { formatPrice } from "@/lib/format";
-import { sellerDisplayName } from "@/lib/post";
+import { offerPriceLabel, sellerDisplayName } from "@/lib/post";
 import { cn } from "@/lib/utils";
 import { useMyPosts } from "@/hooks/use-marketplace";
 import { reviewKeys } from "@/hooks/use-reviews";
@@ -155,7 +154,7 @@ export function ExchangeDialog({ post, open, onOpenChange }: DialogProps) {
                     <ImageWithFallback src={own.main_image} alt="" wrapperClassName="h-12 w-12 shrink-0 rounded-lg" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-semibold">{own.title}</span>
-                      <span className="block text-xs text-muted-foreground">{formatPrice(own.price, own.currency)}</span>
+                      <span className="block text-xs text-muted-foreground">{offerPriceLabel(own)}</span>
                     </span>
                     {selected && (
                       <span className="flex h-6 w-6 items-center justify-center rounded-full bg-primary text-primary-foreground">

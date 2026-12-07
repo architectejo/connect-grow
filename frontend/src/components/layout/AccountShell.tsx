@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
 import { Navigate, NavLink, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { BadgeCheck, Bell, Heart, LayoutDashboard, Loader2, MessageSquare, Settings, Trash2, Users, type LucideIcon } from "lucide-react";
+import { BadgeCheck, Bell, CreditCard, Heart, LayoutDashboard, Loader2, MessageSquare, Settings, Trash2, Users, type LucideIcon } from "lucide-react";
 import { UserAvatar } from "@/components/common/UserAvatar";
 import { useActiveContext } from "@/contexts/ActiveContextContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { useNotifications } from "@/hooks/use-account";
 import { loginPath } from "@/lib/auth-paths";
+import { billingAccess } from "@/lib/billing";
 import { cn } from "@/lib/utils";
 import { AppShell } from "./AppShell";
 
@@ -28,6 +29,7 @@ const items: NavItem[] = [
   { to: "/messages", labelKey: "nav.messages", icon: MessageSquare, capability: "message.reply" },
   { to: "/trash", labelKey: "nav.trash", icon: Trash2, capability: "offer.view_internal" },
   { to: "/verification", labelKey: "accountNav.verification", icon: BadgeCheck, organizationOnly: true },
+  { to: "/billing", labelKey: "nav.billing", icon: CreditCard },
   { to: "/profiles", labelKey: "profiles.title", icon: Users },
   { to: "/settings", labelKey: "nav.settings", icon: Settings },
 ];
@@ -55,6 +57,7 @@ export function AccountShell({ children, className }: AccountShellProps) {
   const isOrganization = active.type === "ORGANIZATION";
   const visibleItems = items
     .filter((item) => !item.organizationOnly || isOrganization)
+    .filter((item) => item.to !== "/billing" || billingAccess(active).canView)
     // Capacités pas encore reçues du serveur : on ne masque rien (le serveur refusera de toute façon)
     .filter((item) => !item.capability || !active.confirmed || active.capabilities.includes(item.capability))
     // « Vérification » d'une organisation vit sous son identifiant : /organizations/<id>/verification

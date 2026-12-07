@@ -42,8 +42,15 @@ const OrganizationInvitation = lazy(() => import("./pages/OrganizationInvitation
 const OrganizationVerification = lazy(() => import("./pages/OrganizationVerification.tsx"));
 const Messages = lazy(() => import("./pages/Messages.tsx"));
 const Businesses = lazy(() => import("./pages/Businesses.tsx"));
-const SellerProfile = lazy(() => import("./pages/SellerProfile.tsx"));
+const OrganizationPublicPage = lazy(() => import("./pages/OrganizationPublicPage.tsx"));
+const Following = lazy(() => import("./pages/Following.tsx"));
+const SellerRoute = lazy(() => import("./pages/SellerRoute.tsx"));
 const NotFound = lazy(() => import("./pages/NotFound.tsx"));
+const Plans = lazy(() => import("./pages/Plans.tsx"));
+const PlanCheckout = lazy(() => import("./pages/PlanCheckout.tsx"));
+const Promote = lazy(() => import("./pages/Promote.tsx"));
+const Billing = lazy(() => import("./pages/Billing.tsx"));
+const PaymentTracking = lazy(() => import("./pages/PaymentTracking.tsx"));
 // Galerie des composants, disponible uniquement en développement
 const DesignSystem = import.meta.env.DEV ? lazy(() => import("./pages/DesignSystem.tsx")) : null;
 
@@ -137,7 +144,7 @@ const App = () => {
                   <Route path="/marketplace" element={<Marketplace />} />
                   <Route path="/businesses" element={<Businesses />} />
                   <Route path="/post/:id" element={<PostDetail />} />
-                  <Route path="/seller/:contextType/:id" element={<SellerProfile />} />
+                  <Route path="/seller/:contextType/:id" element={<SellerRoute />} />
                   <Route path="/u/:id" element={<LegacySellerRedirect />} />
                   <Route path="/create-post" element={<PostEditor />} />
                   <Route path="/edit-post/:id" element={<PostEditor />} />
@@ -149,6 +156,14 @@ const App = () => {
                   <Route path="/profiles" element={<Profiles />} />
                   <Route path="/organizations/new" element={<OrganizationNew />} />
                   <Route path="/organizations/:id" element={<OrganizationHome />} />
+                  <Route path="/organizations/:id/page" element={<OrganizationPublicPage />} />
+                  <Route path="/following" element={<Following />} />
+                  <Route path="/plans" element={<Plans />} />
+                  <Route path="/plans/:code" element={<PlanCheckout />} />
+                  <Route path="/promote/:targetType/:id" element={<Promote />} />
+                  <Route path="/billing" element={<Billing />} />
+                  <Route path="/billing/purchases/:id" element={<PaymentTracking kind="purchase" />} />
+                  <Route path="/billing/promotions/:id" element={<PaymentTracking kind="promotion" />} />
                   <Route path="/organizations/:id/edit" element={<OrganizationEdit />} />
                   <Route path="/organizations/:id/team" element={<OrganizationTeam />} />
                   <Route path="/organizations/:id/verification" element={<OrganizationVerification />} />

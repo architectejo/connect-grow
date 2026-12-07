@@ -89,7 +89,15 @@ export interface Post {
     post_type: PostType;
     title: string;
     description: string;
-    price: string;
+    /** `null` pour une offre « Sur devis » (DEMO-B §1). */
+    price: string | null;
+    is_quote_only?: boolean;
+    seller_type?: SellerContextType;
+    seller_type_label?: string;
+    seller_org_type?: OrganizationType | null;
+    seller_org_type_label?: string | null;
+    canonical_path?: string;
+    canonical_url?: string;
     currency?: Currency;
     condition?: PostCondition | null;
     stock?: number;
@@ -168,6 +176,27 @@ export interface PostFilters {
     seller_type?: SellerContextType;
     /** Commune de référence pour la proximité (D) du classement ; un identifiant invalide est ignoré par l'API. */
     near?: string;
+    org_type?: OrganizationType | "";
+    quote_only?: "true" | "false" | "";
+    /** Filtre explicite sur la note de l'offre (règle 4) : jamais appliqué sans choix de l'utilisateur. */
+    min_rating?: string;
+    sort?: PostSort | "";
+}
+
+export type PostSort = "relevance" | "recent" | "price_asc" | "price_desc" | "rating";
+
+/** `GET …/share-meta/` (DEMO-B §3). `price`, `is_quote_only` : offres ; `org_type` : vendeurs. */
+export interface ShareMeta {
+    type: "offer" | "seller";
+    title: string;
+    description: string;
+    image: string | null;
+    url: string;
+    site_name: string;
+    locale: string;
+    price?: { amount: string; currency: Currency } | null;
+    is_quote_only?: boolean;
+    org_type?: OrganizationType | null;
 }
 
 export type PostOrdering = "-visibility_score" | "-created_at" | "price" | "-price";
@@ -759,4 +788,230 @@ export interface SellerProfileData {
     member_since: string | null;
     seller_rating: RatingSummary;
     active_offers_count: number;
+}
+
+// --- Page publique d'organisation et suivi (DEMO-A, `docs/specs/DEMO-A-contrat-api.md`) ---
+
+/** Page publique d'une organisation (§1.1). `cover` est toujours `null` pour l'instant. */
+export interface OrganizationPageData {
+    context_type: "ORGANIZATION";
+    context_id: Uuid;
+    display_name: string;
+    photo: string | null;
+    cover: string | null;
+    description: string | null;
+    org_type: OrganizationType | null;
+    city_id: Uuid | null;
+    commune_id: Uuid | null;
+    category_ids: Uuid[];
+    verified_claims: VerifiedClaim[];
+    verification_summary: VerificationSummary;
+    member_since: string | null;
+    followers_count: number;
+    active_offers_count: number;
+    posts_count: number;
+    seller_rating: RatingSummary;
+}
+
+/** Publication du fil (§1.2). Aucun auteur n'est exposé. */
+export interface OrganizationPost {
+    id: Uuid;
+    body: string;
+    image: string | null;
+    created_at: string;
+}
+
+export type FollowTargetType = "organization" | "provider";
+
+/** §2.3 */
+export interface FollowState {
+    following: boolean;
+    notify_posts: boolean;
+    is_own_context: boolean;
+}
+
+/** §2.1 */
+export interface FollowResult {
+    following: true;
+    notify_posts: boolean;
+    followers_count: number;
+}
+
+/** §2.2 : `followers_count` vaut `null` si la cible n'est plus publique. */
+export interface UnfollowResult {
+    following: false;
+    followers_count: number | null;
+}
+
+/** §2.5 : une cible indisponible garde sa ligne, avec `display_name`, `photo` et `org_type` à `null`. */
+export interface FollowedItem {
+    context_type: "ORGANIZATION" | "PROVIDER";
+    context_id: Uuid;
+    display_name: string | null;
+    photo: string | null;
+    org_type: OrganizationType | null;
+    notify_posts: boolean;
+    followed_at: string;
+    is_available: boolean;
+}
+
+// --- Plans, paiements et promotions (L1-11, L1-12, DEMO-C) ---
+
+export type PaymentStatus = "INITIATED" | "PENDING" | "SUCCESSFUL" | "FAILED" | "EXPIRED" | "CANCELLED" | "RECONCILIATION_REQUIRED";
+export type PaymentMethod = "MPESA" | "ORANGE_MONEY" | "AIRTEL_MONEY";
+
+export interface PaymentReceipt {
+    title: "RECEIPT";
+    number: string;
+    paid_at: string | null;
+    item_amount: string;
+    provider_fee: string;
+    total_amount: string;
+    currency: Currency;
+    method: string;
+    msisdn_masked: string | null;
+}
+
+export interface Payment {
+    id: Uuid;
+    reference: string;
+    status: PaymentStatus;
+    status_reason: string;
+    is_final: boolean;
+    is_paid: boolean;
+    purpose: { type: "plan" | "promotion"; id: Uuid };
+    payer_context: { type: SellerContextType; id: Uuid };
+    item_amount: string;
+    provider_fee: string;
+    total_amount: string;
+    currency: Currency;
+    method: string;
+    msisdn_masked: string | null;
+    expires_at: string | null;
+    confirmed_at: string | null;
+    created_at: string;
+    receipt: PaymentReceipt | null;
+}
+
+export interface CatalogPrice {
+    currency: Currency;
+    amount: string;
+}
+
+export interface PlanCapability {
+    code: string;
+    label: string;
+    limit_type: string;
+    limit: number | null;
+    unlimited: boolean;
+    level: string | null;
+    provisional?: boolean;
+}
+
+export interface Plan {
+    code: string;
+    family: string;
+    name: string;
+    description: string;
+    version: number;
+    period_days: number;
+    eligible_holder_types: SellerContextType[];
+    is_demo: boolean;
+    prices: CatalogPrice[];
+    purchasable_currencies: Currency[];
+    capabilities: PlanCapability[];
+}
+
+export type EntitlementStatus = "PENDING" | "ACTIVE" | "SUSPENDED" | "EXPIRED" | "REVOKED";
+
+export interface EntitlementSummary {
+    holder: { type: SellerContextType; id: Uuid };
+    scope: "full" | "limited";
+    capabilities: (PlanCapability & { source?: { product_code: string; product_name: string; expires_at: string | null } | null })[];
+    current_entitlements?: { id: Uuid; product_code: string; status: EntitlementStatus; starts_at: string | null; expires_at: string | null }[];
+}
+
+export interface Purchase {
+    id: Uuid;
+    status: "OPEN" | "COMPLETED" | "CLOSED";
+    close_reason: string;
+    product: { code: string; name: string; version: number; period_days: number };
+    holder: { type: SellerContextType; id: Uuid };
+    currency: Currency;
+    price_paid: string;
+    created_at: string;
+    paid_at: string | null;
+    entitlement: { id: Uuid; status: EntitlementStatus; starts_at: string | null; expires_at: string | null } | null;
+    payment: Payment | null;
+}
+
+export interface PromotionPackage {
+    code: string;
+    name: string;
+    description: string;
+    duration_days: number;
+    is_demo: boolean;
+    prices: CatalogPrice[];
+    purchasable_currencies: Currency[];
+}
+
+export type PromotionStatus = "PENDING_PAYMENT" | "ACTIVE" | "SUSPENDED" | "EXPIRED" | "CANCELLED";
+export type PromotionTargetType = "OFFER" | "ORGANIZATION";
+
+export interface Promotion {
+    id: Uuid;
+    status: PromotionStatus;
+    status_reason: string;
+    target: { type: PromotionTargetType; id: Uuid };
+    package: { code: string; name: string; duration_days: number };
+    currency: Currency;
+    price_paid: string;
+    city_id: Uuid | null;
+    category_id: Uuid | null;
+    starts_at: string | null;
+    ends_at: string | null;
+    created_at: string;
+    payment: Payment | null;
+}
+
+/** Corps d'achat : le montant n'est jamais envoyé (fixé par le serveur). */
+export interface PaymentInput {
+    method: PaymentMethod;
+    msisdn: string;
+}
+
+export interface PurchaseBody {
+    product_code: string;
+    currency: Currency;
+    payment: PaymentInput;
+}
+
+export interface PromotionBody {
+    target_type: PromotionTargetType;
+    target_id: Uuid;
+    package_code: string;
+    currency: Currency;
+    city_id: Uuid | null;
+    category_id: Uuid | null;
+    payment: PaymentInput;
+}
+
+export interface SponsoredSlot {
+    sponsored: true;
+    label: string;
+    promotion_id: Uuid;
+    target_type: PromotionTargetType;
+    target_id: Uuid;
+    /** Offre. */
+    title?: string;
+    seller?: { type: SellerContextType; id: Uuid };
+    /** Organisation. */
+    name?: string;
+    image_url: string | null;
+}
+
+export interface SponsoredResponse {
+    label: string;
+    every_n: number;
+    results: SponsoredSlot[];
 }

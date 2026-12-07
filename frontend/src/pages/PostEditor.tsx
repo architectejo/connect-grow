@@ -43,6 +43,14 @@ const TITLE_MAX = 100;
 const DESCRIPTION_MIN = 20;
 const DESCRIPTION_MAX = 3000;
 
+/** Clé du message d'erreur d'un prix saisi (virgule acceptée), ou null s'il est valide. */
+function priceIssue(value: string): "priceRequired" | "priceInvalid" | "priceNegative" | null {
+  if (!value.trim()) return "priceRequired";
+  const amount = Number(value.replace(",", "."));
+  if (Number.isNaN(amount)) return "priceInvalid";
+  return amount < 0 ? "priceNegative" : null;
+}
+
 const schema = z
   .object({
     post_type: z.enum(["PRODUIT", "SERVICE"]),
@@ -59,16 +67,19 @@ const schema = z
       .max(DESCRIPTION_MAX, i18n.t("editor.validation.descriptionMax", { max: DESCRIPTION_MAX })),
     condition: z.enum(["", "NEUF", "OCCASION", "RECONDITIONNE"]),
     stock: z.string(),
-    price: z
-      .string()
-      .min(1, i18n.t("editor.validation.priceRequired"))
-      .refine((v) => Number(v.replace(",", ".")) >= 0 && !Number.isNaN(Number(v.replace(",", "."))), i18n.t("editor.validation.priceInvalid")),
+    is_quote_only: z.boolean(),
+    price: z.string(),
     currency: z.enum(["USD", "CDF"]),
     is_price_negotiable: z.boolean(),
     is_exchangeable: z.boolean(),
     commune: z.string().min(1, i18n.t("editor.validation.commune")),
   })
   .superRefine((values, ctx) => {
+    // « Sur devis » : aucun prix ; sinon un prix positif est obligatoire (DEMO-B §1)
+    if (!values.is_quote_only) {
+      const priceError = priceIssue(values.price);
+      if (priceError) ctx.addIssue({ code: "custom", path: ["price"], message: i18n.t(`editor.validation.${priceError}`) });
+    }
     if (values.post_type === "PRODUIT") {
       if (!values.condition) ctx.addIssue({ code: "custom", path: ["condition"], message: i18n.t("editor.validation.condition") });
       const stock = Number(values.stock);
@@ -85,6 +96,7 @@ const defaultValues: FormValues = {
   description: "",
   condition: "OCCASION",
   stock: "1",
+  is_quote_only: false,
   price: "",
   currency: "USD",
   is_price_negotiable: true,
@@ -95,7 +107,7 @@ const defaultValues: FormValues = {
 const steps: { titleKey: string; fields: FieldPath<FormValues>[] }[] = [
   { titleKey: "editor.steps.photos", fields: [] },
   { titleKey: "editor.steps.description", fields: ["post_type", "category", "title", "description", "condition", "stock"] },
-  { titleKey: "editor.steps.priceLocation", fields: ["price", "currency", "commune"] },
+  { titleKey: "editor.steps.priceLocation", fields: ["is_quote_only", "price", "currency", "commune"] },
   { titleKey: "editor.steps.preview", fields: [] },
 ];
 
@@ -202,7 +214,8 @@ function PostEditorForm({ post }: { post?: Post }) {
           description: post.description,
           condition: post.condition ?? "",
           stock: String(post.stock ?? 1),
-          price: String(Number(post.price)),
+          is_quote_only: post.is_quote_only ?? false,
+          price: post.is_quote_only || post.price === null ? "" : String(Number(post.price)),
           currency: post.currency ?? "USD",
           is_price_negotiable: post.is_price_negotiable ?? true,
           is_exchangeable: post.is_exchangeable ?? false,
@@ -211,7 +224,7 @@ function PostEditorForm({ post }: { post?: Post }) {
       : defaultValues,
     mode: "onTouched",
   });
-  const { register, control, watch, trigger, setError, setValue, formState } = form;
+  const { register, control, watch, trigger, setError, clearErrors, setValue, formState } = form;
   const errors = formState.errors;
   const values = watch();
 
@@ -269,9 +282,11 @@ function PostEditorForm({ post }: { post?: Post }) {
     data.append("category", v.category);
     data.append("title", v.title.trim());
     data.append("description", v.description.trim());
-    data.append("price", String(Number(v.price.replace(",", "."))));
+    data.append("is_quote_only", String(v.is_quote_only));
+    // Une offre « Sur devis » n'envoie aucun prix (le serveur refuse les deux à la fois)
+    if (!v.is_quote_only) data.append("price", String(Number(v.price.replace(",", "."))));
     data.append("currency", v.currency);
-    data.append("is_price_negotiable", String(v.is_price_negotiable));
+    data.append("is_price_negotiable", String(!v.is_quote_only && v.is_price_negotiable));
     // Troc éteint : le serveur ignore le champ, on ne l'envoie pas
     if (exchangeEnabled) data.append("is_exchangeable", String(v.is_exchangeable));
     data.append("commune", v.commune);
@@ -383,10 +398,11 @@ function PostEditorForm({ post }: { post?: Post }) {
     post_type: values.post_type,
     title: values.title || t("editor.previewTitle"),
     description: values.description,
-    price: values.price.replace(",", ".") || "0",
+    is_quote_only: values.is_quote_only,
+    price: values.is_quote_only ? null : values.price.replace(",", ".") || "0",
     currency: values.currency as Currency,
     condition: values.post_type === "PRODUIT" && values.condition ? values.condition : null,
-    is_price_negotiable: values.is_price_negotiable,
+    is_price_negotiable: !values.is_quote_only && values.is_price_negotiable,
     ...(exchangeEnabled ? { is_exchangeable: values.is_exchangeable } : {}),
     main_image: photos[0] ? photoSrc(photos[0]) : null,
     views_count: post?.views_count ?? 0,
@@ -588,39 +604,70 @@ function PostEditorForm({ post }: { post?: Post }) {
 
         {step === 2 && (
           <section className="space-y-6 rounded-2xl border bg-card p-5 shadow-soft sm:p-6">
-            <Field label={t("editor.price")} htmlFor="price" error={errors.price?.message}>
-              <div className="flex gap-2">
-                <Input
-                  id="price"
-                  inputMode="decimal"
-                  placeholder="0"
-                  className="h-12 flex-1 rounded-xl bg-card font-display text-lg font-bold"
-                  {...errorProps("price", errors.price?.message)}
-                  {...register("price")}
-                />
-                <div role="radiogroup" aria-label={t("editor.currency")} className="flex rounded-xl bg-muted p-1">
-                  {(["USD", "CDF"] as const).map((currency) => (
-                    <button
-                      key={currency}
-                      type="button"
-                      role="radio"
-                      aria-checked={values.currency === currency}
-                      onClick={() => setValue("currency", currency)}
-                      className={cn(
-                        "rounded-lg px-4 text-sm font-bold transition-colors",
-                        values.currency === currency ? "bg-card text-foreground shadow-soft" : "text-muted-foreground",
-                      )}
-                    >
-                      {currency === "USD" ? t("editor.currencyUsd") : t("editor.currencyCdf")}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </Field>
+            <div className="flex items-center justify-between gap-4 rounded-xl border p-4">
+              <Label htmlFor="is_quote_only" className="cursor-pointer">
+                <span className="block text-sm font-semibold">{t("editor.quoteOnly")}</span>
+                <span className="block text-xs font-normal text-muted-foreground">{t("editor.quoteOnlyHint")}</span>
+              </Label>
+              <Controller
+                control={control}
+                name="is_quote_only"
+                render={({ field }) => (
+                  <Switch
+                    id="is_quote_only"
+                    checked={field.value}
+                    onCheckedChange={(checked) => {
+                      field.onChange(checked);
+                      clearErrors("price");
+                    }}
+                  />
+                )}
+              />
+            </div>
+            {/* Refus du serveur sur le prix alors que le champ est masqué : il reste lisible */}
+            {values.is_quote_only && errors.price && (
+              <p role="alert" className="text-sm font-medium text-destructive">
+                {errors.price.message}
+              </p>
+            )}
 
-            <div className="divide-y rounded-xl border">
+            {!values.is_quote_only && (
+              <Field label={t("editor.price")} htmlFor="price" error={errors.price?.message}>
+                <div className="flex gap-2">
+                  <Input
+                    id="price"
+                    inputMode="decimal"
+                    placeholder="0"
+                    className="h-12 flex-1 rounded-xl bg-card font-display text-lg font-bold"
+                    {...errorProps("price", errors.price?.message)}
+                    {...register("price")}
+                  />
+                  <div role="radiogroup" aria-label={t("editor.currency")} className="flex rounded-xl bg-muted p-1">
+                    {(["USD", "CDF"] as const).map((currency) => (
+                      <button
+                        key={currency}
+                        type="button"
+                        role="radio"
+                        aria-checked={values.currency === currency}
+                        onClick={() => setValue("currency", currency)}
+                        className={cn(
+                          "rounded-lg px-4 text-sm font-bold transition-colors",
+                          values.currency === currency ? "bg-card text-foreground shadow-soft" : "text-muted-foreground",
+                        )}
+                      >
+                        {currency === "USD" ? t("editor.currencyUsd") : t("editor.currencyCdf")}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </Field>
+            )}
+
+            <div className="divide-y rounded-xl border empty:hidden">
               {[
-                { name: "is_price_negotiable" as const, label: t("editor.negotiable"), hint: t("editor.negotiableHint") },
+                ...(values.is_quote_only
+                  ? []
+                  : [{ name: "is_price_negotiable" as const, label: t("editor.negotiable"), hint: t("editor.negotiableHint") }]),
                 ...(exchangeEnabled
                   ? [{ name: "is_exchangeable" as const, label: t("exchange.editorLabel"), hint: t("exchange.editorHint") }]
                   : []),
@@ -673,7 +720,7 @@ function PostEditorForm({ post }: { post?: Post }) {
                   [t("editor.category"), previewPost.category_name ?? "—"],
                   [t("editor.summaryType"), values.post_type === "SERVICE" ? t("postDetail.details.service") : t("postDetail.details.product")],
                   [t("editor.commune"), communeName ?? "—"],
-                  [t("editor.negotiable"), values.is_price_negotiable ? t("editor.yes") : t("editor.no")],
+                  [t("editor.negotiable"), !values.is_quote_only && values.is_price_negotiable ? t("editor.yes") : t("editor.no")],
                   ...(exchangeEnabled ? [[t("exchange.summaryLabel"), values.is_exchangeable ? t("exchange.accepted") : t("exchange.no")]] : []),
                 ].map(([label, value]) => (
                   <div key={label} className="rounded-xl bg-muted/60 p-3">

@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { isCacheableApiContent, isContactRevealRequest, isContextsRequest, isSensitiveIdentityRequest } from "./cache-rules";
+import { isCacheableApiContent, isContactRevealRequest, isContextsRequest, isSensitiveIdentityRequest, isStatsRequest } from "./cache-rules";
 
 const call = (path: string, headers: Record<string, string> = {}, method = "GET") =>
   isCacheableApiContent({
@@ -242,5 +242,25 @@ describe("espace d'une organisation, prestataire et pièces : jamais en cache ho
     expect(rule).toBeLessThan(config.indexOf('handler: "CacheFirst"'));
     expect(rule).toBeLessThan(config.indexOf('handler: "StaleWhileRevalidate"'));
     expect(rule).toBeLessThan(config.indexOf('handler: "NetworkFirst"'));
+  });
+});
+
+describe("statistiques de visibilité (DEMO-G)", () => {
+  const stats = (path: string) => isStatsRequest({ url: new URL(path, "http://localhost") });
+
+  it("reconnaît les statistiques et leurs exports, rien d'autre", () => {
+    for (const path of ["/api/v1/stats/context/", "/api/v1/stats/offers/abc/?days=7", "/api/v1/stats/promotions/abc/export/", "/api/stats/context/export/"]) {
+      expect(stats(path), path).toBe(true);
+    }
+    expect(stats("/api/v1/marketplace/stats/dashboard/")).toBe(false);
+    expect(stats("/api/v1/marketplace/posts/")).toBe(false);
+  });
+
+  it("n'est jamais mise en cache comme contenu public et est déclarée en NetworkOnly dans la configuration PWA", () => {
+    expect(call("/api/v1/stats/context/")).toBe(false);
+    const config = readFileSync(resolve(process.cwd(), "vite.config.ts"), "utf-8");
+    const rule = config.search(/urlPattern:\s*isStatsRequest,\s*handler:\s*"NetworkOnly"/);
+    expect(rule).toBeGreaterThan(-1);
+    expect(rule).toBeLessThan(config.indexOf('handler: "CacheFirst"'));
   });
 });

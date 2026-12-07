@@ -119,6 +119,7 @@ describe("requêtes dépendantes du profil", () => {
     [["messages", "conversations"]],
     [["messages", "thread", "c1"]],
     [["interactions", "reveals-received", "all"]],
+    [["stats", "context", "ORGANIZATION:o1", 30]],
   ])("%j est réinitialisée au changement de profil", (key) => {
     expect(isContextDependentQuery(key)).toBe(true);
   });

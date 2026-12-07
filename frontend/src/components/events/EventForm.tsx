@@ -1,0 +1,166 @@
+import { useState, type FormEvent } from "react";
+import { useTranslation } from "react-i18next";
+import { Loader2 } from "lucide-react";
+import type { EventFormValues, ManagedEvent } from "@/api/types";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { useCities } from "@/hooks/use-marketplace";
+import { useOnlineStatus } from "@/hooks/use-online-status";
+import { describeEventError, eventPayload, toLocalInput, validateEventDraft, type EventDraft } from "@/lib/events";
+
+interface EventFormProps {
+  /** Événement à modifier ; absent pour une création. */
+  event?: ManagedEvent;
+  isPending: boolean;
+  error: unknown;
+  onSubmit: (values: Partial<EventFormValues>) => void;
+}
+
+const SELECT_CLASS =
+  "h-12 w-full rounded-xl border bg-card px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60";
+
+/** Création et modification. Après publication, la ville et les dates sont figées : le report passe par son propre écran. */
+export function EventForm({ event, isPending, error, onSubmit }: EventFormProps) {
+  const { t } = useTranslation();
+  const online = useOnlineStatus();
+  const { data: cities = [] } = useCities();
+  const locked = !!event && event.status !== "DRAFT";
+  const [draft, setDraft] = useState<EventDraft>({
+    title: event?.title ?? "",
+    description: event?.description ?? "",
+    cityId: event?.city.id ?? "",
+    communeId: event?.commune?.id ?? "",
+    venueName: event?.venue_name ?? "",
+    address: event?.address ?? "",
+    startsAt: toLocalInput(event?.starts_at),
+    endsAt: toLocalInput(event?.ends_at),
+  });
+  const [image, setImage] = useState<File | null>(null);
+  const [submitted, setSubmitted] = useState(false);
+  const errors = submitted ? validateEventDraft(draft, locked) : {};
+  const communes = cities.find((c) => c.id === draft.cityId)?.communes ?? [];
+  const set = <K extends keyof EventDraft>(key: K, value: EventDraft[K]) => setDraft((d) => ({ ...d, [key]: value }));
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    setSubmitted(true);
+    if (Object.keys(validateEventDraft(draft, locked)).length > 0 || isPending || !online) return;
+    onSubmit(eventPayload(draft, image, locked));
+  };
+
+  const field = (id: keyof EventDraft, key: keyof typeof errors) => ({
+    id: `event-${id}`,
+    "aria-invalid": errors[key] ? true : undefined,
+    "aria-describedby": errors[key] ? `event-${id}-error` : undefined,
+    disabled: isPending,
+  });
+  const fieldError = (id: keyof EventDraft, key: keyof typeof errors) =>
+    errors[key] && (
+      <p id={`event-${id}-error`} className="text-sm font-medium text-destructive">
+        {t(`events.form.errors.${errors[key]}`)}
+      </p>
+    );
+
+  return (
+    <form onSubmit={submit} noValidate className="space-y-5">
+      <div className="space-y-1.5">
+        <Label htmlFor="event-title">{t("events.form.title")}</Label>
+        <Input {...field("title", "title")} value={draft.title} maxLength={150} onChange={(e) => set("title", e.target.value)} className="h-12" />
+        {fieldError("title", "title")}
+      </div>
+
+      <div className="space-y-1.5">
+        <Label htmlFor="event-description">{t("events.form.description")}</Label>
+        <Textarea {...field("description", "description")} value={draft.description} rows={6} maxLength={5000} onChange={(e) => set("description", e.target.value)} />
+        {fieldError("description", "description")}
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <Label htmlFor="event-cityId">{t("events.form.city")}</Label>
+          <select
+            {...field("cityId", "cityId")}
+            disabled={isPending || locked}
+            value={draft.cityId}
+            className={SELECT_CLASS}
+            onChange={(e) => setDraft((d) => ({ ...d, cityId: e.target.value, communeId: "" }))}
+          >
+            <option value="">{t("events.form.choose")}</option>
+            {cities.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+          {fieldError("cityId", "cityId")}
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="event-communeId">{t("events.form.commune")}</Label>
+          <select
+            id="event-communeId"
+            disabled={isPending || communes.length === 0}
+            value={draft.communeId}
+            className={SELECT_CLASS}
+            onChange={(e) => set("communeId", e.target.value)}
+          >
+            <option value="">{t("events.form.none")}</option>
+            {communes.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <Label htmlFor="event-venueName">{t("events.form.venue")}</Label>
+          <Input {...field("venueName", "venueName")} value={draft.venueName} maxLength={150} onChange={(e) => set("venueName", e.target.value)} className="h-12" />
+          {fieldError("venueName", "venueName")}
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="event-address">{t("events.form.address")}</Label>
+          <Input id="event-address" value={draft.address} maxLength={200} disabled={isPending} aria-describedby="event-address-help" onChange={(e) => set("address", e.target.value)} className="h-12" />
+          <p id="event-address-help" className="text-xs text-muted-foreground">
+            {t("events.form.addressHelp")}
+          </p>
+        </div>
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2">
+        <div className="space-y-1.5">
+          <Label htmlFor="event-startsAt">{t("events.form.startsAt")}</Label>
+          <Input {...field("startsAt", "startsAt")} disabled={isPending || locked} type="datetime-local" value={draft.startsAt} onChange={(e) => set("startsAt", e.target.value)} className="h-12" />
+          {fieldError("startsAt", "startsAt")}
+        </div>
+        <div className="space-y-1.5">
+          <Label htmlFor="event-endsAt">{t("events.form.endsAt")}</Label>
+          <Input {...field("endsAt", "endsAt")} disabled={isPending || locked} type="datetime-local" value={draft.endsAt} onChange={(e) => set("endsAt", e.target.value)} className="h-12" />
+          {fieldError("endsAt", "endsAt")}
+        </div>
+      </div>
+      <p className="text-xs text-muted-foreground">{locked ? t("events.form.datesLocked") : t("events.form.timezone")}</p>
+
+      <div className="space-y-1.5">
+        <Label htmlFor="event-image">{t("events.form.image")}</Label>
+        <Input id="event-image" type="file" accept="image/*" disabled={isPending} onChange={(e) => setImage(e.target.files?.[0] ?? null)} className="h-auto py-2" />
+      </div>
+
+      {!!error && (
+        <Alert variant="destructive" role="alert">
+          <AlertDescription>{describeEventError(error)}</AlertDescription>
+        </Alert>
+      )}
+      {!online && <p className="text-sm text-muted-foreground">{t("common.offlineAction")}</p>}
+
+      <Button type="submit" className="min-h-12 w-full sm:w-auto" disabled={isPending || !online}>
+        {isPending && <Loader2 className="animate-spin" aria-hidden />}
+        {event ? t("events.form.save") : t("events.form.create")}
+      </Button>
+    </form>
+  );
+}

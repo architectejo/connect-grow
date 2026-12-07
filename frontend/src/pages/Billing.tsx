@@ -53,7 +53,10 @@ function BillingList({ state, count, empty, children }: { state: ListState; coun
 
 function PaymentRow({ payment }: { payment: Payment }) {
   const { t } = useTranslation();
-  const path = `/billing/${payment.purpose.type === "plan" ? "purchases" : "promotions"}/${payment.purpose.id}`;
+  const path =
+    payment.purpose.type === "ticket"
+      ? `/events/orders/${payment.purpose.id}`
+      : `/billing/${payment.purpose.type === "plan" ? "purchases" : "promotions"}/${payment.purpose.id}`;
   return (
     <li className="rounded-2xl border bg-card p-4 shadow-soft">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -168,9 +171,16 @@ function Promotions() {
                 {formatPrice(promotion.price_paid, promotion.currency)}
                 {promotion.status === "ACTIVE" && promotion.ends_at && <> · {t("pay.until", { date: formatLongDate(promotion.ends_at) })}</>}
               </p>
-              <Button asChild variant="link" className="h-auto p-0">
-                <Link to={`/billing/promotions/${promotion.id}`}>{t("pay.list.open")}</Link>
-              </Button>
+              <div className="flex items-center gap-3">
+                {promotion.starts_at && (
+                  <Button asChild variant="link" className="h-auto p-0">
+                    <Link to={`/stats/promotions/${promotion.id}`}>{t("statsPage.open")}</Link>
+                  </Button>
+                )}
+                <Button asChild variant="link" className="h-auto p-0">
+                  <Link to={`/billing/promotions/${promotion.id}`}>{t("pay.list.open")}</Link>
+                </Button>
+              </div>
             </div>
           </li>
         ))}

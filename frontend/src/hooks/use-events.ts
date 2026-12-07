@@ -1,0 +1,272 @@
+import { useRef } from "react";
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import apiClient from "@/api/client";
+import type {
+  CheckInAccepted,
+  EventCalendar,
+  EventDetail,
+  EventFilters,
+  EventCard,
+  EventFormValues,
+  EventOrder,
+  EventOrderBody,
+  EventSummary,
+  ManagedEvent,
+  Paginated,
+  Ticket,
+  TicketStatus,
+  TicketTypeBody,
+  Uuid,
+} from "@/api/types";
+import { useAuth } from "@/contexts/AuthContext";
+import { useTracked } from "@/hooks/use-billing";
+import { keepsIdempotencyKey, newIdempotencyKey } from "@/lib/billing";
+import { orderNeedsPolling, toRequestBody } from "@/lib/events";
+import { shouldRetryQuery } from "@/lib/errors";
+
+/**
+ * Clés React Query. Le catalogue public (`list`, `calendar`, `detail`) survit au changement de profil ; l'espace
+ * organisateur (`manage`) dépend du profil actif et est réinitialisé avec lui (lib/active-context). Commandes et billets
+ * sont personnels : jamais sous `manage`, jamais conservés après la sortie de l'écran (`gcTime: 0` pour les billets).
+ */
+export const eventKeys = {
+  all: ["events"] as const,
+  list: (filters: EventFilters) => ["events", "list", filters] as const,
+  calendar: (city: string, month: string, commune: string, free: string) => ["events", "calendar", city, month, commune, free] as const,
+  detail: (id: Uuid) => ["events", "detail", id] as const,
+  order: (id: Uuid) => ["events", "order", id] as const,
+  tickets: (status: string) => ["events", "tickets", status] as const,
+  manageAll: ["events", "manage"] as const,
+  manageList: (status: string) => ["events", "manage", "list", status] as const,
+  manageDetail: (id: Uuid) => ["events", "manage", "detail", id] as const,
+  summary: (id: Uuid) => ["events", "manage", "summary", id] as const,
+};
+
+const PUBLIC_STALE_TIME = 60 * 1000;
+
+const cleanParams = (filters: object) => Object.fromEntries(Object.entries(filters).filter(([, v]) => v !== undefined && v !== ""));
+
+function nextPage<T>(last: Paginated<T>, pages: Paginated<T>[]) {
+  return last.next ? pages.length + 1 : undefined;
+}
+
+function dedupe<T extends { id: Uuid }>(pages: Paginated<T>[]): T[] {
+  const seen = new Set<Uuid>();
+  return pages.flatMap((p) => p.results).filter((item) => !seen.has(item.id) && !!seen.add(item.id));
+}
+
+// --- Lectures publiques ---
+
+export function useEvents(filters: EventFilters, enabled = true) {
+  return useInfiniteQuery({
+    queryKey: eventKeys.list(filters),
+    queryFn: async ({ pageParam }) =>
+      (await apiClient.get<Paginated<EventCard>>("events/", { params: { ...cleanParams(filters), ...(pageParam > 1 ? { page: pageParam } : {}) } })).data,
+    initialPageParam: 1,
+    getNextPageParam: nextPage,
+    enabled,
+    staleTime: PUBLIC_STALE_TIME,
+    retry: shouldRetryQuery,
+    select: (data) => ({ events: dedupe(data.pages), count: data.pages[0]?.count ?? 0 }),
+  });
+}
+
+/** Calendrier mensuel d'une ville (la ville est obligatoire côté serveur). */
+export function useEventCalendar(params: { city: string; month: string; commune?: string; free?: string }) {
+  const { city, month, commune = "", free = "" } = params;
+  return useQuery({
+    queryKey: eventKeys.calendar(city, month, commune, free),
+    queryFn: async () => (await apiClient.get<EventCalendar>("events/calendar/", { params: cleanParams({ city, month, commune, free }) })).data,
+    enabled: !!city,
+    staleTime: PUBLIC_STALE_TIME,
+    placeholderData: keepPreviousData,
+    retry: shouldRetryQuery,
+  });
+}
+
+export function useEvent(id: Uuid | undefined) {
+  return useQuery({
+    queryKey: eventKeys.detail(id ?? ""),
+    queryFn: async () => (await apiClient.get<EventDetail>(`events/${id}/`)).data,
+    enabled: !!id,
+    staleTime: 15 * 1000, // les places restantes bougent
+    retry: shouldRetryQuery,
+  });
+}
+
+// --- Achat (connecté, à titre personnel) ---
+
+/**
+ * Commande de billets. Une clé d'idempotence par intention (événement, type, quantité et paiement identiques) : gardée
+ * tant que l'issue est inconnue (réseau coupé, 429, 5xx) pour rejouer sans double débit, abandonnée après une réponse
+ * définitive. Corps et numéro ne vivent qu'en mémoire du composant ; jamais de relance automatique ni de file hors ligne.
+ * Le montant n'est jamais envoyé (le serveur le refuse).
+ */
+export function useCreateOrder(eventId: Uuid) {
+  const queryClient = useQueryClient();
+  const intent = useRef<{ fingerprint: string; key: string } | null>(null);
+
+  return useMutation({
+    networkMode: "always",
+    retry: false,
+    gcTime: 0,
+    mutationFn: async (body: EventOrderBody) => {
+      const fingerprint = JSON.stringify([eventId, body]);
+      if (intent.current?.fingerprint !== fingerprint) intent.current = { fingerprint, key: newIdempotencyKey() };
+      return (await apiClient.post<EventOrder>(`events/${eventId}/orders/`, body, { headers: { "Idempotency-Key": intent.current.key } })).data;
+    },
+    onSuccess: () => {
+      intent.current = null;
+      void queryClient.invalidateQueries({ queryKey: eventKeys.detail(eventId) });
+      void queryClient.invalidateQueries({ queryKey: ["events", "tickets"] });
+    },
+    onError: (error) => {
+      if (!keepsIdempotencyKey(error)) intent.current = null;
+      // Places ou ventes changées : la fiche se rafraîchit
+      void queryClient.invalidateQueries({ queryKey: eventKeys.detail(eventId) });
+    },
+  });
+}
+
+/** Suivi d'une commande : relecture du serveur tant qu'elle est en attente de paiement, 10 minutes au plus. */
+export const useOrderTracking = (id: Uuid) => useTracked<EventOrder>(eventKeys.order(id), `events/orders/${id}/`, orderNeedsPolling);
+
+export function useMyTickets(status: TicketStatus | "") {
+  const { isAuthenticated } = useAuth();
+  return useInfiniteQuery({
+    queryKey: eventKeys.tickets(status),
+    queryFn: async ({ pageParam }) =>
+      (await apiClient.get<Paginated<Ticket>>("events/tickets/", { params: { ...(status ? { status } : {}), ...(pageParam > 1 ? { page: pageParam } : {}) } })).data,
+    initialPageParam: 1,
+    getNextPageParam: nextPage,
+    enabled: isAuthenticated,
+    staleTime: 0,
+    gcTime: 0, // le jeton du QR ne reste pas en mémoire une fois l'écran quitté
+    retry: shouldRetryQuery,
+    select: (data) => dedupe(data.pages),
+  });
+}
+
+// --- Espace organisateur (profil actif) ---
+
+export function useManagedEvents(status: string, enabled = true) {
+  const { isAuthenticated } = useAuth();
+  return useInfiniteQuery({
+    queryKey: eventKeys.manageList(status),
+    queryFn: async ({ pageParam }) =>
+      (await apiClient.get<Paginated<ManagedEvent>>("events/manage/", { params: { ...(status ? { status } : {}), ...(pageParam > 1 ? { page: pageParam } : {}) } })).data,
+    initialPageParam: 1,
+    getNextPageParam: nextPage,
+    enabled: enabled && isAuthenticated,
+    staleTime: 0,
+    retry: shouldRetryQuery,
+    select: (data) => dedupe(data.pages),
+  });
+}
+
+export function useManagedEvent(id: Uuid | undefined) {
+  const { isAuthenticated } = useAuth();
+  return useQuery({
+    queryKey: eventKeys.manageDetail(id ?? ""),
+    queryFn: async () => (await apiClient.get<ManagedEvent>(`events/manage/${id}/`)).data,
+    enabled: !!id && isAuthenticated,
+    staleTime: 0,
+    retry: shouldRetryQuery,
+  });
+}
+
+export function useEventSummary(id: Uuid | undefined) {
+  const { isAuthenticated } = useAuth();
+  return useQuery({
+    queryKey: eventKeys.summary(id ?? ""),
+    queryFn: async () => (await apiClient.get<EventSummary>(`events/manage/${id}/summary/`)).data,
+    enabled: !!id && isAuthenticated,
+    staleTime: 0,
+    retry: shouldRetryQuery,
+  });
+}
+
+/** Après une écriture : la fiche gérée, la liste, le bilan et la fiche publique sont relus. */
+function useAfterWrite() {
+  const queryClient = useQueryClient();
+  return (event?: ManagedEvent) => {
+    if (event) queryClient.setQueryData(eventKeys.manageDetail(event.id), event);
+    void queryClient.invalidateQueries({ queryKey: eventKeys.manageAll });
+    void queryClient.invalidateQueries({ queryKey: ["events", "list"] });
+    void queryClient.invalidateQueries({ queryKey: ["events", "calendar"] });
+    if (event) void queryClient.invalidateQueries({ queryKey: eventKeys.detail(event.id) });
+  };
+}
+
+export function useCreateEvent() {
+  const afterWrite = useAfterWrite();
+  return useMutation({
+    mutationFn: async (values: Partial<EventFormValues>) => (await apiClient.post<ManagedEvent>("events/manage/", toRequestBody(values))).data,
+    onSuccess: afterWrite,
+  });
+}
+
+export function useUpdateEvent(id: Uuid) {
+  const afterWrite = useAfterWrite();
+  return useMutation({
+    mutationFn: async (values: Partial<EventFormValues>) => (await apiClient.patch<ManagedEvent>(`events/manage/${id}/`, toRequestBody(values))).data,
+    onSuccess: afterWrite,
+  });
+}
+
+export function usePublishEvent(id: Uuid) {
+  const afterWrite = useAfterWrite();
+  return useMutation({
+    mutationFn: async () => (await apiClient.post<ManagedEvent>(`events/manage/${id}/publish/`)).data,
+    onSuccess: afterWrite,
+  });
+}
+
+export function usePostponeEvent(id: Uuid) {
+  const afterWrite = useAfterWrite();
+  return useMutation({
+    mutationFn: async (body: { starts_at: string; ends_at: string }) => (await apiClient.post<ManagedEvent>(`events/manage/${id}/postpone/`, body)).data,
+    onSuccess: afterWrite,
+  });
+}
+
+export function useCancelEvent(id: Uuid) {
+  const afterWrite = useAfterWrite();
+  return useMutation({
+    mutationFn: async (message: string) => (await apiClient.post<ManagedEvent>(`events/manage/${id}/cancel/`, { message })).data,
+    onSuccess: afterWrite,
+  });
+}
+
+export function useCreateTicketType(id: Uuid) {
+  const afterWrite = useAfterWrite();
+  return useMutation({
+    mutationFn: async (body: TicketTypeBody) => (await apiClient.post<ManagedEvent>(`events/manage/${id}/ticket-types/`, body)).data,
+    onSuccess: afterWrite,
+  });
+}
+
+export function useUpdateTicketType(id: Uuid) {
+  const afterWrite = useAfterWrite();
+  return useMutation({
+    mutationFn: async ({ typeId, body }: { typeId: Uuid; body: Partial<TicketTypeBody> }) =>
+      (await apiClient.patch<ManagedEvent>(`events/manage/${id}/ticket-types/${typeId}/`, body)).data,
+    onSuccess: afterWrite,
+  });
+}
+
+/**
+ * Contrôle d'une entrée. Jamais mis en pause hors ligne ni relancé : un scan doit réussir ou échouer tout de suite.
+ * Le jeton n'est ni gardé dans le cache des mutations (`gcTime: 0`) ni journalisé.
+ */
+export function useCheckIn(eventId: Uuid) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    networkMode: "always",
+    retry: false,
+    gcTime: 0,
+    mutationFn: async (token: string) => (await apiClient.post<CheckInAccepted>(`events/manage/${eventId}/check-in/`, { token })).data,
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: eventKeys.summary(eventId) }),
+    onError: () => void queryClient.invalidateQueries({ queryKey: eventKeys.summary(eventId) }),
+  });
+}

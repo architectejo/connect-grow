@@ -136,4 +136,15 @@ describe("Messages : boîte selon le profil actif (T7)", () => {
     fireEvent.change(screen.getByLabelText("Rechercher une conversation"), { target: { value: "zzz" } });
     expect(screen.getByText("Aucune conversation ne correspond à votre recherche.")).toBeInTheDocument();
   });
+
+  it("conversation avec des non lus : compteur affiché, puis marquée lue à l'ouverture", async () => {
+    mockApi([{ ...identity.conversations_buyer[0], unread_count: 2 }], identity.messages_buyer);
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ data: { marked: 2 } } as never);
+    renderPage();
+    const row = await screen.findByRole("button", { name: /Atelier X/ });
+    expect(within(row).getByTestId("unread-messages")).toHaveTextContent("2");
+    fireEvent.click(row);
+    await waitFor(() => expect(post).toHaveBeenCalledWith(`interactions/conversations/${identity.conversations_buyer[0].id}/read/`));
+    await waitFor(() => expect(screen.queryByTestId("unread-messages")).not.toBeInTheDocument());
+  });
 });

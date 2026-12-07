@@ -3,7 +3,7 @@ import react from "@vitejs/plugin-react-swc";
 import path from "path";
 import { componentTagger } from "lovable-tagger";
 import { VitePWA } from "vite-plugin-pwa";
-import { isCacheableApiContent, isContactRevealRequest, isContextsRequest, isSensitiveIdentityRequest } from "./src/lib/cache-rules";
+import { isCacheableApiContent, isContactRevealRequest, isContextsRequest, isGivingPrivateRequest, isRecruitmentPrivateRequest, isSensitiveIdentityRequest, isStatsRequest, isTicketingPrivateRequest } from "./src/lib/cache-rules";
 
 // Bibliothèques regroupées en fichiers stables : une mise à jour de l'application
 // ne force pas les utilisateurs à les retélécharger (forfaits de données limités, CDC 2.2).
@@ -96,6 +96,26 @@ export default defineConfig(({ mode }) => ({
           {
             // Espace d'une organisation, pièces de vérification, profil prestataire : jamais de cache hors ligne
             urlPattern: isSensitiveIdentityRequest,
+            handler: "NetworkOnly",
+          },
+          {
+            // Commandes, billets (jeton du QR) et espace organisateur des événements : jamais de cache (règle 10)
+            urlPattern: isTicketingPrivateRequest,
+            handler: "NetworkOnly",
+          },
+          {
+            // Candidatures, CV, appels d'offres et soumissions (documents, noms de candidats) : jamais de cache (règle 10)
+            urlPattern: isRecruitmentPrivateRequest,
+            handler: "NetworkOnly",
+          },
+          {
+            // Statistiques de visibilité et export CSV : jamais de cache hors ligne (réseau seul)
+            urlPattern: isStatsRequest,
+            handler: "NetworkOnly",
+          },
+          {
+            // Dons, espace de l'ONG, abonnements et abonnés (DEMO-H) : jamais de cache (règle 10)
+            urlPattern: isGivingPrivateRequest,
             handler: "NetworkOnly",
           },
           {

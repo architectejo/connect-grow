@@ -6,6 +6,7 @@ import type { AppNotification, DashboardStats, Favorite, Post, Uuid, User } from
 import { ME_QUERY_KEY, useAuth } from "@/contexts/AuthContext";
 import { marketplaceKeys } from "./use-marketplace";
 import { apiErrorMessage } from "@/lib/errors";
+import { useRealtimeStatus } from "@/lib/realtime";
 
 export const accountKeys = {
   dashboard: ["account", "dashboard"] as const,
@@ -97,12 +98,13 @@ export function useFavorites() {
 
 export function useNotifications(options: { poll?: boolean } = {}) {
   const { isAuthenticated } = useAuth();
+  const realtime = useRealtimeStatus("notifications") === "connected";
   return useQuery({
     queryKey: accountKeys.notifications,
     queryFn: async () => unwrapList<AppNotification>((await apiClient.get("interactions/notifications/")).data),
     enabled: isAuthenticated,
-    // P1 : pas encore de temps réel, on interroge le serveur toutes les 30 s (pas en arrière-plan)
-    refetchInterval: options.poll ? 30_000 : false,
+    // Poussées en temps réel ; repli HTTP toutes les 30 s sans WebSocket (pas en arrière-plan)
+    refetchInterval: options.poll ? (realtime ? 120_000 : 30_000) : false,
     refetchIntervalInBackground: false,
   });
 }

@@ -119,7 +119,7 @@ export const usePromotions = (enabled = true) => useBillingList<Promotion>(billi
  * Suivi d'un achat ou d'une promotion : relecture du serveur tant que l'état n'est pas final, 10 minutes au plus.
  * `timedOut` : le suivi automatique s'est arrêté ; `resume` relit et repart pour une nouvelle fenêtre.
  */
-function useTracked<T>(queryKey: readonly unknown[], url: string, needsPolling: (data: T | undefined) => boolean) {
+export function useTracked<T>(queryKey: readonly unknown[], url: string, needsPolling: (data: T | undefined) => boolean) {
   const { isAuthenticated } = useAuth();
   const [windowStart, setWindowStart] = useState(0);
   const [expired, setExpired] = useState(false);

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Loader2 } from "lucide-react";
@@ -20,10 +20,14 @@ interface PaymentFormProps {
   isPending: boolean;
   error: unknown;
   onSubmit: (currency: Currency, payment: PaymentInput) => void;
+  /** Texte d'un refus propre à l'écran (ex. billetterie) ; par défaut, celui des achats de plans et promotions. */
+  describeError?: (error: unknown) => string;
+  /** Champs propres à l'écran (montant libre d'un don, anonymat…), affichés en tête du formulaire. */
+  children?: ReactNode;
 }
 
 /** Devise, opérateur et numéro Mobile Money. Le numéro reste dans l'état local de ce formulaire, nulle part ailleurs. */
-export function PaymentForm({ prices, purchasableCurrencies, isPending, error, onSubmit }: PaymentFormProps) {
+export function PaymentForm({ prices, purchasableCurrencies, isPending, error, onSubmit, describeError = describeBillingError, children }: PaymentFormProps) {
   const { t } = useTranslation();
   const online = useOnlineStatus();
   const available = prices.filter((price) => purchasableCurrencies.includes(price.currency));
@@ -52,6 +56,7 @@ export function PaymentForm({ prices, purchasableCurrencies, isPending, error, o
 
   return (
     <form onSubmit={submit} noValidate className="space-y-5">
+      {children}
       {available.length > 1 && (
         <Choices
           legend={t("pay.form.currency")}
@@ -100,7 +105,7 @@ export function PaymentForm({ prices, purchasableCurrencies, isPending, error, o
       {!!error && (
         <Alert variant="destructive" role="alert">
           <AlertDescription className="space-y-1">
-            <p>{describeBillingError(error)}</p>
+            <p>{describeError(error)}</p>
             {apiErrorCode(error) === "idempotency_conflict" && (
               <Link to="/billing" className="font-semibold underline">
                 {t("pay.track.seeAll")}

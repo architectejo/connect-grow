@@ -1,0 +1,245 @@
+import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
+import { useTranslation } from "react-i18next";
+import { CalendarDays, List, Loader2, Ticket } from "lucide-react";
+import type { City, EventFilters } from "@/api/types";
+import { EmptyState, ErrorState, PageHeader } from "@/components/common";
+import { EventCardItem } from "@/components/events/EventCardItem";
+import { MonthCalendar } from "@/components/events/MonthCalendar";
+import { AppShell } from "@/components/layout/AppShell";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { useAuth } from "@/contexts/AuthContext";
+import { useEventCalendar, useEvents } from "@/hooks/use-events";
+import { useCities } from "@/hooks/use-marketplace";
+import { currentMonth, formatDayLabel, groupByDay } from "@/lib/events";
+import { cn } from "@/lib/utils";
+
+const ALL = "all";
+type View = "list" | "calendar";
+
+function Chip({ selected, onClick, children }: { selected: boolean; onClick: () => void; children: string }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      onClick={onClick}
+      className={cn(
+        "min-h-9 rounded-full border px-3.5 py-1.5 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        selected ? "border-primary bg-primary text-primary-foreground" : "bg-card text-muted-foreground hover:text-foreground",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+function Grid({ children }: { children: React.ReactNode }) {
+  return <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{children}</div>;
+}
+
+const SkeletonGrid = () => (
+  <Grid>
+    {Array.from({ length: 6 }, (_, i) => (
+      <Skeleton key={i} className="h-72 rounded-2xl" />
+    ))}
+  </Grid>
+);
+
+/** Événements : liste à venir ou passée, ou calendrier mensuel d'une ville. Public (aucune connexion requise). */
+const Events = () => {
+  const { t } = useTranslation();
+  const { isAuthenticated } = useAuth();
+  const { data: cities = [] } = useCities();
+  const [view, setView] = useState<View>("list");
+  const [city, setCity] = useState("");
+  const [commune, setCommune] = useState("");
+  const [freeOnly, setFreeOnly] = useState(false);
+  const [past, setPast] = useState(false);
+  const [month, setMonth] = useState(() => currentMonth());
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+
+  const defaultCity: City | undefined = cities.find((c) => c.name === "Kinshasa") ?? cities[0];
+  const activeCity = city || (view === "calendar" ? (defaultCity?.id ?? "") : "");
+  const communes = cities.find((c) => c.id === activeCity)?.communes ?? [];
+  const free = freeOnly ? "true" : "";
+
+  const filters = useMemo<EventFilters>(
+    () => ({ city: activeCity, commune, free, when: past ? "past" : "upcoming" }),
+    [activeCity, commune, free, past],
+  );
+  const list = useEvents(filters, view === "list");
+  const calendar = useEventCalendar({ city: view === "calendar" ? activeCity : "", month, commune, free });
+
+  const counts = useMemo(
+    () => Object.fromEntries((calendar.data?.days ?? []).map((d) => [d.date, d.events.length])),
+    [calendar.data],
+  );
+  const monthDays = (calendar.data?.days ?? []).filter((d) => !selectedDay || d.date === selectedDay);
+
+  const changeCity = (value: string) => {
+    setCity(value === ALL ? "" : value);
+    setCommune("");
+    setSelectedDay(null);
+  };
+
+  return (
+    <AppShell>
+      <PageHeader
+        eyebrow={t("events.eyebrow")}
+        title={t("events.title")}
+        description={t("events.description")}
+        actions={
+          isAuthenticated && (
+            <Button asChild variant="outline">
+              <Link to="/events/tickets">
+                <Ticket aria-hidden /> {t("events.myTickets")}
+              </Link>
+            </Button>
+          )
+        }
+      />
+
+      <div className="mb-6 space-y-4">
+        <div role="group" aria-label={t("events.view.label")} className="flex flex-wrap gap-2">
+          <Chip selected={view === "list"} onClick={() => setView("list")}>
+            {t("events.view.list")}
+          </Chip>
+          <Chip selected={view === "calendar"} onClick={() => setView("calendar")}>
+            {t("events.view.calendar")}
+          </Chip>
+        </div>
+
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+          <div className="space-y-1.5 sm:w-56">
+            <Label htmlFor="events-city" className="text-sm font-semibold">
+              {t("events.filters.city")}
+            </Label>
+            <Select value={activeCity || ALL} onValueChange={changeCity}>
+              <SelectTrigger id="events-city" className="h-12 rounded-xl bg-card">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {view === "list" && <SelectItem value={ALL}>{t("events.filters.allCities")}</SelectItem>}
+                {cities.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>
+                    {c.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5 sm:w-56">
+            <Label htmlFor="events-commune" className="text-sm font-semibold">
+              {t("events.filters.commune")}
+            </Label>
+            <Select
+              value={commune || ALL}
+              onValueChange={(value) => {
+                setCommune(value === ALL ? "" : value);
+                setSelectedDay(null);
+              }}
+              disabled={communes.length === 0}
+            >
+              <SelectTrigger id="events-commune" className="h-12 rounded-xl bg-card">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={ALL}>{t("events.filters.allCommunes")}</SelectItem>
+                {communes.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>
+                    {c.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div role="group" aria-label={t("events.filters.more")} className="flex flex-wrap gap-2">
+            <Chip selected={freeOnly} onClick={() => setFreeOnly((v) => !v)}>
+              {t("events.filters.freeOnly")}
+            </Chip>
+            {view === "list" && (
+              <Chip selected={past} onClick={() => setPast((v) => !v)}>
+                {t("events.filters.past")}
+              </Chip>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {view === "list" ? (
+        list.isLoading ? (
+          <SkeletonGrid />
+        ) : list.isError ? (
+          <ErrorState onRetry={() => list.refetch()} isRetrying={list.isFetching} />
+        ) : (list.data?.events.length ?? 0) === 0 ? (
+          <EmptyState icon={CalendarDays} title={t("events.empty")} description={t("events.emptyHint")} />
+        ) : (
+          <>
+            <p className="mb-3 text-sm text-muted-foreground" aria-live="polite">
+              {t("events.count", { count: list.data?.count ?? 0 })}
+            </p>
+            <Grid>
+              {list.data?.events.map((event) => <EventCardItem key={event.id} event={event} />)}
+            </Grid>
+            {list.hasNextPage && (
+              <div className="mt-8 flex justify-center">
+                <Button variant="outline" onClick={() => list.fetchNextPage()} disabled={list.isFetchingNextPage}>
+                  {list.isFetchingNextPage && <Loader2 className="animate-spin" aria-hidden />}
+                  {t("events.loadMore")}
+                </Button>
+              </div>
+            )}
+          </>
+        )
+      ) : !activeCity ? (
+        <Skeleton className="h-96 rounded-2xl" />
+      ) : (
+        <div className="space-y-6">
+          <MonthCalendar
+            month={month}
+            counts={counts}
+            selectedDay={selectedDay}
+            onSelectDay={setSelectedDay}
+            onMonthChange={(m) => {
+              setMonth(m);
+              setSelectedDay(null);
+            }}
+            isFetching={calendar.isFetching}
+          />
+          {calendar.isLoading ? (
+            <SkeletonGrid />
+          ) : calendar.isError && !calendar.data ? (
+            <ErrorState onRetry={() => calendar.refetch()} isRetrying={calendar.isFetching} />
+          ) : monthDays.length === 0 ? (
+            <EmptyState icon={CalendarDays} title={t("events.calendar.empty")} description={t("events.calendar.emptyHint")} />
+          ) : (
+            <div className="space-y-6">
+              {selectedDay && (
+                <Button variant="ghost" size="sm" onClick={() => setSelectedDay(null)}>
+                  {t("events.calendar.showMonth")}
+                </Button>
+              )}
+              {monthDays.map((day) => (
+                <section key={day.date} aria-labelledby={`day-${day.date}`}>
+                  <h2 id={`day-${day.date}`} className="mb-3 text-base font-bold capitalize">
+                    {formatDayLabel(day.date)}
+                  </h2>
+                  <Grid>
+                    {day.events.map((event) => (
+                      <EventCardItem key={`${day.date}-${event.id}`} event={event} />
+                    ))}
+                  </Grid>
+                </section>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </AppShell>
+  );
+};
+
+export default Events;

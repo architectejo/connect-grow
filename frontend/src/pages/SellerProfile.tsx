@@ -1,6 +1,7 @@
 import { Link, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Package, SearchX } from "lucide-react";
+import { Layers, Package, SearchX } from "lucide-react";
+import { ownerPlansPath } from "@/lib/giving";
 import type { SellerContextType } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -141,6 +142,16 @@ const SellerProfile = () => {
           </p>
         </div>
       </section>
+
+      {seller.context_type !== "USER" && (
+        <p className="mt-4">
+          <Button asChild variant="outline">
+            <Link to={ownerPlansPath(seller.context_type, seller.context_id)}>
+              <Layers aria-hidden /> {t("seller.plansLink")}
+            </Link>
+          </Button>
+        </p>
+      )}
 
       <section aria-labelledby="annonces-titre" className="mt-10">
         <h2 id="annonces-titre" className="mb-5 text-xl font-extrabold md:text-2xl">

@@ -12,6 +12,7 @@ import { ActiveContextProvider, useActiveContext } from "./contexts/ActiveContex
 import { BottomNav } from "./components/layout/BottomNav";
 import { OfflineBanner } from "./components/common/OfflineBanner";
 import { PwaUpdater } from "./components/layout/PwaUpdater";
+import { RealtimeBridge } from "./components/realtime/RealtimeBridge";
 import { RouteFallback } from "./components/layout/RouteFallback";
 import { ScrollManager } from "./components/layout/ScrollManager";
 import { shouldRetryQuery } from "./lib/errors";
@@ -51,6 +52,39 @@ const PlanCheckout = lazy(() => import("./pages/PlanCheckout.tsx"));
 const Promote = lazy(() => import("./pages/Promote.tsx"));
 const Billing = lazy(() => import("./pages/Billing.tsx"));
 const PaymentTracking = lazy(() => import("./pages/PaymentTracking.tsx"));
+const Stats = lazy(() => import("./pages/Stats.tsx"));
+const OfferStats = lazy(() => import("./pages/OfferStats.tsx"));
+const PromotionStats = lazy(() => import("./pages/PromotionStats.tsx"));
+const Jobs = lazy(() => import("./pages/Jobs.tsx"));
+const JobDetail = lazy(() => import("./pages/JobDetail.tsx"));
+const MyApplications = lazy(() => import("./pages/MyApplications.tsx"));
+const OrganizationJobs = lazy(() => import("./pages/OrganizationJobs.tsx"));
+const OrganizationJobApplications = lazy(() => import("./pages/OrganizationJobApplications.tsx"));
+const Tenders = lazy(() => import("./pages/Tenders.tsx"));
+const TenderDetail = lazy(() => import("./pages/TenderDetail.tsx"));
+const MySubmissions = lazy(() => import("./pages/MySubmissions.tsx"));
+const OrganizationTenders = lazy(() => import("./pages/OrganizationTenders.tsx"));
+const OrganizationTenderSubmissions = lazy(() => import("./pages/OrganizationTenderSubmissions.tsx"));
+const Events = lazy(() => import("./pages/Events.tsx"));
+const EventDetailPage = lazy(() => import("./pages/EventDetail.tsx"));
+const EventOrder = lazy(() => import("./pages/EventOrder.tsx"));
+const MyTickets = lazy(() => import("./pages/MyTickets.tsx"));
+const EventsManage = lazy(() => import("./pages/EventsManage.tsx"));
+const EventEditor = lazy(() => import("./pages/EventEditor.tsx"));
+const EventCheckIn = lazy(() => import("./pages/EventCheckIn.tsx"));
+// Campagnes ONG, dons et abonnements aux services (DEMO-H)
+const Campaigns = lazy(() => import("./pages/Campaigns.tsx"));
+const CampaignDetailPage = lazy(() => import("./pages/CampaignDetail.tsx"));
+const MyDonations = lazy(() => import("./pages/MyDonations.tsx"));
+const DonationTracking = lazy(() => import("./pages/DonationTracking.tsx"));
+const CampaignsManage = lazy(() => import("./pages/CampaignsManage.tsx"));
+const CampaignEditor = lazy(() => import("./pages/CampaignEditor.tsx"));
+const Subscriptions = lazy(() => import("./pages/Subscriptions.tsx"));
+const ServicePlanPage = lazy(() => import("./pages/ServicePlanPage.tsx"));
+const MySubscriptions = lazy(() => import("./pages/MySubscriptions.tsx"));
+const SubscriptionDetail = lazy(() => import("./pages/SubscriptionDetail.tsx"));
+const SubscriptionsManage = lazy(() => import("./pages/SubscriptionsManage.tsx"));
+const ServicePlanEditor = lazy(() => import("./pages/ServicePlanEditor.tsx"));
 // Galerie des composants, disponible uniquement en développement
 const DesignSystem = import.meta.env.DEV ? lazy(() => import("./pages/DesignSystem.tsx")) : null;
 
@@ -123,6 +157,7 @@ const App = () => {
           <TooltipProvider>
             <Toaster />
             <PwaUpdater />
+            <RealtimeBridge />
             <OfflineBanner />
             {/* startTransition : la page actuelle reste affichée pendant le téléchargement de la suivante */}
             <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
@@ -164,9 +199,47 @@ const App = () => {
                   <Route path="/billing" element={<Billing />} />
                   <Route path="/billing/purchases/:id" element={<PaymentTracking kind="purchase" />} />
                   <Route path="/billing/promotions/:id" element={<PaymentTracking kind="promotion" />} />
+                  {/* Statistiques de visibilité (DEMO-G) */}
+                  <Route path="/stats" element={<Stats />} />
+                  <Route path="/stats/offers/:id" element={<OfferStats />} />
+                  <Route path="/stats/promotions/:id" element={<PromotionStats />} />
+                  <Route path="/events" element={<Events />} />
+                  <Route path="/events/tickets" element={<MyTickets />} />
+                  <Route path="/events/orders/:id" element={<EventOrder />} />
+                  <Route path="/events/manage" element={<EventsManage />} />
+                  <Route path="/events/manage/new" element={<EventEditor />} />
+                  <Route path="/events/manage/:id" element={<EventEditor />} />
+                  <Route path="/events/manage/:id/scan" element={<EventCheckIn />} />
+                  <Route path="/events/:id" element={<EventDetailPage />} />
                   <Route path="/organizations/:id/edit" element={<OrganizationEdit />} />
                   <Route path="/organizations/:id/team" element={<OrganizationTeam />} />
                   <Route path="/organizations/:id/verification" element={<OrganizationVerification />} />
+                  {/* Emplois, candidatures et appels d'offres (DEMO-E) */}
+                  <Route path="/jobs" element={<Jobs />} />
+                  <Route path="/jobs/applications" element={<MyApplications />} />
+                  <Route path="/jobs/:id" element={<JobDetail />} />
+                  <Route path="/tenders" element={<Tenders />} />
+                  <Route path="/tenders/submissions" element={<MySubmissions />} />
+                  <Route path="/tenders/:id" element={<TenderDetail />} />
+                  <Route path="/organizations/:id/jobs" element={<OrganizationJobs />} />
+                  <Route path="/organizations/:id/jobs/:offerId/applications" element={<OrganizationJobApplications />} />
+                  <Route path="/organizations/:id/tenders" element={<OrganizationTenders />} />
+                  <Route path="/organizations/:id/tenders/:tenderId" element={<OrganizationTenderSubmissions />} />
+                  {/* Campagnes ONG, dons et abonnements aux services (DEMO-H) */}
+                  <Route path="/campaigns" element={<Campaigns />} />
+                  <Route path="/campaigns/donations" element={<MyDonations />} />
+                  <Route path="/campaigns/donations/:id" element={<DonationTracking />} />
+                  <Route path="/campaigns/manage" element={<CampaignsManage />} />
+                  <Route path="/campaigns/manage/new" element={<CampaignEditor />} />
+                  <Route path="/campaigns/manage/:id" element={<CampaignEditor />} />
+                  <Route path="/campaigns/:id" element={<CampaignDetailPage />} />
+                  <Route path="/subscriptions" element={<Subscriptions />} />
+                  <Route path="/subscriptions/mine" element={<MySubscriptions />} />
+                  <Route path="/subscriptions/manage" element={<SubscriptionsManage />} />
+                  <Route path="/subscriptions/manage/:id" element={<ServicePlanEditor />} />
+                  <Route path="/subscriptions/plans/:id" element={<ServicePlanPage />} />
+                  <Route path="/subscriptions/owners/:ownerType/:ownerId" element={<Subscriptions />} />
+                  <Route path="/subscriptions/:id" element={<SubscriptionDetail />} />
                   {/* Publique, hors RequireAuth : le jeton est dans le fragment (#token=), jamais dans le chemin */}
                   <Route path="/organization-invitation" element={<OrganizationInvitation />} />
                   <Route path="/profile" element={<Navigate to="/settings" replace />} />

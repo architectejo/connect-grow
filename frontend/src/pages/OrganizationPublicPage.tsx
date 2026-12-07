@@ -16,6 +16,7 @@ import {
   VerifiedClaims,
 } from "@/components/common";
 import { AboutTab } from "@/components/organization-page/AboutTab";
+import { DiscoverLinks } from "@/components/organization-page/DiscoverLinks";
 import { FollowButton } from "@/components/organization-page/FollowButton";
 import { PostsTab } from "@/components/organization-page/PostsTab";
 import { ReviewsTab } from "@/components/organization-page/ReviewsTab";
@@ -196,6 +197,7 @@ const OrganizationPublicPage = () => {
           <AboutTab page={org} />
         </TabsContent>
       </Tabs>
+      <DiscoverLinks orgId={org.context_id} orgType={org.org_type} />
     </AppShell>
   );
 };

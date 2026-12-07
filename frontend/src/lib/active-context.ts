@@ -162,6 +162,10 @@ export function isContextDependentQuery(queryKey: readonly unknown[]): boolean {
   if (root === "account") return second === "dashboard" || second === "trash" || second === "contact-settings";
   if (root === "marketplace") return second === "my-posts";
   if (root === "messages") return true;
+  if (root === "events") return second === "manage"; // espace organisateur ; commandes et billets restent personnels
+  if (root === "tenders") return second === "bidder"; // soumissions du profil actif ; l'espace émetteur dépend de l'organisation du chemin
+  if (root === "stats") return second === "context"; // statistiques du profil actif ; offres et promotions : par objet
+  if (root === "campaigns" || root === "subscriptions") return second === "manage"; // espace de l'ONG ou du prestataire ; dons et abonnements restent personnels
   if (root === "billing") return true; // paiements, achats, promotions du profil (jamais le catalogue public)
   if (root === "interactions") return second === "reveals-received";
   return false;

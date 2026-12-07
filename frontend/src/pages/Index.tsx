@@ -6,6 +6,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { EmptyState, ErrorState, PostCard, PostGrid, PostGridSkeleton } from "@/components/common";
 import HeroSection from "@/components/landing/HeroSection";
 import CategoriesSection from "@/components/landing/CategoriesSection";
+import DiscoverSections from "@/components/landing/DiscoverSections";
 import FeaturesSection from "@/components/landing/FeaturesSection";
 import HowItWorksSection from "@/components/landing/HowItWorksSection";
 import SellCtaSection from "@/components/landing/SellCtaSection";
@@ -79,6 +80,7 @@ const Index = () => (
     <HeroSection />
     <CategoriesSection />
     <RecommendedPosts />
+    <DiscoverSections />
     <FeaturesSection />
     <HowItWorksSection />
     <SellCtaSection />

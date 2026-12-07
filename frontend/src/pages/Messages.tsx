@@ -12,12 +12,14 @@ import { AccessDenied } from "@/components/common";
 import { AppShell } from "@/components/layout/AppShell";
 import { RequireAuth } from "@/components/layout/AccountShell";
 import { useActiveContext } from "@/contexts/ActiveContextContext";
-import { messageKeys, useConversationMessages, useConversations, type ConversationItem, type MessageItem } from "@/hooks/use-messages";
+import { messageKeys, useConversationMessages, useConversations, useMarkConversationRead, type ConversationItem, type MessageItem } from "@/hooks/use-messages";
 import { organizationDeniedKey } from "@/lib/api-errors";
 import { httpStatus } from "@/lib/errors";
 import { formatClockTime } from "@/lib/format";
 import { conversationBadge, filterConversations, isConversationNotFound, participantName, sendMessageErrorMessage } from "@/lib/messages";
 import { Badge } from "@/components/ui/badge";
+import { UnreadCount } from "@/components/messages/UnreadMessagesBadge";
+import { useRealtimeStatus } from "@/lib/realtime";
 import { 
     MessageSquare, Send, Search,
     ArrowLeft, Package, Loader2, Clock
@@ -50,6 +52,14 @@ const Messages = () => {
         setSearch("");
     }, [active.type, active.id]);
 
+    const live = useRealtimeStatus("messaging");
+    const markRead = useMarkConversationRead();
+    // Conversation ouverte : les messages reçus (y compris en direct) sont marqués lus
+    const openUnread = conversations.find((c) => c.id === activeConv?.id)?.unread_count ?? 0;
+    useEffect(() => {
+        if (activeConv?.id && openUnread > 0) void markRead(activeConv.id);
+    }, [activeConv?.id, openUnread, markRead]);
+
     // Scroll to bottom when messages change
     useEffect(() => {
         if (scrollRef.current) {
@@ -67,7 +77,11 @@ const Messages = () => {
                 conversation: activeConv.id,
                 content: newMessage
             });
-            queryClient.setQueryData<MessageItem[]>(messageKeys.thread(activeConv.id), (previous) => [...(previous ?? []), res.data]);
+            // La relecture déclenchée par le temps réel peut précéder la réponse : jamais de doublon
+            queryClient.setQueryData<MessageItem[]>(messageKeys.thread(activeConv.id), (previous) => [
+                ...(previous ?? []).filter((m) => m.id !== res.data.id),
+                res.data,
+            ]);
             setNewMessage("");
 
             // Mettre à jour l'aperçu dans la liste des conversations
@@ -188,9 +202,17 @@ const Messages = () => {
                                                     <p className="text-xs text-muted-foreground truncate font-medium">
                                                         {conv.post_title}
                                                     </p>
-                                                    <p className="text-xs text-muted-foreground truncate mt-0.5">
-                                                        {conv.last_message?.content || t("messages.startDiscussion")}
-                                                    </p>
+                                                    <div className="mt-0.5 flex items-center gap-2">
+                                                        <p className="flex-1 text-xs text-muted-foreground truncate">
+                                                            {conv.last_message?.content || t("messages.startDiscussion")}
+                                                        </p>
+                                                        {!!conv.unread_count && (
+                                                            <>
+                                                                <UnreadCount count={conv.unread_count} />
+                                                                <span className="sr-only">{t("messages.unread", { count: conv.unread_count })}</span>
+                                                            </>
+                                                        )}
+                                                    </div>
                                                 </div>
                                             </button>
                                         </li>
@@ -252,6 +274,11 @@ const Messages = () => {
                                 </div>
 
                                 {/* Messages */}
+                                {live === "disconnected" && (
+                                    <p role="status" className="bg-muted px-4 py-2 text-center text-xs text-muted-foreground">
+                                        {t("messages.liveUnavailable")}
+                                    </p>
+                                )}
                                 {thread.isPaused && (
                                     <p role="status" className="bg-muted px-4 py-2 text-center text-xs text-muted-foreground">
                                         {t("auth.refreshPaused")}

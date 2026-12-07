@@ -1,0 +1,230 @@
+import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import type { EventCard, EventTicketType } from "@/api/types";
+import { isContextDependentQuery } from "./active-context";
+import { isTicketingPrivateRequest } from "./cache-rules";
+import { isContextScopedRequest } from "./context-header";
+import {
+  buildMonthGrid,
+  canOrganize,
+  classifyCheckIn,
+  clampQuantity,
+  cleanScannedToken,
+  currentMonth,
+  displayTotal,
+  eventPayload,
+  groupByDay,
+  isBuyable,
+  normalizePrice,
+  orderNeedsPolling,
+  shiftMonth,
+  showsQr,
+  toApiDateTime,
+  toLocalInput,
+  toRequestBody,
+  validateEventDraft,
+  validateTicketTypeDraft,
+} from "./events";
+
+const draft = {
+  title: "Concert de fin d'année",
+  description: "Une grande soirée musicale.",
+  cityId: "c1",
+  communeId: "",
+  venueName: "Salle Démo",
+  address: "",
+  startsAt: "2026-12-20T18:00",
+  endsAt: "2026-12-20T22:00",
+};
+
+const type = (over: Partial<EventTicketType> = {}): EventTicketType => ({
+  id: "t1", name: "Standard", description: "", price: "10.00", currency: "USD", is_free: false, remaining: 97, sold_out: false,
+  max_per_order: 5, sales_start: null, sales_end: null, on_sale: true, ...over,
+});
+
+describe("calendrier mensuel", () => {
+  it("décale les mois, y compris autour de l'année", () => {
+    expect(shiftMonth("2026-12", 1)).toBe("2027-01");
+    expect(shiftMonth("2026-01", -1)).toBe("2025-12");
+    expect(shiftMonth("2026-05", 0)).toBe("2026-05");
+  });
+
+  it("construit une grille du lundi au dimanche (décembre 2026 commence un mardi)", () => {
+    const grid = buildMonthGrid("2026-12");
+    expect(grid.every((week) => week.length === 7)).toBe(true);
+    expect(grid[0].slice(0, 3)).toEqual([null, "2026-12-01", "2026-12-02"]);
+    expect(grid.flat().filter(Boolean)).toHaveLength(31);
+    expect(grid.at(-1)?.at(-1)).toBeNull();
+  });
+
+  it("février bissextile : 29 jours", () => {
+    expect(buildMonthGrid("2028-02").flat().filter(Boolean)).toHaveLength(29);
+  });
+
+  it("mois courant à l'heure de Kinshasa (UTC+1)", () => {
+    expect(currentMonth(new Date("2026-12-31T23:30:00Z"))).toBe("2027-01");
+    expect(currentMonth(new Date("2026-12-15T10:00:00Z"))).toBe("2026-12");
+  });
+
+  it("regroupe par jour de Kinshasa", () => {
+    const card = (id: string, starts_at: string) => ({ id, starts_at }) as EventCard;
+    const groups = groupByDay([card("a", "2026-12-20T18:00:00+01:00"), card("b", "2026-12-20T20:00:00+01:00"), card("c", "2026-12-21T09:00:00+01:00")]);
+    expect(groups.map((g) => [g.date, g.events.length])).toEqual([["2026-12-20", 2], ["2026-12-21", 1]]);
+  });
+});
+
+describe("dates des formulaires", () => {
+  it("convertit la saisie locale en instant avec décalage de Kinshasa, et inversement", () => {
+    expect(toApiDateTime("2026-12-20T18:00")).toBe("2026-12-20T18:00:00+01:00");
+    expect(toApiDateTime("2026-12-20")).toBe("");
+    expect(toLocalInput("2026-12-20T17:00:00Z")).toBe("2026-12-20T18:00");
+    expect(toLocalInput(null)).toBe("");
+  });
+});
+
+describe("validation du formulaire d'événement", () => {
+  it("accepte un brouillon complet", () => {
+    expect(validateEventDraft(draft)).toEqual({});
+  });
+  it("refuse les bornes du contrat", () => {
+    const errors = validateEventDraft({ ...draft, title: "abc", description: "court", cityId: "", venueName: " " });
+    expect(Object.keys(errors).sort()).toEqual(["cityId", "description", "title", "venueName"]);
+  });
+  it("refuse une fin avant le début, ignore les dates quand elles sont figées", () => {
+    expect(validateEventDraft({ ...draft, endsAt: "2026-12-20T17:00" }).endsAt).toBe("endsBeforeStart");
+    expect(validateEventDraft({ ...draft, startsAt: "", endsAt: "" }, true)).toEqual({});
+  });
+  it("n'envoie ni dates ni ville après publication", () => {
+    const body = eventPayload(draft, null, true);
+    expect(body).not.toHaveProperty("starts_at");
+    expect(body).not.toHaveProperty("city_id");
+    expect(eventPayload(draft, null)).toMatchObject({ starts_at: "2026-12-20T18:00:00+01:00", city_id: "c1" });
+  });
+  it("JSON sans image, multipart avec image", () => {
+    expect(toRequestBody(eventPayload(draft, null))).not.toBeInstanceOf(FormData);
+    const file = new File(["x"], "a.png", { type: "image/png" });
+    const form = toRequestBody(eventPayload(draft, file)) as FormData;
+    expect(form).toBeInstanceOf(FormData);
+    expect(form.get("title")).toBe(draft.title);
+    expect(form.get("image")).toBeInstanceOf(File);
+  });
+});
+
+describe("types de billets (organisateur)", () => {
+  it("normalise le prix (virgule, centimes)", () => {
+    expect(normalizePrice("12,5")).toBe("12.50");
+    expect(normalizePrice("0")).toBe("0.00");
+    expect(normalizePrice("abc")).toBeNull();
+    expect(normalizePrice("-3")).toBeNull();
+  });
+  it("valide nom, prix, places", () => {
+    const ok = { name: "VIP", description: "", price: "25", currency: "USD" as const, quota: "50", maxPerOrder: "" };
+    expect(validateTicketTypeDraft(ok)).toEqual({});
+    expect(Object.keys(validateTicketTypeDraft({ ...ok, name: "", price: "x", quota: "0", maxPerOrder: "-1" })).sort()).toEqual(["maxPerOrder", "name", "price", "quota"]);
+  });
+});
+
+describe("achat de billets", () => {
+  it("un type est achetable s'il est en vente et non complet", () => {
+    expect(isBuyable(type())).toBe(true);
+    expect(isBuyable(type({ sold_out: true, remaining: 0 }))).toBe(false);
+    expect(isBuyable(type({ on_sale: false }))).toBe(false);
+  });
+  it("borne la quantité aux places restantes et au maximum par commande", () => {
+    expect(clampQuantity(99, type())).toBe(5);
+    expect(clampQuantity(3, type({ remaining: 2 }))).toBe(2);
+    expect(clampQuantity(0, type())).toBe(1);
+    expect(clampQuantity(Number.NaN, type())).toBe(1);
+  });
+  it("calcule le total affiché sans erreur d'arrondi", () => {
+    expect(displayTotal({ price: "10.10" }, 3)).toBe("30.30");
+    expect(displayTotal({ price: "0.00" }, 4)).toBe("0.00");
+  });
+  it("ne suit que les commandes en attente de paiement (jamais « payé » côté client)", () => {
+    expect(orderNeedsPolling({ status: "PENDING_PAYMENT" })).toBe(true);
+    for (const status of ["CONFIRMED", "CANCELLED", "EXPIRED"] as const) expect(orderNeedsPolling({ status })).toBe(false);
+    expect(orderNeedsPolling(undefined)).toBe(false);
+  });
+  it("le QR n'est montré que pour un billet valide muni de son jeton", () => {
+    expect(showsQr({ status: "VALID", qr_token: "CPT1.a.b" })).toBe(true);
+    expect(showsQr({ status: "USED", qr_token: "CPT1.a.b" })).toBe(false);
+    expect(showsQr({ status: "CANCELLED", qr_token: null })).toBe(false);
+  });
+});
+
+describe("droits d'affichage de l'espace organisateur", () => {
+  const ctx = (type: "USER" | "ORGANIZATION" | "PROVIDER", capabilities: string[] = [], confirmed = true) => ({ type, capabilities, confirmed });
+  it("réservé aux profils organisation et prestataire", () => {
+    expect(canOrganize(ctx("USER"))).toBe(false);
+    expect(canOrganize(ctx("ORGANIZATION", ["offer.view_internal"]))).toBe(true);
+    expect(canOrganize(ctx("PROVIDER", [], false))).toBe(true);
+  });
+  it("suit les capacités confirmées, ne masque rien tant qu'elles sont inconnues", () => {
+    expect(canOrganize(ctx("ORGANIZATION", ["offer.view_internal"]), "create")).toBe(false);
+    expect(canOrganize(ctx("ORGANIZATION", ["offer.publish"]), "create")).toBe(true);
+    expect(canOrganize(ctx("ORGANIZATION", [], false), "checkin")).toBe(true);
+  });
+});
+
+describe("contrôle des entrées", () => {
+  const apiError = (status: number, data: Record<string, unknown>) => ({ isAxiosError: true, response: { status, data, headers: {} } });
+  it("accepte seulement sur « accepted »", () => {
+    expect(classifyCheckIn({ result: "accepted", ticket: { code: "TKT-1", ticket_type: "Standard", status: "USED", checked_in_at: "2026-12-20T18:05:00+01:00" } })).toMatchObject({ kind: "accepted", code: "TKT-1" });
+    expect(classifyCheckIn({})).toEqual({ kind: "invalid" });
+  });
+  it("distingue invalide, déjà utilisé (heure du premier scan) et annulé", () => {
+    expect(classifyCheckIn(undefined, apiError(400, { code: "ticket_invalid" }))).toEqual({ kind: "invalid" });
+    expect(classifyCheckIn(undefined, apiError(409, { code: "ticket_already_used", first_scanned_at: "2026-12-20T18:05:00+01:00", ticket_code: "TKT-1", ticket_type: "VIP" }))).toEqual({
+      kind: "already_used", code: "TKT-1", ticketType: "VIP", firstScannedAt: "2026-12-20T18:05:00+01:00",
+    });
+    expect(classifyCheckIn(undefined, apiError(409, { code: "ticket_cancelled", ticket_code: "TKT-2", ticket_type: "VIP" }))).toMatchObject({ kind: "cancelled", code: "TKT-2" });
+  });
+  it("une autre erreur (réseau, 403) n'est jamais présentée comme un billet valide ou invalide", () => {
+    expect(classifyCheckIn(undefined, { isAxiosError: true })).toMatchObject({ kind: "error" });
+    expect(classifyCheckIn(undefined, apiError(403, { code: "DENY_PERMISSION" }))).toMatchObject({ kind: "error" });
+  });
+  it("nettoie une saisie et refuse ce qui ne peut pas être un jeton", () => {
+    expect(cleanScannedToken("  CPT1.abc.def_-  ")).toBe("CPT1.abc.def_-");
+    expect(cleanScannedToken("")).toBe("");
+    expect(cleanScannedToken("a b")).toBe("");
+    expect(cleanScannedToken("x".repeat(121))).toBe("");
+  });
+});
+
+describe("règles de cache et de profil", () => {
+  const match = (path: string) => isTicketingPrivateRequest({ url: new URL(path, "http://localhost") });
+  it("commandes, billets et espace organisateur : réseau seul", () => {
+    expect(match("/api/v1/events/orders/")).toBe(true);
+    expect(match("/api/v1/events/orders/abc/")).toBe(true);
+    expect(match("/api/v1/events/tickets/")).toBe(true);
+    expect(match("/api/v1/events/manage/abc/check-in/")).toBe(true);
+    expect(match("/api/events/tickets/")).toBe(true);
+  });
+  it("la liste, le calendrier et les fiches publiques n'en font pas partie", () => {
+    expect(match("/api/v1/events/")).toBe(false);
+    expect(match("/api/v1/events/calendar/")).toBe(false);
+    expect(match("/api/v1/events/abc/")).toBe(false);
+    expect(match("/api/v1/events/abc/ics/")).toBe(false);
+  });
+  it("la configuration PWA la déclare en NetworkOnly avant les règles de cache", () => {
+    const config = readFileSync(resolve(process.cwd(), "vite.config.ts"), "utf-8");
+    const rule = config.search(/urlPattern:\s*isTicketingPrivateRequest,\s*handler:\s*"NetworkOnly"/);
+    expect(rule).toBeGreaterThan(-1);
+    expect(rule).toBeLessThan(config.indexOf('handler: "CacheFirst"'));
+    expect(rule).toBeLessThan(config.indexOf('handler: "NetworkFirst"'));
+  });
+  it("seuls « mes événements » et la création portent le profil actif", () => {
+    expect(isContextScopedRequest("get", "events/manage/")).toBe(true);
+    expect(isContextScopedRequest("post", "events/manage/")).toBe(true);
+    expect(isContextScopedRequest("get", "events/manage/abc/")).toBe(false);
+    expect(isContextScopedRequest("post", "events/manage/abc/check-in/")).toBe(false);
+    expect(isContextScopedRequest("post", "events/abc/orders/")).toBe(false);
+    expect(isContextScopedRequest("get", "events/tickets/")).toBe(false);
+  });
+  it("l'espace organisateur suit le profil ; commandes et billets restent personnels", () => {
+    expect(isContextDependentQuery(["events", "manage", "list", ""])).toBe(true);
+    expect(isContextDependentQuery(["events", "tickets", "VALID"])).toBe(false);
+    expect(isContextDependentQuery(["events", "list", {}])).toBe(false);
+  });
+});

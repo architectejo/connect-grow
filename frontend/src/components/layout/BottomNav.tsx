@@ -1,6 +1,7 @@
 import { NavLink, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Home, MessageSquare, Plus, Search, UserRound } from "lucide-react";
+import { UnreadMessagesBadge } from "@/components/messages/UnreadMessagesBadge";
 import { useActiveContext } from "@/contexts/ActiveContextContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { loginPath } from "@/lib/auth-paths";
@@ -35,7 +36,7 @@ export function BottomNav() {
     { to: "/", label: t("nav.home"), icon: Home, end: true },
     { to: "/marketplace", label: t("nav.explore"), icon: Search },
     can("offer.publish") && { to: requireAuth("/create-post"), label: t("nav.publish"), icon: Plus, primary: true },
-    can("message.reply") && { to: requireAuth("/messages"), label: t("nav.messages"), icon: MessageSquare },
+    can("message.reply") && { to: requireAuth("/messages"), label: t("nav.messages"), icon: MessageSquare, messages: true },
     { to: requireAuth("/dashboard"), label: t("nav.profile"), icon: UserRound },
   ].filter((item): item is NonNullable<typeof item> => !!item);
 
@@ -47,7 +48,7 @@ export function BottomNav() {
         className="fixed inset-x-0 bottom-0 z-50 border-t bg-background/95 pb-safe backdrop-blur-lg md:hidden"
       >
         <ul className={cn("mx-auto grid h-16 max-w-md", items.length === 5 ? "grid-cols-5" : items.length === 4 ? "grid-cols-4" : "grid-cols-3")}>
-          {items.map(({ to, label, icon: Icon, end, primary }) => (
+          {items.map(({ to, label, icon: Icon, end, primary, messages }) => (
             <li key={label}>
               <NavLink
                 to={to}
@@ -71,11 +72,12 @@ export function BottomNav() {
                     <>
                       <span
                         className={cn(
-                          "flex h-7 w-12 items-center justify-center rounded-full transition-colors",
+                          "relative flex h-7 w-12 items-center justify-center rounded-full transition-colors",
                           isActive && "bg-primary/10",
                         )}
                       >
                         <Icon className="h-5 w-5" strokeWidth={isActive ? 2.5 : 2} aria-hidden />
+                        {messages && isAuthenticated && <UnreadMessagesBadge className="absolute right-1 top-0" />}
                       </span>
                       {label}
                     </>

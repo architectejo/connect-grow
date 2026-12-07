@@ -6,6 +6,7 @@ import type { SponsoredSlot, Uuid } from "@/api/types";
 import { ImageWithFallback } from "@/components/common/ImageWithFallback";
 import { StatusBadge } from "@/components/common/StatusBadge";
 import { useSponsored } from "@/hooks/use-billing";
+import { useSponsoredTracking } from "@/hooks/use-sponsored-tracking";
 import { interleaveSponsored } from "@/lib/billing";
 import { sellerPath } from "@/lib/post";
 
@@ -14,9 +15,12 @@ export function SponsoredCard({ slot }: { slot: SponsoredSlot }) {
   const { t } = useTranslation();
   const isOrganization = slot.target_type === "ORGANIZATION";
   const title = (isOrganization ? slot.name : slot.title) ?? "";
+  // Affichage compté quand la carte est visible, clic compté à l'ouverture ; sans jeton, rien n'est envoyé
+  const { ref, onOpen } = useSponsoredTracking(slot.tracking_token);
 
   return (
     <article
+      ref={ref}
       aria-label={t("pay.sponsored.cardLabel", { title })}
       data-sponsored="true"
       className="group relative flex flex-col overflow-hidden rounded-xl border-2 border-dashed border-sun bg-sun/10 text-card-foreground focus-within:ring-2 focus-within:ring-ring"
@@ -29,6 +33,8 @@ export function SponsoredCard({ slot }: { slot: SponsoredSlot }) {
         <h3 className="line-clamp-2 text-sm font-semibold leading-5">
           <Link
             to={isOrganization ? sellerPath("ORGANIZATION", slot.target_id) : `/post/${slot.target_id}`}
+            onClick={onOpen}
+            onAuxClick={onOpen}
             className="outline-none after:absolute after:inset-0 after:content-['']"
           >
             {title}

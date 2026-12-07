@@ -43,12 +43,24 @@ export function isContextScopedRequest(method: string | undefined, url: string |
   }
   if (verb === "GET" && normalized === "marketplace/posts/trash") return true;
   if (verb === "GET" && normalized === "marketplace/stats/dashboard") return true;
+  // Statistiques de visibilité (DEMO-G) : seul le profil actif (et son export) lit X-Context ; offres et promotions : profil de l'objet
+  if (verb === "GET" && (normalized === "stats/context" || normalized === "stats/context/export")) return true;
   if (normalized === "accounts/contact-settings" || normalized.startsWith("accounts/contact-settings/")) return true;
   if (verb === "GET" && normalized === "interactions/contacts/reveals/received") return true; // « qui a demandé »
   if (verb === "GET" && normalized === "interactions/conversations") return true; // boîte de messages
   // Facturation « de mon profil » (L1-11, L1-12, DEMO-C) : listes et achats. Les lectures par objet et les catalogues publics n'envoient rien.
   if ((normalized === "entitlements/purchases" || normalized === "promotions") && (verb === "GET" || verb === "POST")) return true;
+  // Événements (DEMO-D) : « mes événements » et création sous le profil actif ; les routes par objet déduisent le profil de l'événement
+  if (normalized === "events/manage" && (verb === "GET" || verb === "POST")) return true;
   if (verb === "GET" && (normalized === "entitlements/summary" || normalized === "payments/payments")) return true;
+  // Campagnes ONG et formules d'abonnement (DEMO-H) : « mes campagnes » et « mes formules » sous le profil actif ; par objet : profil de l'objet.
+  // Dons et abonnements sont toujours personnels : aucun en-tête.
+  if (normalized === "campaigns/manage" && (verb === "GET" || verb === "POST")) return true;
+  if (normalized === "subscriptions/manage/plans" && (verb === "GET" || verb === "POST")) return true;
+  // Appels d'offres (DEMO-E) : le soumissionnaire est le profil actif ; l'espace de l'organisation émettrice passe par le chemin
+  if (verb === "POST" && /^tenders\/[^/]+\/submissions$/.test(normalized)) return true;
+  if ((verb === "GET" || verb === "DELETE") && /^tenders\/[^/]+\/my-submission$/.test(normalized)) return true;
+  if (verb === "GET" && normalized === "tenders/submissions/mine") return true;
   return false;
 }
 

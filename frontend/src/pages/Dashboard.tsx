@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowRight, CalendarDays, Eye, Info, Package, Plus, ShieldCheck, Star, type LucideIcon } from "lucide-react";
+import { ArrowRight, BarChart3, CalendarDays, Eye, Info, Package, Plus, ShieldCheck, Star, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AccessDenied, ErrorState } from "@/components/common";
@@ -171,6 +171,12 @@ const Dashboard = () => {
               </div>
 
               <ViewsChart history={stats.data?.history ?? []} isLoading={stats.isLoading} />
+
+              <Button asChild variant="outline" className="min-h-11">
+                <Link to="/stats">
+                  <BarChart3 aria-hidden /> {t("statsPage.openFromDashboard")}
+                </Link>
+              </Button>
             </>
           )}
 

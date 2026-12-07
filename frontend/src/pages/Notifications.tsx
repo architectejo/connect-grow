@@ -22,7 +22,7 @@ const Notifications = () => {
   const navigate = useNavigate();
   const { t } = useTranslation();
   const { exchangeEnabled } = useFeatures();
-  const { data: notifications = [], isLoading, isError, refetch } = useNotifications();
+  const { data: notifications = [], isLoading, isError, refetch } = useNotifications({ poll: true });
   const { markRead, markAllRead } = useNotificationActions();
   const [filter, setFilter] = useState<"all" | "unread">("all");
   const [contextFilter, setContextFilter] = useState<NotificationContextFilter>("all");

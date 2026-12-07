@@ -14,7 +14,7 @@ import { useOrganization } from "@/hooks/use-organizations";
 import { organizationDeniedKey } from "@/lib/api-errors";
 import { cn } from "@/lib/utils";
 
-export type OrganizationSection = "overview" | "profile" | "verification" | "team";
+export type OrganizationSection = "overview" | "profile" | "verification" | "team" | "jobs" | "tenders";
 
 function OrganizationTabs({ org, section }: { org: OrganizationInternal; section: OrganizationSection }) {
   const { t } = useTranslation();
@@ -25,6 +25,13 @@ function OrganizationTabs({ org, section }: { org: OrganizationInternal; section
     ...(canEdit ? [{ key: "profile", to: `/organizations/${org.id}/edit`, end: false }] : []),
     { key: "verification", to: `/organizations/${org.id}/verification`, end: false },
     { key: "team", to: `/organizations/${org.id}/team`, end: false },
+    // Emplois et appels d'offres (DEMO-E) : visibles avec la capacité de lecture interne des offres (le serveur reste le juge)
+    ...(org.capabilities.includes("offer.view_internal")
+      ? [
+          { key: "jobs", to: `/organizations/${org.id}/jobs`, end: false },
+          { key: "tenders", to: `/organizations/${org.id}/tenders`, end: false },
+        ]
+      : []),
   ];
   return (
     <nav aria-label={t("org.tabs.aria")} className="-mx-4 mb-6 flex gap-2 overflow-x-auto px-4 pb-1 scrollbar-none">

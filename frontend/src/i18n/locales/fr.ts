@@ -1,5 +1,10 @@
 // Textes de l'interface en français. Pour ajouter le lingala : créer ln.ts avec
 // les mêmes clés et l'enregistrer dans i18n/index.ts.
+import events from "./fr-events";
+import { campaigns, giving, subscriptions } from "./fr-giving";
+
+import { jobs, recruitment, tenders } from "./fr-recruitment";
+
 const fr = {
   a11y: {
     skipToContent: "Aller au contenu",
@@ -14,6 +19,9 @@ const fr = {
     marketplace: "Marketplace",
     explore: "Explorer",
     businesses: "Organisations",
+    events: "Événements",
+    myTickets: "Mes billets",
+    myEvents: "Mes événements",
     following: "Mes abonnements",
     plans: "Plans",
     billing: "Plans et paiements",
@@ -32,6 +40,10 @@ const fr = {
     closeMenu: "Fermer le menu",
     theme: "Thème",
     mainNavigation: "Navigation principale",
+    discover: "Découvrir",
+    discoverMenu: "Découvrir : événements, emplois, appels d'offres, campagnes et plans",
+    more: "Plus",
+    moreMenu: "Plus de destinations",
   },
   context: {
     actAs: "Agir en tant que",
@@ -646,6 +658,9 @@ const fr = {
     none: "Aucune conversation",
     noMatch: "Aucune conversation ne correspond à votre recherche.",
     startDiscussion: "Commencer la discussion…",
+    unread_one: "{{count}} message non lu",
+    unread_other: "{{count}} messages non lus",
+    liveUnavailable: "Réception en direct indisponible : actualisation automatique.",
     back: "Retour aux conversations",
     selectTitle: "Vos conversations",
     selectHint: "Sélectionnez une discussion à gauche pour commencer à discuter avec d'autres membres.",
@@ -870,6 +885,8 @@ const fr = {
       profile: "Profil",
       verification: "Vérification",
       team: "Équipe",
+      jobs: "Emplois",
+      tenders: "Appels d'offres",
       aria: "Sections de l'organisation",
     },
     denied: {
@@ -1433,6 +1450,14 @@ const fr = {
     notifyOn: "Vous serez prévenu des nouvelles publications.",
     notifyOff: "Vous ne serez plus prévenu des nouvelles publications.",
     tabsLabel: "Sections de la page",
+    discover: {
+      title: "Aussi chez cette organisation",
+      events: "Événements",
+      jobs: "Emplois",
+      tenders: "Appels d'offres",
+      campaigns: "Campagnes",
+      plans: "Formules d'abonnement",
+    },
     tabs: {
       posts: "Publications",
       offers: "Offres",
@@ -1505,6 +1530,7 @@ const fr = {
     list: "Pages suivies",
   },
   seller: {
+    plansLink: "Voir les formules d'abonnement",
     type: {
       USER: "Particulier",
       PROVIDER: "Prestataire",
@@ -1738,6 +1764,7 @@ const fr = {
   accountNav: {
     label: "Espace personnel",
     verification: "Vérification",
+    stats: "Statistiques",
   },
   marketplace: {
     eyebrow: "Marketplace",
@@ -1836,6 +1863,12 @@ const fr = {
     emptyTitle: "Aucune annonce pour l'instant",
     emptyText: "Soyez parmi les premiers vendeurs de Connecte+ et profitez de toute la visibilité.",
     seeAll: "Voir toutes les annonces",
+    upcomingEvents: "Événements à venir",
+    activeCampaigns: "Campagnes en cours",
+    recentJobs: "Emplois récents",
+    seeEvents: "Tous les événements",
+    seeCampaigns: "Toutes les campagnes",
+    seeJobs: "Tous les emplois",
   },
   favorites: {
     title: "Mes favoris",
@@ -1946,6 +1979,119 @@ const fr = {
       toTrash: "Mettre à la corbeille",
       trashTitle: "Mettre cette annonce à la corbeille ?",
       trashText: "« {{title}} » disparaîtra de la marketplace. Vous pourrez la restaurer depuis la corbeille pendant 30 jours.",
+    },
+  },
+  statsPage: {
+    eyebrow: "Statistiques de visibilité",
+    contextTitle: "Statistiques de {{name}}",
+    offerTitle: "Statistiques de l'offre « {{name}} »",
+    offerTitleFallback: "Statistiques de l'offre",
+    promotionTitle: "Statistiques de la promotion",
+    openFromDashboard: "Voir les statistiques détaillées",
+    openOffer: "Statistiques de « {{title}} »",
+    open: "Statistiques",
+    backDashboard: "Retour au tableau de bord",
+    backBilling: "Retour aux promotions",
+    period: {
+      label: "Période affichée",
+      ranges: { 7: "7 jours", 30: "30 jours", 90: "90 jours" },
+      compare: "Du {{from}} au {{to}}, comparé à la période précédente (du {{prevFrom}} au {{prevTo}}).",
+      promotion: "Du {{from}} au {{to}}, comparé à la même durée avant le démarrage (du {{prevFrom}} au {{prevTo}}).",
+    },
+    metrics: {
+      views: "Vues",
+      contacts: "Contacts",
+      shares: "Partages",
+      favorites: "Favoris ajoutés",
+      new_followers: "Nouveaux abonnés",
+      impressions: "Affichages",
+      clicks: "Clics",
+      clickRate: "Taux de clic",
+      followersTotal: "Abonnés au total",
+    },
+    metricsHint: {
+      views: "Vues uniques des fiches, une par visiteur et par jour, quelle que soit la provenance.",
+      favorites: "Favoris ajoutés sur la période et toujours présents : un favori retiré disparaît.",
+      new_followers: "Abonnements pris sur la période et toujours actifs.",
+    },
+    change: {
+      up: "En hausse de {{value}} %",
+      down: "En baisse de {{value}} %",
+      flat: "Stable",
+      new: "Nouveau : rien sur la période précédente",
+      none: "Aucune activité",
+      previous: "Période précédente : {{value}}",
+    },
+    chart: {
+      metricChoice: "Indicateur du graphique",
+      ariaLabel: "Graphique : {{metrics}} par jour",
+      showTable: "Voir les valeurs sous forme de tableau",
+      caption: "{{title}} : valeurs jour par jour, du plus récent au plus ancien",
+      day: "Jour",
+    },
+    organic: {
+      title: "Activité de votre visibilité",
+      note: "Ces chiffres comptent toutes les provenances. Ils ne sont jamais mélangés aux statistiques « Sponsorisé » ci-dessous.",
+    },
+    empty: {
+      title: "Pas encore d'activité sur cette période",
+      text: "Les premières vues, contacts, partages et favoris apparaîtront ici. Pour démarrer : complétez votre fiche avec de bonnes photos, partagez-la autour de vous, puis revenez voir l'évolution.",
+      textOffer: "Les premières vues, contacts, partages et favoris de cette offre apparaîtront ici. Partagez-la autour de vous pour la faire connaître.",
+    },
+    followers: {
+      total_one: "{{count}} abonné au total",
+      total_other: "{{count}} abonnés au total",
+    },
+    topOffers: {
+      title: "Vos 5 offres les plus vues",
+      subtitle: "Classées par vues sur la période. Ce n'est ni une note ni un score.",
+      empty: "Aucune offre n'a été vue sur cette période.",
+      item: "{{views}} vues · {{contacts}} contacts",
+      open: "Statistiques de « {{title}} »",
+    },
+    sponsored: {
+      title: "Sponsorisé",
+      heading: "Statistiques des emplacements",
+      note: "Ces chiffres concernent uniquement vos emplacements « Sponsorisé ». Ils sont séparés de vos statistiques habituelles, ne s'y ajoutent jamais et la promotion ne modifie pas votre classement.",
+      emptyTitle: "Aucune promotion sur cette période",
+      emptyText: "Quand une promotion est diffusée, ses affichages et ses clics apparaissent ici, séparés de vos statistiques habituelles.",
+      promote: "Promouvoir cette offre",
+      promotionsTitle: "Promotions concernées",
+      promotionsHint: "Les plus récentes d'abord ; affichages et clics limités à la période choisie.",
+      target: { OFFER: "Offre", ORGANIZATION: "Page d'organisation" },
+      dates: "Du {{from}} au {{to}}",
+      item: "{{impressions}} affichages · {{clicks}} clics",
+      open: "Détail de la promotion",
+      clickRateValue: "{{value}} %",
+    },
+    promotion: {
+      target: "Cible : {{name}}",
+      notStartedTitle: "Cette promotion n'a pas encore diffusé",
+      notStartedText: "Aucun affichage n'est compté tant que le paiement n'est pas confirmé et que la promotion n'a pas démarré.",
+      noImpressions: "Aucun affichage sur la période.",
+      activityTitle: "Activité de la cible pendant la promotion",
+      activityNote: "Comparée à la même durée avant le démarrage. Ces chiffres sont organiques et ne prouvent pas que la promotion en est la cause.",
+      clicksNote: "Un clic est comptabilisé à l'ouverture de la carte Sponsorisé.",
+    },
+    export: {
+      button: "Exporter en CSV",
+      busy: "Préparation du fichier…",
+      done: "Le fichier CSV a été téléchargé.",
+      planRequired: "L'export CSV n'est pas inclus dans votre plan actuel.",
+      seePlans: "Voir les plans",
+      forbidden: "Vous n'avez pas le droit d'exporter ces statistiques.",
+      rateLimited: "Trop d'exports pour le moment (60 par heure). Réessayez un peu plus tard.",
+      network: "Connexion indisponible : l'export n'a pas pu être téléchargé. Réessayez.",
+      failed: "L'export a échoué. Réessayez.",
+      disabledHint: "L'export CSV n'est pas disponible avec votre plan.",
+    },
+    states: {
+      error: "Impossible de charger les statistiques.",
+      deniedTitle: "Statistiques non disponibles pour ce profil",
+      deniedText: "Votre rôle ne donne pas accès aux statistiques. Changez de profil ou demandez l'accès à un administrateur.",
+      notFoundTitle: "Statistiques introuvables",
+      notFoundText: "Cet élément n'existe pas ou n'appartient pas au profil actif.",
+      changeProfile: "Changer de profil",
     },
   },
   validation: {
@@ -2155,6 +2301,10 @@ const fr = {
       stock: "Au moins 1.",
     },
   },
+  events,
+  giving,
+  campaigns,
+  subscriptions,
   pay: {
     demo: "Démonstration",
     days_one: "{{count}} jour",
@@ -2304,7 +2454,7 @@ const fr = {
       currentPlan: "Plan en cours",
       noPlan: "Offre gratuite",
       seePlans: "Voir les plans",
-      purpose: { plan: "Plan", promotion: "Promotion" },
+      purpose: { plan: "Plan", promotion: "Promotion", ticket: "Billet d'événement" },
       open: "Voir le suivi",
       openNamed: "Voir le suivi du paiement {{reference}}",
       more: "Voir plus",
@@ -2323,6 +2473,9 @@ const fr = {
       organization: "Page d'organisation",
     },
   },
+  recruitment,
+  jobs,
+  tenders,
 };
 
 export default fr;

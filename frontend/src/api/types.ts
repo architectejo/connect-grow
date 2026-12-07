@@ -879,7 +879,7 @@ export interface Payment {
     status_reason: string;
     is_final: boolean;
     is_paid: boolean;
-    purpose: { type: "plan" | "promotion"; id: Uuid };
+    purpose: { type: "plan" | "promotion" | "ticket" | "donation" | "subscription"; id: Uuid };
     payer_context: { type: SellerContextType; id: Uuid };
     item_amount: string;
     provider_fee: string;
@@ -1000,6 +1000,8 @@ export interface SponsoredSlot {
     sponsored: true;
     label: string;
     promotion_id: Uuid;
+    /** Jeton signé qui désigne la promotion, jamais le visiteur (DEMO-G §6.1). */
+    tracking_token?: string;
     target_type: PromotionTargetType;
     target_id: Uuid;
     /** Offre. */
@@ -1014,4 +1016,611 @@ export interface SponsoredResponse {
     label: string;
     every_n: number;
     results: SponsoredSlot[];
+}
+
+// --- Événements, calendrier, billetterie QR (DEMO-D) ---
+
+export type EventStatus = "DRAFT" | "PUBLISHED" | "POSTPONED" | "CANCELLED";
+export type EventOrderStatus = "PENDING_PAYMENT" | "CONFIRMED" | "CANCELLED" | "EXPIRED";
+export type EventOrderReason = "" | "payment_closed" | "reservation_elapsed" | "event_cancelled" | "event_ended" | "sold_out" | "refunded";
+export type TicketStatus = "VALID" | "USED" | "CANCELLED";
+
+export interface EventPrice {
+    currency: Currency;
+    amount: string;
+}
+
+export interface EventCard {
+    id: Uuid;
+    title: string;
+    status: EventStatus;
+    starts_at: string;
+    ends_at: string;
+    city: { id: Uuid; name: string };
+    commune: { id: Uuid; name: string } | null;
+    venue_name: string;
+    image: string | null;
+    organizer: { type: "ORGANIZATION" | "PROVIDER"; id: Uuid; display_name: string; photo: string | null };
+    is_free: boolean;
+    price_from: EventPrice[];
+    sold_out: boolean;
+}
+
+export interface EventTicketType {
+    id: Uuid;
+    name: string;
+    description: string;
+    price: string;
+    currency: Currency;
+    is_free: boolean;
+    remaining: number;
+    sold_out: boolean;
+    max_per_order: number;
+    sales_start: string | null;
+    sales_end: string | null;
+    on_sale: boolean;
+}
+
+export interface EventDetail extends EventCard {
+    description: string;
+    address: string;
+    previous_starts_at: string | null;
+    cancellation_message: string;
+    ticketing_available: boolean;
+    ticket_types: EventTicketType[];
+}
+
+export interface ManagedTicketType extends EventTicketType {
+    quota: number;
+    sold: number;
+    held: number;
+    is_active: boolean;
+}
+
+export interface ManagedEvent extends Omit<EventDetail, "ticket_types"> {
+    published_at: string | null;
+    cancelled_at: string | null;
+    ticket_types: ManagedTicketType[];
+}
+
+export interface EventCalendar {
+    city: { id: Uuid; name: string };
+    month: string;
+    timezone: string;
+    count: number;
+    days: { date: string; events: EventCard[] }[];
+}
+
+export interface EventRef {
+    id: Uuid;
+    title: string;
+    status: EventStatus;
+    starts_at: string;
+    ends_at: string;
+    venue_name: string;
+}
+
+export interface Ticket {
+    id: Uuid;
+    code: string;
+    status: TicketStatus;
+    event: EventRef;
+    ticket_type: { id: Uuid; name: string };
+    /** Contenu du QR : jamais journalisé, jamais mis en cache hors de la mémoire de l'écran. `null` si le billet est annulé. */
+    qr_token: string | null;
+    issued_at: string;
+    checked_in_at: string | null;
+}
+
+export interface EventOrder {
+    id: Uuid;
+    status: EventOrderStatus;
+    status_reason: EventOrderReason;
+    refund_requested: boolean;
+    event: EventRef;
+    ticket_type: { id: Uuid; name: string };
+    quantity: number;
+    unit_price: string;
+    total_amount: string;
+    currency: Currency;
+    reserved_until: string | null;
+    created_at: string;
+    payment: Payment | null;
+    tickets: Ticket[];
+}
+
+export interface EventOrderBody {
+    ticket_type_id: Uuid;
+    quantity: number;
+    payment?: PaymentInput;
+}
+
+export interface EventFilters {
+    city?: string;
+    commune?: string;
+    month?: string;
+    when?: "upcoming" | "past";
+    free?: "true" | "false" | "";
+}
+
+export interface EventFormValues {
+    title: string;
+    description: string;
+    city_id: Uuid;
+    commune_id?: Uuid | null;
+    venue_name: string;
+    address?: string;
+    starts_at: string;
+    ends_at: string;
+    image?: File | null;
+}
+
+export interface TicketTypeBody {
+    name: string;
+    description?: string;
+    price: string;
+    currency: Currency;
+    quota: number;
+    max_per_order?: number;
+    sales_start?: string | null;
+    sales_end?: string | null;
+    is_active?: boolean;
+}
+
+export interface EventSummary {
+    event_id: Uuid;
+    ticket_types: { id: Uuid; name: string; quota: number; sold: number; held: number; remaining: number; checked_in: number }[];
+    totals: { issued: number; checked_in: number; attendance_rate: number };
+    revenue: EventPrice[] | null;
+}
+
+export interface CheckInAccepted {
+    result: "accepted";
+    ticket: { code: string; ticket_type: string; status: TicketStatus; checked_in_at: string };
+}
+
+// --- Emplois, candidatures et appels d'offres (DEMO-E) ---
+
+export interface RecruitmentOrganization {
+  id: Uuid;
+  name: string;
+  logo: string | null;
+}
+export interface NamedRef {
+  id: Uuid;
+  name: string;
+}
+
+export type ContractType = "CDI" | "CDD" | "STAGE" | "FREELANCE" | "TEMPORAIRE" | "BENEVOLAT";
+export type JobStatus = "DRAFT" | "PUBLISHED" | "CLOSED";
+export type ApplicationStatus = "RECEIVED" | "SHORTLISTED" | "INTERVIEW" | "SELECTED" | "REJECTED" | "WITHDRAWN";
+
+export interface JobOfferCard {
+  id: Uuid;
+  title: string;
+  contract_type: ContractType;
+  contract_type_label: string;
+  organization: RecruitmentOrganization;
+  city: NamedRef | null;
+  deadline: string;
+  status: JobStatus;
+  is_open: boolean;
+  published_at: string | null;
+}
+export interface JobApplicationForm {
+  cv_max_mb: number;
+  message_max_length: number;
+  consent_version: string;
+  consent_text: string;
+}
+export interface JobOfferDetail extends JobOfferCard {
+  description: string;
+  requirements_essential: string;
+  requirements_preferred: string;
+  salary_text: string;
+  application_form: JobApplicationForm;
+}
+export interface ManagedJobOffer extends JobOfferDetail {
+  applications_count: number;
+  created_at: string;
+  updated_at: string;
+}
+export interface JobOfferBody {
+  title?: string;
+  contract_type?: ContractType;
+  description?: string;
+  deadline?: string;
+  city_id?: Uuid | null;
+  requirements_essential?: string;
+  requirements_preferred?: string;
+  salary_text?: string;
+  status?: JobStatus;
+}
+export interface JobFilters {
+  search?: string;
+  contract_type?: ContractType | "";
+  city_id?: Uuid | "";
+  organization_id?: Uuid | "";
+}
+/** Ma candidature (jamais de téléphone ni d'e-mail). */
+export interface MyJobApplication {
+  id: Uuid;
+  offer: { id: Uuid; title: string; organization: RecruitmentOrganization; deadline: string; is_open: boolean };
+  status: ApplicationStatus;
+  status_label: string;
+  message: string;
+  created_at: string;
+  status_changed_at: string | null;
+  cv_url: string | null;
+}
+/** Candidature vue par l'organisation : le nom du candidat seulement. */
+export interface OrgJobApplication {
+  id: Uuid;
+  candidate_name: string;
+  message: string;
+  status: ApplicationStatus;
+  status_label: string;
+  created_at: string;
+  status_changed_at: string | null;
+  cv_url: string | null;
+}
+
+export type TenderStatus = "PUBLISHED" | "CLOSED" | "AWARDED" | "CANCELLED";
+export type SubmissionMode = "ONLINE" | "OFFLINE";
+export interface TenderCard {
+  id: Uuid;
+  reference: string;
+  title: string;
+  organization: RecruitmentOrganization;
+  category: NamedRef | null;
+  city: NamedRef | null;
+  closes_at: string;
+  status: TenderStatus;
+  is_open: boolean;
+  submission_mode: SubmissionMode;
+  published_at: string | null;
+}
+export interface TenderDetail extends TenderCard {
+  description: string;
+  conditions: string;
+  offline_instructions: string;
+  awarded_to: string | null;
+  submission_form: { document_max_mb: number; note_max_length: number; currencies: Currency[] };
+}
+export interface ManagedTender extends TenderDetail {
+  submissions_count: number;
+  sealed: boolean;
+  opened_at: string | null;
+  created_at: string;
+}
+export interface TenderBody {
+  reference?: string;
+  title?: string;
+  description?: string;
+  closes_at?: string;
+  category_id?: Uuid | null;
+  city_id?: Uuid | null;
+  conditions?: string;
+  submission_mode?: SubmissionMode;
+  offline_instructions?: string;
+}
+export interface TenderFilters {
+  search?: string;
+  category_id?: Uuid | "";
+  city_id?: Uuid | "";
+  include_closed?: "true" | "";
+}
+/** Accusé de réception d'une soumission (au nom du soumissionnaire). */
+export interface TenderSubmission {
+  id: Uuid;
+  receipt_reference: string;
+  tender: { id: Uuid; reference: string; title: string; organization: RecruitmentOrganization; closes_at: string; status: TenderStatus };
+  amount: string;
+  currency: Currency;
+  note: string;
+  submitted_at: string;
+  document_sha256: string;
+  document_url: string;
+  is_awarded: boolean;
+}
+export interface TenderSubmissionBody {
+  amount: string;
+  currency: Currency;
+  document: File;
+  note?: string;
+}
+/** Soumission lue par l'émetteur, après la clôture seulement. */
+export interface OpenedSubmission {
+  id: Uuid;
+  receipt_reference: string;
+  bidder: { context_type: ContextType; context_id: Uuid; name: string };
+  amount: string;
+  currency: Currency;
+  note: string;
+  submitted_at: string;
+  document_sha256: string;
+  document_url: string;
+  is_awarded: boolean;
+}
+
+// --- Statistiques de visibilité (DEMO-G, docs/specs/DEMO-G-contrat-api.md) ---
+
+export type StatsDays = 7 | 30 | 90;
+
+export interface StatsPeriod {
+    days: number;
+    from: string;
+    to: string;
+}
+
+export interface StatsComparison {
+    current: number;
+    previous: number;
+    /** `null` si la période précédente vaut 0. */
+    change_percent: number | null;
+}
+
+export interface SponsoredStatsPromotion {
+    id: Uuid;
+    status: PromotionStatus;
+    target_type: PromotionTargetType;
+    target_id: Uuid;
+    starts_at: string;
+    ends_at: string;
+    impressions: number;
+    clicks: number;
+}
+
+/** Bloc « Sponsorisé » : affiché à part, jamais additionné aux statistiques organiques. */
+export interface SponsoredStatsBlock {
+    label: string;
+    series: { date: string; impressions: number; clicks: number }[];
+    totals: { impressions: StatsComparison; clicks: StatsComparison };
+    promotions: SponsoredStatsPromotion[];
+}
+
+export interface StatsOrganicPoint {
+    date: string;
+    views: number;
+    contacts: number;
+    shares: number;
+    favorites: number;
+    /** Absent pour un contexte personnel. */
+    new_followers?: number;
+}
+
+export interface StatsOrganicTotals {
+    views: StatsComparison;
+    contacts: StatsComparison;
+    shares: StatsComparison;
+    favorites: StatsComparison;
+    new_followers?: StatsComparison;
+}
+
+export interface CsvExportInfo {
+    allowed: boolean;
+}
+
+export interface OfferStats {
+    scope: "offer";
+    id: Uuid;
+    name: string;
+    period: StatsPeriod;
+    previous_period: StatsPeriod;
+    series: StatsOrganicPoint[];
+    totals: StatsOrganicTotals;
+    sponsored: SponsoredStatsBlock;
+    csv_export: CsvExportInfo;
+}
+
+export interface ContextStats {
+    scope: "context";
+    context: { type: ContextType; id: Uuid };
+    name: string;
+    period: StatsPeriod;
+    previous_period: StatsPeriod;
+    series: StatsOrganicPoint[];
+    totals: StatsOrganicTotals;
+    followers_total: number | null;
+    top_offers: { id: Uuid; title: string; views: number; contacts: number }[];
+    sponsored: SponsoredStatsBlock;
+    csv_export: CsvExportInfo;
+}
+
+export interface PromotionStats {
+    scope: "promotion";
+    id: Uuid;
+    label: string;
+    status: PromotionStatus;
+    target: { type: PromotionTargetType; id: Uuid; name: string };
+    starts_at: string | null;
+    ends_at: string | null;
+    /** `null` pour une promotion jamais démarrée. */
+    period: StatsPeriod | null;
+    previous_period: StatsPeriod | null;
+    series: { date: string; impressions: number; clicks: number }[];
+    totals: { impressions: number; clicks: number; click_rate_percent: number | null };
+    target_activity: StatsOrganicTotals | null;
+    csv_export: CsvExportInfo;
+}
+
+// --- Campagnes ONG, dons et abonnements aux services (DEMO-H) ---
+
+export type CampaignStatus = "DRAFT" | "ACTIVE" | "CLOSED" | "SUSPENDED";
+export type DonationStatus = "PENDING_PAYMENT" | "CONFIRMED" | "CANCELLED" | "REFUNDED";
+
+export interface CampaignOrganization {
+    id: Uuid;
+    display_name: string;
+    photo: string | null;
+}
+
+export interface CampaignCard {
+    id: Uuid;
+    title: string;
+    status: CampaignStatus;
+    image: string | null;
+    organization: CampaignOrganization;
+    goal_amount: string;
+    currency: Currency;
+    collected_amount: string;
+    donations_count: number;
+    /** Entier non plafonné : le front plafonne la jauge. */
+    progress_percent: number;
+    starts_at: string | null;
+    ends_at: string;
+    donations_open: boolean;
+}
+
+export type DonationClosedReason = "campaign_not_active" | "not_started" | "ended" | "campaign_paused" | "donations_disabled";
+
+export interface CampaignDetail extends CampaignCard {
+    description: string;
+    funds_use: string;
+    closed_at: string | null;
+    donation: {
+        open: boolean;
+        closed_reason: DonationClosedReason | null;
+        min_amount: string;
+        max_amount: string;
+        suggested_amounts: string[];
+    };
+}
+
+export interface ManagedCampaign extends CampaignDetail {
+    donations_enabled: boolean;
+    status_reason: string;
+    published_at: string | null;
+    suspended_at: string | null;
+    pending_donations: number;
+    anonymous_donations_count: number;
+}
+
+export interface Donation {
+    id: Uuid;
+    status: DonationStatus;
+    status_reason: string;
+    campaign: { id: Uuid; title: string; status: CampaignStatus; organization: { id: Uuid; display_name: string } };
+    amount: string;
+    currency: Currency;
+    anonymous: boolean;
+    message: string;
+    created_at: string;
+    confirmed_at: string | null;
+    payment: Payment | null;
+}
+
+/** Corps d'un don : le montant libre est le seul montant jamais accepté du client. */
+export interface DonationBody {
+    amount: string;
+    currency: Currency;
+    anonymous: boolean;
+    message?: string;
+    payment: PaymentInput;
+}
+
+/** Don vu par l'ONG : `donor` vaut `null` pour un don anonyme (règle 10). */
+export interface ManagedDonation {
+    id: Uuid;
+    status: DonationStatus;
+    amount: string;
+    currency: Currency;
+    anonymous: boolean;
+    donor: { display_name: string } | null;
+    message: string;
+    confirmed_at: string | null;
+}
+
+export interface CampaignFormValues {
+    title: string;
+    description: string;
+    funds_use: string;
+    goal_amount: string;
+    currency: Currency;
+    starts_at: string | null;
+    ends_at: string;
+    donations_enabled: boolean;
+    image: File | null;
+}
+
+export type SubscriptionPeriod = "MONTHLY" | "QUARTERLY" | "ANNUAL";
+export type SubscriptionStatus = "PENDING_PAYMENT" | "ACTIVE" | "PAST_DUE" | "EXPIRED" | "CANCELLED";
+export type SubscriptionChargeStatus = "PENDING_PAYMENT" | "PAID" | "CANCELLED" | "REFUNDED";
+
+export interface ServiceOwner {
+    type: "ORGANIZATION" | "PROVIDER";
+    id: Uuid;
+    display_name: string;
+    photo: string | null;
+}
+
+/** Formule d'abonnement d'un prestataire ou d'une organisation (distincte des plans de capacités de la plateforme). */
+export interface ServicePlan {
+    id: Uuid;
+    name: string;
+    description: string;
+    price: string;
+    currency: Currency;
+    period: SubscriptionPeriod;
+    is_active: boolean;
+    owner: ServiceOwner;
+}
+
+export interface ManagedServicePlan extends ServicePlan {
+    created_at: string;
+    locked: boolean;
+    active_subscribers: number;
+    subscribers_count: number;
+}
+
+export interface ServicePlanBody {
+    name: string;
+    description: string;
+    price: string;
+    currency: Currency;
+    period: SubscriptionPeriod;
+}
+
+export interface SubscriptionCharge {
+    id: Uuid;
+    sequence: number;
+    status: SubscriptionChargeStatus;
+    amount: string;
+    currency: Currency;
+    period_start: string | null;
+    period_end: string | null;
+    paid_at: string | null;
+    payment: Payment | null;
+}
+
+export interface ServiceSubscription {
+    id: Uuid;
+    status: SubscriptionStatus;
+    status_reason: string;
+    plan: { id: Uuid; name: string; owner: ServiceOwner };
+    price: string;
+    currency: Currency;
+    period: SubscriptionPeriod;
+    current_period_start: string | null;
+    current_period_end: string | null;
+    has_access: boolean;
+    renewal_open_from: string | null;
+    can_renew: boolean;
+    can_cancel: boolean;
+    cancelled_at: string | null;
+    created_at: string;
+    charges: SubscriptionCharge[];
+}
+
+/** Abonné vu par le prestataire : nom d'affichage seulement, jamais e-mail ni téléphone (règle 10). */
+export interface ManagedSubscriber {
+    id: Uuid;
+    status: SubscriptionStatus;
+    subscriber: { display_name: string };
+    current_period_end: string | null;
+    since: string;
+}
+
+export interface SubscriptionPaymentBody {
+    payment: PaymentInput;
 }

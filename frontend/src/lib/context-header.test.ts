@@ -12,6 +12,8 @@ describe("liste blanche des appels « de mon profil » (ADR 0006 §6.4)", () => 
     ["put", "accounts/contact-settings/channels/CALL/"],
     ["get", "interactions/contacts/reveals/received/"],
     ["get", "interactions/conversations/"],
+    ["get", "stats/context/"],
+    ["get", "stats/context/export/"],
   ])("%s %s : l'en-tête est envoyé", (method, url) => {
     expect(isContextScopedRequest(method, url)).toBe(true);
   });
@@ -81,5 +83,14 @@ describe("contextHeaderValue", () => {
     expect(contextHeaderValue({ type: "ORGANIZATION", id: "abcdef01-abcd-4bcd-8bcd-abcdefabcdef" })).toBeDefined();
     expect(contextHeaderValue({ type: "ORGANIZATION", id: "" })).toBeUndefined();
     expect(contextHeaderValue({ type: "ORGANIZATION", id: `{${id}}` })).toBeUndefined();
+  });
+});
+
+describe("statistiques de visibilité (DEMO-G)", () => {
+  it("les statistiques d'une offre ou d'une promotion déduisent le profil de l'objet : aucun en-tête", () => {
+    expect(isContextScopedRequest("get", "stats/offers/abc/")).toBe(false);
+    expect(isContextScopedRequest("get", "stats/offers/abc/export/")).toBe(false);
+    expect(isContextScopedRequest("get", "stats/promotions/abc/")).toBe(false);
+    expect(isContextScopedRequest("get", "stats/promotions/abc/export/")).toBe(false);
   });
 });

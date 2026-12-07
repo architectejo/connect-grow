@@ -47,3 +47,40 @@ export function isContextsRequest({ url }: { url: URL }): boolean {
 export function isSensitiveIdentityRequest({ url }: { url: URL }): boolean {
   return /\/api\/(v\d+\/)?accounts\/(organizations\/[^/]+|organization-invitations|provider|kyc)(\/|$)/.test(url.pathname);
 }
+
+/**
+ * Billetterie (DEMO-D) : commandes, billets (porteurs du jeton du QR) et espace organisateur (bilan, contrôle d'entrée).
+ * Toujours réseau seul, jamais en cache hors ligne (règle 10). Même contrainte d'autonomie que ci-dessus.
+ */
+export function isTicketingPrivateRequest({ url }: { url: URL }): boolean {
+  return /\/api\/(v\d+\/)?events\/(orders|tickets|manage)(\/|$)/.test(url.pathname);
+}
+
+/**
+ * Candidatures et appels d'offres (DEMO-E) : mes candidatures, CV (`jobs/applications/…`), espace d'une organisation
+ * (`jobs/organizations/…`, `tenders/organizations/…`), soumissions et documents (`tenders/submissions/…`,
+ * `tenders/<id>/my-submission/`). Jamais en cache hors ligne : CV, documents et noms de candidats sont des données
+ * personnelles (règle 10). Les offres et appels PUBLICS n'en font pas partie. Même contrainte d'autonomie que ci-dessus.
+ */
+export function isRecruitmentPrivateRequest({ url }: { url: URL }): boolean {
+  return /\/api\/(v\d+\/)?(jobs\/(applications|organizations|offers\/[^/]+\/(my-application|apply))|tenders\/(organizations|submissions|[^/]+\/(my-submission|submissions)))(\/|$)/.test(
+    url.pathname,
+  );
+}
+
+/**
+ * Statistiques de visibilité et export CSV (DEMO-G) : `stats/context|offers|promotions/…`. Réseau seul, jamais en cache
+ * hors ligne (le serveur répond `Cache-Control: private, no-store`). Même contrainte d'autonomie que ci-dessus.
+ */
+export function isStatsRequest({ url }: { url: URL }): boolean {
+  return /\/api\/(v\d+\/)?stats\//.test(url.pathname);
+}
+
+/**
+ * Campagnes ONG, dons et abonnements aux services (DEMO-H) : mes dons, espace de l'ONG (dons reçus), personnel, mes abonnements
+ * (périodes, reçus) et espace du prestataire (abonnés). Réseau seul, jamais en cache hors ligne (règle 10).
+ * Les campagnes et formules PUBLIQUES n'en font pas partie. Même contrainte d'autonomie que ci-dessus.
+ */
+export function isGivingPrivateRequest({ url }: { url: URL }): boolean {
+  return /\/api\/(v\d+\/)?(campaigns\/(donations|manage|staff)|subscriptions\/(mine|manage))(\/|$)/.test(url.pathname);
+}

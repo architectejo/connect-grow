@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Eye, ExternalLink, Heart, Megaphone, MoreVertical, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { BarChart3, Eye, ExternalLink, Heart, Megaphone, MoreVertical, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import type { Post } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -39,6 +39,7 @@ export function MyPostsList({ posts, isLoading, isError, isDenied = false, onRet
   const { active, contexts, unavailable = [] } = useActiveContext();
   const canPublish = useCan("offer.publish");
   const canEdit = useCan("offer.edit");
+  const canStats = useCan("stats.view");
   const canDelete = useCan("offer.delete");
   const canPromote = billingAccess(active).canBuy;
   // Après la migration d'un ancien compte entreprise, les offres vivent sous l'organisation : on le dit à la place d'un vide trompeur
@@ -163,6 +164,13 @@ export function MyPostsList({ posts, isLoading, isError, isDenied = false, onRet
               </div>
 
               <div className="hidden shrink-0 gap-1 sm:flex">
+                {canStats && (
+                  <Button asChild variant="ghost" size="icon" aria-label={t("statsPage.openOffer", { title: post.title })}>
+                    <Link to={`/stats/offers/${post.id}`}>
+                      <BarChart3 />
+                    </Link>
+                  </Button>
+                )}
                 {canPromote && (!post.status || post.status === "ACTIVE") && (
                   <Button asChild variant="ghost" size="icon" aria-label={t("pay.promote.actionNamed", { title: post.title })}>
                     <Link to={`/promote/offer/${post.id}`}>
@@ -202,6 +210,13 @@ export function MyPostsList({ posts, isLoading, isError, isDenied = false, onRet
                       <ExternalLink className="h-4 w-4" /> {t("dashboardPage.myPosts.view")}
                     </Link>
                   </DropdownMenuItem>
+                  {canStats && (
+                    <DropdownMenuItem asChild className="gap-2">
+                      <Link to={`/stats/offers/${post.id}`}>
+                        <BarChart3 className="h-4 w-4" /> {t("statsPage.open")}
+                      </Link>
+                    </DropdownMenuItem>
+                  )}
                   {canPromote && (!post.status || post.status === "ACTIVE") && (
                     <DropdownMenuItem asChild className="gap-2">
                       <Link to={`/promote/offer/${post.id}`}>

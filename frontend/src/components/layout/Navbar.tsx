@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Building2, Heart, Layers, LayoutDashboard, LogOut, Menu, MessageSquare, Plus, Settings, ShoppingBag, Trash2, Users } from "lucide-react";
+import { Briefcase, Building2, CalendarDays, ChevronDown, FileText, HeartHandshake, Heart, Layers, LayoutDashboard, LogOut, Menu, MessageSquare, Plus, Settings, ShoppingBag, Trash2, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -14,6 +14,7 @@ import {
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { UserAvatar } from "@/components/common/UserAvatar";
 import NotificationDropdown from "@/components/landing/NotificationDropdown";
+import { UnreadMessagesBadge } from "@/components/messages/UnreadMessagesBadge";
 import { ModeToggle } from "@/components/mode-toggle";
 import { ActiveContextBanner, MANAGEMENT_LINKS_READY } from "./ActiveContextBanner";
 import { ContextSwitcher } from "./ContextSwitcher";
@@ -23,11 +24,21 @@ import { cn } from "@/lib/utils";
 import { userContactLine } from "@/lib/user-contact";
 import { Logo } from "./Logo";
 
-const primaryLinks = [
+const mainLinks = [
   { to: "/marketplace", key: "nav.marketplace", icon: ShoppingBag },
   { to: "/businesses", key: "nav.businesses", icon: Building2 },
+] as const;
+
+// Liens secondaires : menu « Découvrir » sur ordinateur, liste complète dans le menu mobile
+const discoverLinks = [
+  { to: "/events", key: "nav.events", icon: CalendarDays },
+  { to: "/jobs", key: "jobs.navLabel", icon: Briefcase },
+  { to: "/tenders", key: "tenders.navLabel", icon: FileText },
+  { to: "/campaigns", key: "campaigns.navLabel", icon: HeartHandshake },
   { to: "/plans", key: "nav.plans", icon: Layers },
 ] as const;
+
+const primaryLinks = [...mainLinks, ...discoverLinks] as const;
 
 const Navbar = () => {
   const { t } = useTranslation();
@@ -69,7 +80,7 @@ const Navbar = () => {
 
         {/* Liens principaux — desktop */}
         <div className="hidden items-center gap-1 md:flex">
-          {primaryLinks.map(({ to, key, icon: Icon }) => (
+          {mainLinks.map(({ to, key, icon: Icon }) => (
             <NavLink
               key={to}
               to={to}
@@ -84,6 +95,24 @@ const Navbar = () => {
               {t(key)}
             </NavLink>
           ))}
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              className="flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground data-[state=open]:bg-secondary data-[state=open]:text-foreground"
+              aria-label={t("nav.discoverMenu")}
+            >
+              {t("nav.discover")}
+              <ChevronDown className="h-4 w-4" aria-hidden />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-56 rounded-xl p-1.5">
+              {discoverLinks.map(({ to, key, icon: Icon }) => (
+                <DropdownMenuItem key={to} asChild className="gap-2 rounded-lg py-2">
+                  <Link to={to}>
+                    <Icon className="h-4 w-4" aria-hidden /> {t(key)}
+                  </Link>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
 
         <div className="flex items-center gap-1 sm:gap-2">
@@ -106,9 +135,10 @@ const Navbar = () => {
               </div>
               <NotificationDropdown />
               {can("message.reply") && (
-                <Button variant="ghost" size="icon" asChild className="hidden rounded-full md:inline-flex">
+                <Button variant="ghost" size="icon" asChild className="relative hidden rounded-full md:inline-flex">
                   <Link to="/messages" aria-label={t("nav.messages")}>
                     <MessageSquare className="!h-5 !w-5" />
+                    <UnreadMessagesBadge className="absolute right-1 top-1 ring-2 ring-background" />
                   </Link>
                 </Button>
               )}

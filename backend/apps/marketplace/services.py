@@ -15,7 +15,7 @@ from typing import Iterable, Optional
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import OperationalError, transaction
-from django.db.models import Case, Count, ExpressionWrapper, F, FloatField, Q, Value, When
+from django.db.models import Case, Count, ExpressionWrapper, F, FloatField, Max, Q, Value, When
 from django.utils import timezone
 from rest_framework.exceptions import NotFound
 
@@ -590,6 +590,24 @@ def delete_offers(queryset) -> int:
             Offer.objects.filter(id__in=batch).delete()
         visibility_services.delete_offer_data(batch)
         total += len(batch)
+
+
+def last_offer_activity_by_seller_context(context_type, context_ids) -> dict:
+    """Dernière activité d'offre de chaque contexte vendeur, en UNE requête (lecture par lot pour la dormance d'une
+    organisation, ADR 0011 §6.5) : `{context_id: datetime}`. Un contexte sans offre est absent. Activité = création d'une
+    offre, ou modification d'une offre ACTIVE (publication, édition, renouvellement) ; l'expiration automatique d'une
+    offre ne compte pas (elle ne prouve aucune présence de l'équipe). Lecture seule, jamais appelée sur une requête
+    d'utilisateur."""
+    parsed = [value for value in (parse_uuid(item) for item in context_ids) if value is not None]
+    if not parsed:
+        return {}
+    rows = Offer.objects.filter(seller_context_type=context_type, seller_context_id__in=parsed).order_by().values(
+        'seller_context_id',
+    ).annotate(created=Max('created_at'), edited=Max('updated_at', filter=Q(is_active=True)))
+    return {
+        row['seller_context_id']: max(value for value in (row['created'], row['edited']) if value is not None)
+        for row in rows
+    }
 
 
 def purge_seller_context(context_type, context_id) -> dict:

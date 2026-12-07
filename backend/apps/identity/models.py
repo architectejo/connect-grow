@@ -4,6 +4,7 @@ from datetime import timedelta
 
 from django.contrib.auth.hashers import check_password, make_password
 from django.contrib.auth.models import AbstractBaseUser, BaseUserManager, PermissionsMixin
+from django.core.exceptions import ValidationError
 from django.core.files.storage import FileSystemStorage
 from django.core.validators import MaxLengthValidator, MaxValueValidator, MinValueValidator, RegexValidator
 from django.db import NotSupportedError, models, transaction
@@ -45,6 +46,18 @@ class KycPrivateStorage(FileSystemStorage):
 
 
 kyc_storage = KycPrivateStorage()
+
+
+def validate_zero_or_at_least_30(value):
+    """Durée en jours : 0 (désactivé) ou 30 à 3 650 (dormance, ADR 0011 §4.8)."""
+    if value != 0 and not 30 <= value <= 3650:
+        raise ValidationError("Saisissez 0 (désactivé) ou une durée de 30 à 3 650 jours.")
+
+
+def validate_zero_or_up_to_3650(value):
+    """Durée en jours : 0 (désactivé) ou 1 à 3 650 (orpheline, ADR 0011 §4.8)."""
+    if not 0 <= value <= 3650:
+        raise ValidationError("Saisissez 0 (désactivé) ou une durée de 1 à 3 650 jours.")
 
 
 def normalize_email(value):
@@ -454,6 +467,29 @@ class IdentitySettings(SingletonSettingsModel):
                   "Valeur provisoire, à confirmer.",
     )
 
+    # Cycle de vie des organisations (ADR 0011 §4.8, règle 11) : durées PROVISOIRES, désactivées (0) tant que le client
+    # ne les a pas fixées (QO-8). Jamais communiquées comme une règle : seules des dates d'échéance le sont.
+    dormancy_after_days = models.PositiveSmallIntegerField(
+        default=0, validators=[validate_zero_or_at_least_30],
+        help_text="Jours sans activité avant qu'une organisation soit considérée comme dormante (30 à 3 650) ; 0 = "
+                  "désactivé. Valeur à fixer par le client.",
+    )
+    closure_delay_days = models.PositiveSmallIntegerField(
+        default=0, validators=[MaxValueValidator(90)],
+        help_text="Délai, en jours, entre la demande de fermeture d'une organisation et son archivage (0 à 90) ; 0 = "
+                  "archivage immédiat si aucune obligation n'est ouverte. Annulable pendant ce délai.",
+    )
+    orphan_restrict_after_days = models.PositiveSmallIntegerField(
+        default=0, validators=[validate_zero_or_up_to_3650],
+        help_text="Jours sans administrateur principal avant que la publication de l'organisation soit restreinte "
+                  "(1 à 3 650) ; 0 = désactivé. Valeur à fixer par le client.",
+    )
+    orphan_archive_after_days = models.PositiveSmallIntegerField(
+        default=0, validators=[validate_zero_or_up_to_3650],
+        help_text="Jours sans administrateur principal avant l'archivage de l'organisation (1 à 3 650, strictement "
+                  "supérieur au délai de restriction si les deux sont renseignés) ; 0 = désactivé.",
+    )
+
     # Champs de la revue de création (ADR 0010 D8) : modifiables par le seul groupe « Vérification » (permission
     # `change_creation_review_settings`, contrôlée par l'admin), en lecture seule pour les autres (L1-01-B9).
     CREATION_REVIEW_FIELDS = (
@@ -467,6 +503,14 @@ class IdentitySettings(SingletonSettingsModel):
         permissions = [
             ('change_creation_review_settings', "Peut modifier les seuils internes de revue de création"),
         ]
+
+    def clean(self):
+        super().clean()
+        restrict, archive = self.orphan_restrict_after_days, self.orphan_archive_after_days
+        if restrict and archive and archive <= restrict:
+            raise ValidationError({
+                'orphan_archive_after_days': "Le délai d'archivage doit être strictement supérieur au délai de restriction.",
+            })
 
     def save(self, *args, **kwargs):
         # Fermer l'interrupteur des canaux numéro des organisations retire leurs consentements (ADR 0006, 19.6).
@@ -533,6 +577,9 @@ class Organization(BaseModel):
     # Code de la dernière transition (`lifecycle.REASON_*`) : réduit à une origine pour les seuls administrateurs.
     lifecycle_reason = models.CharField(max_length=30, blank=True, default='')
     closure_effective_at = models.DateTimeField(null=True, blank=True)
+    # Dernière activité constatée (ADR 0011 §6.5) : calculée par le cron `process_organization_lifecycle`, jamais écrite
+    # sur une requête utilisateur ; sert la dormance seulement (pas un signal de qualité, règle 4).
+    last_activity_at = models.DateTimeField(null=True, blank=True)
     # Résumé des restrictions EFFECTIVES, recalculé sous verrou à chaque pose, levée ou expiration
     # (`restrictions.refresh_restriction_summary`) : codes de mesure triés, séparés par des virgules. Lu en Python,
     # jamais filtré en SQL. `public_visibility_blocked` (suspension totale ou visibilité masquée) l'est, lui.
@@ -563,6 +610,8 @@ class Organization(BaseModel):
     class Meta:
         indexes = [
             models.Index(fields=['lifecycle_status', 'org_type'], name='org_lifecycle_type'),
+            models.Index(fields=['lifecycle_status', 'last_activity_at'], name='org_lifecycle_activity'),
+            models.Index(fields=['lifecycle_status', 'closure_effective_at'], name='org_lifecycle_closure'),
             models.Index(fields=['name'], name='org_name'),
             models.Index(fields=['creation_review_status'], name='org_creation_review'),
             models.Index(fields=['primary_admin_state', 'primary_admin_missing_since'], name='org_primary_admin_state'),

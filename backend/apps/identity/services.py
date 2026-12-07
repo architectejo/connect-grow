@@ -20,7 +20,7 @@ from .acting import (  # noqa: F401
 # Organisations et équipes (ADR 0006) : façade publique, les autres domaines n'importent jamais le sous-module.
 from .organizations import (  # noqa: F401
     OrganizationError, add_member, assert_account_removable, assert_provider_removable,
-    archive_organization, change_member_role, change_role, count_effective_owners, list_members, remove_member,
+    change_member_role, change_role, count_effective_owners, list_members, remove_member,
     sole_effective_owner_id, TeamList, reject_awaiting_invitations_of_account, lock_organizations_led_by,
     reject_awaiting_invitations_of_unavailable_inviters,
     count_active_owners, create_organization, create_organization_ex, get_active_role, get_identity_settings,
@@ -39,6 +39,7 @@ from .governance import (  # noqa: F401
     set_organization_assurance_level, void_all_for_user, has_verification_permission,
     persist_all_category_assurance_levels, persist_category_assurance_levels, reviewer_conflict_organization_ids,
     delete_high_assurance_category, save_high_assurance_category, sync_organization_governance,
+    void_open_nominations,
 )
 
 # Invitations d'équipe (ADR 0008) : façade publique.
@@ -59,6 +60,11 @@ from .organization_reads import (  # noqa: F401
 # Cycle de vie et restrictions des organisations (ADR 0011) : façade publique.
 from .lifecycle import (  # noqa: F401
     legacy_status, lifecycle_block, lifecycle_origin, role_sees_origin,
+)
+from .lifecycle_ops import (  # noqa: F401
+    ARCHIVE_STAFF_PERMISSION, CLOSURE_REASONS, STAFF_ARCHIVE_REASONS, ClosureOutcome, LifecycleRunSummary,
+    archive_by_staff, cancel_closure, compute_last_activity, open_closure_obligations, process_organization_lifecycle,
+    request_closure, resume_organization,
 )
 from .restrictions import (  # noqa: F401
     FALLBACK_REQUIRED_ACTION, IMPOSE_PERMISSION, LIFT_PERMISSION, expire_organization_restrictions,

@@ -8,6 +8,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import IntegrityError, transaction
 from rest_framework.exceptions import ValidationError
 
+from apps.identity.testing import archive_as_member
 from apps.catalog.models import Category
 from apps.common.factories import make_test_image
 from apps.moderation.models import AuditLog, Sanction
@@ -35,7 +36,7 @@ class AccountRemovalTests(TeamTestBase):
         services.assert_account_removable(self.owner)
         services.leave_organization(self.owner, self.org.pk)
         self.assertBusiness('last_owner_account', services.assert_account_removable, self.admin)
-        services.archive_organization(self.admin, self.org.pk)
+        archive_as_member(self.admin, self.org.pk)
         services.assert_account_removable(self.admin)
 
     def test_user_admin_blocks_single_and_bulk_deletion_of_a_sole_owner(self):
@@ -208,7 +209,7 @@ class ActorAndTargetTests(TeamTestBase):
         user = make_user('quota')
         first = services.create_organization(user, 'Une', 'ONG')
         self.assertBusiness('account_review_required', services.create_organization, user, 'Deux', 'ONG')
-        services.archive_organization(user, first.pk)
+        archive_as_member(user, first.pk)
         self.assertBusiness('account_review_required', services.create_organization, user, 'Deux', 'ONG')
         services.leave_organization(user, first.pk)
         self.assertEqual(services.create_organization(user, 'Deux', 'ONG').name, 'Deux')
@@ -216,7 +217,7 @@ class ActorAndTargetTests(TeamTestBase):
     def test_last_owner_can_leave_an_archived_organization_but_no_longer_transfer_from_it(self):
         """ADR 0010 QG-9 (L1-01-B9) : plus de transfert depuis une organisation archivée (la restauration, ADR 0011, est
         le chemin) ; le dernier administrateur principal peut toujours la quitter."""
-        services.archive_organization(self.owner, self.org.pk)
+        archive_as_member(self.owner, self.org.pk)
         self.assertDenied(
             'DENY_OBJECT_STATE', services.create_primary_admin_nomination, self.owner, self.org.pk,
             Membership.objects.get(organization=self.org, user=self.admin).pk, 'TRANSFER', my_new_role=ADMIN,

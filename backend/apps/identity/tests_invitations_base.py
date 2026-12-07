@@ -117,6 +117,9 @@ class InvitationSettingsTests(TestCase):
             'org_creation_review_max_pending': row.org_creation_review_max_pending,
             'primary_admin_nomination_ttl_days': row.primary_admin_nomination_ttl_days,
             'primary_admin_review_ttl_days': row.primary_admin_review_ttl_days,
+            'dormancy_after_days': row.dormancy_after_days, 'closure_delay_days': row.closure_delay_days,
+            'orphan_restrict_after_days': row.orphan_restrict_after_days,
+            'orphan_archive_after_days': row.orphan_archive_after_days,
         }
         data.update(extra)
         return data

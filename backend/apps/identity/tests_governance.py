@@ -22,6 +22,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework.throttling import SimpleRateThrottle
 
+from apps.identity.testing import archive_as_member
 from apps.catalog.models import Category
 from apps.common.contexts import DENY_OBJECT_STATE, DENY_PERMISSION, DENY_RELATION, DENY_SECURITY, ContextDenied
 from apps.moderation.models import AuditLog, Sanction
@@ -318,7 +319,7 @@ class AcceptanceTests(Base):
 
     def test_no_owner_right_before_acceptance(self):
         self.nominate()
-        self.assertRaisesCode(DENY_PERMISSION, services.archive_organization, self.users[EDITOR], self.org.pk)
+        self.assertRaisesCode(DENY_PERMISSION, archive_as_member, self.users[EDITOR], self.org.pk)
         self.assertNotIn('org.archive', login(self.users[EDITOR]).get(f'{ORGS}{self.org.pk}/internal/').json()['capabilities'])
 
     def test_promote_accepted_in_a_standard_organization_completes_at_once(self):
@@ -333,7 +334,7 @@ class AcceptanceTests(Base):
         self.assertEqual(self.role_of(EDITOR), OWNER)
         self.assertEqual(self.role_of(OWNER), OWNER)  # PROMOTE : l'initiateur le reste
         self.assertEqual(OutboxEvent.objects.filter(payload__reason='owners_changed').count(), before + 1)
-        services.archive_organization(self.fresh(self.users[EDITOR]), self.org.pk)  # droits dès la requête suivante
+        archive_as_member(self.fresh(self.users[EDITOR]), self.org.pk)  # droits dès la requête suivante
         for action in ('ORG_PRIMARY_ADMIN_NOMINATION_ACCEPTED', 'ORG_PRIMARY_ADMIN_NOMINATION_COMPLETED'):
             self.assertTrue(AuditLog.objects.filter(action=action, actor=self.users[EDITOR]).exists(), action)
         change = AuditLog.objects.get(action='MEMBERSHIP_ROLE_CHANGED')
@@ -400,7 +401,7 @@ class AcceptanceTests(Base):
         self.assertEqual(body['status'], N.STATUS_PENDING_REVIEW)
         self.assertTrue(body['requires_review'])
         self.assertEqual(self.role_of(EDITOR), EDITOR)
-        self.assertRaisesCode(DENY_PERMISSION, services.archive_organization, self.users[EDITOR], self.org.pk)
+        self.assertRaisesCode(DENY_PERMISSION, archive_as_member, self.users[EDITOR], self.org.pk)
         stored = N.objects.get(pk=nomination.pk)
         self.assertIsNotNone(stored.accepted_at)
         expected = timezone.now() + timedelta(days=IdentitySettings.get_solo().primary_admin_review_ttl_days)

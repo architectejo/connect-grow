@@ -258,6 +258,15 @@ class SuspensionForm(forms.Form):
         ]
 
 
+class StaffArchiveForm(forms.Form):
+    """Archivage par décision du personnel (ADR 0011 §6.3) : motif codé fermé, aucun texte libre."""
+
+    reason_code = forms.ChoiceField(label="Motif de l'archivage", choices=[
+        ('duplicate', "Doublon"), ('fraud_confirmed', "Fraude confirmée"), ('legal_decision', "Décision légale"),
+        ('orphaned_unresolved', "Organisation sans administrateur non régularisée"), ('other', "Autre motif"),
+    ])
+
+
 class LiftSuspensionForm(forms.Form):
     lift_reason = forms.ChoiceField(label="Motif de levée", choices=[
         ('resolved', "Résolu"), ('appeal_upheld', "Recours accepté"), ('issued_in_error', "Posée par erreur"),
@@ -428,7 +437,7 @@ class OrganizationAdmin(ReadOnlyAdmin):
     exclude = ('logo', 'nif', 'created_by', 'legacy_business_profile_id')
     actions = [
         'suspend_selected', 'restrict_selected', 'lift_suspension_selected', 'clear_creation_review_selected',
-        'set_assurance_level_selected',
+        'set_assurance_level_selected', 'archive_selected',
     ]
 
     @admin.display(boolean=True, description="Suspendue")
@@ -440,6 +449,9 @@ class OrganizationAdmin(ReadOnlyAdmin):
 
     def has_lift_permission(self, request):
         return request.user.has_perm(services.LIFT_PERMISSION)
+
+    def has_archive_permission(self, request):
+        return request.user.has_perm(services.ARCHIVE_STAFF_PERMISSION)
 
     def has_review_creation_permission(self, request):
         return services.has_verification_permission(request.user, services.REVIEW_CREATION_PERMISSION)
@@ -501,6 +513,16 @@ class OrganizationAdmin(ReadOnlyAdmin):
         return _action_form(
             self, request, queryset, RestrictionForm, 'restrict_selected', "Poser une restriction", "Poser", apply,
             intro=RESTRICTION_CONSIGNE,
+        )
+
+    @admin.action(description="Archiver (décision du personnel) les organisations sélectionnées", permissions=['archive'])
+    def archive_selected(self, request, queryset):
+        return _action_form(
+            self, request, queryset, StaffArchiveForm, 'archive_selected', "Archiver des organisations", "Archiver",
+            lambda data: self._run(
+                request, queryset, lambda org: services.archive_by_staff(request.user, org.pk, data['reason_code']),
+            ),
+            intro="L'archivage ne lève aucune restriction. La restauration passe par une demande à l'aide Connecte+.",
         )
 
     @admin.action(description="Lever la suspension des organisations sélectionnées", permissions=['lift'])

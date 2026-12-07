@@ -16,6 +16,7 @@ from django.urls import reverse
 from django.utils import timezone
 from PIL import Image
 
+from apps.identity.testing import archive_as_member
 from apps.moderation.models import AuditLog
 
 from . import services
@@ -139,7 +140,7 @@ class HardeningTests(VerificationBase):
             self.assertEqual(self.client.get(url).status_code, 200, url)
         self.assertEqual(self.post_doc(self.owner, IDN).status_code, 403)
         services.lift_all_suspensions(staff, self.org.pk, 'resolved')
-        services.archive_organization(self.owner, self.org.pk)
+        archive_as_member(self.owner, self.org.pk)
         self.client.force_authenticate(self.owner)
         for url in (self.base, self.verification_url):
             self.assertEqual(self.client.get(url).status_code, 200, url)
@@ -162,7 +163,7 @@ class HardeningTests(VerificationBase):
             self.decide(doc, reviewer())
         self.assertEqual(caught.exception.status_code, 409)
         services.lift_all_suspensions(staff, self.org.pk, 'resolved')
-        services.archive_organization(self.owner, self.org.pk)
+        archive_as_member(self.owner, self.org.pk)
         with self.assertRaises(services.KycError) as caught:
             self.decide(doc, reviewer('r2'), 'REFUSE', 'motif')
         self.assertEqual(caught.exception.status_code, 409)

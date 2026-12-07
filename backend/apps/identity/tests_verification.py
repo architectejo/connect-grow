@@ -12,6 +12,7 @@ from django.test import override_settings
 from django.urls import reverse
 from rest_framework.test import APIClient
 
+from apps.identity.testing import archive_as_member
 from apps.moderation.models import AuditLog, Sanction
 from apps.platform_core import catalog
 from apps.platform_core.models import OutboxEvent
@@ -186,7 +187,7 @@ class SubmissionTests(VerificationBase):
         services.impose_restriction(staff, self.org.pk, 'FULL_SUSPENSION', 'other')
         self.assertEqual(self.post_doc(self.owner).data['code'], 'DENY_SECURITY')
         services.lift_all_suspensions(staff, self.org.pk, 'resolved')
-        services.archive_organization(self.owner, self.org.pk)
+        archive_as_member(self.owner, self.org.pk)
         self.assertEqual(self.post_doc(self.owner).data['code'], 'DENY_OBJECT_STATE')
 
     def test_restricted_account_cannot_deposit(self):

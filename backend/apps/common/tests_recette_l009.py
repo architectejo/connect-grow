@@ -68,6 +68,12 @@ class RecetteBase(APITestCase):
             client.force_authenticate(user)
         return client
 
+    def close(self, user):
+        """Demande de fermeture de l'organisation (mot de passe ressaisi, `closure/` remplace `archive/`)."""
+        return self.api(user).post(
+            f'{ORGS}{self.org.pk}/closure/', {'confirm': True, 'password': 'x', 'reason_code': 'other'}, format='json',
+        )
+
     def payload(self, **extra):
         data = {
             'title': 'Un titre correct', 'description': 'Description suffisamment longue pour valider.',
@@ -226,10 +232,10 @@ class RoleMatrixTests(RecetteBase):
     def test_archive_is_reserved_to_the_owner(self):
         for role in (ADMIN, EDITOR, ANALYST):
             with self.subTest(role=role):
-                self.assertEqual(self.api(self.team[role]).post(f'{ORGS}{self.org.pk}/archive/').status_code, 403)
+                self.assertEqual(self.close(self.team[role]).status_code, 403)
         self.org.refresh_from_db()
         self.assertEqual(self.org.lifecycle_status, 'ACTIVE')
-        self.assertEqual(self.api(self.team[OWNER]).post(f'{ORGS}{self.org.pk}/archive/').status_code, 200)
+        self.assertEqual(self.close(self.team[OWNER]).status_code, 200)
         self.assertTrue(AuditLog.objects.filter(action='ORG_ARCHIVED', actor=self.team[OWNER]).exists())
 
     def test_internal_detail_exposes_the_nif_only_to_roles_that_can_edit(self):
@@ -245,7 +251,8 @@ class RoleMatrixTests(RecetteBase):
         for call in (
             lambda: client.get(f'{ORGS}{self.org.pk}/internal/'),
             lambda: client.patch(f'{ORGS}{self.org.pk}/', {'name': 'Piratée'}, format='json'),
-            lambda: client.post(f'{ORGS}{self.org.pk}/archive/'),
+            lambda: client.post(f'{ORGS}{self.org.pk}/closure/', {'confirm': True, 'password': 'x', 'reason_code': 'other'}, format='json'),
+            lambda: client.post(f'{ORGS}{self.org.pk}/resume/', {'confirm': True}, format='json'),
             lambda: client.post(f'{ORGS}{self.org.pk}/leave/'),
             lambda: client.get(f'{ORGS}{self.org.pk}/kyc/documents/'),
             lambda: client.get(f'{ORGS}{self.org.pk}/verification/'),
@@ -528,13 +535,13 @@ class UnavailableOrganizationTests(RecetteBase):
         self.assertEqual(self.org.lifecycle_status, 'ACTIVE')
 
     def test_archived_organization_is_never_reactivated_by_staff_and_closes_every_write(self):
-        self.api(self.team[OWNER]).post(f'{ORGS}{self.org.pk}/archive/')
+        self.close(self.team[OWNER])
         with self.assertRaises(Exception):
             identity_services.lift_all_suspensions(self.staff_with_perm(), self.org.pk, 'resolved')
         self.assertEqual(self.code(self.publish(self.team[OWNER], ctx('ORGANIZATION', self.org.pk))), 'DENY_OBJECT_STATE')
         patch = self.api(self.team[OWNER]).patch(f'{ORGS}{self.org.pk}/', {'description': 'x y z'}, format='json')
         self.assertEqual(patch.status_code, 403)
-        self.assertEqual(self.api(self.team[OWNER]).post(f'{ORGS}{self.org.pk}/archive/').status_code, 403)
+        self.assertEqual(self.close(self.team[OWNER]).status_code, 403)
 
     def test_suspended_organization_notifies_the_whole_team_not_the_outsider(self):
         identity_services.impose_restriction(self.staff_with_perm(), self.org.pk, 'FULL_SUSPENSION', 'other')

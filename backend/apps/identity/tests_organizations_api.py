@@ -645,28 +645,34 @@ class ArchiveAndLeaveTests(ApiBase):
     def as_(self, role):
         return self.login(self.members[role])
 
-    def test_owner_archives_and_the_event_is_published(self):
-        response = self.as_(OWNER).post(self.base + 'archive/')
+    CLOSE = {'confirm': True, 'password': 'x', 'reason_code': 'activity_ended'}
+
+    def close(self, client):
+        return client.post(self.base + 'closure/', self.CLOSE, format='json')
+
+    def test_owner_closes_and_the_events_are_published(self):
+        response = self.close(self.as_(OWNER))
         self.assertEqual(response.status_code, 200, response.content)
-        body = response.json()
-        self.assertEqual((body['status'], body['my_role'], set(body)), ('ARCHIVED', OWNER, INTERNAL_KEYS))
-        event = OutboxEvent.objects.get(event_type='identity.seller_context_status_changed')
-        self.assertEqual((event.payload['reason'], event.payload['context_id']), ('archived', str(self.org.pk)))
+        self.assertEqual(response.json()['lifecycle_status'], 'ARCHIVED')
+        events = OutboxEvent.objects.filter(event_type='identity.seller_context_status_changed').order_by('created_at')
+        self.assertEqual([e.payload['reason'] for e in events], ['closing', 'archived'])
+        self.assertEqual(events[1].payload['context_id'], str(self.org.pk))
         entry = AuditLog.objects.get(action='ORG_ARCHIVED')
         self.assertEqual((str(entry.context_id), entry.actor), (str(self.org.pk), self.members[OWNER]))
 
-    def test_only_the_owner_archives(self):
+    def test_only_the_owner_closes(self):
         for role in (ADMIN, EDITOR, ANALYST):
             with self.subTest(role=role):
-                self.assertDenied(self.as_(role).post(self.base + 'archive/'), DENY_PERMISSION)
-        self.assertDenied(self.login(make_user('tiers')).post(self.base + 'archive/'), DENY_RELATION)
-        self.assertEqual(APIClient().post(self.base + 'archive/').status_code, 401)
+                self.assertDenied(self.close(self.as_(role)), DENY_PERMISSION)
+        self.assertDenied(self.close(self.login(make_user('tiers'))), DENY_RELATION)
+        self.assertEqual(APIClient().post(self.base + 'closure/').status_code, 401)
         self.org.refresh_from_db()
         self.assertEqual(self.org.lifecycle_status, 'ACTIVE')
 
-    def test_archiving_twice_is_refused_and_it_is_irreversible_by_the_api(self):
-        self.as_(OWNER).post(self.base + 'archive/')
-        self.assertDenied(self.as_(OWNER).post(self.base + 'archive/'), DENY_OBJECT_STATE)
+    def test_closing_twice_is_refused_and_it_is_irreversible_by_the_api(self):
+        self.close(self.as_(OWNER))
+        self.assertDenied(self.close(self.as_(OWNER)), DENY_OBJECT_STATE)
+        self.assertDenied(self.as_(OWNER).delete(self.base + 'closure/'), DENY_OBJECT_STATE)
         self.assertDenied(self.as_(OWNER).patch(self.base, {'description': 'x'}, format='json'), DENY_OBJECT_STATE)
 
     def test_a_member_leaves_with_204_and_loses_the_context_at_once(self):
@@ -821,7 +827,7 @@ class LimitsTests(ApiBase):
         self.assertEqual(response.json(), {
             'max_categories_per_context': 5, 'name_min_length': 2,
             'name_max_length': 255, 'description_max_length': 2000,
-            'invitation_ttl_days': 7, 'max_pending_invitations': 20,
+            'invitation_ttl_days': 7, 'max_pending_invitations': 20, 'closure_delay_days': 0,
         })
         IdentitySettings.objects.filter(pk=IdentitySettings.get_solo().pk).update(max_categories_per_context=8)
         self.assertEqual(self.client.get(LIMITS).json()['max_categories_per_context'], 8)
@@ -916,7 +922,8 @@ class GuardAndRulesTests(TestCase):
             {route for route, (methods, _) in seen.items() if methods},
             {
                 'api/v1/accounts/organizations/', 'api/v1/accounts/organizations/<uuid:pk>/',
-                'api/v1/accounts/organizations/<uuid:pk>/archive/', 'api/v1/accounts/organizations/<uuid:pk>/leave/',
+                'api/v1/accounts/organizations/<uuid:pk>/closure/', 'api/v1/accounts/organizations/<uuid:pk>/resume/',
+                'api/v1/accounts/organizations/<uuid:pk>/leave/',
                 'api/v1/accounts/organizations/<uuid:pk>/members/<uuid:membership_id>/',
                 # Nominations d'un administrateur principal (L1-01-B9, contrat §7.3) ; `transfer-ownership/` retirée
                 'api/v1/accounts/organizations/<uuid:pk>/primary-admin-nominations/',

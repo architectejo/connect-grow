@@ -28,7 +28,7 @@ ADMINISTRATOR_EXTRA_PERMISSIONS = {
     'catalog.forbiddenitem': ['add', 'change', 'delete'],
     # ADR 0006, 11.4 : organisations en lecture et suspension/réactivation (dont celles converties en SUSPENDED),
     # exigences de pièces et réglages modifiables ; appartenances en lecture seule (ni téléphone ni e-mail).
-    'identity.organization': ['view'],
+    'identity.organization': ['view', '=archive_organization_staff'],
     'identity.organizationrestriction': ['view', '=impose_organizationrestriction', '=lift_organizationrestriction'],
     'identity.restrictioncategory': ['view', 'add', 'change'],
     'identity.organizationlifecycletransition': ['view'],

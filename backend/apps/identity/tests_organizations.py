@@ -10,6 +10,7 @@ from django.db import IntegrityError, transaction
 from django.test import SimpleTestCase, TestCase
 from rest_framework.exceptions import ValidationError
 
+from apps.identity.testing import archive_as_member
 from apps.catalog.models import Category, City, Commune
 from apps.common.contexts import (
     ALL_CONTEXT_CHOICES, CONTEXT_ORGANIZATION, CONTEXT_PROVIDER, CONTEXT_USER, DENY_CODES, ActingContext,
@@ -37,6 +38,7 @@ EXPECTED_MATRIX = {
     'org.archive': {OWNER},
     'org.verification_submit': {OWNER, ADMIN},
     'org.view_restrictions': {OWNER, ADMIN},  # ADR 0011 D4 (L1-17-B1)
+    'org.confirm_activity': {OWNER, ADMIN},  # ADR 0011 D8, QD-2 (L1-17-B3)
     'offer.view_internal': {OWNER, ADMIN, EDITOR, ANALYST},
     'offer.publish': {OWNER, ADMIN, EDITOR},
     'offer.edit': {OWNER, ADMIN, EDITOR},
@@ -67,7 +69,7 @@ class CapabilityMatrixTests(SimpleTestCase):
         self.assertEqual({k: set(v) for k, v in capabilities.CAPABILITIES.items()}, EXPECTED_MATRIX)
 
     def test_every_role_and_capability_pair(self):
-        self.assertEqual(capabilities.ROLES, (OWNER, ADMIN, EDITOR, ANALYST, MEMBER))  # 5 rôles x 17 capacités
+        self.assertEqual(capabilities.ROLES, (OWNER, ADMIN, EDITOR, ANALYST, MEMBER))  # 5 rôles x 18 capacités
         for capability, allowed in EXPECTED_MATRIX.items():
             for role in capabilities.ROLES:
                 with self.subTest(capability=capability, role=role):
@@ -111,7 +113,7 @@ class CapabilityMatrixTests(SimpleTestCase):
             services.create_organization, services.add_member, services.change_member_role, services.revoke_member,
             services.leave_organization, services.create_primary_admin_nomination,
             services.accept_primary_admin_nomination, services.review_primary_admin_nomination,
-            services.set_organization_assurance_level, services.archive_organization,
+            services.set_organization_assurance_level, archive_as_member,
             services.impose_restriction, services.lift_restriction, services.get_active_role,
         ]
         for func in functions:
@@ -299,7 +301,7 @@ class MembershipRulesTests(TeamTestBase):
         for actor in (self.outsider, staff):
             with self.subTest(actor=actor.email):
                 self.assertDenied('DENY_RELATION', services.add_member, actor, self.org.pk, make_user(f'n{actor.pk.hex[:6]}').pk, EDITOR)
-                self.assertDenied('DENY_RELATION', services.archive_organization, actor, self.org.pk)
+                self.assertDenied('DENY_RELATION', archive_as_member, actor, self.org.pk)
 
     def test_unknown_or_malformed_organization_gives_the_same_refusal_as_non_member(self):
         self.assertDenied('DENY_RELATION', services.leave_organization, self.owner, uuid.uuid4())
@@ -333,10 +335,10 @@ class MembershipRulesTests(TeamTestBase):
         for actor in (self.editor, self.analyst):
             self.assertDenied('DENY_PERMISSION', services.change_member_role, actor, self.org.pk, self.analyst.pk, EDITOR)
             self.assertDenied('DENY_PERMISSION', services.revoke_member, actor, self.org.pk, self.admin.pk)
-            self.assertDenied('DENY_PERMISSION', services.archive_organization, actor, self.org.pk)
+            self.assertDenied('DENY_PERMISSION', archive_as_member, actor, self.org.pk)
 
     def test_only_owner_can_archive(self):
-        self.assertDenied('DENY_PERMISSION', services.archive_organization, self.admin, self.org.pk)
+        self.assertDenied('DENY_PERMISSION', archive_as_member, self.admin, self.org.pk)
 
     def test_unknown_role_is_a_validation_error(self):
         with self.assertRaises(ValidationError):
@@ -389,7 +391,7 @@ class MembershipRulesTests(TeamTestBase):
         self.assertDenied('DENY_SECURITY', services.change_member_role, self.owner, self.org.pk, self.editor.pk, ANALYST)
         self.assertDenied('DENY_SECURITY', services.add_member, self.owner, self.org.pk, self.outsider.pk, EDITOR)
         services.lift_all_suspensions(staff, self.org.pk, 'resolved')
-        services.archive_organization(self.owner, self.org.pk)
+        archive_as_member(self.owner, self.org.pk)
         self.assertDenied('DENY_OBJECT_STATE', services.add_member, self.owner, self.org.pk, self.outsider.pk, EDITOR)
         # Quitter n'est jamais bloqué (amendement 1, Q-F4).
         services.leave_organization(self.editor, self.org.pk)
@@ -506,7 +508,7 @@ class AuditAndEventTests(TeamTestBase):
         services.change_member_role(self.admin, self.org.pk, newcomer.pk, ANALYST)
         services.revoke_member(self.admin, self.org.pk, newcomer.pk)
         services.leave_organization(self.editor, self.org.pk)
-        services.archive_organization(self.owner, self.org.pk)
+        archive_as_member(self.owner, self.org.pk)
         actions = list(AuditLog.objects.filter(context_id=self.org.pk).order_by('created_at').values_list('action', flat=True))
         for expected in ('ORG_CREATED', 'MEMBERSHIP_ADDED', 'MEMBERSHIP_ROLE_CHANGED', 'MEMBERSHIP_REVOKED', 'ORG_ARCHIVED'):
             self.assertIn(expected, actions)
@@ -539,9 +541,10 @@ class AuditAndEventTests(TeamTestBase):
         staff = self.staff_user()
         services.impose_restriction(staff, self.org.pk, 'FULL_SUSPENSION', 'other')
         services.lift_all_suspensions(staff, self.org.pk, 'resolved')
-        services.archive_organization(self.owner, self.org.pk)
+        archive_as_member(self.owner, self.org.pk)
         events = OutboxEvent.objects.filter(event_type='identity.seller_context_status_changed').order_by('created_at')
-        self.assertEqual([e.payload['reason'] for e in events], ['suspended', 'reactivated', 'archived'])
+        # La fermeture sans délai passe par `CLOSING` puis `ARCHIVED` (deux événements de visibilité).
+        self.assertEqual([e.payload['reason'] for e in events], ['suspended', 'reactivated', 'closing', 'archived'])
         self.assertEqual(
             set(events[0].payload), {'context_type', 'context_id', 'reason', 'actor_id'},
         )
@@ -580,7 +583,7 @@ class AuditAndEventTests(TeamTestBase):
 
     def test_staff_can_stack_a_suspension_on_an_archived_organization_and_the_axes_stay_independent(self):
         staff = self.staff_user()
-        services.archive_organization(self.owner, self.org.pk)
+        archive_as_member(self.owner, self.org.pk)
         services.impose_restriction(staff, self.org.pk, 'FULL_SUSPENSION', 'other')
         self.org.refresh_from_db()
         self.assertEqual((self.org.lifecycle_status, self.org.active_restriction_measures), ('ARCHIVED', 'FULL_SUSPENSION'))
@@ -640,7 +643,7 @@ class AuditAndEventTests(TeamTestBase):
         staff = self.staff_user()
         services.impose_restriction(staff, org.pk, 'FULL_SUSPENSION', 'other')
         services.lift_all_suspensions(staff, org.pk, 'resolved')
-        services.archive_organization(owner, org.pk)
+        archive_as_member(owner, org.pk)
         forbidden = [SENTINEL_NAME, SENTINEL_EMAIL, SENTINEL_PHONE, '+243999000222', 'Nom Secret', 'NIF-SENTINELLE',
                      'Description sentinelle', 'sentinel-owner@example.com']
         blobs = [e.details for e in AuditLog.objects.filter(context_id=org.pk)]

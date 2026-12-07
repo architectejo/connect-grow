@@ -288,3 +288,10 @@ Développeurs seuls (relecture, audit, recette et design formel reportés après
 - **Vérifié par le chef de projet** : `identity` 1284 tests, backend hors identity 1538 tests, front 1644 tests, lint sans erreur, build OK.
 - **À trancher** (B2) : `PROFILE_EDIT_BLOCK` et `PUBLICATION_BLOCK` bloquent aussi des actions de `campaigns`, `payments`, `events`, `jobs`, `subscriptions` ; `mark_offer_sold` reste bloquée sous `PUBLICATION_BLOCK` ; `MESSAGING_BLOCK` refuse aussi contact et échange ; groupe « Vérification » sans levée des restrictions `restoration` (B4).
 - **Reste du cycle de vie** : B3 (fermeture, dormance), B4 (restauration), B5 (changement de nom), front F-L17-1 à 4, audit S-L17-2.
+
+## 2026-12-07 (soir) — L1-17-B3 : fermeture, dormance, orpheline, reprise
+
+- **B3** (dev-backend) : `closure/` (POST, DELETE), registre d'obligations (vide en V1, échec fermé), finalisation par `process_organization_lifecycle`, dormance et `resume/`, étape orpheline (restriction système puis archivage), archivage par le personnel, notifications ; `archive/` supprimée ; migration 0027, retour arrière rejoué.
+- **Vérifié** : 2736 tests (agent), 236 relancés par le chef de projet ; `makemigrations --check` propre.
+- **À trancher avec le client (QO-8)** : durées de dormance, de restriction et d'archivage d'une organisation sans administrateur principal.
+- **Dette** : aucun module ne s'est encore inscrit au registre d'obligations (billets, paiements, campagnes, abonnements).

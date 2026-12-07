@@ -4,7 +4,7 @@ restriction ou la transition de cycle de vie par le noyau des services (`refresh
 `change_lifecycle`), de sorte que le résumé dénormalisé reste cohérent. Aucun audit ni événement."""
 from django.utils import timezone
 
-from . import capabilities, lifecycle
+from . import capabilities, lifecycle, lifecycle_ops
 from .models import OrganizationRestriction, RestrictionCategory
 from .restrictions import refresh_restriction_summary
 
@@ -79,3 +79,10 @@ def new_org(status='ACTIVE', **fields):
         set_org_status(organization.pk, status)
         organization.refresh_from_db()
     return organization
+
+
+def archive_as_member(actor, organization_id):
+    """Équivalent de l'ancien `archive_organization(actor, id)` des tests : fermeture demandée par un membre, sans la
+    ressaisie du mot de passe (couverte par les tests de `request_closure`). Mêmes contrôles d'autorisation et d'état,
+    même délai de fermeture (réglage `closure_delay_days`, 0 par défaut : archivage immédiat)."""
+    return lifecycle_ops._close(actor, organization_id, 'other', reauth=False)

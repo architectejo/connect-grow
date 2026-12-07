@@ -22,6 +22,7 @@ CAP_OFFER_EDIT = 'offer.edit'
 CAP_LEAVE = identity_services.CAP_ORG_LEAVE  # détenue par tous les rôles : sert à joindre toute l'équipe
 CAP_VERIFICATION_SUBMIT = 'org.verification_submit'
 CAP_VIEW_RESTRICTIONS = 'org.view_restrictions'  # administrateurs principaux et administrateurs (ADR 0011 D4)
+CAP_CONFIRM_ACTIVITY = 'org.confirm_activity'  # administrateurs principaux et administrateurs (ADR 0011 D8)
 
 
 def _require(payload, *keys):
@@ -465,6 +466,8 @@ def notify_organization_status(event):
     context_type, context_id, reason = _require(payload, 'context_type', 'context_id', 'reason')
     if context_type != CONTEXT_ORGANIZATION or reason not in _STATUS_MESSAGES:
         return
+    if reason == 'archived' and payload.get('lifecycle_reason') == 'orphaned':
+        return  # annoncée par `notify_organization_lifecycle` (texte propre à l'archivage faute d'administrateur principal)
     organization = _user_id(context_id)
     name = _organization_name(organization)
     title, template = _STATUS_MESSAGES[reason]
@@ -519,6 +522,64 @@ def notify_organization_restriction(event):
         services.notify(
             user_id=recipient, notification_type=services.SYSTEM, title=title, content=content,
             link=f'/organizations/{organization}/restrictions', context=(CONTEXT_ORGANIZATION, organization),
+        )
+
+
+_LIFECYCLE_ORPHAN_ARCHIVED = (
+    "Organisation archivée",
+    "« {name} » a été archivée faute d'administrateur principal. Une restauration peut être demandée à l'aide Connecte+.",
+)
+
+
+@subscribe('identity.organization_lifecycle_changed', name='notifications.notify_organization_lifecycle')
+def notify_organization_lifecycle(event):
+    """Cycle de vie d'une organisation (ADR 0011 §7, textes neutres : jamais le motif, l'auteur ni un nom de personne ;
+    destinataires résolus À LA LIVRAISON) :
+    - `-> CLOSING` : toute l'équipe active (hors auteur) avec la date d'effet au plus tôt ; rien si la fermeture est
+      finalisée dans la même transaction (`finalized_immediately` : l'archivage est annoncé à la place) ;
+    - `CLOSING -> ACTIVE` : toute l'équipe active (hors auteur) ;
+    - `-> ARCHIVED` : seulement l'archivage faute d'administrateur principal (`orphaned`), toute l'équipe active ; les autres
+      archivages sont annoncés par `notify_organization_status` (texte existant) ;
+    - `-> DORMANT` : les administrateurs (`org.confirm_activity`) sont invités à confirmer l'activité ;
+    - les autres transitions (reprise) ne produisent aucune notification."""
+    payload = event.payload
+    organization_id, from_status, to_status, reason = _require(payload, 'organization_id', 'from_status', 'to_status', 'reason')
+    organization = _user_id(organization_id)
+    actor = payload.get('actor_id')
+    if to_status == 'CLOSING':
+        if payload.get('finalized_immediately'):
+            return
+        effective = payload.get('closure_effective_at')
+        try:
+            date = datetime.fromisoformat(effective).strftime('%d/%m/%Y')
+        except (TypeError, ValueError) as exc:
+            raise PermanentEventError("charge utile invalide") from exc
+        title, template, capability = (
+            "Fermeture demandée", "La fermeture de « {name} » a été demandée. Elle prendra effet au plus tôt le {date}.",
+            CAP_LEAVE,
+        )
+    elif from_status == 'CLOSING' and to_status == 'ACTIVE':
+        date = ''
+        title, template, capability = "Fermeture annulée", "La fermeture de « {name} » a été annulée.", CAP_LEAVE
+    elif to_status == 'ARCHIVED' and reason == 'orphaned':
+        date = ''
+        (title, template), capability = _LIFECYCLE_ORPHAN_ARCHIVED, CAP_LEAVE
+    elif to_status == 'DORMANT':
+        date = ''
+        title, template, capability = (
+            "Organisation inactive",
+            "« {name} » est considérée comme inactive. Confirmez qu'elle est toujours en activité.",
+            CAP_CONFIRM_ACTIVITY,
+        )
+    else:
+        return
+    content = template.format(name=_organization_name(organization), date=date)
+    for recipient in identity_services.get_organization_recipients(organization, capability):
+        if actor is not None and str(recipient) == actor:
+            continue
+        services.notify(
+            user_id=recipient, notification_type=services.SYSTEM, title=title, content=content,
+            link=f'/organizations/{organization}', context=(CONTEXT_ORGANIZATION, organization),
         )
 
 

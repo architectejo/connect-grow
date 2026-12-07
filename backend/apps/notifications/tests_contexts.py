@@ -6,6 +6,7 @@ from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from rest_framework.test import APIClient
 
+from apps.identity.testing import archive_as_member
 from apps.identity import services as identity_services
 from apps.identity.models import Membership, Organization, ProviderProfile, User
 from apps.identity.tests_organizations import ADMIN, ANALYST, EDITOR, OWNER, SENTINEL_EMAIL, SENTINEL_NAME, SENTINEL_PHONE
@@ -318,7 +319,7 @@ class StatusNotificationTests(NotificationContextBase):
         self.assertEqual({n.user_id for n in Notification.objects.all()}, {self.owner.pk, self.admin.pk})
 
     def test_archiving_notifies_the_other_members_not_the_actor(self):
-        identity_services.archive_organization(self.owner, self.org.pk)
+        archive_as_member(self.owner, self.org.pk)
         self.deliver()
         for member in (self.admin, self.editor, self.analyst):
             self.assertEqual(self.of(member).get().title, 'Organisation archivée')

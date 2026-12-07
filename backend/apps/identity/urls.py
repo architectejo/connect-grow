@@ -21,7 +21,7 @@ from .views import (
 )
 from .views_account_blockers import AccountDeletionBlockersView
 from .views_organizations import (
-    OrganizationArchiveView, OrganizationDetailView, OrganizationInternalView, OrganizationLeaveView,
+    OrganizationClosureView, OrganizationResumeView, OrganizationDetailView, OrganizationInternalView, OrganizationLeaveView,
     OrganizationLimitsView, OrganizationMemberDetailView, OrganizationMembersView, OrganizationRestrictionsView,
     OrganizationViewSet,
 )
@@ -71,7 +71,9 @@ urlpatterns = [
     path('organizations/<uuid:pk>/internal/', OrganizationInternalView.as_view(), name='organization_internal'),
     path('organizations/<uuid:pk>/restrictions/', OrganizationRestrictionsView.as_view(),
          name='organization_restrictions'),
-    path('organizations/<uuid:pk>/archive/', OrganizationArchiveView.as_view(), name='organization_archive'),
+    # Fermeture (L1-17-B3) : remplace `archive/`, supprimée.
+    path('organizations/<uuid:pk>/closure/', OrganizationClosureView.as_view(), name='organization_closure'),
+    path('organizations/<uuid:pk>/resume/', OrganizationResumeView.as_view(), name='organization_resume'),
     path('organizations/<uuid:pk>/leave/', OrganizationLeaveView.as_view(), name='organization_leave'),
     path('organizations/<uuid:pk>/members/', OrganizationMembersView.as_view(), name='organization_members'),
     path('organizations/<uuid:pk>/members/<uuid:membership_id>/', OrganizationMemberDetailView.as_view(),

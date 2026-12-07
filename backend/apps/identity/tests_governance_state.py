@@ -11,6 +11,7 @@ rattrapage de la migration 0024.
 import importlib
 import io
 import uuid
+from apps.identity.testing import archive_as_member
 from apps.identity.lifecycle import legacy_status
 from apps.identity.testing import new_org
 from datetime import timedelta
@@ -269,7 +270,7 @@ class CumulationTests(Base):
         self.assertFalse(self.is_public())
 
     def test_last_primary_admin_leaving_an_archived_organization(self):
-        services.archive_organization(self.owner, self.org.pk)
+        archive_as_member(self.owner, self.org.pk)
         services.leave_organization(self.owner, self.org.pk)
         organization = Organization.objects.get(pk=self.org.pk)
         self.assertEqual((legacy_status(organization), organization.primary_admin_state), ('ARCHIVED', MISSING))
@@ -511,7 +512,7 @@ class B9ReviewFollowUpTests(Base):
 
 class AccountDeletionTests(Base):
     def test_deleting_the_last_primary_admin_of_an_archived_organization_is_caught_by_the_hourly_command(self):
-        services.archive_organization(self.owner, self.org.pk)
+        archive_as_member(self.owner, self.org.pk)
         User.objects.get(pk=self.owner.pk).delete()
         self.assertEqual(self.state(), OK)  # fenêtre acceptée (ADR 0010 §11)
         self.assertEqual(services.sync_organization_governance().states_changed, 1)

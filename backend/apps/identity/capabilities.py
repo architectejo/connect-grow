@@ -61,6 +61,9 @@ CAPABILITIES = {
     # Lire le détail des restrictions de son organisation (ADR 0011 D4) : jamais bloquée par une mesure, permise sous
     # suspension, fermeture et archivage.
     'org.view_restrictions': _OWNER_ADMIN,
+    # Confirmer l'activité d'une organisation dormante (ADR 0011 D8, QD-2) : bloquée par AUCUNE mesure ciblée (une
+    # organisation au profil restreint doit pouvoir se réactiver) ; refusée sous suspension totale, fermeture et archivage.
+    'org.confirm_activity': _OWNER_ADMIN,
     'offer.view_internal': _NOT_MEMBER,
     'offer.publish': _NOT_ANALYST,
     'offer.edit': _NOT_ANALYST,
@@ -260,7 +263,7 @@ MEASURE_BLOCKED_CAPABILITIES = {
 # test échoue si une capacité nouvelle n'est dans aucune des deux tables.
 UNRESTRICTABLE_CAPABILITIES = frozenset({
     'org.view_internal', CAP_ORG_LEAVE, 'org.archive', 'org.verification_submit', 'org.view_restrictions',
-    'offer.view_internal', 'offer.delete', 'contact.view_requesters', 'contact.manage_channels', 'stats.view',
+    'org.confirm_activity', 'offer.view_internal', 'offer.delete', 'contact.view_requesters', 'contact.manage_channels', 'stats.view',
 })
 
 # Entrées d'un ACHETEUR ou d'un tiers vers une organisation (ADR 0011 §6.1, contrat L1-17 §5) et mesures qui les refusent.

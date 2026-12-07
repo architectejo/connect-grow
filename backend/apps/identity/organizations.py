@@ -58,6 +58,10 @@ CHANGE_REACTIVATED = 'reactivated'
 STATUS_REASON_SUSPENDED = 'suspended'
 STATUS_REASON_REACTIVATED = 'reactivated'
 STATUS_REASON_ARCHIVED = 'archived'
+# Raisons additives du cycle de vie (ADR 0011 §7) : la synchronisation de visibilité recalcule sans les lire.
+STATUS_REASON_CLOSING = 'closing'
+STATUS_REASON_DORMANT = 'dormant'
+STATUS_REASON_RESUMED = 'resumed'
 STATUS_REASON_OWNERS_CHANGED = 'owners_changed'
 STATUS_REASON_CREATION_REVIEW_CLEARED = 'creation_review_cleared'
 
@@ -922,25 +926,6 @@ def get_organization_for_member(actor, organization_id, capability='org.view_int
     return organization, membership.role
 
 
-def archive_organization(actor, organization_id) -> Organization:
-    """Archive l'organisation (administrateur principal, `org.archive`, permis aussi sous suspension, QL-3). Transition
-    `-> ARCHIVED` du cycle de vie (historique, audit, visibilité) ; ne lève ni ne pose aucune restriction (D2).
-    Remplacé par `closure/` en L1-17-B3 ; sans effet sur une organisation déjà archivée (`DENY_OBJECT_STATE`)."""
-    with transaction.atomic():
-        organization = _lock_organization(organization_id)
-        _authorize_member(actor, organization, 'org.archive')
-        lifecycle.change_lifecycle(
-            organization, capabilities.LIFECYCLE_ARCHIVED, lifecycle.REASON_MEMBER_CLOSURE, actor,
-        )
-        record_audit(
-            actor, 'ORG_ARCHIVED', target=organization,
-            details=f"organization={organization.pk}; reason={lifecycle.REASON_MEMBER_CLOSURE}",
-            context=(CONTEXT_ORGANIZATION, organization.pk),
-        )
-        _publish_status_change(organization, STATUS_REASON_ARCHIVED, actor)
-    return organization
-
-
 def _ensure_creation_review_permission(actor):
     """Groupe « Vérification » (ADR 0010 D8, séparation des fonctions) : un superutilisateur n'a aucune exception."""
     from .governance import has_verification_permission
@@ -1011,12 +996,13 @@ def _publish_governance_change(organization, change, actor):
     )
 
 
-def _publish_status_change(organization, reason, actor):
+def _publish_status_change(organization, reason, actor, extra=None):
+    """`identity.seller_context_status_changed` ; `extra` : clés additives de la charge utile (codes seulement)."""
     publish_event(
         'identity.seller_context_status_changed', aggregate_type='organization', aggregate_id=organization.pk,
         payload={
             'context_type': CONTEXT_ORGANIZATION, 'context_id': str(organization.pk), 'reason': reason,
-            'actor_id': str(actor.pk) if actor is not None else None,
+            'actor_id': str(actor.pk) if actor is not None else None, **(extra or {}),
         },
         deliver_now=True,  # visibilité des offres du vendeur à jour dès la fin de l'action (ADR 0006, A7)
     )

@@ -75,7 +75,8 @@ MUST_BE_WALKED = {
     'api/v1/accounts/organizations/limits/',
     'api/v1/accounts/organizations/<pk>/',
     'api/v1/accounts/organizations/<pk>/internal/',
-    'api/v1/accounts/organizations/<pk>/archive/',
+    'api/v1/accounts/organizations/<pk>/closure/',
+    'api/v1/accounts/organizations/<pk>/resume/',
     'api/v1/accounts/organizations/<pk>/leave/',
     'api/v1/marketplace/posts/<pk>/pause/',
     'api/v1/marketplace/posts/<pk>/soft_delete/',
@@ -411,7 +412,7 @@ SCHEDULED_COMMANDS = {
     'purge_offer_trash', 'expire_offers', 'lift_expired_sanctions',
     'purge_otp_codes', 'refresh_daily_contacts', 'refresh_visibility_scores', 'purge_offer_views', 'dispatch_outbox', 'purge_outbox',
     'sync_seller_visibility', 'expire_invitations', 'sync_organization_governance',
-    'sync_organization_restrictions',
+    'sync_organization_restrictions', 'process_organization_lifecycle',
     'expire_payments', 'poll_refunds', 'reconcile_payments', 'expire_entitlements', 'expire_promotions',
     'expire_ticket_orders',  # billets (DEMO-D) : libère les places non payées
     'close_ended_campaigns', 'renew_subscriptions',  # DEMO-H : campagnes échues ; rappels et échéances d'abonnements

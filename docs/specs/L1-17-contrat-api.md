@@ -322,3 +322,12 @@ Poser, modifier, lever une restriction ; gérer les catégories ; archiver par d
 | `ArchiveOrganizationCard`, `use-organizations.ts` | `archive/` -> `closure/` (mot de passe, motif, état `CLOSING`, date d'effet ; délai lu dans `limits/`) ; vue archivée : « archivée par décision de Connecte+ » si `origin = CONNECTE_PLUS` | F-L17-3 |
 | Fiche d'offre, messagerie (côté acheteur) | `seller_contact_unavailable` aussi dans une conversation existante (saisie désactivée, texte neutre existant) | F-L17-2 |
 | Profil de l'organisation | `legal_name` ; message du nom verrouillé avec lien « Demander une modification du nom » ; parcours de demande et suivi | F-L17-4 |
+
+## Amendement B3 (07/12/2026)
+
+- La migration de B3 est `0027_lifecycle_closure_dormancy` (les numéros 0025 et 0026 sont pris par B1) ; les migrations de B4 et B5 suivent (0028, 0029).
+- Les opérations de fermeture, de dormance et de reprise sont dans `identity/lifecycle_ops.py`, ré-exportées par `identity.services`.
+- Événement `CLOSING` : clé additive `finalized_immediately` quand le délai est nul et sans obligation ; l'archivage orphelin porte `lifecycle_reason`.
+- La connexion met à jour `last_login` (signal d'activité d'un administrateur principal ou administrateur).
+- Registre d'obligations vide en V1 : chaque module s'inscrit dans `IDENTITY_CLOSURE_OBLIGATION_PROVIDERS` (fonction `open_closure_obligations(context_type, id) -> list[str]`). Échec fermé : un module absent ou en erreur bloque la fermeture (`provider_unavailable`).
+- Durées de dormance et d'orpheline à 0 (désactivées) tant que le client n'a pas tranché (QO-8). Propositions : dormance 365 jours, restriction 30 jours, archivage 180 jours.

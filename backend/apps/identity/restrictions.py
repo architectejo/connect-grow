@@ -367,12 +367,13 @@ def impose_restriction(
         return _create_restriction(organization, actor, measure, category, cleaned, required_action, source_id, now)
 
 
-def impose_system_restriction(organization, measure, category_code, source_type, source_id=None):
+def impose_system_restriction(organization, measure, category_code, source_type, source_id=None, required_action=None):
     """Restriction posée par le SYSTÈME (D6), appelée par `lifecycle` (gouvernance, B3) et `restoration` (revérification,
     B4), dans la transaction de l'appelant ou la sienne. Liste fermée d'origines : `governance` et `restoration` ; toute
     autre (échec de paiement, signal anti-abus, note : Q33) lève `ValueError`. Acteur nul. Idempotente : une restriction
     ACTIVE de même mesure, même origine et même source existe déjà -> elle est renvoyée, rien n'est écrit. Divulgation
-    standard, aucun motif communiqué, action requise de la catégorie (repli compatible). Renvoie la restriction."""
+    standard, aucun motif communiqué, action requise donnée par l'appelant (`REGULARIZE_GOVERNANCE` pour la gouvernance) ou, à
+    défaut, celle de la catégorie (repli compatible). Renvoie la restriction."""
     if source_type not in SYSTEM_SOURCE_TYPES:
         raise ValueError(f"Origine système interdite : {source_type!r}")
     now = timezone.now()
@@ -390,7 +391,7 @@ def impose_system_restriction(organization, measure, category_code, source_type,
         cleaned = _clean_new_restriction(
             measure, '', None, None, '', None, None, None, source_type, '', now, SYSTEM_SOURCE_TYPES,
         )
-        restriction = _create_restriction(locked, None, measure, category, cleaned, None, source_id, now)
+        restriction = _create_restriction(locked, None, measure, category, cleaned, required_action, source_id, now)
     # L'appelant garde une instance à jour (résumé dénormalisé).
     organization.active_restriction_measures = locked.active_restriction_measures
     organization.public_visibility_blocked = locked.public_visibility_blocked

@@ -15,6 +15,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APIClient
 
+from apps.identity.testing import archive_as_member
 from apps.identity import services as identity_services
 from apps.identity.models import (
     CONTACT_CONSENT_TEXT_VERSION, ContactConsent, ContactPoint, KycDocument, Membership, Organization, ProviderProfile,
@@ -475,7 +476,7 @@ class SellerVisibilityTests(ContextBase):
     def test_archiving_an_organization_hides_its_offers(self):
         self.join(self.member, role=OWNER)
         offer = self.org_offer(creator=self.member)
-        identity_services.archive_organization(self.member, self.org.pk)
+        archive_as_member(self.member, self.org.pk)
         dispatch_outbox_now()
         offer.refresh_from_db()
         self.assertFalse(offer.seller_is_public)
@@ -852,7 +853,7 @@ class SynchronousVisibilityTests(ContextBase):
     def test_organization_archive_and_provider_archive_are_immediate(self):
         self.join(self.member, role=OWNER)
         org_offer = self.org_offer(creator=self.member)
-        identity_services.archive_organization(self.member, self.org.pk)
+        archive_as_member(self.member, self.org.pk)
         org_offer.refresh_from_db()
         self.assertFalse(org_offer.seller_is_public)
         profile = self.provider()

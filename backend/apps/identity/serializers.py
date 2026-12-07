@@ -2,7 +2,9 @@ from django.urls import reverse
 from django.db import IntegrityError, transaction
 from rest_framework import serializers
 from rest_framework_simplejwt.exceptions import AuthenticationFailed
+from django.contrib.auth.models import update_last_login
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
+from rest_framework_simplejwt.settings import api_settings
 
 from apps.catalog import services as catalog_services
 from apps.common.serializers import PreloadingListSerializer
@@ -241,6 +243,8 @@ class IdentifierTokenObtainPairSerializer(TokenObtainPairSerializer):
                 "Aucun compte actif trouvé avec les identifiants fournis.", 'no_active_account'
             )
 
+        if api_settings.UPDATE_LAST_LOGIN:
+            update_last_login(None, user)  # signal d'activité des organisations (ADR 0011 §6.5)
         refresh = self.get_token(user)
         return {
             'refresh': str(refresh),

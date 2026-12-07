@@ -71,6 +71,11 @@ _TYPES = (
     # système) et la clé additive `suspension_event` ; UUID et codes seulement (jamais motif communiqué, note interne,
     # détail d'action, nom). Abonné : `notifications.notify_organization_restriction`.
     EventType('identity.organization_restriction_changed'),
+    # ADR 0011 §7 (L1-17-B3) : transition du cycle de vie d'une organisation (fermeture, annulation, dormance, reprise,
+    # archivage). `organization_id`, `from_status`, `to_status`, `reason` (code de transition), `actor_id` (nul = système),
+    # `request_id`, `closure_effective_at` (ISO, `CLOSING` seulement) et la clé additive `finalized_immediately` ; UUID et
+    # codes seulement (jamais nom, motif libre). Abonné : `notifications.notify_organization_lifecycle`.
+    EventType('identity.organization_lifecycle_changed'),
     # Émetteur : `decide_kyc_document` (T4) ; abonné `notifications.notify_kyb_decision` (T6).
     EventType('identity.organization_verification_changed'),
     # Version 2 (ADR 0006, section 8) : `seller_id` (compte) remplacé par `seller_context_type`/`seller_context_id` ;

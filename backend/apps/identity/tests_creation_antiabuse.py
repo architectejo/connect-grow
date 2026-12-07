@@ -22,6 +22,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework.throttling import SimpleRateThrottle
 
+from apps.identity.testing import archive_as_member
 from apps.catalog.models import Category, City, Commune
 from apps.common.contexts import ContextDenied, DENY_PERMISSION
 from apps.common.factories import make_test_image, owner_kwargs
@@ -142,7 +143,7 @@ class CreationReviewThresholdTests(Base):
 
     def test_every_status_counts_so_archiving_does_not_bypass_the_review(self):
         for organization in self.create_many(4):
-            services.archive_organization(self.creator, organization.pk)
+            archive_as_member(self.creator, organization.pk)
         self.assertEqual(self.create('Cinquieme').creation_review_status, PENDING)
 
     def test_only_the_creations_of_the_same_account_count(self):
@@ -220,7 +221,7 @@ class HardLimitTests(Base):
         """Créer puis archiver ne contourne pas le plafond (correction S5) ; seul un départ libère une place."""
         set_settings(max_memberships_hard_limit=2)
         first, second = self.create_many(2)
-        services.archive_organization(self.creator, first.pk)
+        archive_as_member(self.creator, first.pk)
         services.impose_restriction(staff_with('impose_organizationrestriction', 'lift_organizationrestriction'), second.pk, 'FULL_SUSPENSION', 'other')
         with self.assertRaises(services.OrganizationError) as caught:
             self.create('Troisieme')
@@ -302,7 +303,7 @@ class HiddenThresholdsTests(Base):
         body = self.client.get(f'{ORGS}limits/').json()
         self.assertEqual(set(body), {
             'max_categories_per_context', 'name_min_length', 'name_max_length', 'description_max_length',
-            'invitation_ttl_days', 'max_pending_invitations',
+            'invitation_ttl_days', 'max_pending_invitations', 'closure_delay_days',
         })
         self.assertNothingHidden(body)
 

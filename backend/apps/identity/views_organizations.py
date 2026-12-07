@@ -25,13 +25,13 @@ from apps.common.utils import parse_uuid
 
 from . import capabilities
 from .services import (
-    FALLBACK_REQUIRED_ACTION, archive_organization, change_role, create_organization_ex, get_active_role,
+    CLOSURE_REASONS, FALLBACK_REQUIRED_ACTION, cancel_closure, change_role, create_organization_ex, get_active_role,
     get_category_ids_by_organization,
     get_internal_verification, get_organization_for_member, get_organization_governance, get_organization_limits,
     get_verification_data, get_restriction_summary, is_action_realizable, is_name_locked, lifecycle_block, legacy_status,
     role_sees_origin,
     leave_organization, list_members, list_restrictions_for_members, presented_status, public_display_name,
-    public_organizations_queryset, remove_member,
+    public_organizations_queryset, remove_member, request_closure, resume_organization,
     sole_effective_owner_id, update_organization,
 )
 from .throttles import (
@@ -206,6 +206,7 @@ LIMITS_SCHEMA = inline_serializer('OrganizationLimits', fields={
     'description_max_length': serializers.IntegerField(),
     'invitation_ttl_days': serializers.IntegerField(),
     'max_pending_invitations': serializers.IntegerField(),
+    'closure_delay_days': serializers.IntegerField(),
 })
 
 
@@ -341,17 +342,92 @@ class OrganizationRestrictionsView(APIView):
         return _private(paginator.get_paginated_response(results))
 
 
-class OrganizationArchiveView(APIView):
-    """`POST organizations/<uuid>/archive/` : archivage (`org.archive`, administrateur principal). Irréversible
-    par l'API."""
+CLOSURE_REQUEST_SCHEMA = inline_serializer('OrganizationClosureRequest', {
+    'confirm': serializers.BooleanField(),
+    'password': serializers.CharField(write_only=True),
+    'reason_code': serializers.ChoiceField(choices=CLOSURE_REASONS),
+})
+CLOSURE_SCHEMA = inline_serializer('OrganizationClosure', {
+    'organization_id': serializers.UUIDField(),
+    'lifecycle_status': serializers.ChoiceField(choices=[
+        capabilities.LIFECYCLE_ACTIVE, capabilities.LIFECYCLE_DORMANT, capabilities.LIFECYCLE_CLOSING,
+        capabilities.LIFECYCLE_ARCHIVED,
+    ]),
+    'closure_effective_at': serializers.DateTimeField(allow_null=True),
+    'pending_obligations': serializers.ListField(child=serializers.CharField()),
+})
+CONFIRM_SCHEMA = inline_serializer('OrganizationConfirm', {'confirm': serializers.BooleanField()})
+
+
+def _serialize_closure(outcome):
+    organization = outcome.organization
+    return {
+        'organization_id': str(organization.pk), 'lifecycle_status': organization.lifecycle_status,
+        'closure_effective_at': _iso(
+            organization.closure_effective_at if organization.lifecycle_status == capabilities.LIFECYCLE_CLOSING else None,
+        ),
+        'pending_obligations': list(outcome.pending_obligations),
+    }
+
+
+@method_decorator(sensitive_post_parameters('password'), name='dispatch')
+class OrganizationClosureView(APIView):
+    """`POST organizations/<uuid>/closure/` : demande de fermeture (`org.archive`, administrateur principal effectif, mot
+    de passe ressaisi, motif codé) ; `DELETE` : annulation tant que la fermeture n'est pas effective (contrat L1-17 §3.1 et
+    §3.2). Remplace `POST archive/`, supprimée."""
+
+    acting_context_exempt = EXEMPT_REASON
+    permission_classes = [permissions.IsAuthenticated]
+    http_method_names = ['post', 'delete', 'options']
+
+    def get_throttles(self):
+        # `org_sensitive` pour la demande (ressaisie du mot de passe), `org_write` pour l'annulation (contrat §9).
+        throttle = OrganizationSensitiveThrottle if self.request is not None and self.request.method == 'POST'             else OrganizationWriteThrottle
+        return [throttle()]
+
+    @extend_schema(
+        operation_id='organizations_closure_request', request=CLOSURE_REQUEST_SCHEMA, responses=CLOSURE_SCHEMA,
+        description=(
+            "Demande la fermeture de l'organisation. Délai `closure_delay_days` (voir `organizations/limits/`) : 0 = "
+            "archivage immédiat si aucune obligation n'est ouverte. `pending_obligations` : codes seulement. 400 "
+            "`confirm` ou `reason_code` ; 403 `reauthentication_failed` ; 409 `closure_already_requested`."
+        ),
+    )
+    def post(self, request, pk):
+        data = _body(request)
+        outcome = request_closure(
+            request.user, pk, data.get('reason_code'), data.get('confirm') is True, data.get('password'),
+        )
+        return _private(Response(_serialize_closure(outcome)))
+
+    @extend_schema(
+        operation_id='organizations_closure_cancel', request=None, responses=CLOSURE_SCHEMA,
+        description="Annule la fermeture en cours. 409 `closure_not_pending` ; 403 `DENY_OBJECT_STATE` si archivée.",
+    )
+    def delete(self, request, pk):
+        return _private(Response(_serialize_closure(cancel_closure(request.user, pk))))
+
+
+class OrganizationResumeView(APIView):
+    """`POST organizations/<uuid>/resume/` : confirme l'activité d'une organisation dormante (`org.confirm_activity`,
+    contrat L1-17 §3.3). Renvoie `OrganizationInternal`."""
 
     acting_context_exempt = EXEMPT_REASON
     permission_classes = [permissions.IsAuthenticated]
     throttle_classes = [OrganizationWriteThrottle]
+    http_method_names = ['post', 'options']
 
+    @extend_schema(
+        operation_id='organizations_resume', request=CONFIRM_SCHEMA, responses=None,
+        description="`confirm` vrai obligatoire (400 sinon). 409 `organization_not_dormant`.",
+    )
     def post(self, request, pk):
-        organization = archive_organization(request.user, pk)
-        return _private(Response(serialize_internal(request, organization, get_active_role(request.user.pk, organization.pk))))
+        if _body(request).get('confirm') is not True:
+            raise serializers.ValidationError({'confirm': ["Confirmez que l'organisation est toujours en activité."]})
+        organization = resume_organization(request.user, pk)
+        return _private(Response(serialize_internal(
+            request, organization, get_active_role(request.user.pk, organization.pk),
+        )))
 
 
 class OrganizationLeaveView(APIView):

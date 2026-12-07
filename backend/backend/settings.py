@@ -204,7 +204,14 @@ SIMPLE_JWT = {
     'ALGORITHM': 'HS256',
     'SIGNING_KEY': SECRET_KEY,
     'AUTH_HEADER_TYPES': ('Bearer',),
+    # La connexion met `User.last_login` à jour : signal d'activité d'une organisation (dormance, ADR 0011 §6.5).
+    'UPDATE_LAST_LOGIN': True,
 }
+
+# Registre d'obligations ouvertes avant la fermeture d'une organisation (ADR 0011 §6.4) : chemins de modules qui exposent
+# `open_closure_obligations(context_type, context_id) -> list[str]` (codes seulement). V1 : aucun module inscrit ; les
+# modules de paiement, billetterie et abonnements s'y inscriront dans leurs tâches.
+IDENTITY_CLOSURE_OBLIGATION_PROVIDERS = []
 
 # --- CONFIGURATION CORS ---
 # En production, remplacez CORS_ALLOW_ALL_ORIGINS par une liste précise

@@ -16,6 +16,7 @@ from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from apps.identity.testing import archive_as_member
 from apps.common.contexts import (
     CONTEXT_ORGANIZATION, DENY_OBJECT_STATE, DENY_PERMISSION, DENY_RELATION, DENY_SECURITY, ContextDenied,
 )
@@ -504,11 +505,12 @@ class StaffSuspensionTests(StateBase):
         self.assertEqual(services.sync_restriction_summaries(), 0)
 
     def test_archive_records_the_transition_and_keeps_axes_independent(self):
-        services.archive_organization(self.owner, self.org.pk)
-        transition = OrganizationLifecycleTransition.objects.get(organization=self.org)
+        archive_as_member(self.owner, self.org.pk)
+        # Fermeture sans délai : `ACTIVE -> CLOSING -> ARCHIVED` dans la même transaction (ADR 0011 D7).
+        transition = OrganizationLifecycleTransition.objects.get(organization=self.org, to_status='ARCHIVED')
         self.assertEqual(
             (transition.from_status, transition.to_status, transition.reason, transition.actor_id),
-            ('ACTIVE', 'ARCHIVED', 'member_closure', self.owner.pk),
+            ('CLOSING', 'ARCHIVED', 'member_closure', self.owner.pk),
         )
         self.org.refresh_from_db()
         self.assertEqual(lifecycle.lifecycle_origin(self.org.lifecycle_reason), 'MEMBERS')

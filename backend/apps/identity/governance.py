@@ -555,6 +555,12 @@ def void_nominations_by_initiator(actor, organization, user_id, reason=VOID_INIT
     return _void_where(actor, organization, reason, initiated_by_id=user_id)
 
 
+def void_open_nominations(actor, organization, reason=VOID_ORGANIZATION_UNAVAILABLE) -> int:
+    """Invalide TOUTES les nominations ouvertes de l'organisation (elle entre en fermeture ou est archivée, ADR 0011 §5.1).
+    Dans la transaction de l'appelant, organisation verrouillée."""
+    return _void_where(actor, organization, reason)
+
+
 def void_all_for_user(actor, user_id, reason) -> int:
     """Interface pour la fermeture de compte (ADR 0012, ADR 0010 §15) : invalide toutes les nominations ouvertes où le
     compte est cible ou initiateur, une transaction par organisation, verrou d'organisation en premier."""

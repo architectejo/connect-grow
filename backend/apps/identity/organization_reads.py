@@ -94,6 +94,8 @@ def get_organization_limits() -> dict:
         'description_max_length': organizations.DESCRIPTION_MAX_LENGTH,
         'invitation_ttl_days': settings_row.invitation_ttl_days,
         'max_pending_invitations': settings_row.max_pending_invitations,
+        # Délai affiché avant la demande de fermeture (contrat L1-17 §3.1, C3) : 0 = immédiate sans obligation ouverte.
+        'closure_delay_days': settings_row.closure_delay_days,
     }
 
 

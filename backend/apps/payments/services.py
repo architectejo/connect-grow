@@ -98,6 +98,8 @@ def create_payment(
     if item_amount <= 0:
         raise ValueError("Montant invalide.")
     provider = precheck_payment(purpose_type=purpose_type, currency=currency, method=method)
+    if purpose_type in states.DIRECT_PAYOUT_PURPOSES and (beneficiary_id is None or beneficiary_type == 'platform'):
+        raise ValueError("Bénéficiaire obligatoire pour un reversement direct.")
     settings_row = get_settings()
     fee = Decimal('0.00')  # frais du fournisseur seulement s'ils sont répercutés (aucun en démo) ; jamais un taux plateforme
     last4 = _digits(msisdn)[-4:]
@@ -135,6 +137,7 @@ def _submit_to_provider(payment, provider, msisdn):
     request = ChargeRequest(
         merchant_reference=payment.public_reference, amount=payment.total_amount, currency=payment.currency,
         method=payment.method, msisdn=msisdn,
+        beneficiary_reference=(f'{payment.beneficiary_type}:{payment.beneficiary_id}' if payment.beneficiary_id else ''),
     )
     try:
         result = provider.create_payment(request)
@@ -481,6 +484,44 @@ def request_refund(payment_id, amount, reason_code, notes='', *, source, request
     if source == Refund.SOURCE_SYSTEM:
         return _approve_and_submit(refund.pk, approved_by_id=None, source='SYSTEM', actor=None)
     return refund
+
+
+def open_refund_request(payment_id, *, reason_code, idempotency_key, requested_by_id=None):
+    """OUVRE une demande de remboursement du solde remboursable, sans rien rembourser : elle reste `REQUESTED`
+    jusqu'à l'approbation du personnel financier (`approve_refund`). Idempotente par clé. Renvoie None si le paiement
+    n'est pas réussi ou n'a plus rien à rembourser."""
+    with transaction.atomic():
+        lock_row(Payment, payment_id)
+        payment = Payment.objects.get(pk=payment_id)
+        existing = Refund.objects.filter(idempotency_key=idempotency_key).first()
+        if existing is not None:
+            return existing
+        amount = payment.total_amount - _cumulative(payment)
+        if payment.status != states.SUCCESSFUL or amount <= 0:
+            return None
+        refund = Refund.objects.create(
+            payment=payment, amount=amount, currency=payment.currency, reason_code=reason_code[:30],
+            source=Refund.SOURCE_MODULE, requested_by_id=requested_by_id, idempotency_key=idempotency_key,
+        )
+        _ledger(payment, '', states.R_REQUESTED, source=Refund.SOURCE_MODULE, reason=reason_code[:40], refund=refund,
+                amount=amount)
+        record_audit(None, 'REFUND_REQUESTED', target=refund,
+                     details=f'source={Refund.SOURCE_MODULE}; reason={reason_code[:30]}')
+    return refund
+
+
+def set_purpose_enabled(purpose_type, enabled, actor=None):
+    """Interrupteur d'un type d'objet payé. Journalisé (règle 12). N'ouvre rien si le fournisseur ne sait pas
+    reverser directement (contrôle de `precheck_payment`)."""
+    if purpose_type not in states.PURPOSES:
+        raise ValueError("Type d'objet payé inconnu.")
+    switch, created = PurposeSwitch.objects.get_or_create(purpose_type=purpose_type, defaults={'enabled': enabled})
+    if not created and switch.enabled == enabled:
+        return switch
+    switch.enabled = enabled
+    switch.save(update_fields=['enabled', 'updated_at'])
+    record_audit(actor, 'SETTINGS_CHANGED', target=switch, details=f'purpose={purpose_type}; enabled={enabled}')
+    return switch
 
 
 def approve_refund(refund_id, actor):

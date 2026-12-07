@@ -32,6 +32,7 @@ from rest_framework.exceptions import APIException
 from apps.catalog import services as catalog_services
 from apps.common import demo_data as data
 from apps.common.contexts import CONTEXT_ORGANIZATION, CONTEXT_PROVIDER, CONTEXT_USER
+from apps.events import services as events_services
 from apps.follows import services as follows_services
 from apps.identity import services as identity_services
 from apps.marketplace import services as marketplace_services
@@ -48,6 +49,7 @@ ORGANIZATION_AGE_DAYS = 40
 CONTACT_AGE_DAYS = 6
 DEFAULT_HISTORY_DAYS = 21
 PROMOTION_PACKAGE = 'BOOST_30_DEMO'
+PROMOTION_AGE_DAYS = 10  # promotions démarrées dans le passé : leurs graphiques ont un historique
 PROMOTION_MSISDN = '+243000000001'  # numéro de test du faux fournisseur : les 4 derniers chiffres 0001 = succès
 
 
@@ -133,6 +135,11 @@ class Command(BaseCommand):
         # parallèle depuis un autre fil et verrouillerait la base SQLite.
         with override_settings(PAYMENTS_FAKE_AUTO_DELIVER=False):
             self._promotions(users, organizations, offers)
+            self._events(users, sellers)
+            from apps.common import demo_recruitment  # DEMO-E : emplois et appels d'offres
+            demo_recruitment.seed(users, organizations, {s['key']: users[s['owner']] for s in data.ORGANIZATIONS}, self.warnings.append)
+            from apps.common import demo_giving  # DEMO-H : campagnes ONG, dons et abonnements
+            self.giving = demo_giving.seed(users, organizations, sellers, _picture, _drain_outbox, self.warnings.append)
         _drain_outbox()
         marketplace_services.refresh_all_scores()
         self._report(users, organizations, offers, password)
@@ -286,10 +293,11 @@ class Command(BaseCommand):
 
     def _follows_and_posts(self, users, organizations, sellers):
         # Abonnements d'abord : les abonnés reçoivent la notification des publications.
-        for account, target in data.FOLLOWS:
+        for index, (account, target) in enumerate(data.FOLLOWS):
             context_type, context_id, _ = sellers[target]
             try:
-                follows_services.follow(users[account], context_type, context_id)
+                with _days_ago((index * 5) % 23):  # courbe des abonnés
+                    follows_services.follow(users[account], context_type, context_id)
             except APIException as exc:
                 self.warnings.append(f"Abonnement {account} -> {target} impossible : {exc.detail}")
         for spec in data.ORGANIZATIONS:
@@ -312,7 +320,8 @@ class Command(BaseCommand):
             for title in titles:
                 offer = offers[title][0]
                 if offer.seller_context_id != users[account].pk and offer.is_active and not offer.is_deleted:
-                    marketplace_services.add_favorite(users[account], offer)
+                    with _days_ago((len(account) + len(title)) % 9):  # courbe des favoris
+                        marketplace_services.add_favorite(users[account], offer)
 
     # --- Contacts et avis -----------------------------------------------------------------------------
 
@@ -426,25 +435,108 @@ class Command(BaseCommand):
         for target_type, target_id, organization_key, key, label in targets:
             owner = owners[organization_key]
             try:
-                ctx = identity_services.authorize_on(
-                    owner, CONTEXT_ORGANIZATION, organizations[organization_key], 'org.edit_profile',
-                )
-                promotion, _ = promotions_services.create_promotion(
-                    user=owner, ctx=ctx, target_type=target_type, target_id=target_id,
-                    package_code=PROMOTION_PACKAGE, currency='USD', city_id=None, category_id=None, method='MPESA',
-                    msisdn=PROMOTION_MSISDN, idempotency_key=key,
-                )
-                payment = payment_services.get_payment(promotion.payment_id) if promotion.payment_id else None
-                if promotion.status == 'PENDING_PAYMENT' and payment is not None:
-                    # Le faux fournisseur envoie son webhook SIGNÉ à la vue du webhook, comme un vrai opérateur.
-                    call_command('fake_provider_deliver', payment=payment.public_reference, stdout=io.StringIO())
-                    _drain_outbox()
-                    promotion.refresh_from_db()
-                self.promotions.append((label, promotion.status))
-                if promotion.status != 'ACTIVE':
-                    self.warnings.append(f"Promotion de l'{label} au statut {promotion.status}.")
+                self._buy_promotion(owner, organizations[organization_key], target_type, target_id, key, label)
             except APIException as exc:
                 self.warnings.append(f"Promotion de l'{label} impossible : {exc.detail}")
+
+    def _buy_promotion(self, owner, organization_id, target_type, target_id, key, label):
+        with _days_ago(PROMOTION_AGE_DAYS):
+            ctx = identity_services.authorize_on(
+                owner, CONTEXT_ORGANIZATION, organization_id, 'org.edit_profile',
+            )
+            promotion, _ = promotions_services.create_promotion(
+                user=owner, ctx=ctx, target_type=target_type, target_id=target_id,
+                package_code=PROMOTION_PACKAGE, currency='USD', city_id=None, category_id=None, method='MPESA',
+                msisdn=PROMOTION_MSISDN, idempotency_key=key,
+            )
+            payment = payment_services.get_payment(promotion.payment_id) if promotion.payment_id else None
+            if promotion.status == 'PENDING_PAYMENT' and payment is not None:
+                # Le faux fournisseur envoie son webhook SIGNÉ à la vue du webhook, comme un vrai opérateur.
+                call_command('fake_provider_deliver', payment=payment.public_reference, stdout=io.StringIO())
+                _drain_outbox()
+                promotion.refresh_from_db()
+        self.promotions.append((label, promotion.status))
+        if promotion.status != 'ACTIVE':
+            self.warnings.append(f"Promotion de l'{label} au statut {promotion.status}.")
+        elif promotion.starts_at is not None:
+            self._sponsored_history(promotion, key)
+
+    def _sponsored_history(self, promotion, key):
+        """Affichages et clics FICTIFS depuis le démarrage (sans effet si la promotion en a déjà)."""
+        rng = random.Random(key)
+        today = timezone.localdate()
+        day, rows = timezone.localtime(promotion.starts_at).date(), []
+        while day <= today:
+            impressions = 25 + len(rows) * 4 + rng.randint(0, 20)
+            rows.append((day, impressions, max(1, impressions * rng.randint(3, 9) // 100)))
+            day += timedelta(days=1)
+        visibility_services.set_sponsored_history(promotion.pk, rows)
+
+    # --- Événements et billets (DEMO-D) ----------------------------------------------------------------
+
+    def _events(self, users, sellers):
+        """Événements publiés puis billets obtenus par le vrai parcours. Retrouvés par titre : rien n'est dupliqué."""
+        first_slot = timezone.localtime().replace(hour=15, minute=0, second=0, microsecond=0)
+        events = {}
+        for spec in data.EVENTS:
+            context_type, context_id, actor = sellers[spec['organizer']]
+            event = events_services.find_event(context_type, context_id, spec['title'])
+            try:
+                if event is None:
+                    ctx = identity_services.authorize_on(actor, context_type, context_id, 'offer.publish')
+                    starts_at = first_slot + timedelta(days=spec['in_days'])
+                    event = events_services.create_event(actor, ctx, {
+                        'title': spec['title'],
+                        'description': f"{spec['title']}. Événement fictif publié pour la démonstration de Connecte+.",
+                        'city_id': self.city_id, 'commune_id': self._commune(spec['commune']),
+                        'venue_name': spec['venue'], 'starts_at': starts_at,
+                        'ends_at': starts_at + timedelta(hours=spec['hours']),
+                        'image': _picture(spec['title'], spec['color'], f"event-{spec['key']}.jpg"),
+                    })
+                    for name, price, currency, quota in spec['types']:
+                        events_services.create_ticket_type(actor, event.pk, {
+                            'name': name, 'price': Decimal(price), 'currency': currency, 'quota': quota,
+                        })
+                    event = events_services.publish(actor, event.pk)
+                events[spec['key']] = event
+            except APIException as exc:
+                self.warnings.append(f"Événement « {spec['title']} » non créé : {exc.detail}")
+        self.events_count = len(events)
+        self._ticket_orders(users, events)
+
+    def _ticket_orders(self, users, events):
+        provider_ready = (
+            payments_conf.provider_name() == 'fake' and payments_conf.fake_provider_allowed()
+            and bool(payments_conf.fake_webhook_secret())
+        )
+        if provider_ready:
+            # Interrupteur « billets » : éteint par défaut, allumé pour la démonstration (journalisé).
+            payment_services.set_purpose_enabled('ticket', True)
+        skipped = 0
+        for account, key, type_name, quantity in data.TICKET_ORDERS:
+            event = events.get(key)
+            ticket_type = events_services.find_ticket_type_by_name(event.pk, type_name) if event else None
+            if ticket_type is None:
+                continue
+            if ticket_type.price > 0 and not provider_ready:
+                skipped += 1
+                continue
+            try:
+                result = events_services.create_order(
+                    user=users[account], event_id=event.pk, ticket_type_id=ticket_type.pk, quantity=quantity,
+                    idempotency_key=f'demo-seed-ticket-{account}-{key}',
+                    method='MPESA' if ticket_type.price > 0 else None,
+                    msisdn=PROMOTION_MSISDN if ticket_type.price > 0 else '',
+                )
+                order = result.order
+                if order.status == 'PENDING_PAYMENT' and order.payment_id:
+                    payment = payment_services.get_payment(order.payment_id)
+                    call_command('fake_provider_deliver', payment=payment.public_reference, stdout=io.StringIO())
+                    _drain_outbox()
+            except APIException as exc:
+                self.warnings.append(f"Billet de {account} pour « {event.title} » non obtenu : {exc.detail}")
+        if skipped:
+            self.warnings.append(f"{skipped} achat(s) de billets payants sauté(s) : faux fournisseur non activé.")
 
     # --- Compte rendu -----------------------------------------------------------------------------------
 
@@ -455,6 +547,8 @@ class Command(BaseCommand):
         ))
         for label, status in self.promotions:
             write(f"Promotion {status} : {label}")
+        write(f"Événements : {self.events_count} publiés, billets de démonstration pour alice, benoit, chantal et david.")
+        write(f"Campagnes ONG : {self.giving['campaigns']} (dons par webhook signé) ; formules d'abonnement : {self.giving['plans']}.")
         write("Comptes (connexion par e-mail) :")
         for key, user in users.items():
             write(f"  {user.email} : {data.ROLE_LABELS[key]}")

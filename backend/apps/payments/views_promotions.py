@@ -6,8 +6,10 @@ from rest_framework.views import APIView
 
 from apps.common.exception_handler import CodedAPIException
 from apps.common.pagination import StandardPagination
+from apps.common.throttles import PublicIpThrottle, normalize_ip
 from apps.common.utils import parse_uuid
 from apps.identity import services as identity_services
+from apps.visibility import services as visibility_services
 
 from . import plans_services, promotions_services, services as payment_services
 from .api_helpers import PurchaseThrottle, idempotency_key, ok, paginated, payment_input, replayed
@@ -74,11 +76,49 @@ class SponsoredView(APIView):
         invalid = (params.get('city') and city_id is None) or (params.get('category') and category_id is None)
         slots = [] if invalid else promotions_services.sponsored_slots(
             city_id=city_id, category_id=category_id, limit=limit, exclude_ids=exclude)
+        for slot in slots:
+            # Jeton à renvoyer à `sponsored/events/` pour compter l'affichage ou le clic (L1-14).
+            slot['tracking_token'] = visibility_services.sponsored_token(slot['promotion_id'])
         cfg = promotions_services.get_settings()
         response = Response({'label': promotions_services.SPONSORED_LABEL, 'every_n': cfg.sponsored_every_n,
                              'results': slots})
         response['Cache-Control'] = 'no-store'
         return response
+
+
+class SponsoredEventThrottle(PublicIpThrottle):
+    scope = 'sponsored_event'
+    rate = '600/hour'
+
+
+class SponsoredEventView(APIView):
+    """`POST /promotions/sponsored/events/` `{"type": "impression"|"click", "tokens": [...]}` : compte les affichages et
+    clics des emplacements « Sponsorisé ». Public, sans cookie ni identifiant de visiteur. Répond toujours 204 pour un
+    corps bien formé, compté ou non (aucun oracle)."""
+
+    permission_classes = [permissions.AllowAny]
+    authentication_classes = []
+    throttle_classes = [SponsoredEventThrottle]
+    acting_context_exempt = "public : compteur anonyme d'affichages et de clics sponsorisés"
+    MAX_TOKENS = 20
+
+    def post(self, request):
+        data = request.data if isinstance(request.data, dict) else {}
+        event, tokens = data.get('type'), data.get('tokens')
+        errors = {}
+        if event not in visibility_services.SPONSORED_EVENTS:
+            errors['type'] = ["Valeur attendue : impression ou click."]
+        if not isinstance(tokens, list) or not 1 <= len(tokens) <= self.MAX_TOKENS:
+            errors['tokens'] = [f"Liste de 1 à {self.MAX_TOKENS} jetons attendue."]
+        if errors:
+            raise CodedAPIException(errors, 'invalid', 400)
+        ident = normalize_ip(SponsoredEventThrottle().get_ident(request))
+        # Une promotion citée deux fois dans le même envoi ne compte qu'une fois.
+        promotion_ids = {visibility_services.read_sponsored_token(token) for token in tokens} - {None}
+        for promotion_id in promotion_ids:
+            if promotions_services.is_promotion_serving(promotion_id):
+                visibility_services.record_sponsored_event(promotion_id, event, ident)
+        return Response(status=204)
 
 
 class PromotionListCreateView(identity_services.ActingContextMixin, APIView):

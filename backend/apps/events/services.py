@@ -1,0 +1,663 @@
+"""Interface publique du domaine `events` : événements, calendrier, billets et contrôle des entrées.
+
+Règles tenues ici :
+- un billet payant n'est émis que par l'événement `payments.payment_succeeded` (webhook signé ou interrogation
+  authentifiée du fournisseur), jamais par la réponse de l'interface (règle 7) ; un billet gratuit est émis aussitôt ;
+- quota vérifié sous le verrou de la ligne de l'événement (`lock_row`, première instruction) : pas de survente ;
+- annulation : billets invalidés et DEMANDES de remboursement (événement `events.ticket_refund_required`) ; aucun
+  argent n'est remboursé sans approbation du personnel financier ;
+- aucune commission (règle 6) : le montant payé est `prix x quantité`, reversé au bénéficiaire par le fournisseur ;
+- autres domaines : uniquement leurs `services.py`.
+"""
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+
+from django.db import transaction
+from django.db.models import Count, Sum
+from django.utils import timezone
+from rest_framework.exceptions import NotFound
+
+from apps.catalog import services as catalog_services
+from apps.common.contexts import (
+    CONTEXT_ORGANIZATION, CONTEXT_PROVIDER, CONTEXT_USER, DENY_RELATION, ContextDenied,
+)
+from apps.common.exception_handler import CodedAPIException
+from apps.common.locking import lock_row
+from apps.common.utils import day_bounds, parse_uuid
+from apps.identity import services as identity_services
+from apps.moderation.services import record_audit
+from apps.payments import services as payment_services
+from apps.platform_core.registry import PermanentEventError
+from apps.platform_core.services import publish_event
+
+from . import tokens
+from .models import Event, EventsSettings, Ticket, TicketOrder, TicketType
+
+PURPOSE_TICKET = 'ticket'
+ORGANIZER_TYPES = (CONTEXT_ORGANIZATION, CONTEXT_PROVIDER)
+# Capacités d'`identity` réutilisées en attendant des capacités `event.*` propres (mêmes rôles : propriétaire,
+# administrateur, éditeur). `offer.delete` n'est retirée par aucune mesure ciblée : annuler un événement (réduire
+# l'exposition) et contrôler les entrées de billets déjà vendus restent possibles si la publication est bloquée.
+CAP_CREATE = 'offer.publish'
+CAP_EDIT = 'offer.edit'
+CAP_CANCEL = 'offer.delete'
+CAP_CHECK_IN = 'offer.delete'
+CAP_VIEW = 'offer.view_internal'
+REVENUE_ROLES = ('OWNER', 'ADMIN')
+CALENDAR_LIMIT = 200
+HOLDING_STATUSES = (Ticket.VALID, Ticket.USED)
+
+
+def get_settings() -> EventsSettings:
+    return EventsSettings.get_solo()
+
+
+def _error(detail, code, status=409, **extra):
+    return CodedAPIException(detail, code, status, extra=extra or None)
+
+
+def _field_error(field, message):
+    return CodedAPIException({field: [message]}, 'invalid', 400)
+
+
+# --- Lecture publique -----------------------------------------------------------------------------------------
+
+def public_queryset():
+    """Événements publiés ou reportés d'organisateurs publics."""
+    queryset = Event.objects.filter(status__in=Event.ON_SALE_STATUSES)
+    # `order_by()` : le tri par défaut fausserait le `distinct`.
+    keys = list(queryset.order_by().values_list('organizer_context_type', 'organizer_context_id').distinct())
+    flags = identity_services.get_seller_context_public_flags(keys)
+    hidden = [context_id for context_type, context_id in keys if not flags.get((context_type, context_id))]
+    return queryset.exclude(organizer_context_id__in=hidden) if hidden else queryset
+
+
+def get_public_event(event_id) -> Event:
+    """Fiche publique : publié, reporté, ou annulé après publication. Même 404 neutre pour tout refus."""
+    event = Event.objects.filter(pk=event_id, published_at__isnull=False).first()
+    if event is None or event.status == Event.DRAFT or not identity_services.is_seller_context_public(
+            event.organizer_context_type, event.organizer_context_id):
+        raise NotFound("Événement introuvable.")
+    return event
+
+
+def month_bounds(month: date):
+    first = month.replace(day=1)
+    following = (first + timedelta(days=32)).replace(day=1)
+    return day_bounds(first)[0], day_bounds(following)[0]
+
+
+def parse_month(raw):
+    if not raw:
+        return timezone.localdate().replace(day=1)
+    try:
+        if len(raw) != 7:
+            raise ValueError
+        parsed = datetime.strptime(raw, '%Y-%m').date()
+        if not 2000 <= parsed.year <= 2100:
+            raise ValueError
+    except ValueError:
+        raise _field_error('month', "Format attendu : AAAA-MM.") from None
+    return parsed
+
+
+def resolve_city(raw):
+    parsed = parse_uuid(raw)
+    if parsed is None and raw:
+        parsed = catalog_services.get_city_id_by_slug(raw)
+    if parsed is None or not catalog_services.city_exists(parsed):
+        raise _field_error('city', "Ville inconnue.")
+    return parsed
+
+
+def filter_free(queryset, free: bool):
+    paid = TicketType.objects.filter(is_active=True, price__gt=0).values('event_id')
+    return queryset.exclude(pk__in=paid) if free else queryset.filter(pk__in=paid)
+
+
+def calendar_days(events, month: date) -> list:
+    """`[(jour, [événements])]` : un événement de plusieurs jours figure sur chacun de ses jours du mois."""
+    start, end = month_bounds(month)
+    first, last = timezone.localtime(start).date(), timezone.localtime(end).date() - timedelta(days=1)
+    days = {}
+    for event in events:
+        day = max(timezone.localtime(event.starts_at).date(), first)
+        # Une fin à minuit pile n'ajoute pas le lendemain.
+        stop = min(timezone.localtime(event.ends_at - timedelta(seconds=1)).date(), last)
+        while day <= stop:
+            days.setdefault(day, []).append(event)
+            day += timedelta(days=1)
+    return sorted(days.items())
+
+
+def committed_by_type(type_ids, now=None) -> dict:
+    """`{type: (vendus, réservés)}` en deux requêtes."""
+    now = now or timezone.now()
+    sold = dict(Ticket.objects.filter(ticket_type_id__in=type_ids, status__in=HOLDING_STATUSES)
+                .values_list('ticket_type_id').annotate(n=Count('id')))
+    held = dict(TicketOrder.objects.filter(
+        ticket_type_id__in=type_ids, status=TicketOrder.PENDING_PAYMENT, reserved_until__gt=now,
+    ).values_list('ticket_type_id').annotate(n=Sum('quantity')))
+    return {type_id: (sold.get(type_id, 0), held.get(type_id, 0)) for type_id in type_ids}
+
+
+def _remaining(ticket_type, now=None, exclude_order_id=None) -> int:
+    """Places libres. À appeler sous le verrou de l'événement pour décider d'une vente."""
+    now = now or timezone.now()
+    sold = Ticket.objects.filter(ticket_type=ticket_type, status__in=HOLDING_STATUSES).count()
+    holds = TicketOrder.objects.filter(
+        ticket_type=ticket_type, status=TicketOrder.PENDING_PAYMENT, reserved_until__gt=now)
+    if exclude_order_id:
+        holds = holds.exclude(pk=exclude_order_id)
+    held = holds.aggregate(n=Sum('quantity'))['n'] or 0
+    return max(ticket_type.quota - sold - held, 0)
+
+
+def is_on_sale(ticket_type, now=None) -> bool:
+    now = now or timezone.now()
+    return (ticket_type.is_active and (ticket_type.sales_start is None or ticket_type.sales_start <= now)
+            and (ticket_type.sales_end is None or ticket_type.sales_end > now))
+
+
+# --- Organisateur ------------------------------------------------------------------------------------------------
+
+def ensure_organizer_context(ctx):
+    if ctx.type not in ORGANIZER_TYPES:
+        raise _error("Choisissez une organisation ou votre profil prestataire pour gérer des événements.",
+                     'organizer_context_required', 403)
+    return ctx
+
+
+def find_event(context_type, context_id, title):
+    return Event.objects.filter(
+        organizer_context_type=context_type, organizer_context_id=context_id, title=title).first()
+
+
+def find_ticket_type_by_name(event_id, name):
+    return TicketType.objects.filter(event_id=event_id, name=name).first()
+
+
+def get_managed_event(user, event_id, capability):
+    """`(événement, contexte)` d'après le contexte DÉTENTEUR de l'événement (jamais l'en-tête). 404 pour un tiers."""
+    event = Event.objects.filter(pk=event_id).first()
+    if event is None:
+        raise NotFound("Événement introuvable.")
+    try:
+        ctx = identity_services.authorize_on(
+            user, event.organizer_context_type, event.organizer_context_id, capability)
+    except ContextDenied as exc:
+        if exc.get_codes() == DENY_RELATION:
+            raise NotFound("Événement introuvable.") from None
+        raise
+    return event, ctx
+
+
+def _locked_managed_event(user, event_id, capability):
+    """Dans une transaction : verrou de l'événement puis autorisation refaite (écriture sensible)."""
+    if not Event.objects.filter(pk=event_id).exists():
+        raise NotFound("Événement introuvable.")
+    lock_row(Event, event_id)
+    return get_managed_event(user, event_id, capability)
+
+
+def _audit(actor, action, target, event, details=''):
+    record_audit(actor, action, target=target, details=details,
+                 context=(event.organizer_context_type, event.organizer_context_id))
+
+
+def _check_content(data, event=None):
+    """Contrôles communs à la création et à la modification (référentiels, dates, produits interdits)."""
+    def value(name):
+        return data[name] if name in data else getattr(event, name, None)
+
+    city_id, commune_id = value('city_id'), value('commune_id')
+    if not catalog_services.city_exists(city_id):
+        raise _field_error('city_id', "Ville inconnue.")
+    if commune_id and not catalog_services.commune_belongs_to_city(commune_id, city_id):
+        raise _field_error('commune_id', "Cette commune n'appartient pas à la ville.")
+    starts_at, ends_at = value('starts_at'), value('ends_at')
+    if 'starts_at' in data or 'ends_at' in data:
+        _check_dates(starts_at, ends_at)
+    if catalog_services.find_forbidden_keywords(f"{value('title')} {value('description')}"):
+        raise _field_error('title', "Le contenu contient un terme interdit.")
+
+
+def _check_dates(starts_at, ends_at):
+    if starts_at <= timezone.now():
+        raise _field_error('starts_at', "La date de début doit être dans le futur.")
+    if ends_at <= starts_at:
+        raise _field_error('ends_at', "La fin doit suivre le début.")
+
+
+def create_event(user, ctx, data) -> Event:
+    ensure_organizer_context(ctx)
+    identity_services.authorize_on(user, ctx.type, ctx.id, CAP_CREATE)
+    _check_content(data)
+    with transaction.atomic():
+        event = Event(organizer_context_type=ctx.type, organizer_context_id=ctx.id, created_by_id=user.pk, **data)
+        event.save()
+        identity_services.authorize_on(user, ctx.type, ctx.id, CAP_CREATE)  # refaite sous transaction
+        _audit(user, 'EVENT_CREATED', event, event)
+    return event
+
+
+def update_event(user, event_id, data) -> Event:
+    with transaction.atomic():
+        event, _ = _locked_managed_event(user, event_id, CAP_EDIT)
+        if event.status == Event.CANCELLED or event.ends_at <= timezone.now():
+            raise _error("Cet événement ne peut plus être modifié.", 'event_not_editable')
+        if event.status != Event.DRAFT:
+            # Les détenteurs ont acheté pour une date et une ville : seul le report les change, en les prévenant.
+            for name in ('starts_at', 'ends_at', 'city_id'):
+                if name in data and data[name] != getattr(event, name):
+                    raise _field_error(name, "Après publication, utilisez le report d'événement.")
+            data = {k: v for k, v in data.items() if k not in ('starts_at', 'ends_at', 'city_id')}
+        if data:
+            _check_content(data, event)
+            for name, value in data.items():
+                setattr(event, name, value)
+            event.calendar_sequence += 1
+            event.save()
+            _audit(user, 'EVENT_UPDATED', event, event, 'fields=' + ','.join(sorted(data)))
+    return event
+
+
+def publish(user, event_id) -> Event:
+    with transaction.atomic():
+        event, _ = _locked_managed_event(user, event_id, CAP_CREATE)
+        if event.status != Event.DRAFT or event.starts_at <= timezone.now():
+            raise _error("Seul un brouillon à venir peut être publié.", 'event_not_publishable')
+        if not identity_services.is_seller_context_public(event.organizer_context_type, event.organizer_context_id):
+            raise _error("L'organisateur n'est pas public : l'événement ne peut pas être publié.",
+                         'organizer_not_public')
+        event.status, event.published_at = Event.PUBLISHED, timezone.now()
+        event.save(update_fields=['status', 'published_at', 'updated_at'])
+        _audit(user, 'EVENT_PUBLISHED', event, event)
+    return event
+
+
+def postpone(user, event_id, starts_at, ends_at) -> Event:
+    """Reporte un événement publié : les billets restent valables, les détenteurs sont notifiés."""
+    with transaction.atomic():
+        event, _ = _locked_managed_event(user, event_id, CAP_EDIT)
+        if event.status not in Event.ON_SALE_STATUSES or event.ends_at <= timezone.now():
+            raise _error("Cet événement ne peut pas être reporté.", 'event_not_postponable')
+        _check_dates(starts_at, ends_at)
+        if (starts_at, ends_at) == (event.starts_at, event.ends_at):
+            return event
+        event.previous_starts_at = event.starts_at
+        event.starts_at, event.ends_at, event.status = starts_at, ends_at, Event.POSTPONED
+        event.calendar_sequence += 1
+        event.save(update_fields=[
+            'previous_starts_at', 'starts_at', 'ends_at', 'status', 'calendar_sequence', 'updated_at'])
+        _audit(user, 'EVENT_POSTPONED', event, event)
+        publish_event('events.event_postponed', aggregate_type='event', aggregate_id=event.id,
+                      payload={'event_id': str(event.id), 'sequence': event.calendar_sequence})
+    return event
+
+
+def cancel(user, event_id, message='') -> Event:
+    """Annule : billets invalidés, commandes annulées, demandes de remboursement ouvertes. Aucun argent ne bouge ici."""
+    with transaction.atomic():
+        event, _ = _locked_managed_event(user, event_id, CAP_CANCEL)
+        if event.status == Event.CANCELLED:
+            return event  # rejeu : sans effet
+        if event.ends_at <= timezone.now():
+            raise _error("Un événement terminé ne peut plus être annulé.", 'event_not_cancellable')
+        now = timezone.now()
+        event.status, event.cancelled_at = Event.CANCELLED, now
+        event.cancellation_message = (message or '')[:500]
+        event.calendar_sequence += 1
+        event.save(update_fields=[
+            'status', 'cancelled_at', 'cancellation_message', 'calendar_sequence', 'updated_at'])
+        invalidated = Ticket.objects.filter(event=event, status=Ticket.VALID).update(
+            status=Ticket.CANCELLED, updated_at=now)
+        paid = list(TicketOrder.objects.filter(
+            event=event, status=TicketOrder.CONFIRMED, total_amount__gt=0, payment_id__isnull=False,
+            refund_requested_at__isnull=True))
+        TicketOrder.objects.filter(
+            event=event, status__in=(TicketOrder.CONFIRMED, TicketOrder.PENDING_PAYMENT),
+        ).update(status=TicketOrder.CANCELLED, status_reason='event_cancelled', updated_at=now)
+        for order in paid:
+            _require_refund(order, 'event_cancelled', requested_by_id=user.pk)
+        _audit(user, 'EVENT_CANCELLED', event, event,
+               f'tickets_invalidated={invalidated}; refund_requests={len(paid)}')
+        publish_event('events.event_cancelled', aggregate_type='event', aggregate_id=event.id,
+                      payload={'event_id': str(event.id)})
+    return event
+
+
+def _require_refund(order, reason, *, payment_id=None, requested_by_id=None):
+    """Demande (pas d'exécution) de remboursement : `payments` ouvre un objet `Refund` en attente d'approbation."""
+    payment_id = payment_id or order.payment_id
+    TicketOrder.objects.filter(pk=order.pk).update(
+        refund_requested_at=timezone.now(), payment_id=payment_id, updated_at=timezone.now())
+    publish_event('events.ticket_refund_required', aggregate_type='ticket_order', aggregate_id=order.id, payload={
+        'order_id': str(order.id), 'payment_id': str(payment_id), 'reason_code': reason,
+        'requested_by_id': str(requested_by_id) if requested_by_id else None,
+    })
+
+
+# --- Types de billets ------------------------------------------------------------------------------------------
+
+def _check_ticket_type(values):
+    if values['max_per_order'] > get_settings().max_tickets_per_order:
+        raise _field_error('max_per_order', f"Au plus {get_settings().max_tickets_per_order} billets par commande.")
+    if values.get('sales_start') and values.get('sales_end') and values['sales_end'] <= values['sales_start']:
+        raise _field_error('sales_end', "La fin des ventes doit suivre leur début.")
+
+
+def create_ticket_type(user, event_id, data) -> TicketType:
+    with transaction.atomic():
+        event, _ = _locked_managed_event(user, event_id, CAP_EDIT)
+        if event.status == Event.CANCELLED or event.ends_at <= timezone.now():
+            raise _error("Cet événement ne peut plus être modifié.", 'event_not_editable')
+        if event.ticket_types.count() >= get_settings().max_ticket_types:
+            raise _error("Nombre maximal de types de billets atteint.", 'ticket_type_limit_reached')
+        data = {'max_per_order': min(5, get_settings().max_tickets_per_order), **data}
+        _check_ticket_type(data)
+        ticket_type = TicketType.objects.create(event=event, **data)
+        _audit(user, 'TICKET_TYPE_CREATED', ticket_type, event,
+               f'price={ticket_type.price} {ticket_type.currency}; quota={ticket_type.quota}')
+    return ticket_type
+
+
+def update_ticket_type(user, event_id, ticket_type_id, data) -> TicketType:
+    with transaction.atomic():
+        event, _ = _locked_managed_event(user, event_id, CAP_EDIT)
+        if event.status == Event.CANCELLED or event.ends_at <= timezone.now():
+            raise _error("Cet événement ne peut plus être modifié.", 'event_not_editable')
+        ticket_type = TicketType.objects.filter(pk=ticket_type_id, event=event).first()
+        if ticket_type is None:
+            raise NotFound("Type de billet introuvable.")
+        changed = {k: v for k, v in data.items() if getattr(ticket_type, k) != v}
+        if not changed:
+            return ticket_type
+        if {'price', 'currency'} & set(changed) and ticket_type.orders.exists():
+            raise _error("Le prix et la devise ne changent plus après la première commande.", 'ticket_type_locked')
+        sold, held = committed_by_type([ticket_type.pk])[ticket_type.pk]
+        if changed.get('quota', ticket_type.quota) < sold + held:
+            raise _error("Le quota ne peut pas être inférieur aux places vendues ou réservées.",
+                         'quota_below_committed')
+        _check_ticket_type({
+            'max_per_order': ticket_type.max_per_order, 'sales_start': ticket_type.sales_start,
+            'sales_end': ticket_type.sales_end, **changed})
+        details = '; '.join(f'{k}: {getattr(ticket_type, k)} -> {v}' for k, v in changed.items()
+                            if k not in ('name', 'description'))
+        for name, value in changed.items():
+            setattr(ticket_type, name, value)
+        ticket_type.save()
+        _audit(user, 'TICKET_TYPE_UPDATED', ticket_type, event, details)
+    return ticket_type
+
+
+def summary(user, event_id) -> dict:
+    event, ctx = get_managed_event(user, event_id, CAP_VIEW)
+    types = list(event.ticket_types.all())
+    committed = committed_by_type([t.pk for t in types])
+    checked = dict(Ticket.objects.filter(event=event, status=Ticket.USED)
+                   .values_list('ticket_type_id').annotate(n=Count('id')))
+    rows = [{
+        'id': str(t.pk), 'name': t.name, 'quota': t.quota, 'sold': committed[t.pk][0], 'held': committed[t.pk][1],
+        'remaining': max(t.quota - sum(committed[t.pk]), 0), 'checked_in': checked.get(t.pk, 0),
+    } for t in types]
+    issued, entered = sum(r['sold'] for r in rows), sum(r['checked_in'] for r in rows)
+    revenue = None
+    if ctx.type == CONTEXT_PROVIDER or ctx.role in REVENUE_ROLES:
+        revenue = [
+            {'currency': currency, 'amount': str(total.quantize(Decimal('0.01')))}
+            for currency, total in TicketOrder.objects.filter(
+                event=event, status=TicketOrder.CONFIRMED, total_amount__gt=0,
+            ).values_list('currency').annotate(total=Sum('total_amount')).order_by('currency')
+        ]
+    return {
+        'event_id': str(event.pk), 'ticket_types': rows,
+        'totals': {'issued': issued, 'checked_in': entered,
+                   'attendance_rate': round(entered / issued, 2) if issued else 0},
+        'revenue': revenue,
+    }
+
+
+# --- Achat ---------------------------------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class OrderResult:
+    order: TicketOrder
+    created: bool
+
+
+def find_ticket_type(event_id, ticket_type_id) -> TicketType:
+    ticket_type = TicketType.objects.filter(pk=ticket_type_id, event_id=event_id).first()
+    if ticket_type is None:
+        raise NotFound("Type de billet introuvable.")
+    return ticket_type
+
+
+def is_free_type(event_id, ticket_type_id) -> bool:
+    return find_ticket_type(event_id, ticket_type_id).price == 0
+
+
+def _replay(existing, user, event_id, ticket_type_id, quantity, method, msisdn) -> OrderResult:
+    """Même clé : mêmes paramètres exigés ; retransmet au besoin, sans jamais créer un second paiement."""
+    if (existing.event_id, existing.ticket_type_id, existing.quantity) != (event_id, ticket_type_id, quantity):
+        raise payment_services.IdempotencyConflict()
+    if (existing.status == TicketOrder.PENDING_PAYMENT and method
+            and existing.reserved_until > timezone.now()
+            and (existing.payment_id is None or payment_services.needs_submission(existing.payment_id))):
+        _pay(existing, existing.event, user, method, msisdn)
+    existing.refresh_from_db()
+    return OrderResult(existing, False)
+
+
+def create_order(*, user, event_id, ticket_type_id, quantity, idempotency_key, method=None, msisdn='') -> OrderResult:
+    """Commande des billets à titre personnel. Le prix vient de la base. Gratuit : billets émis aussitôt. Payant :
+    places réservées, paiement créé (hors transaction), billets émis à la seule confirmation du fournisseur."""
+    identity_services.authorize_on(user, CONTEXT_USER, user.pk, CAP_VIEW)  # garde de l'état du compte
+    existing = TicketOrder.objects.filter(buyer_id=user.pk, idempotency_key=idempotency_key).first()
+    if existing is not None:
+        return _replay(existing, user, event_id, ticket_type_id, quantity, method, msisdn)
+
+    config = get_settings()
+    if not config.ticketing_enabled:
+        raise _error("La billetterie est momentanément indisponible.", 'ticketing_disabled', 503)
+    event = get_public_event(event_id)
+    ticket_type = find_ticket_type(event.pk, ticket_type_id)
+    free = ticket_type.price == 0
+    if not free:
+        if not method:
+            raise _field_error('payment', "Ce champ est obligatoire.")
+        # Avant toute réservation : interrupteurs, fournisseur et reversement direct (règle 9).
+        payment_services.precheck_payment(purpose_type=PURPOSE_TICKET, currency=ticket_type.currency, method=method)
+
+    with transaction.atomic():
+        lock_row(Event, event.pk)
+        existing = TicketOrder.objects.filter(buyer_id=user.pk, idempotency_key=idempotency_key).first()
+        if existing is None:
+            order = _reserve(user, event.pk, ticket_type.pk, quantity, idempotency_key, config)
+    if existing is not None:
+        return _replay(existing, user, event_id, ticket_type_id, quantity, method, msisdn)
+    if not free:
+        _pay(order, order.event, user, method, msisdn)
+    order.refresh_from_db()
+    return OrderResult(order, True)
+
+
+def _reserve(user, event_id, ticket_type_id, quantity, idempotency_key, config) -> TicketOrder:
+    """Sous le verrou de l'événement : état, période de vente, plafonds et quota, relus puis écrits."""
+    now = timezone.now()
+    event = Event.objects.get(pk=event_id)
+    ticket_type = TicketType.objects.get(pk=ticket_type_id)
+    if event.status not in Event.ON_SALE_STATUSES or event.ends_at <= now:
+        raise _error("Les billets de cet événement ne sont pas en vente.", 'event_not_on_sale')
+    if not is_on_sale(ticket_type, now):
+        raise _error("La vente de ce type de billet est fermée.", 'sales_closed')
+    limit = min(ticket_type.max_per_order, config.max_tickets_per_order)
+    if not 1 <= quantity <= limit:
+        raise _field_error('quantity', f"La quantité doit être comprise entre 1 et {limit}.")
+    free = ticket_type.price == 0
+    if free:
+        owned = Ticket.objects.filter(ticket_type=ticket_type, holder_id=user.pk, status__in=HOLDING_STATUSES).count()
+        if owned + quantity > limit:
+            raise _error("Vous avez atteint le nombre de billets gratuits pour ce type.", 'ticket_limit_reached')
+    elif TicketOrder.objects.filter(
+            event=event, buyer_id=user.pk, status=TicketOrder.PENDING_PAYMENT, reserved_until__gt=now,
+    ).count() >= config.max_pending_orders:
+        raise _error("Terminez vos commandes en attente avant d'en créer une autre.", 'too_many_pending_orders')
+    remaining = _remaining(ticket_type, now)
+    if quantity > remaining:
+        raise _error("Il ne reste pas assez de places.", 'sold_out', remaining=remaining)
+    order = TicketOrder.objects.create(
+        event=event, ticket_type=ticket_type, buyer_id=user.pk, quantity=quantity, unit_price=ticket_type.price,
+        total_amount=ticket_type.price * quantity, currency=ticket_type.currency, idempotency_key=idempotency_key,
+        reserved_until=now + timedelta(minutes=config.reservation_minutes),
+    )
+    if free:
+        _issue(order)
+    return order
+
+
+def _pay(order, event, user, method, msisdn):
+    result = payment_services.create_payment(
+        idempotency_key=f'ticket:{order.id}', payer_user_id=user.pk, payer_context_type=CONTEXT_USER,
+        payer_context_id=user.pk, purpose_type=PURPOSE_TICKET, purpose_id=order.id, item_amount=order.total_amount,
+        currency=order.currency, method=method, msisdn=msisdn,
+        # Reversement DIRECT à l'organisateur par le fournisseur : la plateforme ne détient jamais les fonds.
+        beneficiary_type=event.organizer_context_type, beneficiary_id=event.organizer_context_id,
+    )
+    TicketOrder.objects.filter(pk=order.pk, payment_id__isnull=True).update(
+        payment_id=result.payment_id, updated_at=timezone.now())
+
+
+def _issue(order, payment_id=None):
+    """Émet les billets (sous le verrou de l'événement). L'unicité (commande, rang) interdit tout doublon."""
+    now = timezone.now()
+    for sequence in range(order.quantity):
+        Ticket.objects.create(
+            order=order, sequence=sequence, event_id=order.event_id, ticket_type_id=order.ticket_type_id,
+            holder_id=order.buyer_id)
+    order.status, order.status_reason, order.fulfilled_at = TicketOrder.CONFIRMED, '', now
+    order.payment_id = payment_id or order.payment_id
+    order.save(update_fields=['status', 'status_reason', 'fulfilled_at', 'payment_id', 'updated_at'])
+    event = order.event
+    _audit(None, 'TICKETS_ISSUED', order, event, f'quantity={order.quantity}')
+
+
+# --- Abonnés aux événements de paiement (idempotents, filtrent `purpose_type`) ------------------------------------
+
+def _load_order(payload):
+    order_id = parse_uuid(payload.get('purpose_id'))
+    order = TicketOrder.objects.filter(pk=order_id).first() if order_id else None
+    if order is None:
+        raise PermanentEventError("commande inconnue")
+    return order
+
+
+def on_payment_succeeded(payload):
+    if payload.get('purpose_type') != PURPOSE_TICKET:
+        return
+    order = _load_order(payload)
+    payment = payment_services.get_payment(parse_uuid(payload.get('payment_id')))
+    if (payment is None or payment.purpose_id != order.id or payment.item_amount != order.total_amount
+            or payment.currency != order.currency
+            or Decimal(str(payload.get('total_amount'))) != order.total_amount):
+        raise PermanentEventError("montant discordant")  # jamais de billet sur un montant discordant
+    with transaction.atomic():
+        lock_row(Event, order.event_id)
+        order = TicketOrder.objects.select_related('event', 'ticket_type').get(pk=order.pk)
+        if order.fulfilled_at or order.refund_requested_at:
+            return  # rejeu : aucun second effet
+        now = timezone.now()
+        reserved = order.status == TicketOrder.PENDING_PAYMENT and order.reserved_until > now
+        refusal = None
+        if order.event.status == Event.CANCELLED:
+            refusal = 'event_cancelled'
+        elif order.event.ends_at <= now:
+            refusal = 'event_ended'
+        elif not reserved and order.quantity > _remaining(order.ticket_type, now, exclude_order_id=order.pk):
+            refusal = 'sold_out'  # confirmation tardive : la place a été revendue
+        if refusal is None:
+            _issue(order, payment_id=payment.id)
+            return
+        order.status, order.status_reason = TicketOrder.CANCELLED, refusal
+        order.save(update_fields=['status', 'status_reason', 'updated_at'])
+        _require_refund(order, refusal, payment_id=payment.id)
+        _audit(None, 'TICKET_ORDER_REFUND_REQUIRED', order, order.event, f'reason={refusal}')
+
+
+def on_payment_closed(payload):
+    """Paiement échoué, expiré ou annulé : les places réservées sont libérées."""
+    if payload.get('purpose_type') != PURPOSE_TICKET:
+        return
+    order = _load_order(payload)
+    with transaction.atomic():
+        lock_row(Event, order.event_id)
+        TicketOrder.objects.filter(pk=order.pk, status=TicketOrder.PENDING_PAYMENT).update(
+            status=TicketOrder.CANCELLED, status_reason='payment_closed', updated_at=timezone.now())
+
+
+def on_refund_changed(payload):
+    """Remboursement TOTAL confirmé : les billets non utilisés ne passent plus au contrôle."""
+    if (payload.get('purpose_type') != PURPOSE_TICKET or payload.get('refund_status') != 'REFUNDED'
+            or not payload.get('is_full')):
+        return
+    order = _load_order(payload)
+    with transaction.atomic():
+        lock_row(Event, order.event_id)
+        now = timezone.now()
+        invalidated = Ticket.objects.filter(order=order, status=Ticket.VALID).update(
+            status=Ticket.CANCELLED, updated_at=now)
+        TicketOrder.objects.filter(pk=order.pk, status=TicketOrder.CONFIRMED).update(
+            status=TicketOrder.CANCELLED, status_reason='refunded', updated_at=now)
+        if invalidated:
+            _audit(None, 'TICKETS_INVALIDATED', order, order.event, f'reason=refunded; quantity={invalidated}')
+
+
+def expire_orders(now=None) -> int:
+    """Réservations échues : la commande expire et libère ses places (un paiement tardif recontrôle le quota)."""
+    now = now or timezone.now()
+    return TicketOrder.objects.filter(status=TicketOrder.PENDING_PAYMENT, reserved_until__lte=now).update(
+        status=TicketOrder.EXPIRED, status_reason='reservation_elapsed', updated_at=now)
+
+
+# --- Lecture du détenteur --------------------------------------------------------------------------------------
+
+def orders_of(user_id):
+    return (TicketOrder.objects.filter(buyer_id=user_id).select_related('event', 'ticket_type')
+            .prefetch_related('tickets').order_by('-created_at', 'id'))
+
+
+def tickets_of(user_id):
+    return (Ticket.objects.filter(holder_id=user_id).select_related('event', 'ticket_type')
+            .order_by('-created_at', 'order_id', 'sequence'))
+
+
+def holder_ids(event_id) -> list:
+    return list(Ticket.objects.filter(event_id=event_id).values_list('holder_id', flat=True).distinct())
+
+
+# --- Contrôle des entrées ----------------------------------------------------------------------------------------
+
+def check_in(user, event_id, token) -> Ticket:
+    """Valide une entrée. Compare-and-set `VALID -> USED` : deux scans simultanés ne donnent qu'une entrée."""
+    event, _ = get_managed_event(user, event_id, CAP_CHECK_IN)
+    ticket_id = tokens.read_token(token, event.pk)
+    ticket = Ticket.objects.filter(pk=ticket_id, event=event).first() if ticket_id else None
+    if ticket is None:
+        raise _error("Billet non reconnu pour cet événement.", 'ticket_invalid', 400)
+    with transaction.atomic():
+        now = timezone.now()
+        accepted = Ticket.objects.filter(pk=ticket.pk, status=Ticket.VALID).update(
+            status=Ticket.USED, checked_in_at=now, checked_in_by_id=user.pk, updated_at=now)
+        get_managed_event(user, event_id, CAP_CHECK_IN)  # révocation survenue entre-temps : tout est annulé
+        ticket = Ticket.objects.select_related('ticket_type').get(pk=ticket.pk)
+        _audit(user, 'TICKET_CHECKED_IN' if accepted else 'TICKET_SCAN_REFUSED', ticket, event,
+               f'status={ticket.status}')
+    if accepted:
+        return ticket
+    extra = {'ticket_code': ticket.code, 'ticket_type': ticket.ticket_type.name}
+    if ticket.status == Ticket.USED:
+        first = timezone.localtime(ticket.checked_in_at)
+        raise _error(f"Billet déjà utilisé : premier scan le {first:%d/%m/%Y à %H:%M}.", 'ticket_already_used',
+                     first_scanned_at=first.isoformat(), **extra)
+    raise _error("Ce billet est annulé.", 'ticket_cancelled', **extra)

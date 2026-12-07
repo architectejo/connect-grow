@@ -12,6 +12,10 @@ OBJECT_CAPABILITIES = {
 }
 
 
+# Actions qui RÉDUISENT l'exposition : permises même sous une restriction ciblée de publication (ADR 0011 §4.2).
+RESTRICTION_EXEMPT_ACTIONS = frozenset({'pause'})
+
+
 class HasOfferCapability(BasePermission):
     """Autorise une action sur une offre existante d'après le contexte propriétaire de l'offre et le rôle réel
     de l'utilisateur ; l'en-tête `X-Context` est ignoré (ADR 0006, 6.4). Refus : 403 `DENY_*`, ou 404 uniforme pour un
@@ -20,5 +24,8 @@ class HasOfferCapability(BasePermission):
     message = "Action non autorisée"
 
     def has_object_permission(self, request, view, obj):
-        services.authorize_offer(request.user, obj, OBJECT_CAPABILITIES[view.action])
+        services.authorize_offer(
+            request.user, obj, OBJECT_CAPABILITIES[view.action],
+            ignore_restrictions=view.action in RESTRICTION_EXEMPT_ACTIONS,
+        )
         return True

@@ -16,6 +16,11 @@ from apps.common import boundaries
 # (AllowAny oublié avec le refus par défaut) fait échouer test_every_route_..., qui parcourt
 # TOUTES les routes via get_resolver().
 EXPECTED_PUBLIC = {
+    # Offres d'emploi et appels d'offres publiés (DEMO-E) : aucune candidature, soumission ni nombre.
+    ('get', 'api/v1/jobs/offers/'),
+    ('get', 'api/v1/jobs/offers/<offer_id>/'),
+    ('get', 'api/v1/tenders/'),
+    ('get', 'api/v1/tenders/<tender_id>/'),
     ('get', 'api/v1/schema/'),  # schéma OpenAPI : structure seule, aucune donnée (ADR 0007)
     ('get', 'api/v1/marketplace/cities/'),
     ('get', 'api/v1/marketplace/cities/<pk>/'),
@@ -49,6 +54,17 @@ EXPECTED_PUBLIC = {
     ('get', 'api/v1/entitlements/plans/'),
     ('get', 'api/v1/promotions/packages/'),
     ('get', 'api/v1/promotions/sponsored/'),
+    ('post', 'api/v1/promotions/sponsored/events/'),  # compteur anonyme d'affichages et clics sponsorisés (DEMO-G)
+    # Événements (DEMO-D) : liste, calendrier par ville, fiche et fichier .ics, données publiques de l'événement.
+    ('get', 'api/v1/events/'),
+    ('get', 'api/v1/events/calendar/'),
+    ('get', 'api/v1/events/<pk>/'),
+    ('get', 'api/v1/events/<pk>/ics/'),
+    # Campagnes ONG et formules d'abonnement (DEMO-H) : totaux et formules publics, jamais de donateur ni d'abonné.
+    ('get', 'api/v1/campaigns/'),
+    ('get', 'api/v1/campaigns/<pk>/'),
+    ('get', 'api/v1/subscriptions/plans/'),
+    ('get', 'api/v1/subscriptions/plans/<pk>/'),
 }
 
 # Routes qui doivent figurer dans le parcours (garde contre un parcours qui raterait des vues).
@@ -157,7 +173,8 @@ class PermissionDefaultsTests(TestCase):
 # Tous les domaines (ADR 0002, R3) : aucun n'échappe au contrôle de découplage. Un nouveau module
 # doit être ajouté ici ; `test_every_installed_domain_is_covered` le rappelle.
 ALL_DOMAINS = {'catalog', 'identity', 'marketplace', 'visibility', 'reviews', 'messaging', 'notifications',
-               'moderation', 'payments', 'platform_core', 'follows'}
+               'moderation', 'payments', 'platform_core', 'follows', 'events',
+               'jobs', 'tenders', 'campaigns', 'subscriptions'}
 DECOUPLED_APPS = tuple(sorted(ALL_DOMAINS))
 APPS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -390,11 +407,14 @@ class TestStorageCleanupTests(SimpleTestCase):
 
 # Tâches planifiées de la V1 (CDC 5.6) : une ligne de backend/cron/crontab chacune.
 SCHEDULED_COMMANDS = {
+    'open_tender_submissions',
     'purge_offer_trash', 'expire_offers', 'lift_expired_sanctions',
     'purge_otp_codes', 'refresh_daily_contacts', 'refresh_visibility_scores', 'purge_offer_views', 'dispatch_outbox', 'purge_outbox',
     'sync_seller_visibility', 'expire_invitations', 'sync_organization_governance',
     'sync_organization_restrictions',
     'expire_payments', 'poll_refunds', 'reconcile_payments', 'expire_entitlements', 'expire_promotions',
+    'expire_ticket_orders',  # billets (DEMO-D) : libère les places non payées
+    'close_ended_campaigns', 'renew_subscriptions',  # DEMO-H : campagnes échues ; rappels et échéances d'abonnements
 }
 
 

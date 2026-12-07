@@ -266,3 +266,25 @@ Consigne de l'utilisateur : développeurs seuls jusqu'à la démo ; relecture, a
 - Audit sécurité : paiements, suivi et publications, cycle de vie (dont lecture des pièces de vérification sous suspension).
 - Relecture de tout le lot, dont l'exception au test de frontières (`identity.0025` dépend de `moderation.0005`) et le lien WhatsApp `api.whatsapp.com`.
 - Recette QA, essais en navigateur, aperçus de partage côté serveur, quotas des plans non appliqués, ADR 0009 toujours « proposé ».
+
+## 2026-12-07 (suite) — Deuxième vague de la démonstration
+
+Développeurs seuls (relecture, audit, recette et design formel reportés après la démo, sur instruction de l'utilisateur).
+
+- **DEMO-D** (dev-paiements, dev-frontend) : événements, calendrier par ville, `.ics`, billets QR signés, contrôle d'entrée, annulation avec demandes de remboursement (approbation manuelle). Le faux fournisseur simule le reversement direct ; le garde reste actif pour tout autre fournisseur. Dépendance front ajoutée : `qrcode-generator` (MIT, 7,7 ko).
+- **DEMO-E** : offres d'emploi, candidatures (CV PDF en stockage privé), appels d'offres à soumissions scellées. Dette : pas de chiffrement au repos (CDC §4.2).
+- **DEMO-F** (dev-temps-reel) : messagerie et notifications en direct (WebSocket, jeton envoyé dans la première trame, jamais dans l'URL), boîte d'équipe, repli HTTP.
+- **DEMO-G** : statistiques par offre, profil et promotion, export CSV, comptage des affichages « Sponsorisé » avec anti-gonflage.
+- **DEMO-H** : campagnes ONG et dons, abonnements aux services (renouvellement par nouveau paiement, aucun prélèvement automatique).
+- **Vérifié par le chef de projet** : backend hors `identity` (1538 tests : 217 + 557 + 764) ; front : 1644 tests, lint sans erreur, build OK.
+- **Écarts à trancher** : validation des campagnes par la modération avant publication (CDC §3.12) non faite ; capacités `event.*` et « recruteur » absentes (réutilisation de `offer.*`) ; pas de liste nominative de participants (contrat §6) ; aucun lien vers les formules d'abonnement depuis la page d'une organisation.
+- **Questions juridiques ouvertes** : LEG-NPO-02 (dons en ligne en RDC), LEG-NPO-06 (reçu fiscal), LEG-PAY-01/02/08 (reversement direct), LEG-TAX-01.
+- **Après la démo** : audits (paiements, billets, CV, appels d'offres scellés, messagerie), relecture, recette, aperçus de partage côté serveur.
+
+## 2026-12-07 (fin) — Restrictions ciblées (L1-19-B2) et liens d'accès
+
+- **L1-19-B2** (dev-backend) : sept mesures ciblées et refus `DENY_RESTRICTION` (réservé aux membres détenant la capacité), route `restrictions/` avec divulgation limitée, admin complet et catégories configurables, restrictions système pour B3 et B4, événement et notifications, AuditLog sans donnée personnelle. Aucune migration. Champ `status` dérivé conservé (retrait après le front du cycle de vie).
+- **DEMO-LIENS** (dev-frontend) : menu « Découvrir », liens depuis la page d'organisation, le profil vendeur et l'accueil, entrée « Statistiques ».
+- **Vérifié par le chef de projet** : `identity` 1284 tests, backend hors identity 1538 tests, front 1644 tests, lint sans erreur, build OK.
+- **À trancher** (B2) : `PROFILE_EDIT_BLOCK` et `PUBLICATION_BLOCK` bloquent aussi des actions de `campaigns`, `payments`, `events`, `jobs`, `subscriptions` ; `mark_offer_sold` reste bloquée sous `PUBLICATION_BLOCK` ; `MESSAGING_BLOCK` refuse aussi contact et échange ; groupe « Vérification » sans levée des restrictions `restoration` (B4).
+- **Reste du cycle de vie** : B3 (fermeture, dormance), B4 (restauration), B5 (changement de nom), front F-L17-1 à 4, audit S-L17-2.

@@ -22,7 +22,7 @@ from apps.common.admin_mixins import SingletonSettingsAdminMixin
 from apps.common.contexts import CONTEXT_ORGANIZATION, ContextDenied
 from apps.moderation.services import record_audit
 
-from . import services
+from . import capabilities, services
 from .permissions import REVIEW_KYC_PERMISSION
 from .models import (
     ContactConsent, HighAssuranceCategory, IdentitySettings, KycDocument, Membership, OtpCode,
@@ -265,6 +265,89 @@ class LiftSuspensionForm(forms.Form):
     ])
 
 
+RESTRICTION_CONSIGNE = "Ne mentionnez ni une autre personne, ni une sanction de compte, ni un moyen d'enquête."
+_DATETIME_WIDGET = forms.DateTimeInput(attrs={'type': 'datetime-local'}, format='%Y-%m-%dT%H:%M')
+_DATETIME_FORMATS = ['%Y-%m-%dT%H:%M', '%Y-%m-%d %H:%M', '%Y-%m-%d %H:%M:%S', '%Y-%m-%d']
+
+
+class RestrictionForm(forms.Form):
+    """Pose d'une restriction CIBLÉE ou totale (ADR 0011 §4.2, §4.4) : mesure de la liste fermée, catégorie configurable,
+    motif communiqué, divulgation, action requise (compatibilité contrôlée par le service, C1), recours, échéance, note
+    interne."""
+
+    measure = forms.ChoiceField(label="Mesure", choices=capabilities.MEASURE_CHOICES)
+    category = forms.ChoiceField(label="Catégorie", choices=())
+    communicated_reason = forms.CharField(
+        label="Motif communiqué aux administrateurs", max_length=500, required=False, widget=forms.Textarea,
+        help_text=RESTRICTION_CONSIGNE,
+    )
+    disclosure = forms.ChoiceField(label="Divulgation", choices=OrganizationRestriction.DISCLOSURE_CHOICES)
+    required_action = forms.ChoiceField(
+        label="Action requise", required=False,
+        choices=[('', "Celle de la catégorie")] + list(OrganizationRestriction.ACTION_CHOICES),
+    )
+    required_action_detail = forms.CharField(
+        label="Précision sur l'action requise", max_length=300, required=False, help_text=RESTRICTION_CONSIGNE,
+    )
+    appeal_mode = forms.ChoiceField(label="Recours", choices=OrganizationRestriction.APPEAL_CHOICES)
+    ends_at = forms.DateTimeField(
+        label="Échéance (vide : jusqu'à la levée)", required=False, widget=_DATETIME_WIDGET,
+        input_formats=_DATETIME_FORMATS,
+    )
+    internal_note = forms.CharField(
+        label="Note interne (personnel seul)", max_length=2000, required=False, widget=forms.Textarea,
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['category'].choices = [
+            (c.code, c.label) for c in RestrictionCategory.objects.filter(is_active=True)
+        ]
+
+
+class UpdateRestrictionForm(forms.Form):
+    """Modification de ce qui est communiqué (§5.2) : seuls les champs renseignés changent ; jamais la mesure, la catégorie
+    ni le périmètre (lever puis reposer)."""
+
+    communicated_reason = forms.CharField(
+        label="Motif communiqué", max_length=500, required=False, widget=forms.Textarea, help_text=RESTRICTION_CONSIGNE,
+    )
+    disclosure = forms.ChoiceField(
+        label="Divulgation", required=False, choices=[('', "Inchangée")] + list(OrganizationRestriction.DISCLOSURE_CHOICES),
+    )
+    required_action = forms.ChoiceField(
+        label="Action requise", required=False, choices=[('', "Inchangée")] + list(OrganizationRestriction.ACTION_CHOICES),
+    )
+    required_action_detail = forms.CharField(
+        label="Précision sur l'action requise", max_length=300, required=False, help_text=RESTRICTION_CONSIGNE,
+    )
+    appeal_mode = forms.ChoiceField(
+        label="Recours", required=False, choices=[('', "Inchangé")] + list(OrganizationRestriction.APPEAL_CHOICES),
+    )
+    ends_at = forms.DateTimeField(
+        label="Nouvelle échéance", required=False, widget=_DATETIME_WIDGET, input_formats=_DATETIME_FORMATS,
+    )
+    clear_ends_at = forms.BooleanField(label="Retirer l'échéance (jusqu'à la levée)", required=False)
+
+    def changes(self) -> dict:
+        data = self.cleaned_data
+        changes = {name: data[name] for name in (
+            'communicated_reason', 'required_action_detail', 'disclosure', 'required_action', 'appeal_mode',
+        ) if data.get(name)}
+        if data.get('clear_ends_at'):
+            changes['ends_at'] = None
+        elif data.get('ends_at'):
+            changes['ends_at'] = data['ends_at']
+        return changes
+
+
+class LiftRestrictionForm(forms.Form):
+    lift_reason = forms.ChoiceField(label="Motif de levée", choices=[
+        ('resolved', "Résolu"), ('appeal_upheld', "Recours accepté"), ('issued_in_error', "Posée par erreur"),
+        ('superseded', "Remplacée"), ('other', "Autre"),
+    ])
+
+
 class AssuranceLevelForm(forms.Form):
     level = forms.ChoiceField(label="Niveau d'assurance", choices=Organization.ASSURANCE_CHOICES)
     reason_code = forms.ChoiceField(label="Motif", choices=[
@@ -293,20 +376,33 @@ def _action_form(model_admin, request, queryset, form_class, action, title, subm
     })
 
 
+def _first_validation_message(exc):
+    """Premier message d'une erreur de champ du service (texte statique français, jamais une donnée saisie) : le personnel
+    sait ainsi pourquoi une combinaison est refusée (ex. action requise incompatible avec la mesure)."""
+    if isinstance(exc, serializers.ValidationError) and isinstance(exc.detail, dict):
+        for value in exc.detail.values():
+            first = value[0] if isinstance(value, (list, tuple)) and value else value
+            return str(first)
+    return None
+
+
 def _run_each(model_admin, request, queryset, func, noun="organisation(s)"):
-    """Applique `func` élément par élément (une transaction de service chacun) ; compte rendu sans détail."""
-    done = failed = 0
+    """Applique `func` élément par élément (une transaction de service chacun) ; compte rendu sans donnée personnelle."""
+    done, failed, reason = 0, 0, None
     for obj in queryset:
         try:
             func(obj)
             done += 1
-        except (ContextDenied, services.OrganizationError, serializers.ValidationError):
+        except (ContextDenied, services.OrganizationError, serializers.ValidationError) as exc:
             failed += 1
+            reason = reason or _first_validation_message(exc)
     if done:
         model_admin.message_user(request, f"{done} {noun} traitée(s).", messages.SUCCESS)
     if failed:
         model_admin.message_user(
-            request, f"{failed} {noun} non traitée(s) (état incompatible, conflit d'intérêts ou droit manquant).",
+            request,
+            f"{failed} {noun} non traitée(s) (état incompatible, conflit d'intérêts ou droit manquant)."
+            + (f" Refus : {reason}" if reason else ""),
             messages.WARNING,
         )
 
@@ -331,7 +427,7 @@ class OrganizationAdmin(ReadOnlyAdmin):
     search_fields = ('name',)
     exclude = ('logo', 'nif', 'created_by', 'legacy_business_profile_id')
     actions = [
-        'suspend_selected', 'lift_suspension_selected', 'clear_creation_review_selected',
+        'suspend_selected', 'restrict_selected', 'lift_suspension_selected', 'clear_creation_review_selected',
         'set_assurance_level_selected',
     ]
 
@@ -391,6 +487,22 @@ class OrganizationAdmin(ReadOnlyAdmin):
             intro="Ne mentionnez ni une autre personne, ni une sanction de compte, ni un moyen d'enquête.",
         )
 
+    @admin.action(description="Poser une restriction (mesure ciblée ou totale) sur les organisations sélectionnées",
+                  permissions=['suspend'])
+    def restrict_selected(self, request, queryset):
+        def apply(data):
+            self._run(request, queryset, lambda org: services.impose_restriction(
+                request.user, org.pk, data['measure'], data['category'],
+                communicated_reason=data['communicated_reason'], disclosure=data['disclosure'],
+                required_action=data['required_action'] or None, required_action_detail=data['required_action_detail'],
+                appeal_mode=data['appeal_mode'], ends_at=data['ends_at'], internal_note=data['internal_note'],
+            ))
+
+        return _action_form(
+            self, request, queryset, RestrictionForm, 'restrict_selected', "Poser une restriction", "Poser", apply,
+            intro=RESTRICTION_CONSIGNE,
+        )
+
     @admin.action(description="Lever la suspension des organisations sélectionnées", permissions=['lift'])
     def lift_suspension_selected(self, request, queryset):
         return _action_form(
@@ -401,17 +513,23 @@ class OrganizationAdmin(ReadOnlyAdmin):
         )
 
     def _run(self, request, queryset, func):
-        done = failed = 0
+        done, failed, reason = 0, 0, None
         for organization in queryset:
             try:
                 func(organization)
                 done += 1
-            except (ContextDenied, services.OrganizationError, serializers.ValidationError):
+            except (ContextDenied, services.OrganizationError, serializers.ValidationError) as exc:
                 failed += 1
+                reason = reason or _first_validation_message(exc)
         if done:
             self.message_user(request, f"{done} organisation(s) modifiée(s).", messages.SUCCESS)
         if failed:
-            self.message_user(request, f"{failed} organisation(s) non modifiée(s) (état incompatible ou droit manquant).", messages.WARNING)
+            self.message_user(
+                request,
+                f"{failed} organisation(s) non modifiée(s) (état incompatible ou droit manquant)."
+                + (f" Refus : {reason}" if reason else ""),
+                messages.WARNING,
+            )
 
 
 @admin.register(OrganizationCreationReview)
@@ -632,10 +750,84 @@ class IdentitySettingsAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
 
 @admin.register(OrganizationRestriction)
 class OrganizationRestrictionAdmin(ReadOnlyAdmin):
-    """Restrictions en lecture seule ; la pose et la levée passent par les actions de `Organization` (services audités).
-    La note interne et l'auteur ne sont affichés qu'ici (personnel)."""
+    """Restrictions en lecture seule ; la pose passe par les actions de `Organization`, la levée et la modification de ce
+    qui est communiqué par les actions ci-dessous (services audités, conflit d'intérêts contrôlé). La note interne et
+    l'auteur ne sont affichés qu'ici (personnel)."""
 
     list_display = ('organization', 'measure', 'category', 'status', 'starts_at', 'ends_at')
     list_filter = ('measure', 'status', 'category')
     list_select_related = ('organization', 'category')
     exclude = ('imposed_by', 'lifted_by')
+    actions = ['lift_selected', 'update_selected']
+
+    def has_lift_permission(self, request):
+        return request.user.has_perm(services.LIFT_PERMISSION)
+
+    def has_update_permission(self, request):
+        return request.user.has_perm(services.IMPOSE_PERMISSION)
+
+    @admin.action(description="Lever les restrictions sélectionnées", permissions=['lift'])
+    def lift_selected(self, request, queryset):
+        return _action_form(
+            self, request, queryset, LiftRestrictionForm, 'lift_selected', "Lever des restrictions", "Lever",
+            lambda data: _run_each(
+                self, request, queryset, lambda item: services.lift_restriction(request.user, item.pk, data['lift_reason']),
+                noun="restriction(s)",
+            ),
+        )
+
+    @admin.action(description="Modifier ce qui est communiqué (restrictions sélectionnées)", permissions=['update'])
+    def update_selected(self, request, queryset):
+        form = UpdateRestrictionForm(request.POST if 'apply' in request.POST else None)
+        if 'apply' in request.POST and form.is_valid():
+            changes = form.changes()
+            _run_each(
+                self, request, queryset,
+                lambda item: services.update_restriction_disclosure(request.user, item.pk, **changes),
+                noun="restriction(s)",
+            )
+            return None
+        return _action_form(
+            self, request, queryset, UpdateRestrictionForm, 'update_selected', "Modifier une restriction", "Modifier",
+            lambda data: None, intro=RESTRICTION_CONSIGNE,
+        )
+
+
+@admin.register(RestrictionCategory)
+class RestrictionCategoryAdmin(admin.ModelAdmin):
+    """Catégories de restriction (règle 11, ADR 0011 §4.3) : libellé, explication affichée aux administrateurs, action
+    requise par défaut, ordre. Jamais supprimées : on retire par « Active » décoché (une catégorie retirée reste lisible
+    sur les restrictions passées). Chaque modification est journalisée (`SETTINGS_CHANGED`, ancienne et nouvelle valeur)."""
+
+    list_display = ('code', 'label', 'default_required_action', 'position', 'is_active')
+    list_filter = ('is_active',)
+    search_fields = ('code', 'label')
+    ordering = ('position', 'code')
+    exclude = ('legacy_code',)
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def get_readonly_fields(self, request, obj=None):
+        return ('code',) if obj is not None else ()  # le code est stable et ne se réutilise jamais
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        if db_field.name == 'default_required_action':
+            # Liste fermée des actions requises : une valeur inconnue n'est jamais enregistrée.
+            return forms.ChoiceField(
+                label="Action requise par défaut", choices=OrganizationRestriction.ACTION_CHOICES,
+                initial=OrganizationRestriction.ACTION_CONTACT_SUPPORT,
+            )
+        return super().formfield_for_dbfield(db_field, request, **kwargs)
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        changed = list(form.changed_data)
+        if not changed:
+            return
+        from apps.moderation.services import record_settings_change
+
+        record_settings_change(
+            request.user, obj, {name: form.initial.get(name) for name in changed},
+            {name: getattr(obj, name, None) for name in changed},
+        )

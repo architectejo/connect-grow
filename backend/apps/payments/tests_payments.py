@@ -609,7 +609,15 @@ class NoRouteChangesAStatusTests(PaymentsBase):
     def test_third_party_funds_are_refused_without_direct_payout(self):
         from .models import PurposeSwitch
         PurposeSwitch.objects.filter(purpose_type='ticket').update(enabled=True)
-        with self.assertRaises(services.PaymentsDisabled):
+        # Le faux fournisseur SIMULE le reversement direct ; tout fournisseur qui ne le déclare pas reste refusé.
+        with mock.patch.object(FakeProvider, 'supports_merchant_payout', False):
+            for purpose in states.DIRECT_PAYOUT_PURPOSES:
+                PurposeSwitch.objects.filter(purpose_type=purpose).update(enabled=True)
+                with self.assertRaises(services.PaymentsDisabled):
+                    self.make_payment(purpose_type=purpose)
+        self.assertFalse(Payment.objects.filter(purpose_type__in=states.DIRECT_PAYOUT_PURPOSES).exists())
+        # Même avec la capacité, un fonds destiné à un tiers exige un bénéficiaire désigné.
+        with self.assertRaises(ValueError):
             self.make_payment(purpose_type='ticket')
 
     def test_unreachable_payment_is_polled_again(self):

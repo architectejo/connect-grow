@@ -10,7 +10,7 @@ Ce module est exposé par `identity.services` ; les autres domaines n'importent 
 from django.utils import timezone
 from rest_framework import status
 
-from apps.common.contexts import DENY_OBJECT_STATE, DENY_RELATION, DENY_SECURITY, ContextDenied
+from apps.common.contexts import DENY_OBJECT_STATE, DENY_RELATION, DENY_RESTRICTION, DENY_SECURITY, ContextDenied
 from apps.common.exception_handler import CodedAPIException
 
 from . import capabilities
@@ -61,6 +61,7 @@ MSG_SUSPENDED = "Cette organisation est suspendue."
 MSG_ARCHIVED = "Cette organisation est archivée."
 MSG_CLOSING = "La fermeture de cette organisation est en cours."
 MSG_NOT_MEMBER = "Vous n'êtes pas membre de cette organisation."
+MSG_RESTRICTED = "Cette action est actuellement restreinte pour cette organisation."
 
 
 def gate_denial(capability, lifecycle_status, measures):
@@ -77,6 +78,17 @@ def gate_denial(capability, lifecycle_status, measures):
     if code == DENY_RELATION:
         return ContextDenied(DENY_RELATION, MSG_NOT_MEMBER)
     raise AssertionError(f"Code de garde inattendu : {code}")
+
+
+def restriction_denial(capability, measures):
+    """Contrôle 6 de l'ordre (ADR 0011 §4.2) : `ContextDenied(DENY_RESTRICTION, measure=…)` si une restriction CIBLÉE en
+    vigueur retire cette capacité à un MEMBRE qui la détient, sinon `None`. À appeler APRÈS l'état, le compte, le rôle et le
+    périmètre (un membre sans la capacité reçoit `DENY_PERMISSION` et n'apprend rien de la restriction). Le message est
+    uniforme : ni catégorie, ni motif, ni date."""
+    measure = capabilities.blocking_measure(capability, measures)
+    if measure is None:
+        return None
+    return ContextDenied(DENY_RESTRICTION, MSG_RESTRICTED, measure=measure)
 
 
 def lifecycle_origin(reason):

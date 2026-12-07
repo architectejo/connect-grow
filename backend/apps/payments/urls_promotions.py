@@ -6,6 +6,7 @@ from . import views_promotions as views
 urlpatterns = [
     path('packages/', views.PackageListView.as_view(), name='promotions-packages'),
     path('sponsored/', views.SponsoredView.as_view(), name='promotions-sponsored'),
+    path('sponsored/events/', views.SponsoredEventView.as_view(), name='promotions-sponsored-events'),
     path('staff/', views.StaffPromotionListView.as_view(), name='promotions-staff-list'),
     path('staff/<uuid:pk>/suspend/', views.StaffPromotionSuspendView.as_view(), name='promotions-staff-suspend'),
     path('staff/<uuid:pk>/reinstate/', views.StaffPromotionReinstateView.as_view(), name='promotions-staff-reinstate'),

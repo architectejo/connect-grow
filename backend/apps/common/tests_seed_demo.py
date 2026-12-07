@@ -6,13 +6,16 @@ from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
 
+from apps.campaigns.models import Campaign, Donation
+from apps.events.models import Event, Ticket, TicketOrder
 from apps.follows.models import Follow, Post
 from apps.identity.models import Membership, Organization
 from apps.marketplace.models import ContactEvent, Offer, OfferImage
 from apps.messaging.models import Message
 from apps.payments.models import Payment, Promotion, ProviderEvent
 from apps.reviews.models import Review
-from apps.visibility.models import DailyVisibilityCounter
+from apps.subscriptions.models import Subscription, SubscriptionCharge, SubscriptionPlan
+from apps.visibility.models import DailySponsoredCounter, DailyVisibilityCounter
 
 PASSWORD = 'Mot-de-passe-demo-42'
 NO_PROVIDER = {'PAYMENTS_PROVIDER': '', 'PAYMENTS_ALLOW_FAKE_PROVIDER': False}
@@ -22,7 +25,8 @@ FAKE_PROVIDER = {
 }
 COUNTED = (
     get_user_model(), Organization, Membership, Offer, OfferImage, Post, Follow, ContactEvent, Message, Review,
-    DailyVisibilityCounter, Payment, ProviderEvent, Promotion,
+    DailyVisibilityCounter, DailySponsoredCounter, Payment, ProviderEvent, Promotion,
+    Event, Ticket, TicketOrder, Campaign, Donation, SubscriptionPlan, Subscription, SubscriptionCharge,
 )
 
 
@@ -81,7 +85,22 @@ class SeedDemoTests(TestCase):
         self.assertEqual(set(Offer.objects.values_list('currency', flat=True)), {'USD', 'CDF'})
         # Promotions actives par le vrai parcours : webhook signé reçu pour chaque paiement.
         self.assertEqual(sorted(Promotion.objects.values_list('status', flat=True)), ['ACTIVE', 'ACTIVE'])
-        self.assertEqual(ProviderEvent.objects.count(), 2)
+        self.assertEqual(ProviderEvent.objects.filter(payment__purpose_type='promotion').count(), 2)
+        # Billets (DEMO-D) : payants émis par le webhook signé, gratuits émis directement.
+        self.assertTrue(4 <= first['Event'] <= 6)
+        self.assertEqual((first['TicketOrder'], first['Ticket']), (5, 7))
+        self.assertEqual(set(TicketOrder.objects.values_list('status', flat=True)), {'CONFIRMED'})
+        self.assertEqual(ProviderEvent.objects.filter(payment__purpose_type='ticket').count(), 3)
+        # Historique des emplacements sponsorisés : une ligne par jour depuis le démarrage, pour chaque promotion.
+        self.assertEqual(first['DailySponsoredCounter'], 2 * 11)
+        # Campagnes ONG, dons et abonnements (DEMO-H) : dons et périodes confirmés par le webhook signé.
+        self.assertEqual((first['Campaign'], first['Donation'], first['SubscriptionPlan']), (3, 4, 3))
+        self.assertEqual(sorted(Campaign.objects.values_list('status', flat=True)), ['ACTIVE', 'ACTIVE', 'DRAFT'])
+        self.assertEqual(set(Donation.objects.values_list('status', flat=True)), {'CONFIRMED'})
+        self.assertEqual(ProviderEvent.objects.filter(payment__purpose_type='donation').count(), 4)
+        self.assertEqual((first['Subscription'], first['SubscriptionCharge']), (4, 4))
+        self.assertEqual(set(Subscription.objects.values_list('status', flat=True)), {'ACTIVE'})
+        self.assertEqual(ProviderEvent.objects.filter(payment__purpose_type='subscription').count(), 4)
         self.assertEqual(set(Payment.objects.values_list('status', flat=True)), {'SUCCESSFUL'})
 
         second = _run(password=PASSWORD)

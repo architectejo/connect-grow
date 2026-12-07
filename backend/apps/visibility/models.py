@@ -78,6 +78,27 @@ class VisibilitySettings(SingletonSettingsModel):
         default=2, validators=[MinValueValidator(1)],
         help_text="Jours de conservation des vues uniques avant purge (commande purge_offer_views).",
     )
+    # Emplacements « Sponsorisé » (L1-14) : anti-gonflage des affichages et des clics, en mémoire seulement (aucun
+    # cookie, aucun identifiant de visiteur enregistré).
+    sponsored_window_minutes = models.PositiveIntegerField(
+        default=60, validators=[MinValueValidator(1), MaxValueValidator(1440)],
+        help_text="Fenêtre anti-gonflage des affichages et clics sponsorisés (minutes) ; durée de validité du jeton.",
+    )
+    sponsored_max_impressions_per_window = models.PositiveIntegerField(
+        default=3, validators=[MinValueValidator(1), MaxValueValidator(1000)],
+        help_text="Affichages comptés au plus par adresse IP et par promotion dans la fenêtre.",
+    )
+    sponsored_max_clicks_per_window = models.PositiveIntegerField(
+        default=1, validators=[MinValueValidator(1), MaxValueValidator(100)],
+        help_text="Clics comptés au plus par adresse IP et par promotion dans la fenêtre.",
+    )
+    # Droit commercial (jamais une permission, règle 2) : niveau de statistiques exigé pour l'export CSV.
+    csv_export_min_level = models.CharField(
+        max_length=20, blank=True, default='',
+        choices=[('', "Tous les plans"), ('STANDARD', "Statistiques standard et plus"),
+                 ('ADVANCED', "Statistiques avancées")],
+        help_text="Niveau de statistiques du plan exigé pour exporter en CSV (CDC 3.6).",
+    )
 
     class Meta:
         verbose_name = "Paramètres de visibilité"
@@ -135,3 +156,24 @@ class OfferUniqueView(BaseModel):
         ]
         # Purge des vues d'un compte supprimé (T9-3) : recherche par visiteur, sans parcourir toute la table.
         indexes = [models.Index(fields=['viewer_key'], name='visib_uview_viewer_key')]
+
+
+class DailySponsoredCounter(BaseModel):
+    """Affichages et clics des emplacements « Sponsorisé » d'une promotion, par jour (L1-14). Agrégat seulement :
+    aucune trace du visiteur. Statistiques séparées de l'activité des fiches (règle 5)."""
+
+    promotion_id = models.UUIDField()
+    date = models.DateField()
+    impressions = models.PositiveIntegerField(default=0)
+    clicks = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        verbose_name = "Compteur sponsorisé"
+        verbose_name_plural = "Compteurs sponsorisés"
+        ordering = ['-date']
+        constraints = [
+            models.UniqueConstraint(fields=['promotion_id', 'date'], name='uniq_sponsored_counter_promo_date'),
+        ]
+
+    def __str__(self):
+        return f"{self.promotion_id} - {self.date}"

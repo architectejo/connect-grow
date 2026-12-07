@@ -71,7 +71,7 @@ class ConversationApiTests(MessagingTestBase):
         self.assertEqual(
             set(item), {
                 'id', 'post', 'post_title', 'post_image', 'other_participant', 'last_message', 'seller_context',
-                'updated_at',
+                'unread_count', 'updated_at',
             },
         )
         self.assertIsNone(item['seller_context'])

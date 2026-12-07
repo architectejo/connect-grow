@@ -33,8 +33,11 @@ DENY_RELATION = 'DENY_RELATION'
 DENY_PERMISSION = 'DENY_PERMISSION'
 DENY_SECURITY = 'DENY_SECURITY'
 DENY_OBJECT_STATE = 'DENY_OBJECT_STATE'
+# Refus d'une capacité par une restriction CIBLÉE de l'organisation (ADR 0011 D10) : réservé aux MEMBRES qui détiennent la
+# capacité ; porte la seule clé additive `measure` (code de la mesure, jamais de catégorie ni de motif).
+DENY_RESTRICTION = 'DENY_RESTRICTION'
 
-DENY_CODES = (DENY_CONTEXT, DENY_RELATION, DENY_PERMISSION, DENY_SECURITY, DENY_OBJECT_STATE)
+DENY_CODES = (DENY_CONTEXT, DENY_RELATION, DENY_PERMISSION, DENY_SECURITY, DENY_OBJECT_STATE, DENY_RESTRICTION)
 
 
 @dataclass(frozen=True)
@@ -50,16 +53,25 @@ class ActingContext:
     # de niveau organisation, sauf `org.leave` ; la résolution (`identity.acting`) le renseigne toujours.
     scope_type: Optional[str] = None
     scope_id: Optional[uuid.UUID] = None
+    # Mesures ciblées en vigueur sur l'organisation (codes triés ; ADR 0011 §4.2), lues avec l'appartenance : elles servent
+    # au contrôle 6 de l'ordre (`DENY_RESTRICTION`, après le rôle et le périmètre). Vide hors organisation.
+    restriction_measures: tuple = ()
 
 
 class ContextDenied(CodedAPIException):
     """Refus d'autorisation lié au contexte (403). Le message ne contient jamais le nom d'une
-    organisation ni d'information sur d'autres membres."""
+    organisation ni d'information sur d'autres membres. `measure` : seulement avec `DENY_RESTRICTION`."""
 
-    def __init__(self, code, detail=None):
+    def __init__(self, code, detail=None, measure=None):
         if code not in DENY_CODES:
             raise ValueError(f"Code de refus inconnu : {code}")
-        super().__init__(detail or "Action non autorisée dans ce contexte.", code, status.HTTP_403_FORBIDDEN)
+        if (measure is not None) != (code == DENY_RESTRICTION):
+            raise ValueError("`measure` accompagne `DENY_RESTRICTION`, et lui seul.")
+        super().__init__(
+            detail or "Action non autorisée dans ce contexte.", code, status.HTTP_403_FORBIDDEN,
+            extra={'measure': measure} if measure is not None else None,
+        )
+        self.measure = measure
 
 
 def audit_context_args(ctx):

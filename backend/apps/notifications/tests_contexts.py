@@ -292,7 +292,12 @@ class StatusNotificationTests(NotificationContextBase):
         for notification in Notification.objects.all():
             self.assertEqual((notification.context_type, notification.context_id), ('ORGANIZATION', self.org.pk))
             self.assertEqual(notification.title, 'Organisation suspendue')
-            self.assertEqual(notification.link, f'/organizations/{self.org.pk}')
+            # Administrateurs principaux et administrateurs : lien vers le détail des restrictions (ADR 0011 §7, L1-19-B2).
+            detail = notification.user_id in (self.owner.pk, self.admin.pk)
+            self.assertEqual(
+                notification.link, f'/organizations/{self.org.pk}' + ('/restrictions' if detail else ''),
+            )
+            self.assertEqual(notification.content.endswith("Consultez le détail et l'action requise."), detail)
             self.assertNotIn(self.staff.full_name, notification.content)
             self.assertNotIn('moderation', notification.content)  # le motif n'est pas repris
         for member in (self.owner, self.editor, self.analyst):

@@ -112,6 +112,7 @@ class Refund(BaseModel):
 
     SOURCE_SYSTEM = 'SYSTEM'
     SOURCE_STAFF = 'STAFF'
+    SOURCE_MODULE = 'MODULE'  # demandé par un module, en attente d'approbation (aucun envoi automatique)
 
     public_reference = models.CharField(max_length=20, unique=True, default=new_refund_reference)
     payment = models.ForeignKey(Payment, on_delete=models.PROTECT, related_name='refunds')

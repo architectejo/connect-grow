@@ -12,6 +12,7 @@ POINT D'INTÉGRATION POUR `marketplace` (aucune modification des vues ici) :
     items = promotions_services.merge_sponsored(organic_items, sponsored)   # organiques inchangés et dans l'ordre
 """
 import random
+from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
 
@@ -288,6 +289,46 @@ def expire_promotions(now=None) -> int:
     return Promotion.objects.filter(
         status__in=(Promotion.ACTIVE, Promotion.SUSPENDED), ends_at__lte=now,
     ).update(status=Promotion.EXPIRED, status_reason='period_elapsed')
+
+
+# --- Lectures pour les statistiques (L1-14) : jamais de prix ni de paiement ------------------------------------------
+
+@dataclass(frozen=True)
+class PromotionStatsInfo:
+    id: object
+    status: str
+    target_type: str
+    target_id: object
+    owner_context_type: str
+    owner_context_id: object
+    starts_at: object
+    ends_at: object
+
+
+def _stats_info(promotion) -> PromotionStatsInfo:
+    return PromotionStatsInfo(**{name: getattr(promotion, name) for name in PromotionStatsInfo.__dataclass_fields__})
+
+
+def get_promotion_for_stats(promotion_id):
+    promotion = Promotion.objects.filter(pk=promotion_id).first()
+    return _stats_info(promotion) if promotion else None
+
+
+def list_started_promotions(owner_context_type, owner_context_id, *, target_offer_id=None) -> list:
+    """Promotions déjà démarrées d'un contexte (ou de l'une de ses offres), les plus récentes d'abord."""
+    queryset = Promotion.objects.filter(
+        owner_context_type=owner_context_type, owner_context_id=owner_context_id, starts_at__isnull=False,
+    )
+    if target_offer_id is not None:
+        queryset = queryset.filter(target_type=Promotion.TARGET_OFFER, target_id=target_offer_id)
+    return [_stats_info(p) for p in queryset.order_by('-starts_at', 'id')]
+
+
+def is_promotion_serving(promotion_id, now=None) -> bool:
+    now = now or timezone.now()
+    return get_settings().promotions_enabled and Promotion.objects.filter(
+        pk=promotion_id, status=Promotion.ACTIVE, starts_at__lte=now, ends_at__gt=now,
+    ).exists()
 
 
 # --- Emplacements sponsorisés (liste séparée du classement organique) --------------------------------------------------

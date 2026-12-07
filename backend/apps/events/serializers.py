@@ -1,0 +1,165 @@
+"""Entrées (validation DRF) et représentations JSON (dictionnaires explicites : rien d'autre ne sort)."""
+from decimal import Decimal
+
+from django.utils import timezone
+from rest_framework import serializers
+
+from apps.catalog import services as catalog_services
+from apps.identity import services as identity_services
+from apps.payments import services as payment_services
+from apps.payments.serializers import payment_dict
+
+from . import services, tokens
+from .models import Ticket, TicketType
+
+
+class EventInput(serializers.Serializer):
+    title = serializers.CharField(min_length=5, max_length=150)
+    description = serializers.CharField(min_length=10, max_length=5000)
+    city_id = serializers.UUIDField()
+    commune_id = serializers.UUIDField(required=False, allow_null=True)
+    venue_name = serializers.CharField(max_length=150)
+    address = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    starts_at = serializers.DateTimeField()
+    ends_at = serializers.DateTimeField()
+    image = serializers.ImageField(required=False, allow_null=True)
+
+
+class PostponeInput(serializers.Serializer):
+    starts_at = serializers.DateTimeField()
+    ends_at = serializers.DateTimeField()
+
+
+class CancelInput(serializers.Serializer):
+    message = serializers.CharField(max_length=500, required=False, allow_blank=True)
+
+
+class TicketTypeInput(serializers.Serializer):
+    name = serializers.CharField(max_length=60)
+    description = serializers.CharField(max_length=255, required=False, allow_blank=True)
+    price = serializers.DecimalField(max_digits=12, decimal_places=2, min_value=Decimal('0'))
+    currency = serializers.ChoiceField(choices=('USD', 'CDF'))
+    quota = serializers.IntegerField(min_value=0, max_value=1_000_000)
+    max_per_order = serializers.IntegerField(min_value=1, required=False)
+    sales_start = serializers.DateTimeField(required=False, allow_null=True)
+    sales_end = serializers.DateTimeField(required=False, allow_null=True)
+    is_active = serializers.BooleanField(required=False)
+
+
+class OrderInput(serializers.Serializer):
+    ticket_type_id = serializers.UUIDField()
+    quantity = serializers.IntegerField(min_value=1, max_value=100)
+
+
+def iso(value):
+    return serializers.DateTimeField().to_representation(value) if value else None
+
+
+def _absolute(request, path):
+    return request.build_absolute_uri(path) if path else None
+
+
+class EventPresenter:
+    """Prépare en lot les référentiels, organisateurs et compteurs d'une page d'événements (pas de N+1 externe)."""
+
+    def __init__(self, request, events):
+        events = list(events)
+        self.request = request
+        self.cities = catalog_services.get_cities_by_ids([e.city_id for e in events])
+        self.communes = catalog_services.get_communes_by_ids([e.commune_id for e in events if e.commune_id])
+        self.organizers = identity_services.get_seller_summaries(
+            [(e.organizer_context_type, e.organizer_context_id) for e in events])
+        self.types = {e.pk: [] for e in events}
+        for ticket_type in TicketType.objects.filter(event_id__in=list(self.types)).order_by('price', 'created_at', 'id'):
+            self.types[ticket_type.event_id].append(ticket_type)
+        self.committed = services.committed_by_type([t.pk for rows in self.types.values() for t in rows])
+
+    def _remaining(self, ticket_type):
+        return max(ticket_type.quota - sum(self.committed[ticket_type.pk]), 0)
+
+    def card(self, event):
+        city, commune = self.cities.get(event.city_id), self.communes.get(event.commune_id)
+        organizer = self.organizers.get((event.organizer_context_type, event.organizer_context_id))
+        active = [t for t in self.types[event.pk] if t.is_active]
+        lowest = {}
+        for ticket_type in active:
+            if ticket_type.price > 0:
+                lowest.setdefault(ticket_type.currency, ticket_type.price)  # déjà triés par prix
+        return {
+            'id': str(event.pk), 'title': event.title, 'status': event.status,
+            'starts_at': iso(event.starts_at), 'ends_at': iso(event.ends_at),
+            'city': {'id': str(city.id), 'name': city.name} if city else None,
+            'commune': {'id': str(commune.id), 'name': commune.name} if commune else None,
+            'venue_name': event.venue_name,
+            'image': _absolute(self.request, event.image.url if event.image else None),
+            'organizer': {
+                'type': event.organizer_context_type, 'id': str(event.organizer_context_id),
+                'display_name': organizer.display_name if organizer else None,
+                'photo': _absolute(self.request, organizer.photo) if organizer else None,
+            },
+            'is_free': not lowest,
+            'price_from': [{'currency': c, 'amount': str(a)} for c, a in sorted(lowest.items())],
+            'sold_out': bool(active) and all(self._remaining(t) == 0 for t in active),
+        }
+
+    def ticket_type(self, event, ticket_type, managed=False):
+        remaining = self._remaining(ticket_type)
+        data = {
+            'id': str(ticket_type.pk), 'name': ticket_type.name, 'description': ticket_type.description,
+            'price': str(ticket_type.price), 'currency': ticket_type.currency, 'is_free': ticket_type.price == 0,
+            'remaining': remaining, 'sold_out': remaining == 0, 'max_per_order': ticket_type.max_per_order,
+            'sales_start': iso(ticket_type.sales_start), 'sales_end': iso(ticket_type.sales_end),
+            'on_sale': (event.status in event.ON_SALE_STATUSES and event.ends_at > timezone.now()
+                        and services.is_on_sale(ticket_type)),
+        }
+        if managed:
+            sold, held = self.committed[ticket_type.pk]
+            data.update(quota=ticket_type.quota, sold=sold, held=held, is_active=ticket_type.is_active)
+        return data
+
+    def detail(self, event, managed=False):
+        types = [t for t in self.types[event.pk] if managed or t.is_active]
+        data = {
+            **self.card(event), 'description': event.description, 'address': event.address,
+            'previous_starts_at': iso(event.previous_starts_at),
+            'cancellation_message': event.cancellation_message,
+            'ticketing_available': (services.get_settings().ticketing_enabled
+                                    and event.status in event.ON_SALE_STATUSES and event.ends_at > timezone.now()),
+            'ticket_types': [self.ticket_type(event, t, managed) for t in types],
+        }
+        if managed:
+            data.update(published_at=iso(event.published_at), cancelled_at=iso(event.cancelled_at))
+        return data
+
+
+def event_brief(event):
+    return {
+        'id': str(event.pk), 'title': event.title, 'status': event.status, 'starts_at': iso(event.starts_at),
+        'ends_at': iso(event.ends_at), 'venue_name': event.venue_name,
+    }
+
+
+def ticket_dict(ticket, event=None, ticket_type=None):
+    event, ticket_type = event or ticket.event, ticket_type or ticket.ticket_type
+    return {
+        'id': str(ticket.pk), 'code': ticket.code, 'status': ticket.status, 'event': event_brief(event),
+        'ticket_type': {'id': str(ticket_type.pk), 'name': ticket_type.name},
+        'qr_token': None if ticket.status == Ticket.CANCELLED else tokens.build_token(ticket.pk, event.pk),
+        'issued_at': iso(ticket.created_at), 'checked_in_at': iso(ticket.checked_in_at),
+    }
+
+
+def order_dict(order, payments=None):
+    payment = None
+    if order.payment_id:
+        payment = (payments or {}).get(order.payment_id) or payment_services.get_payment(order.payment_id)
+    return {
+        'id': str(order.pk), 'status': order.status, 'status_reason': order.status_reason,
+        'refund_requested': order.refund_requested_at is not None, 'event': event_brief(order.event),
+        'ticket_type': {'id': str(order.ticket_type_id), 'name': order.ticket_type.name},
+        'quantity': order.quantity, 'unit_price': str(order.unit_price), 'total_amount': str(order.total_amount),
+        'currency': order.currency, 'reserved_until': iso(order.reserved_until), 'created_at': iso(order.created_at),
+        'payment': payment_dict(payment) if payment else None,
+        'tickets': [ticket_dict(t, order.event, order.ticket_type)
+                    for t in sorted(order.tickets.all(), key=lambda t: t.sequence)],
+    }

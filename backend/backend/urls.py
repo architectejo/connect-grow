@@ -7,6 +7,8 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
 urlpatterns = [
     path('admin/', admin.site.urls),
+    path('api/v1/jobs/', include('apps.jobs.urls')),
+    path('api/v1/tenders/', include('apps.tenders.urls')),
     # Tout l'API est sous `api/v1/` (ADR 0007) ; l'ancien préfixe `api/` n'est plus servi.
     path('api/v1/marketplace/', include('apps.catalog.urls')),
     path('api/v1/marketplace/', include('apps.marketplace.urls')),
@@ -14,9 +16,13 @@ urlpatterns = [
     path('api/v1/accounts/', include('apps.identity.urls')),
     path('api/v1/', include('apps.follows.urls')),
     path('api/v1/payments/', include('apps.payments.urls')),
+    path('api/v1/events/', include('apps.events.urls')),
+    path('api/v1/campaigns/', include('apps.campaigns.urls')),
+    path('api/v1/subscriptions/', include('apps.subscriptions.urls')),
     # Plans et droits commerciaux, promotions « Sponsorisé » : servis par l'app `payments` (démo, voir ADR 0009).
     path('api/v1/entitlements/', include('apps.payments.urls_plans')),
     path('api/v1/promotions/', include('apps.payments.urls_promotions')),
+    path('api/v1/stats/', include('apps.visibility.urls')),  # graphiques de visibilité et export CSV (L1-14)
     # Interactions : servies par plusieurs domaines.
     path('api/v1/interactions/', include('apps.reviews.urls')),
     path('api/v1/interactions/', include('apps.marketplace.urls_interactions')),

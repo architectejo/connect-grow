@@ -41,6 +41,8 @@ class ChargeRequest:
     currency: str
     method: str
     msisdn: str = field(default='', repr=False)  # jamais journalisé
+    # Bénéficiaire d'un reversement direct (« TYPE:uuid ») ; vide quand les fonds sont destinés à la plateforme.
+    beneficiary_reference: str = ''
 
 
 @dataclass(frozen=True)

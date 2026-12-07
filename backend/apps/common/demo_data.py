@@ -162,3 +162,35 @@ FOLLOWS = (
     ('chantal', 'tech'), ('chantal', 'mode'), ('chantal', 'provider'), ('david', 'tech'), ('david', 'events'),
     ('esther', 'mode'), ('esther', 'ong'),
 )
+
+# Événements fictifs (DEMO-D). `in_days` : jours à partir du lancement de la commande ; `hours` : durée.
+# `types` : (nom, prix, devise, quota). Aucun type = entrée libre. Prix illustratifs.
+EVENTS = (
+    {'key': 'concert', 'organizer': 'events', 'title': "Concert de démonstration au bord du fleuve",
+     'commune': 'Gombe', 'venue': "Espace Culturel Exemple", 'in_days': 12, 'hours': 4, 'color': (126, 34, 171),
+     'types': (("Standard", '10', 'USD', 200), ("VIP", '25', 'USD', 30))},
+    {'key': 'numerique', 'organizer': 'tech', 'title': "Matinée découverte du numérique (démo)",
+     'commune': 'Gombe', 'venue': "Salle Fictive Fleuve", 'in_days': 5, 'hours': 3, 'color': (23, 92, 211),
+     'types': (("Inscription gratuite", '0', 'CDF', 60),)},
+    {'key': 'defile', 'organizer': 'mode', 'title': "Défilé de pagnes Exemple Mabele",
+     'commune': 'Kasa-Vubu', 'venue': "Cour Exemple Mabele", 'in_days': 20, 'hours': 3, 'color': (193, 74, 44),
+     'types': (("Entrée", '15000', 'CDF', 120),)},
+    {'key': 'lecture', 'organizer': 'ong', 'title': "Journée de lecture ouverte à tous (démo)",
+     'commune': 'Makala', 'venue': "Centre Exemple Avenir", 'in_days': 8, 'hours': 6, 'color': (21, 128, 94),
+     'types': ()},
+    {'key': 'atelier', 'organizer': 'provider', 'title': "Atelier : sécurité électrique à la maison (démo)",
+     'commune': 'Bandalungwa', 'venue': "Atelier Fictif Patrick", 'in_days': 33, 'hours': 2, 'color': (180, 130, 20),
+     'types': (("Participant", '5', 'USD', 15),)},
+    {'key': 'salon', 'organizer': 'events', 'title': "Salon du mariage : édition de démonstration",
+     'commune': 'Kintambo', 'venue': "Pavillon Exemple", 'in_days': 45, 'hours': 8, 'color': (90, 40, 130),
+     'types': (("Visiteur", '3', 'USD', 500),)},
+)
+
+# (compte, événement, type de billet, quantité) : obtenus par le vrai parcours (webhook signé pour les payants).
+TICKET_ORDERS = (
+    ('alice', 'concert', "Standard", 2),
+    ('benoit', 'concert', "VIP", 1),
+    ('chantal', 'defile', "Entrée", 1),
+    ('alice', 'numerique', "Inscription gratuite", 1),
+    ('david', 'numerique', "Inscription gratuite", 2),
+)

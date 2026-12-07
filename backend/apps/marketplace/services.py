@@ -210,6 +210,44 @@ def count_contacts_by_offer(day: date) -> list:
     ]
 
 
+def authorize_offer_by_id(actor, offer_id, capability: str) -> OfferInfo:
+    """`authorize_offer` pour un autre domaine (qui n'a pas l'instance) : 404 si l'offre n'existe pas."""
+    offer = Offer.objects.filter(pk=offer_id).first()
+    if offer is None:
+        raise NotFound("Annonce introuvable.")
+    authorize_offer(actor, offer, capability)
+    return _info(offer)
+
+
+def _of_offer_or_seller(queryset, offer_id, seller):
+    if (offer_id is None) == (seller is None):
+        raise ValueError("Indiquer une offre OU un contexte vendeur.")
+    if offer_id is not None:
+        return queryset.filter(offer_id=offer_id)
+    return queryset.filter(offer__seller_context_type=seller[0], offer__seller_context_id=seller[1])
+
+
+def count_favorites_by_day(start: date, end: date, *, offer_id=None, seller=None) -> dict:
+    """`{jour: n}` des favoris ajoutés et TOUJOURS présents (un favori retiré disparaît). Compte agrégé seulement,
+    aucune identité. Regroupement en Python : portable sans tables de fuseaux MySQL."""
+    queryset = _of_offer_or_seller(Favorite.objects.all(), offer_id, seller).filter(
+        created_at__gte=day_bounds(start)[0], created_at__lt=day_bounds(end)[1],
+    )
+    counts = {}
+    for created_at in queryset.order_by().values_list('created_at', flat=True).iterator():
+        day = timezone.localtime(created_at).date()
+        counts[day] = counts.get(day, 0) + 1
+    return counts
+
+
+def count_contacts_on(day: date, *, offer_id=None, seller=None) -> int:
+    """Contacts comptés d'un jour, lus en direct (l'agrégat de `visibility` n'est rafraîchi qu'une fois par heure)."""
+    start, end = day_bounds(day)
+    return _of_offer_or_seller(ContactEvent.objects.all(), offer_id, seller).filter(
+        created_at__gte=start, created_at__lt=end, is_counted=True,
+    ).count()
+
+
 # --- Score de visibilité -----------------------------------------------------
 
 def _score_of(offer: Offer, settings_row, now=None) -> float:
@@ -324,7 +362,7 @@ def get_request_internal_contexts(request) -> set:
     }
 
 
-def authorize_offer(actor, offer: Offer, capability: str) -> None:
+def authorize_offer(actor, offer: Offer, capability: str, ignore_restrictions: bool = False) -> None:
     """Autorise `actor` d'après le contexte PROPRIÉTAIRE de l'offre et son rôle réel (jamais d'après l'en-tête
     `X-Context`, ADR 0006, 6.4). Lève `ContextDenied` (403 `DENY_*`). À refaire sous `transaction.atomic()`,
     juste avant l'écriture, pour prendre en compte une révocation ou une suspension survenue entre-temps.
@@ -332,9 +370,14 @@ def authorize_offer(actor, offer: Offer, capability: str) -> None:
     Pas d'oracle d'existence (ADR 0006, amendement T5a) : un acteur étranger au contexte (`DENY_RELATION`) reçoit
     un 404 uniforme quand l'offre n'est pas publique (pause, masquée, vendue, expirée, corbeille, vendeur non
     public) ; `DENY_RELATION` n'est renvoyé que pour une offre publique, que tout le monde peut déjà voir. Un
-    membre au rôle insuffisant reçoit toujours `DENY_PERMISSION`."""
+    membre au rôle insuffisant reçoit toujours `DENY_PERMISSION`. Un membre dont une restriction ciblée retire la
+    capacité (ex. `PUBLICATION_BLOCK`) reçoit `DENY_RESTRICTION` ; `ignore_restrictions` est réservé à la mise en pause,
+    qui réduit l'exposition et reste toujours permise (ADR 0011 §4.2)."""
     try:
-        identity_services.authorize_on(actor, offer.seller_context_type, offer.seller_context_id, capability)
+        identity_services.authorize_on(
+            actor, offer.seller_context_type, offer.seller_context_id, capability,
+            ignore_restrictions=ignore_restrictions,
+        )
     except ContextDenied as exc:
         if exc.get_codes() == DENY_RELATION and not _is_public(offer):
             raise NotFound("Annonce introuvable.")
@@ -412,7 +455,8 @@ def mark_offer_sold(offer: Offer, *, actor) -> None:
 
 def pause_offer(offer: Offer, *, actor) -> None:
     with transaction.atomic():
-        authorize_offer(actor, offer, CAP_EDIT)
+        # Retirer une offre de la vue publique réduit l'exposition : permis même sous `PUBLICATION_BLOCK`.
+        authorize_offer(actor, offer, CAP_EDIT, ignore_restrictions=True)
         offer.status = Offer.STATUS_PAUSED
         offer.is_active = False
         offer.save(update_fields=['status', 'is_active', 'updated_at'])
@@ -751,11 +795,14 @@ def _ensure_seller_reachable(offer: Offer) -> None:
         raise MarketplaceError(SELLER_CONTACT_UNAVAILABLE, 'seller_contact_unavailable', 403)
 
 
-def _check_can_contact(offer: Offer, sender) -> None:
+def _check_can_contact(offer: Offer, sender, kind: str = 'contact') -> None:
     if identity_services.acts_for_context(sender.pk, offer.seller_context_type, offer.seller_context_id):
         raise MarketplaceError("Vous ne pouvez pas contacter votre propre annonce.")
-    # Organisation suspendue ou archivée : refus DENY_* (même si le drapeau de visibilité n'est pas encore à jour).
-    identity_services.ensure_seller_context_accepts_contact(offer.seller_context_type, offer.seller_context_id)
+    # Organisation suspendue ou archivée : refus DENY_* (même si le drapeau de visibilité n'est pas encore à jour) ;
+    # contact ou messagerie bloqués par une restriction ciblée : refus neutre `seller_contact_unavailable` (C2).
+    identity_services.ensure_seller_context_accepts_contact(
+        offer.seller_context_type, offer.seller_context_id, kind=kind,
+    )
     ensure_available(offer)
     _ensure_seller_reachable(offer)
 
@@ -992,7 +1039,9 @@ def reveal_contact(*, offer_id, sender, channel: str) -> RevealResult:
     offer = _revealable_offer(offer_id)
     if identity_services.acts_for_context(sender.pk, offer.seller_context_type, offer.seller_context_id):
         raise RevealError("Vous ne pouvez pas contacter votre propre annonce.", 'own_offer', 403)
-    identity_services.ensure_seller_context_accepts_contact(offer.seller_context_type, offer.seller_context_id)
+    identity_services.ensure_seller_context_accepts_contact(
+        offer.seller_context_type, offer.seller_context_id, kind='reveal',
+    )
     if not _is_seller_reachable(offer):
         raise RevealError(SELLER_CONTACT_UNAVAILABLE, 'seller_contact_unavailable', 403)
     if moderation_services.is_user_restricted(sender.pk):
@@ -1135,7 +1184,7 @@ def get_public_features() -> dict:
 
 
 def create_exchange_proposal(*, offer: Offer, sender, message: str) -> ExchangeProposal:
-    _check_can_contact(offer, sender)
+    _check_can_contact(offer, sender, kind='exchange')
     with transaction.atomic():
         proposal = ExchangeProposal.objects.create(offer=offer, sender=sender, message=message)
         publish_event(

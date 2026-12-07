@@ -15,7 +15,7 @@ from rest_framework.exceptions import NotFound
 
 from apps.common.contexts import CONTEXT_ORGANIZATION, CONTEXT_PROVIDER
 from apps.common.exception_handler import CodedAPIException
-from apps.common.utils import parse_uuid
+from apps.common.utils import day_bounds, parse_uuid
 from apps.identity import services as identity_services
 from apps.marketplace import services as marketplace_services
 from apps.moderation.services import record_audit
@@ -81,6 +81,20 @@ def require_public_target(context_type, context_id) -> PublicTarget:
 
 def followers_count(context_type, context_id) -> int:
     return Follow.objects.filter(context_type=context_type, context_id=context_id).count()
+
+
+def count_new_followers_by_day(context_type, context_id, start, end) -> dict:
+    """`{jour: n}` des abonnements pris entre `start` et `end` (inclus) et TOUJOURS actifs. Compte agrégé seulement.
+    Regroupement en Python : portable sans tables de fuseaux MySQL."""
+    rows = Follow.objects.filter(
+        context_type=context_type, context_id=context_id,
+        created_at__gte=day_bounds(start)[0], created_at__lt=day_bounds(end)[1],
+    ).values_list('created_at', flat=True)
+    counts = {}
+    for created_at in rows.iterator():
+        day = timezone.localtime(created_at).date()
+        counts[day] = counts.get(day, 0) + 1
+    return counts
 
 
 def is_own_context(user_id, context_type, context_id) -> bool:

@@ -1,0 +1,400 @@
+"""Offres d'emploi et candidatures. Toute la logique métier est ici ; les vues restent fines.
+
+Les autres domaines sont lus par leur `services.py`. Une candidature n'est visible que du candidat et des membres
+autorisés de l'organisation ; aucun rejet automatique (CDC §3.13).
+"""
+from datetime import timedelta
+
+from django.db import IntegrityError, transaction
+from django.db.models import Count, Q
+from django.utils import timezone
+from rest_framework import serializers, status
+
+from apps.catalog import services as catalog_services
+from apps.common.contexts import CONTEXT_ORGANIZATION, ContextDenied
+from apps.common.exception_handler import CodedAPIException
+from apps.common.presentation import public_organization_ids
+from apps.common.private_files import delete_file_after_commit, validate_pdf
+from apps.common.utils import parse_uuid
+from apps.identity import services as identity_services
+from apps.moderation.services import is_user_restricted, record_audit
+from apps.platform_core.services import publish_event
+
+from .models import JobApplication, JobOffer, JobSettings
+
+# Capacités existantes de la matrice (aucune capacité « recrutement » dédiée pour l'instant).
+CAP_LIST = 'offer.view_internal'
+CAP_CREATE = 'offer.publish'
+CAP_EDIT = 'offer.edit'
+CAP_APPLICATIONS = 'contact.manage_channels'  # administrateurs seulement : les CV sont des données personnelles
+
+OFFER_FIELDS = (
+    'title', 'contract_type', 'city_id', 'description', 'requirements_essential', 'requirements_preferred',
+    'salary_text', 'deadline',
+)
+
+
+def get_settings() -> JobSettings:
+    return JobSettings.get_solo()
+
+
+def offer_not_found():
+    return CodedAPIException("Offre d'emploi introuvable.", 'offer_not_found', status.HTTP_404_NOT_FOUND)
+
+
+def application_not_found():
+    return CodedAPIException("Candidature introuvable.", 'application_not_found', status.HTTP_404_NOT_FOUND)
+
+
+def _conflict(message, code):
+    return CodedAPIException(message, code, status.HTTP_409_CONFLICT)
+
+
+def is_open(offer) -> bool:
+    return offer.status == JobOffer.STATUS_PUBLISHED and offer.deleted_at is None and offer.deadline > timezone.now()
+
+
+# --- Lecture publique ---------------------------------------------------------------------------------------
+
+def public_offers(*, search=None, contract_type=None, city_id=None, organization_id=None):
+    """Offres ouvertes des organisations publiques."""
+    queryset = JobOffer.objects.filter(
+        status=JobOffer.STATUS_PUBLISHED, deleted_at__isnull=True, deadline__gt=timezone.now(),
+    )
+    if search:
+        queryset = queryset.filter(Q(title__icontains=search[:100]) | Q(description__icontains=search[:100]))
+    if contract_type:
+        queryset = queryset.filter(contract_type=contract_type)
+    for field, value in (('city_id', city_id), ('organization_id', organization_id)):
+        if value:
+            parsed = parse_uuid(value)
+            if parsed is None:
+                raise serializers.ValidationError({field: ["Identifiant invalide."]})
+            queryset = queryset.filter(**{field: parsed})
+    visible = public_organization_ids(queryset.values_list('organization_id', flat=True))
+    return queryset.filter(organization_id__in=visible).order_by('-published_at', 'id')
+
+
+def get_public_offer(offer_id) -> JobOffer:
+    """Offre publiée ou fermée d'une organisation publique ; sinon le même 404."""
+    offer = JobOffer.objects.filter(
+        pk=offer_id, deleted_at__isnull=True,
+        status__in=(JobOffer.STATUS_PUBLISHED, JobOffer.STATUS_CLOSED),
+    ).first()
+    if offer is None or not public_organization_ids([offer.organization_id]):
+        raise offer_not_found()
+    return offer
+
+
+# --- Gestion par l'organisation -----------------------------------------------------------------------------
+
+def _authorize(user, organization_id, capability):
+    identity_services.authorize_on(user, CONTEXT_ORGANIZATION, organization_id, capability)
+
+
+def _with_counts(queryset):
+    return queryset.annotate(applications_count=Count(
+        'applications', filter=~Q(applications__status=JobApplication.STATUS_WITHDRAWN),
+    ))
+
+
+def organization_offers(user, organization_id):
+    _authorize(user, organization_id, CAP_LIST)
+    return _with_counts(
+        JobOffer.objects.filter(organization_id=organization_id, deleted_at__isnull=True),
+    ).order_by('-created_at', 'id')
+
+
+def get_organization_offer(user, organization_id, offer_id, capability=CAP_LIST) -> JobOffer:
+    _authorize(user, organization_id, capability)
+    offer = _with_counts(JobOffer.objects.filter(
+        pk=offer_id, organization_id=organization_id, deleted_at__isnull=True,
+    )).first()
+    if offer is None:
+        raise offer_not_found()
+    return offer
+
+
+def _lock_offer(user, organization_id, offer_id) -> JobOffer:
+    """Dans une transaction : autorisation refaite puis ligne verrouillée."""
+    _authorize(user, organization_id, CAP_EDIT)
+    offer = JobOffer.objects.select_for_update().filter(
+        pk=offer_id, organization_id=organization_id, deleted_at__isnull=True,
+    ).first()
+    if offer is None:
+        raise offer_not_found()
+    return offer
+
+
+def _validate_offer_data(data):
+    errors = {}
+    title = data.get('title')
+    if title is not None and len(title) < 5:
+        errors['title'] = ["L'intitulé doit compter au moins 5 caractères."]
+    limit = get_settings().description_max_length
+    for field in ('description', 'requirements_essential', 'requirements_preferred'):
+        if len(data.get(field) or '') > limit:
+            errors[field] = [f"Le texte ne doit pas dépasser {limit} caractères."]
+    if data.get('city_id') and not catalog_services.city_exists(data['city_id']):
+        errors['city_id'] = ["Ville inconnue."]
+    if data.get('deadline') is not None and data['deadline'] <= timezone.now():
+        errors['deadline'] = ["La date limite doit être dans le futur."]
+    if errors:
+        raise serializers.ValidationError(errors)
+
+
+def _ensure_open_quota(organization_id):
+    count = JobOffer.objects.filter(
+        organization_id=organization_id, status=JobOffer.STATUS_PUBLISHED, deleted_at__isnull=True,
+        deadline__gt=timezone.now(),
+    ).count()
+    if count >= get_settings().max_open_offers_per_organization:
+        raise _conflict("Cette organisation a atteint le nombre maximal d'offres ouvertes.", 'open_offer_limit_reached')
+
+
+def _published_event(offer):
+    publish_event(
+        'jobs.offer_published', aggregate_type='job_offer', aggregate_id=offer.pk,
+        payload={'offer_id': str(offer.pk), 'organization_id': str(offer.organization_id)},
+    )
+
+
+def create_offer(user, organization_id, data) -> JobOffer:
+    _authorize(user, organization_id, CAP_CREATE)
+    _validate_offer_data(data)
+    publish = data.get('status', JobOffer.STATUS_PUBLISHED) == JobOffer.STATUS_PUBLISHED
+    with transaction.atomic():
+        _authorize(user, organization_id, CAP_CREATE)
+        if publish:
+            _ensure_open_quota(organization_id)
+        offer = JobOffer.objects.create(
+            organization_id=organization_id, created_by_id=user.pk,
+            status=JobOffer.STATUS_PUBLISHED if publish else JobOffer.STATUS_DRAFT,
+            published_at=timezone.now() if publish else None,
+            **{field: data[field] for field in OFFER_FIELDS if field in data},
+        )
+        record_audit(user, 'JOB_OFFER_CREATED', target=offer, context=(CONTEXT_ORGANIZATION, organization_id))
+        if publish:
+            _published_event(offer)
+    offer.applications_count = 0
+    return offer
+
+
+def update_offer(user, organization_id, offer_id, data) -> JobOffer:
+    _authorize(user, organization_id, CAP_EDIT)
+    with transaction.atomic():
+        offer = _lock_offer(user, organization_id, offer_id)
+        # Un champ inchangé (formulaire renvoyé en entier) n'est pas revalidé.
+        changes = {
+            field: data[field] for field in OFFER_FIELDS
+            if field in data and data[field] != getattr(offer, field)
+        }
+        _validate_offer_data(changes)
+        new_status = data.get('status', offer.status)
+        publishing = new_status == JobOffer.STATUS_PUBLISHED and offer.status != JobOffer.STATUS_PUBLISHED
+        if publishing:
+            if changes.get('deadline', offer.deadline) <= timezone.now():
+                raise serializers.ValidationError({'deadline': ["La date limite doit être dans le futur."]})
+            _ensure_open_quota(organization_id)
+        if new_status == JobOffer.STATUS_DRAFT and offer.status != new_status and offer.applications.exists():
+            raise _conflict("Cette offre a des candidatures : fermez-la plutôt.", 'offer_has_applications')
+        for field, value in changes.items():
+            setattr(offer, field, value)
+        offer.status = new_status
+        if publishing:
+            offer.published_at = timezone.now()
+        offer.save()
+        record_audit(
+            user, 'JOB_OFFER_UPDATED', target=offer, details=f'status={offer.status}',
+            context=(CONTEXT_ORGANIZATION, organization_id),
+        )
+        if publishing:
+            _published_event(offer)
+    return get_organization_offer(user, organization_id, offer_id)
+
+
+def delete_offer(user, organization_id, offer_id) -> None:
+    """Corbeille : l'offre disparaît, les candidats gardent leur historique."""
+    _authorize(user, organization_id, CAP_EDIT)
+    with transaction.atomic():
+        offer = _lock_offer(user, organization_id, offer_id)
+        offer.deleted_at = timezone.now()
+        offer.status = JobOffer.STATUS_CLOSED
+        offer.save(update_fields=['deleted_at', 'status', 'updated_at'])
+        record_audit(user, 'JOB_OFFER_DELETED', target=offer, context=(CONTEXT_ORGANIZATION, organization_id))
+
+
+# --- Candidatures -------------------------------------------------------------------------------------------
+
+def _already_applied():
+    return _conflict("Vous avez déjà postulé à cette offre.", 'already_applied')
+
+
+def apply(user, offer_id, *, cv, message='', consent=False) -> JobApplication:
+    offer = get_public_offer(offer_id)
+    if not is_open(offer):
+        raise _conflict("Cette offre n'accepte plus de candidatures.", 'offer_closed')
+    if is_user_restricted(user.pk):
+        raise CodedAPIException(
+            "Votre compte ne permet pas cette action.", 'account_restricted', status.HTTP_403_FORBIDDEN,
+        )
+    if (CONTEXT_ORGANIZATION, offer.organization_id) in identity_services.get_user_context_roles(user.pk):
+        raise CodedAPIException(
+            "Vous ne pouvez pas postuler dans votre propre organisation.", 'cannot_apply_own_organization',
+        )
+    settings_row = get_settings()
+    errors = {}
+    if not consent:
+        errors['consent'] = ["Votre consentement est nécessaire pour envoyer la candidature."]
+    if len(message) > settings_row.message_max_length:
+        errors['message'] = [f"Le message ne doit pas dépasser {settings_row.message_max_length} caractères."]
+    try:
+        validate_pdf(cv, settings_row.cv_max_mb)
+    except serializers.ValidationError as exc:
+        errors['cv'] = exc.detail
+    if errors:
+        raise serializers.ValidationError(errors)
+
+    now = timezone.now()
+    try:
+        with transaction.atomic():
+            application = JobApplication.objects.select_for_update().filter(
+                offer=offer, candidate_id=user.pk,
+            ).first()
+            if application is not None and application.status != JobApplication.STATUS_WITHDRAWN:
+                raise _already_applied()
+            recent = JobApplication.objects.filter(
+                candidate_id=user.pk, applied_at__gt=now - timedelta(hours=24),
+            ).count()
+            if recent >= settings_row.max_applications_per_day:
+                raise CodedAPIException(
+                    "Vous avez atteint le nombre maximal de candidatures pour aujourd'hui.",
+                    'application_limit_reached', status.HTTP_429_TOO_MANY_REQUESTS,
+                )
+            if application is None:
+                application = JobApplication(offer=offer, candidate_id=user.pk)
+            application.message = message
+            application.status = JobApplication.STATUS_RECEIVED
+            application.status_changed_at = None
+            application.applied_at = now
+            application.consent_at = now
+            application.consent_version = settings_row.consent_version
+            application.cv = cv
+            application.save()
+            publish_event(
+                'jobs.application_received', aggregate_type='job_offer', aggregate_id=offer.pk,
+                payload={'offer_id': str(offer.pk), 'application_id': str(application.pk)},
+            )
+    except IntegrityError:  # double envoi simultané
+        raise _already_applied()
+    return application
+
+
+def my_applications(user_id):
+    return JobApplication.objects.filter(candidate_id=user_id).select_related('offer').order_by('-applied_at', 'id')
+
+
+def get_my_application(user_id, offer_id) -> JobApplication:
+    application = my_applications(user_id).filter(offer_id=offer_id).first()
+    if application is None:
+        raise application_not_found()
+    return application
+
+
+def withdraw(user, application_id) -> JobApplication:
+    """Retrait par le candidat : CV et message effacés (minimisation). Idempotent."""
+    with transaction.atomic():
+        application = my_applications(user.pk).select_for_update().filter(pk=application_id).first()
+        if application is None:
+            raise application_not_found()
+        if application.status != JobApplication.STATUS_WITHDRAWN:
+            delete_file_after_commit(application.cv)
+            application.cv = ''
+            application.message = ''
+            application.status = JobApplication.STATUS_WITHDRAWN
+            application.status_changed_at = timezone.now()
+            application.save()
+    return application
+
+
+def offer_applications(user, organization_id, offer_id, status_filter=None):
+    offer = get_organization_offer(user, organization_id, offer_id, CAP_APPLICATIONS)
+    queryset = offer.applications.exclude(status=JobApplication.STATUS_WITHDRAWN)
+    if status_filter:
+        queryset = queryset.filter(status=status_filter)
+    return queryset.order_by('-applied_at', 'id')
+
+
+def _recruiter_application(user, application_id) -> JobApplication:
+    """Candidature vue par un recruteur autorisé ; tout autre compte reçoit le même 404."""
+    application = JobApplication.objects.select_related('offer').filter(pk=application_id).first()
+    if application is None or application.offer.deleted_at is not None:
+        raise application_not_found()
+    try:
+        _authorize(user, application.offer.organization_id, CAP_APPLICATIONS)
+    except ContextDenied:
+        raise application_not_found()
+    return application
+
+
+def set_application_status(user, application_id, new_status) -> JobApplication:
+    _recruiter_application(user, application_id)
+    with transaction.atomic():
+        application = _recruiter_application(user, application_id)
+        if application.status == JobApplication.STATUS_WITHDRAWN:
+            raise _conflict("Cette candidature a été retirée par le candidat.", 'application_withdrawn')
+        if application.status != new_status:
+            old = application.status
+            application.status = new_status
+            application.status_changed_at = timezone.now()
+            application.save(update_fields=['status', 'status_changed_at', 'updated_at'])
+            record_audit(
+                user, 'JOB_APPLICATION_STATUS_CHANGED', target=application, details=f'{old} -> {new_status}',
+                context=(CONTEXT_ORGANIZATION, application.offer.organization_id),
+            )
+            publish_event(
+                'jobs.application_status_changed', aggregate_type='job_application', aggregate_id=application.pk,
+                payload={'application_id': str(application.pk), 'status': new_status},
+            )
+    return application
+
+
+def get_cv_for_download(user, application_id) -> JobApplication:
+    """Le candidat, ou un recruteur autorisé (consultation journalisée)."""
+    application = JobApplication.objects.filter(pk=application_id, candidate_id=user.pk).first()
+    if application is None:
+        application = _recruiter_application(user, application_id)
+        if application.cv:
+            record_audit(
+                user, 'JOB_CV_DOWNLOADED', target=application,
+                context=(CONTEXT_ORGANIZATION, application.offer.organization_id),
+            )
+    if not application.cv:
+        raise application_not_found()
+    return application
+
+
+def candidate_names(applications) -> dict:
+    return identity_services.get_full_names([row.candidate_id for row in applications])
+
+
+# --- Purge (événement `identity.seller_context_removed`) ----------------------------------------------------
+
+def purge_account(user_id) -> int:
+    """Compte supprimé : ses candidatures et ses CV sont effacés. Idempotent."""
+    parsed = parse_uuid(user_id)
+    if parsed is None:
+        return 0
+    with transaction.atomic():
+        deleted, _ = JobApplication.objects.filter(candidate_id=parsed).delete()
+    return deleted
+
+
+# --- Démonstration --------------------------------------------------------------------------------------------
+
+def find_offer_id(organization_id, title):
+    return JobOffer.objects.filter(organization_id=organization_id, title=title).values_list('pk', flat=True).first()
+
+
+def has_application(user_id, offer_id) -> bool:
+    return JobApplication.objects.filter(candidate_id=user_id, offer_id=offer_id).exists()

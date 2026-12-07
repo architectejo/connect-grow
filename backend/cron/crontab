@@ -21,3 +21,7 @@ SHELL=/bin/sh
 0 2 * * * . /etc/environment; cd /app && python manage.py reconcile_payments >> /proc/1/fd/1 2>> /proc/1/fd/2
 40 * * * * . /etc/environment; cd /app && python manage.py expire_entitlements >> /proc/1/fd/1 2>> /proc/1/fd/2
 45 * * * * . /etc/environment; cd /app && python manage.py expire_promotions >> /proc/1/fd/1 2>> /proc/1/fd/2
+*/5 * * * * . /etc/environment; cd /app && python manage.py expire_ticket_orders >> /proc/1/fd/1 2>> /proc/1/fd/2
+*/5 * * * * . /etc/environment; cd /app && python manage.py open_tender_submissions >> /proc/1/fd/1 2>> /proc/1/fd/2
+*/5 * * * * . /etc/environment; cd /app && python manage.py close_ended_campaigns >> /proc/1/fd/1 2>> /proc/1/fd/2
+30 * * * * . /etc/environment; cd /app && python manage.py renew_subscriptions >> /proc/1/fd/1 2>> /proc/1/fd/2

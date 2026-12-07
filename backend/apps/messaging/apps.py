@@ -8,3 +8,4 @@ class MessagingConfig(AppConfig):
 
     def ready(self):
         from . import events  # noqa: F401  (enregistre les abonnés aux événements)
+        from . import realtime  # noqa: F401  (diffusion temps réel après enregistrement)

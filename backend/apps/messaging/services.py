@@ -13,7 +13,7 @@ Messagerie par contexte (ADR 0006, A8, 9.8 et 11.3) :
   ni l'e-mail du membre qui l'a écrit.
 """
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 
 from apps.common.contexts import CONTEXT_ORGANIZATION
 from apps.identity import services as identity_services
@@ -21,6 +21,7 @@ from apps.notifications import services as notification_services
 from apps.platform_core.services import publish_event
 
 from .models import Conversation, Message
+from .signals import conversation_read
 
 NOTIFICATION_PREVIEW_LENGTH = 50
 REPLY_CAPABILITY = 'message.reply'
@@ -82,19 +83,76 @@ def get_reply_context(conversation: Conversation, user):
     l'organisation du contexte vendeur. Lève `ConversationAccessDenied` sans accès. Relu en base."""
     if Conversation.participants.through.objects.filter(conversation_id=conversation.pk, user_id=user.pk).exists():
         return None
+    # `ignore_restrictions` : ici on établit seulement DE QUEL CÔTÉ la personne est (lecture, marquage « lu »). Une
+    # restriction `MESSAGING_BLOCK` retire l'envoi (`send_message`, `can_write`), pas l'accès à l'historique.
     if conversation.seller_context_type == CONTEXT_ORGANIZATION and identity_services.can(
-        user.pk, CONTEXT_ORGANIZATION, conversation.seller_context_id, REPLY_CAPABILITY,
+        user.pk, CONTEXT_ORGANIZATION, conversation.seller_context_id, REPLY_CAPABILITY, ignore_restrictions=True,
     ):
         return CONTEXT_ORGANIZATION, conversation.seller_context_id
     raise ConversationAccessDenied()
 
 
 def can_write(conversation: Conversation, user) -> bool:
+    """Accès en écriture (participant, ou membre habilité de l'organisation). N'examine PAS les restrictions ciblées :
+    un membre sous `MESSAGING_BLOCK` doit recevoir `403 DENY_RESTRICTION` de `send_message`, pas un « introuvable »."""
     try:
         get_reply_context(conversation, user)
     except ConversationAccessDenied:
         return False
     return True
+
+
+def has_access(user, conversation_id) -> bool:
+    """Accès actuel (relu en base) du compte à cette conversation."""
+    return Conversation.objects.filter(accessible_conversations_filter(user), pk=conversation_id).exists()
+
+
+def get_recipient_ids(conversation: Conversation) -> set:
+    """Comptes à prévenir en temps réel, résolus À L'ÉMISSION : participants et, pour une organisation, les membres
+    qui ont `message.reply` en ce moment (un membre retiré n'y est plus)."""
+    recipients = set(conversation.participants.values_list('pk', flat=True))
+    if conversation.seller_context_type == CONTEXT_ORGANIZATION:
+        recipients.update(identity_services.get_context_recipients(
+            CONTEXT_ORGANIZATION, conversation.seller_context_id, REPLY_CAPABILITY,
+        ))
+    return recipients
+
+
+def _incoming(messages, user_id, *, is_participant):
+    """Messages venant de l'AUTRE côté. Équipe d'une organisation : ceux de l'acheteur."""
+    if is_participant:
+        return messages.exclude(sender_context_type__isnull=True, sender_id=user_id)
+    return messages.filter(sender_context_type__isnull=True)
+
+
+def get_unread_counts(conversations, user) -> dict:
+    """`{conversation: nombre de messages non lus de l'autre côté}` (deux requêtes au plus pour toute la liste).
+    La boîte d'équipe est commune : un message lu par un membre est lu pour l'équipe."""
+    ids = [c.pk for c in conversations]
+    mine = set(Conversation.participants.through.objects.filter(
+        user_id=user.pk, conversation_id__in=ids,
+    ).values_list('conversation_id', flat=True))
+    counts = {}
+    for subset, is_participant in ((mine, True), (set(ids) - mine, False)):
+        if not subset:
+            continue
+        rows = _incoming(
+            Message.objects.filter(conversation_id__in=subset, is_read=False), user.pk, is_participant=is_participant,
+        ).order_by().values('conversation_id').annotate(total=Count('id'))
+        counts.update({row['conversation_id']: row['total'] for row in rows})
+    return counts
+
+
+def mark_conversation_read(conversation: Conversation, user) -> int:
+    """Marque lus les messages de l'autre côté. Lève `ConversationAccessDenied`. Ne fait pas remonter la conversation."""
+    with transaction.atomic():
+        reply_context = get_reply_context(conversation, user)
+        updated = _incoming(
+            conversation.messages.filter(is_read=False), user.pk, is_participant=reply_context is None,
+        ).update(is_read=True)
+        if updated:
+            conversation_read.send(sender=Conversation, conversation=conversation)
+    return updated
 
 
 def get_context_names(contexts) -> dict:
@@ -112,10 +170,14 @@ def send_message(*, conversation: Conversation, sender, content: str, notify: bo
     with transaction.atomic():
         reply_context = get_reply_context(conversation, sender)
         if reply_context is None:
-            # Un acheteur n'écrit pas à une organisation suspendue ou archivée (DENY_SECURITY / DENY_OBJECT_STATE).
+            # Un acheteur n'écrit pas à une organisation suspendue ou archivée (DENY_SECURITY / DENY_OBJECT_STATE), ni
+            # sous `MESSAGING_BLOCK` (refus neutre `seller_contact_unavailable`, même dans une conversation ouverte, C5).
             identity_services.ensure_seller_context_accepts_contact(
-                conversation.seller_context_type, conversation.seller_context_id,
+                conversation.seller_context_type, conversation.seller_context_id, kind='message',
             )
+        else:
+            # Un membre répond au nom de l'organisation : `MESSAGING_BLOCK` lui refuse `message.reply` (`DENY_RESTRICTION`).
+            identity_services.authorize_on(sender, CONTEXT_ORGANIZATION, reply_context[1], REPLY_CAPABILITY)
         context_type, context_id = reply_context if reply_context is not None else (None, None)
         message = Message.objects.create(
             conversation=conversation, sender=sender, content=content,

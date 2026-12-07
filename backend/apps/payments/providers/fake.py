@@ -56,7 +56,9 @@ def scenario_for(msisdn: str) -> str:
 
 class FakeProvider(PaymentProvider):
     name = 'fake'
-    supports_merchant_payout = False  # il ne simule pas le reversement direct (L1-12m)
+    # Démonstration (DEMO-D) : reversement DIRECT au bénéficiaire SIMULÉ (la plateforme ne détient jamais les fonds,
+    # règle 9). Tout autre fournisseur doit le déclarer lui-même, sinon billets, abonnements et dons restent refusés.
+    supports_merchant_payout = True
     accepted_methods = ('MPESA', 'ORANGE_MONEY', 'AIRTEL_MONEY')
 
     # --- Création -------------------------------------------------------------------------------------

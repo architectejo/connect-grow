@@ -150,7 +150,9 @@ class ConversationSerializer(serializers.ModelSerializer):
     other_participant = serializers.SerializerMethodField()
     last_message = serializers.SerializerMethodField()
     seller_context = serializers.SerializerMethodField()
+    unread_count = serializers.SerializerMethodField()
 
+    UNREAD_KEY = 'messaging_unread'
     OFFERS_KEY = 'messaging_offers'
     SELLERS_KEY = 'messaging_sellers'
 
@@ -158,13 +160,19 @@ class ConversationSerializer(serializers.ModelSerializer):
         model = Conversation
         fields = [
             'id', 'post', 'post_title', 'post_image', 'other_participant', 'last_message', 'seller_context',
-            'updated_at',
+            'unread_count', 'updated_at',
         ]
         list_serializer_class = ConversationListSerializer
 
     @classmethod
     def preload(cls, conversations, context):
         """Charge en une requête les offres citées par les conversations de la liste."""
+        unread = context.setdefault(cls.UNREAD_KEY, {})
+        request = context.get('request')
+        uncounted = [c for c in conversations if c.pk not in unread]
+        if uncounted and request is not None and request.user.is_authenticated:
+            counts = services.get_unread_counts(uncounted, request.user)
+            unread.update({c.pk: counts.get(c.pk, 0) for c in uncounted})
         cache = context.setdefault(cls.OFFERS_KEY, {})
         missing = {c.offer_id for c in conversations if c.offer_id} - cache.keys()
         cache.update(marketplace_services.get_offers_by_ids(missing))
@@ -223,6 +231,11 @@ class ConversationSerializer(serializers.ModelSerializer):
                 'sender_id': _api_uuid(last_msg.sender_context_id or last_msg.sender_id),
             }
         return None
+
+    def get_unread_count(self, obj) -> int:
+        if obj.pk not in self.context.get(self.UNREAD_KEY, {}):
+            self.preload([obj], self.context)
+        return self.context[self.UNREAD_KEY].get(obj.pk, 0)
 
     def get_seller_context(self, obj):
         if not obj.seller_context_type:

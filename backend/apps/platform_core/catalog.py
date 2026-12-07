@@ -22,6 +22,13 @@ class EventType:
 
 
 _TYPES = (
+    # DEMO-E : emploi et appels d'offres ; UUID et codes seulement (ni candidat, ni montant). Traces sans
+    # abonné pour l'instant (notifications à brancher).
+    EventType('jobs.offer_published', no_subscriber=True),
+    EventType('jobs.application_received', no_subscriber=True),
+    EventType('jobs.application_status_changed', no_subscriber=True),
+    EventType('tenders.tender_published', no_subscriber=True),
+    EventType('tenders.submissions_opened', no_subscriber=True),
     # ADR 0006, section 8. Charges utiles : UUID et valeurs simples, aucune donnée personnelle.
     # Abonnés : `notifications.notify_membership_change` (prévient la personne concernée) et
     # `notifications.purge_context_notifications` (révocation : supprime ses notifications de l'organisation) ;
@@ -59,6 +66,11 @@ _TYPES = (
     EventType('identity.primary_admin_nomination_changed'),
     # Identité d'une organisation modifiée (T8) : noms de champs seulement, aucune valeur.
     EventType('identity.organization_updated', no_subscriber=True),
+    # ADR 0011 §7 (L1-19-B2) : restriction d'organisation posée, modifiée, levée ou échue. `organization_id`,
+    # `restriction_id`, `measure`, `change` (imposed, updated, lifted, expired), `category_code`, `actor_id` (nul =
+    # système) et la clé additive `suspension_event` ; UUID et codes seulement (jamais motif communiqué, note interne,
+    # détail d'action, nom). Abonné : `notifications.notify_organization_restriction`.
+    EventType('identity.organization_restriction_changed'),
     # Émetteur : `decide_kyc_document` (T4) ; abonné `notifications.notify_kyb_decision` (T6).
     EventType('identity.organization_verification_changed'),
     # Version 2 (ADR 0006, section 8) : `seller_id` (compte) remplacé par `seller_context_type`/`seller_context_id` ;
@@ -93,6 +105,16 @@ _TYPES = (
     # aucun texte, aucun nom, aucun identifiant de compte. Abonné : `notifications.notify_followers_of_post`
     # (une notification par abonné et par fenêtre, résolue à la livraison par `follows`).
     EventType('follows.post_published'),
+    # DEMO-D : événements et billetterie. UUID et codes seulement. `ticket_refund_required` : abonné `payments` (ouvre
+    # une demande de remboursement, sans rembourser) ; annulation et report : abonnés `events` (avis aux détenteurs).
+    EventType('events.event_cancelled'),
+    EventType('events.event_postponed'),
+    EventType('events.ticket_refund_required'),
+    # DEMO-H : dons et abonnements. UUID seulement (ni nom, ni montant personnel). `renewal_reminder_due` : abonné
+    # `subscriptions` (notification à l'abonné, jamais de prélèvement) ; les deux autres sont de simples traces.
+    EventType('campaigns.donation_confirmed', no_subscriber=True),
+    EventType('subscriptions.subscription_activated', no_subscriber=True),
+    EventType('subscriptions.renewal_reminder_due'),
 )
 
 EVENT_TYPES = {t.name: t for t in _TYPES}

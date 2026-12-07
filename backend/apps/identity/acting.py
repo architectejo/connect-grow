@@ -144,7 +144,10 @@ def resolve_acting_context(user, raw_header=None, allow_restricted=False) -> Act
         raise ContextDenied(DENY_RELATION, MSG_NOT_MEMBER)
     role, lifecycle_status, measures, scope_type, scope_id = state
     _check_organization_state(lifecycle_status, measures)
-    return ActingContext(user.pk, CONTEXT_ORGANIZATION, context_id, role, scope_type=scope_type, scope_id=scope_id)
+    return ActingContext(
+        user.pk, CONTEXT_ORGANIZATION, context_id, role, scope_type=scope_type, scope_id=scope_id,
+        restriction_measures=tuple(sorted(capabilities.parse_measures(measures))),
+    )
 
 
 def get_acting_context(request, allow_restricted=False) -> ActingContext:
@@ -163,22 +166,30 @@ def get_acting_context(request, allow_restricted=False) -> ActingContext:
     return ctx
 
 
-def authorize(ctx: ActingContext, capability, target_scope=None) -> ActingContext:
+def authorize(ctx: ActingContext, capability, target_scope=None, ignore_restrictions=False) -> ActingContext:
     """Refus `DENY_PERMISSION` si le rôle du contexte n'a pas la capacité, puis, pour une organisation, si le
     périmètre de l'appartenance ne couvre pas `target_scope` (`capabilities.scope_allows` ; `None` = organisation
-    entière : un périmètre `CITY` ou `UNIT` est refusé par défaut, sauf `org.leave`). Capacité inconnue : erreur de
-    programmation (`UnknownCapability`), pas un refus."""
+    entière : un périmètre `CITY` ou `UNIT` est refusé par défaut, sauf `org.leave`), puis, en dernier (contrôle 6),
+    `DENY_RESTRICTION` (avec `measure`) si une restriction ciblée en vigueur retire la capacité. Capacité inconnue :
+    erreur de programmation (`UnknownCapability`), pas un refus.
+
+    `ignore_restrictions` : réservé aux gestes qui RÉDUISENT l'exposition (mise en pause d'une offre : ADR 0011 §4.2) ou
+    qui servent à lire sans agir ; jamais pour une écriture qui expose, publie ou engage."""
     if not capabilities.context_has_capability(ctx.type, ctx.role, capability):
         raise ContextDenied(DENY_PERMISSION, MSG_FORBIDDEN)
     if ctx.type == CONTEXT_ORGANIZATION:
         holder = capabilities.Scope.of(ctx.scope_type, ctx.scope_id)
         if not capabilities.scope_allows(holder, capability, target_scope):
             raise ContextDenied(DENY_PERMISSION, MSG_FORBIDDEN)
+        if not ignore_restrictions:
+            denial = lifecycle.restriction_denial(capability, ctx.restriction_measures)
+            if denial is not None:
+                raise denial
     return ctx
 
 
 def authorize_on(
-    user, context_type, context_id, capability, allow_restricted=False, target_scope=None,
+    user, context_type, context_id, capability, allow_restricted=False, target_scope=None, ignore_restrictions=False,
 ) -> ActingContext:
     """Autorisation PAR OBJET : d'après le contexte détenteur de l'objet et le rôle réel de `user`,
     jamais d'après l'en-tête (ADR 0006, 6.4). Codes : DENY_RELATION, DENY_SECURITY, DENY_OBJECT_STATE,
@@ -211,17 +222,18 @@ def authorize_on(
         _check_organization_state(state[1], state[2], capability)
         ctx = ActingContext(
             user.pk, CONTEXT_ORGANIZATION, parsed, state[0], scope_type=state[3], scope_id=state[4],
+            restriction_measures=tuple(sorted(capabilities.parse_measures(state[2]))),
         )
     else:
         raise ContextDenied(DENY_CONTEXT, MSG_MALFORMED)
     if not allow_restricted:
         _ensure_actor_usable(user, capability)
-    return authorize(ctx, capability, target_scope=target_scope)
+    return authorize(ctx, capability, target_scope=target_scope, ignore_restrictions=ignore_restrictions)
 
 
-def can(user_id, context_type, context_id, capability, target_scope=None) -> bool:
-    """Variante sans exception d'`authorize_on` pour les autres domaines et les sérialiseurs (`target_scope` : voir
-    `authorize_on`)."""
+def can(user_id, context_type, context_id, capability, target_scope=None, ignore_restrictions=False) -> bool:
+    """Variante sans exception d'`authorize_on` pour les autres domaines et les sérialiseurs (`target_scope` et
+    `ignore_restrictions` : voir `authorize_on` et `authorize`)."""
     if user_id is None:
         return False
     # `authorize_on` n'utilise que `user.pk` (l'état du compte est relu en base par la garde).
@@ -229,7 +241,10 @@ def can(user_id, context_type, context_id, capability, target_scope=None) -> boo
     if stub.pk is None:
         return False
     try:
-        authorize_on(stub, context_type, context_id, capability, target_scope=target_scope)
+        authorize_on(
+            stub, context_type, context_id, capability, target_scope=target_scope,
+            ignore_restrictions=ignore_restrictions,
+        )
     except ContextDenied:
         # Seul un refus est un « non » ; un périmètre visé mal formé est déjà un refus (`scope_allows`), et toute autre
         # exception (capacité inconnue…) est une erreur de programmation qui doit remonter.

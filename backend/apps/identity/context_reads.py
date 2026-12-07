@@ -25,7 +25,8 @@ def get_capable_contexts(user_id, capability) -> set:
     4 requêtes (état du compte : 2 ; profil prestataire : 1 ; appartenances : 1), quel que soit le nombre d'objets
     à tester. Le compte désactivé ou sous sanction bloquante n'a aucun droit (même garde que `authorize_on`).
     Un contexte absent du résultat est refusé : organisation indisponible pour cette capacité (`organization_gate`), ancien membre, profil
-    prestataire archivé, rôle sans la capacité (ex. analyste pour `review.reply`).
+    prestataire archivé, rôle sans la capacité (ex. analyste pour `review.reply`), capacité retirée par une restriction
+    ciblée de l'organisation (ex. `review.reply` sous `REVIEW_REPLY_BLOCK`).
 
     Périmètre (ADR 0010 D3, fermé par défaut) : une appartenance limitée à une ville ou une unité figure avec un rôle
     NUL (`get_user_context_roles`), donc sans AUCUNE capacité ici, pas même `org.leave` (contrairement à
@@ -54,6 +55,8 @@ def get_capable_contexts(user_id, capability) -> set:
         if (
             capabilities.role_has_capability(role, capability)
             and capabilities.organization_gate(capability, lifecycle_status, measures) is None
+            # Restriction ciblée (contrôle 6) : une capacité retirée par une mesure n'est pas exerçable.
+            and capabilities.blocking_measure(capability, measures) is None
         ):
             result.add((CONTEXT_ORGANIZATION, organization_id))
     return result

@@ -124,7 +124,8 @@ class ContextConstantsTests(SimpleTestCase):
         self.assertEqual([c for c, _ in ALL_CONTEXT_CHOICES], ['USER', 'PROVIDER', 'ORGANIZATION'])
         self.assertEqual(
             set(DENY_CODES),
-            {'DENY_CONTEXT', 'DENY_RELATION', 'DENY_PERMISSION', 'DENY_SECURITY', 'DENY_OBJECT_STATE'},
+            {'DENY_CONTEXT', 'DENY_RELATION', 'DENY_PERMISSION', 'DENY_SECURITY', 'DENY_OBJECT_STATE',
+             'DENY_RESTRICTION'},
         )
 
     def test_context_denied_is_a_403_with_a_code_and_rejects_unknown_codes(self):
@@ -565,7 +566,7 @@ class AuditAndEventTests(TeamTestBase):
         with self.assertRaises(ValidationError):
             impose(staff, category='inconnue')
         with self.assertRaises(ValidationError):
-            impose(staff, measure='PUBLICATION_BLOCK')  # mesure ciblée : L1-19-B2
+            impose(staff, measure='MESURE_INCONNUE')  # liste fermée ; les mesures ciblées sont posables depuis L1-19-B2
         with self.assertRaises(ValidationError):
             impose(staff, required_action='SUBMIT_DOCUMENTS')  # incompatible avec la suspension totale (C1)
         self.assertBusiness('invalid_status', services.lift_all_suspensions, staff, self.org.pk, 'resolved')

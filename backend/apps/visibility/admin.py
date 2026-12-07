@@ -23,4 +23,7 @@ class RankingSettingsAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
 
 @admin.register(VisibilitySettings)
 class VisibilitySettingsAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
-    list_display = ('unique_view_retention_days',)
+    list_display = (
+        'unique_view_retention_days', 'sponsored_window_minutes', 'sponsored_max_impressions_per_window',
+        'sponsored_max_clicks_per_window', 'csv_export_min_level',
+    )

@@ -82,6 +82,11 @@ INSTALLED_APPS = [
     'apps.payments',
     'apps.moderation',
     'apps.follows',
+    'apps.events',
+    'apps.jobs',
+    'apps.tenders',
+    'apps.campaigns',
+    'apps.subscriptions',
 ]
 
 MIDDLEWARE = [
@@ -139,6 +144,7 @@ REST_FRAMEWORK = {
     # 1 derrière Nginx). Détermine l'IP lue par tous les throttles (voir .env.example).
     'NUM_PROXIES': int(os.getenv('NUM_PROXIES', '0')),
     'DEFAULT_THROTTLE_RATES': {
+        'recruitment_apply': '30/hour',  # candidature et soumission avec fichier, par utilisateur
         # Navigation générale (larges : plusieurs utilisateurs derrière une même IP mobile).
         'anon': '5000/day',
         'user': '10000/day',
@@ -307,6 +313,8 @@ MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 # servi publiquement par Nginx/le helper static() en dev). Accès uniquement via une
 # vue authentifiée réservée aux administrateurs (apps.identity).
 KYC_PRIVATE_ROOT = BASE_DIR / 'private_media' / 'kyc'
+# CV et soumissions d'appels d'offres : privés aussi (apps.common.private_files).
+PRIVATE_DOCUMENTS_ROOT = BASE_DIR / 'private_media' / 'documents'
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 

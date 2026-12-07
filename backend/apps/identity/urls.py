@@ -22,7 +22,8 @@ from .views import (
 from .views_account_blockers import AccountDeletionBlockersView
 from .views_organizations import (
     OrganizationArchiveView, OrganizationDetailView, OrganizationInternalView, OrganizationLeaveView,
-    OrganizationLimitsView, OrganizationMemberDetailView, OrganizationMembersView, OrganizationViewSet,
+    OrganizationLimitsView, OrganizationMemberDetailView, OrganizationMembersView, OrganizationRestrictionsView,
+    OrganizationViewSet,
 )
 from .views_governance import (
     OrganizationNominationAcceptView, OrganizationNominationCancelView, OrganizationNominationDeclineView,
@@ -68,6 +69,8 @@ urlpatterns = [
     path('organizations/limits/', OrganizationLimitsView.as_view(), name='organization_limits'),
     path('organizations/<uuid:pk>/', OrganizationDetailView.as_view(), name='organization_detail'),
     path('organizations/<uuid:pk>/internal/', OrganizationInternalView.as_view(), name='organization_internal'),
+    path('organizations/<uuid:pk>/restrictions/', OrganizationRestrictionsView.as_view(),
+         name='organization_restrictions'),
     path('organizations/<uuid:pk>/archive/', OrganizationArchiveView.as_view(), name='organization_archive'),
     path('organizations/<uuid:pk>/leave/', OrganizationLeaveView.as_view(), name='organization_leave'),
     path('organizations/<uuid:pk>/members/', OrganizationMembersView.as_view(), name='organization_members'),

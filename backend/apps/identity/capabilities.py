@@ -263,6 +263,21 @@ UNRESTRICTABLE_CAPABILITIES = frozenset({
     'offer.view_internal', 'offer.delete', 'contact.view_requesters', 'contact.manage_channels', 'stats.view',
 })
 
+# Entrées d'un ACHETEUR ou d'un tiers vers une organisation (ADR 0011 §6.1, contrat L1-17 §5) et mesures qui les refusent.
+# `contact` et `exchange` OUVRENT une conversation avec l'équipe : ils sont donc refusés aussi par `MESSAGING_BLOCK` ;
+# `reveal` (numéro) ne dépend que de `CONTACT_BLOCK` ; `message` (nouveau message dans une conversation déjà ouverte, C5)
+# ne dépend que de `MESSAGING_BLOCK`. Le refus est NEUTRE (`seller_contact_unavailable`) : jamais `DENY_RESTRICTION`.
+CONTACT_KIND_CONTACT = 'contact'
+CONTACT_KIND_REVEAL = 'reveal'
+CONTACT_KIND_EXCHANGE = 'exchange'
+CONTACT_KIND_MESSAGE = 'message'
+CONTACT_KIND_BLOCKING_MEASURES = {
+    CONTACT_KIND_CONTACT: frozenset({MEASURE_CONTACT_BLOCK, MEASURE_MESSAGING_BLOCK}),
+    CONTACT_KIND_EXCHANGE: frozenset({MEASURE_CONTACT_BLOCK, MEASURE_MESSAGING_BLOCK}),
+    CONTACT_KIND_REVEAL: frozenset({MEASURE_CONTACT_BLOCK}),
+    CONTACT_KIND_MESSAGE: frozenset({MEASURE_MESSAGING_BLOCK}),
+}
+
 # Capacités qui restent exerçables selon l'état (avant toute restriction ciblée), par les rôles qui les détiennent.
 CAPABILITIES_UNDER_SUSPENSION = frozenset({CAP_ORG_LEAVE, 'org.view_restrictions', 'org.archive'})
 CAPABILITIES_BY_LIFECYCLE = {
@@ -326,7 +341,8 @@ def blocked_capabilities(measures) -> frozenset:
 
 
 def blocking_measure(capability, measures):
-    """Première mesure ciblée (ordre alphabétique) qui retire cette capacité, sinon `None` (câblée en L1-19-B2)."""
+    """Première mesure ciblée (ordre alphabétique) qui retire cette capacité, sinon `None` (contrôle 6 de l'ordre,
+    `lifecycle.restriction_denial`)."""
     _check_capability(capability)
     for measure in sorted(parse_measures(measures)):
         if capability in MEASURE_BLOCKED_CAPABILITIES[measure]:

@@ -18,6 +18,7 @@ from django.db.models import Q
 from apps.common.contexts import (
     CONTEXT_ORGANIZATION, CONTEXT_PROVIDER, CONTEXT_USER, DENY_OBJECT_STATE, DENY_SECURITY, ContextDenied,
 )
+from apps.common.exception_handler import CodedAPIException
 from apps.common.utils import parse_uuid
 from apps.moderation.services import get_restricted_user_ids
 from apps.platform_core.services import publish_event
@@ -265,7 +266,8 @@ def get_contact_accounts(contexts: Iterable) -> dict:
 
 def _organizations_with_team(org_ids) -> set:
     """Organisations opérationnelles dont l'équipe a au moins un destinataire de messages (propriétaire ou administrateur
-    actif, compte actif). Une requête, quel que soit le nombre d'organisations."""
+    actif, compte actif) ET sans `CONTACT_BLOCK` (canaux de contact vides, contrat L1-17 §5). Une requête, quel que soit
+    le nombre d'organisations."""
     if not org_ids:
         return set()
     roles = [role for role in capabilities.ROLES if capabilities.role_has_capability(role, 'message.reply')]
@@ -276,6 +278,7 @@ def _organizations_with_team(org_ids) -> set:
             organization__lifecycle_status__in=capabilities.OPERATIONAL_LIFECYCLES, user__is_active=True,
         ).values_list('organization_id', 'organization__active_restriction_measures')
         if not _suspended(measures)
+        and capabilities.MEASURE_CONTACT_BLOCK not in capabilities.parse_measures(measures)
     }
 
 
@@ -366,11 +369,24 @@ def _suspended(measures) -> bool:
     return capabilities.MEASURE_FULL_SUSPENSION in capabilities.parse_measures(measures)
 
 
-def ensure_seller_context_accepts_contact(context_type, context_id) -> None:
+SELLER_CONTACT_UNAVAILABLE = "Ce vendeur ne peut pas être contacté par ce moyen pour le moment."
+
+
+def seller_contact_unavailable_error() -> CodedAPIException:
+    """Refus NEUTRE d'un acheteur (C2) : `403 {"detail", "code": "seller_contact_unavailable"}`, identique au refus d'une
+    organisation sans canal de contact (corps strictement égal : test). Ne révèle aucune mesure."""
+    return CodedAPIException(SELLER_CONTACT_UNAVAILABLE, 'seller_contact_unavailable', 403)
+
+
+def ensure_seller_context_accepts_contact(context_type, context_id, kind=capabilities.CONTACT_KIND_CONTACT) -> None:
     """Refuse les écritures d'un acheteur vers une organisation suspendue (`DENY_SECURITY`), en fermeture ou archivée
-    (`DENY_OBJECT_STATE`) : contact, échange, révélation, message. Sans effet pour un compte ou un prestataire (leur
-    visibilité passe par `seller_is_public`). Une requête. Les mesures ciblées (`CONTACT_BLOCK`, `MESSAGING_BLOCK`) et le
-    paramètre `kind` arrivent avec L1-19-B2."""
+    (`DENY_OBJECT_STATE`) : contact, échange, révélation, message. Puis les mesures ciblées (ADR 0011 §6.1, contrat L1-17
+    §5) selon `kind` (`contact`, `reveal`, `exchange`, `message` ; défaut `contact`) : `CONTACT_BLOCK` (contact, révélation,
+    échange) et `MESSAGING_BLOCK` (nouvelle conversation, nouveau message dans une conversation ouverte) donnent le refus
+    NEUTRE `403 seller_contact_unavailable`, jamais `DENY_RESTRICTION` ni `measure` (C2 : un acheteur n'est pas membre).
+    Sans effet pour un compte ou un prestataire (leur visibilité passe par `seller_is_public`). Une requête."""
+    if kind not in capabilities.CONTACT_KIND_BLOCKING_MEASURES:
+        raise ValueError(f"Nature d'entrée inconnue : {kind!r}")
     parsed = parse_uuid(context_id)
     if context_type != CONTEXT_ORGANIZATION or parsed is None:
         return
@@ -390,6 +406,8 @@ def ensure_seller_context_accepts_contact(context_type, context_id) -> None:
             "La fermeture de cette organisation est en cours." if lifecycle_status == capabilities.LIFECYCLE_CLOSING
             else "Cette organisation est archivée.",
         )
+    if capabilities.parse_measures(measures) & capabilities.CONTACT_KIND_BLOCKING_MEASURES[kind]:
+        raise seller_contact_unavailable_error()
 
 
 def get_accessible_organization_ids(user_id, capability) -> set:

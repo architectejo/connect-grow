@@ -244,7 +244,8 @@ class EventContractTests(PurgeBase):
         self.assertEqual(
             set(OutboxDelivery.objects.filter(event=event).values_list('handler', flat=True)),
             {'marketplace.purge_seller_context', 'visibility.purge_seller_context', 'reviews.purge_seller_context',
-             'follows.purge_seller_context'},
+             'follows.purge_seller_context', 'jobs.purge_account_applications',
+             'tenders.purge_seller_context'},
         )
 
     def test_user_with_provider_announces_both_contexts(self):

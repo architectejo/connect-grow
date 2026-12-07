@@ -4,9 +4,10 @@ Contrat d'idempotence (ADR 0009 §10) : un événement peut être livré plus d'
 `purpose_type` (il ignore sans erreur ce qui ne le concerne pas), vérifie le montant contre son propre objet
 et ne produit aucun second effet. Aucun appel externe dans un abonné.
 """
-from apps.platform_core.registry import subscribe
+from apps.common.utils import parse_uuid
+from apps.platform_core.registry import PermanentEventError, subscribe
 
-from . import plans_services, promotions_services
+from . import plans_services, promotions_services, services
 
 
 @subscribe('payments.payment_succeeded', name='payments.activate_plan_on_payment')
@@ -37,3 +38,17 @@ def reevaluate_plan_on_refund(event):
 @subscribe('payments.refund_changed', name='payments.reevaluate_promotion_on_refund')
 def reevaluate_promotion_on_refund(event):
     promotions_services.on_refund_changed(event.payload)
+
+
+@subscribe('events.ticket_refund_required', name='payments.open_refund_request_for_ticket')
+def open_refund_request_for_ticket(event):
+    """Billet payé devenu sans objet (annulation, places épuisées) : demande de remboursement à approuver."""
+    data = event.payload
+    payment_id = parse_uuid(data.get('payment_id'))
+    payment = services.get_payment(payment_id) if payment_id else None
+    if payment is None or payment.purpose_type != 'ticket' or str(payment.purpose_id) != data.get('order_id'):
+        raise PermanentEventError("paiement de billet inconnu")
+    services.open_refund_request(
+        payment.id, reason_code=str(data.get('reason_code') or 'event_cancelled'),
+        idempotency_key=f"ticket-refund:{data['order_id']}", requested_by_id=parse_uuid(data.get('requested_by_id')),
+    )

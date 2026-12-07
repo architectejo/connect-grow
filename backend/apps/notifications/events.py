@@ -21,6 +21,7 @@ CAP_REVIEW_REPLY = 'review.reply'
 CAP_OFFER_EDIT = 'offer.edit'
 CAP_LEAVE = identity_services.CAP_ORG_LEAVE  # détenue par tous les rôles : sert à joindre toute l'équipe
 CAP_VERIFICATION_SUBMIT = 'org.verification_submit'
+CAP_VIEW_RESTRICTIONS = 'org.view_restrictions'  # administrateurs principaux et administrateurs (ADR 0011 D4)
 
 
 def _require(payload, *keys):
@@ -467,12 +468,57 @@ def notify_organization_status(event):
     organization = _user_id(context_id)
     name = _organization_name(organization)
     title, template = _STATUS_MESSAGES[reason]
+    # Suspension : les administrateurs (`org.view_restrictions`) sont invités à lire le détail et l'action requise
+    # (ADR 0011 §7, Q33) ; les autres membres gardent le texte neutre existant.
+    detail_readers = (
+        {str(r) for r in identity_services.get_organization_recipients(organization, CAP_VIEW_RESTRICTIONS)}
+        if reason == 'suspended' else set()
+    )
     for recipient in identity_services.get_organization_recipients(organization, CAP_LEAVE):
         if str(recipient) == payload.get('actor_id'):
             continue
+        content, link = template.format(name=name), f'/organizations/{organization}'
+        if str(recipient) in detail_readers:
+            content, link = f"{content} Consultez le détail et l'action requise.", f'{link}/restrictions'
         services.notify(
-            user_id=recipient, notification_type=services.SYSTEM, title=title, content=template.format(name=name),
-            link=f'/organizations/{organization}', context=(CONTEXT_ORGANIZATION, organization),
+            user_id=recipient, notification_type=services.SYSTEM, title=title, content=content,
+            link=link, context=(CONTEXT_ORGANIZATION, organization),
+        )
+
+
+_RESTRICTION_MESSAGES = {
+    'imposed': (
+        "Restriction appliquée",
+        "Une restriction s'applique à « {name} ». Consultez le détail et l'action requise.",
+    ),
+    'updated': (
+        "Restriction mise à jour", "La restriction appliquée à « {name} » a été mise à jour. Consultez le détail.",
+    ),
+    'lifted': ("Restriction levée", "La restriction appliquée à « {name} » a été levée."),
+    'expired': ("Restriction levée", "La restriction appliquée à « {name} » a été levée."),
+}
+
+
+@subscribe('identity.organization_restriction_changed', name='notifications.notify_organization_restriction')
+def notify_organization_restriction(event):
+    """Restriction d'organisation posée, modifiée, levée ou échue (ADR 0011 §7, contrat L1-17 §2.4). Destinataires résolus
+    À LA LIVRAISON : les administrateurs (`org.view_restrictions` : administrateurs principaux et administrateurs), hors
+    auteur. Texte neutre : jamais le motif communiqué, la catégorie, la mesure, l'auteur ni la note interne (la charge utile
+    n'en contient pas). La suspension totale qui change la visibilité (`suspension_event`) est déjà annoncée à toute
+    l'équipe par `notify_organization_status` : pas de doublon ici."""
+    payload = event.payload
+    organization_id, change = _require(payload, 'organization_id', 'change')
+    organization = _user_id(organization_id)
+    if change not in _RESTRICTION_MESSAGES or payload.get('suspension_event'):
+        return
+    title, template = _RESTRICTION_MESSAGES[change]
+    content = template.format(name=_organization_name(organization))
+    for recipient in identity_services.get_organization_recipients(organization, CAP_VIEW_RESTRICTIONS):
+        if str(recipient) == payload.get('actor_id'):
+            continue
+        services.notify(
+            user_id=recipient, notification_type=services.SYSTEM, title=title, content=content,
+            link=f'/organizations/{organization}/restrictions', context=(CONTEXT_ORGANIZATION, organization),
         )
 
 

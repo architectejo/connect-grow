@@ -25,10 +25,13 @@ from apps.common.utils import parse_uuid
 
 from . import capabilities
 from .services import (
-    archive_organization, change_role, create_organization_ex, get_active_role, get_category_ids_by_organization,
+    FALLBACK_REQUIRED_ACTION, archive_organization, change_role, create_organization_ex, get_active_role,
+    get_category_ids_by_organization,
     get_internal_verification, get_organization_for_member, get_organization_governance, get_organization_limits,
-    get_verification_data, get_restriction_summary, is_name_locked, lifecycle_block, legacy_status, role_sees_origin,
-    leave_organization, list_members, public_display_name, public_organizations_queryset, remove_member,
+    get_verification_data, get_restriction_summary, is_action_realizable, is_name_locked, lifecycle_block, legacy_status,
+    role_sees_origin,
+    leave_organization, list_members, list_restrictions_for_members, presented_status, public_display_name,
+    public_organizations_queryset, remove_member,
     sole_effective_owner_id, update_organization,
 )
 from .throttles import (
@@ -248,6 +251,94 @@ class OrganizationInternalView(APIView):
     def get(self, request, pk):
         organization, role = get_organization_for_member(request.user, pk)
         return _private(Response(serialize_internal(request, organization, role)))
+
+
+def serialize_restriction(restriction, effective_measures, now):
+    """`Restriction` du contrat L1-17 §2.1 : LISTE BLANCHE stricte (règle 10). Jamais `internal_note`, `imposed_by`,
+    `lifted_by`, `source_type`, `source_id`, `lift_reason`. Divulgation limitée : `communicated_reason` nul (catégorie,
+    explication, action requise et recours restent servis). L'action requise est toujours RÉALISABLE : une action devenue
+    impossible par une mesure posée après coup est présentée comme `CONTACT_SUPPORT` (C1)."""
+    action = restriction.required_action
+    if not is_action_realizable(action, effective_measures | {restriction.measure}):
+        action = FALLBACK_REQUIRED_ACTION
+    limited = restriction.disclosure == restriction.DISCLOSURE_LIMITED
+    category = restriction.category
+    return {
+        'id': str(restriction.pk),
+        'status': presented_status(restriction, now),
+        'measure': restriction.measure,
+        'scope': {'type': restriction.scope_type, 'id': str(restriction.scope_id) if restriction.scope_id else None},
+        'category': {'code': category.code, 'label': category.label},
+        'explanation': category.explanation,
+        'communicated_reason': None if limited else (restriction.communicated_reason or None),
+        'disclosure': restriction.disclosure,
+        'since': _iso(restriction.starts_at),
+        'ends_at': _iso(restriction.ends_at),
+        'required_action': {'code': action, 'detail': (restriction.required_action_detail or None)
+                            if action == restriction.required_action else None},
+        'appeal': {'mode': restriction.appeal_mode, 'deadline': _iso(restriction.appeal_deadline)},
+        'lifted_at': _iso(restriction.lifted_at),
+    }
+
+
+RESTRICTION_SCHEMA = inline_serializer('OrganizationRestriction', {
+    'id': serializers.UUIDField(),
+    'status': serializers.ChoiceField(choices=('ACTIVE', 'LIFTED', 'EXPIRED')),
+    'measure': serializers.ChoiceField(choices=capabilities.MEASURES),
+    'scope': inline_serializer('RestrictionScope', {
+        'type': serializers.ChoiceField(choices=capabilities.SCOPE_TYPES), 'id': serializers.UUIDField(allow_null=True),
+    }),
+    'category': inline_serializer('RestrictionCategoryRef', {
+        'code': serializers.CharField(), 'label': serializers.CharField(),
+    }),
+    'explanation': serializers.CharField(),
+    'communicated_reason': serializers.CharField(allow_null=True),
+    'disclosure': serializers.ChoiceField(choices=('STANDARD', 'LIMITED')),
+    'since': serializers.DateTimeField(),
+    'ends_at': serializers.DateTimeField(allow_null=True),
+    'required_action': inline_serializer('RestrictionRequiredAction', {
+        'code': serializers.CharField(), 'detail': serializers.CharField(allow_null=True),
+    }),
+    'appeal': inline_serializer('RestrictionAppeal', {
+        'mode': serializers.CharField(), 'deadline': serializers.DateTimeField(allow_null=True),
+    }),
+    'lifted_at': serializers.DateTimeField(allow_null=True),
+})
+RESTRICTION_PAGE_SCHEMA = inline_serializer('OrganizationRestrictionPage', {
+    'count': serializers.IntegerField(),
+    'next': serializers.URLField(allow_null=True),
+    'previous': serializers.URLField(allow_null=True),
+    'results': RESTRICTION_SCHEMA,
+})
+
+
+class OrganizationRestrictionsView(APIView):
+    """`GET organizations/<uuid>/restrictions/` : détail des restrictions pour les administrateurs de l'organisation
+    (`org.view_restrictions`, contrat L1-17 §2.1). Non-membre ou organisation inexistante : `DENY_RELATION` ; autre rôle :
+    `DENY_PERMISSION` ; compte restreint : `DENY_SECURITY` ; permise sous suspension, fermeture et archivage."""
+
+    acting_context_exempt = EXEMPT_REASON
+    permission_classes = [permissions.IsAuthenticated]
+    http_method_names = ['get', 'head', 'options']
+
+    @extend_schema(
+        operation_id='organizations_restrictions_list', responses=RESTRICTION_PAGE_SCHEMA,
+        parameters=[
+            OpenApiParameter('history', bool, required=False),
+            OpenApiParameter('page', int, required=False), OpenApiParameter('page_size', int, required=False),
+        ],
+        description=(
+            "Restrictions en vigueur (ou, avec `history=true`, aussi levées et échues), effectives d'abord. Jamais de "
+            "note interne, d'auteur ni d'origine. Divulgation limitée : `communicated_reason` nul. Autre valeur de "
+            "`history` : 400 `invalid_filter`."
+        ),
+    )
+    def get(self, request, pk):
+        listing = list_restrictions_for_members(request.user, pk, history=request.query_params.get('history'))
+        paginator = StandardPagination()
+        page = paginator.paginate_queryset(listing.queryset, request, view=self)
+        results = [serialize_restriction(item, listing.measures, listing.now) for item in page]
+        return _private(paginator.get_paginated_response(results))
 
 
 class OrganizationArchiveView(APIView):

@@ -9,6 +9,7 @@ from django.db.models import Q
 from apps.common.contexts import CONTEXT_ORGANIZATION, CONTEXT_USER
 
 from .models import Notification
+from .signals import notifications_changed
 
 # Types de notification, exposés sans que l'appelant importe le modèle.
 COMMENT = Notification.NotificationType.COMMENT.value
@@ -87,4 +88,7 @@ def visible_notifications(user_id):
 
 def mark_all_read(user_id) -> int:
     """Marque comme lues toutes les notifications visibles de l'utilisateur ; renvoie leur nombre."""
-    return visible_notifications(user_id).filter(is_read=False).update(is_read=True)
+    updated = visible_notifications(user_id).filter(is_read=False).update(is_read=True)
+    if updated:
+        notifications_changed.send(sender=Notification, user_id=user_id)
+    return updated

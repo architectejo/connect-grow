@@ -9,8 +9,11 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Iterable, Optional
 
+from django.core import signing
+from django.core.cache import cache
 from django.db import transaction
 from django.db.models import F, Sum
+from django.utils.crypto import salted_hmac
 from django.utils import timezone
 
 from apps.common.contexts import CONTEXT_PROVIDER, CONTEXT_USER
@@ -19,7 +22,9 @@ from apps.moderation.services import record_audit
 from apps.platform_core.registry import PermanentEventError
 from apps.platform_core.services import publish_event
 
-from .models import DailyVisibilityCounter, OfferUniqueView, RankingSettings, VisibilitySettings
+from .models import (
+    DailySponsoredCounter, DailyVisibilityCounter, OfferUniqueView, RankingSettings, VisibilitySettings,
+)
 
 # Fenêtres de l'historique et de la tendance (CDC 3.8, 3.9).
 HISTORY_DAYS = 30
@@ -264,3 +269,126 @@ def purge_seller_context(context_type, context_id) -> int:
                 context=(context_type, parsed),
             )
     return deleted + views
+
+
+# --- Emplacements « Sponsorisé » : affichages et clics (L1-14) ----------------------------------------------------
+
+SPONSORED_IMPRESSION = 'impression'
+SPONSORED_CLICK = 'click'
+SPONSORED_EVENTS = (SPONSORED_IMPRESSION, SPONSORED_CLICK)
+_SPONSORED_SALT = 'visibility.sponsored'
+
+
+def get_visibility_settings() -> VisibilitySettings:
+    return VisibilitySettings.get_solo()
+
+
+def sponsored_token(promotion_id) -> str:
+    """Jeton signé et daté joint à un emplacement servi : seul un emplacement réellement servi peut être compté.
+    Il ne désigne que la promotion, jamais le visiteur."""
+    return signing.dumps(str(promotion_id), salt=_SPONSORED_SALT)
+
+
+def read_sponsored_token(token):
+    """UUID de la promotion, ou None si le jeton est illisible, falsifié ou périmé."""
+    if not isinstance(token, str) or len(token) > 300:
+        return None
+    max_age = get_visibility_settings().sponsored_window_minutes * 60
+    try:
+        return parse_uuid(signing.loads(token, salt=_SPONSORED_SALT, max_age=max_age))
+    except signing.BadSignature:
+        return None
+
+
+def record_sponsored_event(promotion_id, event: str, client_ident: str, day: Optional[date] = None) -> bool:
+    """Compte un affichage ou un clic. Renvoie True s'il est compté. L'appelant a déjà vérifié le jeton et que la
+    promotion est diffusée.
+
+    Anti-gonflage : `client_ident` (adresse IP) n'est jamais enregistré ; son empreinte à clé secrète ne vit que dans
+    le cache, le temps de la fenêtre réglée en back-office. Un clic n'est compté que si un affichage de la même
+    promotion a été reçu de la même adresse dans la fenêtre."""
+    if event not in SPONSORED_EVENTS:
+        raise ValueError(f"Événement sponsorisé inconnu : {event}")
+    row = get_visibility_settings()
+    ttl = row.sponsored_window_minutes * 60
+    digest = salted_hmac(_SPONSORED_SALT, str(client_ident), algorithm='sha256').hexdigest()[:32]
+    base = f'sponsored:{promotion_id}:{digest}'
+    if event == SPONSORED_CLICK:
+        if not cache.get(f'{base}:seen'):
+            return False
+        limit, field = row.sponsored_max_clicks_per_window, 'clicks'
+    else:
+        cache.set(f'{base}:seen', 1, ttl)
+        limit, field = row.sponsored_max_impressions_per_window, 'impressions'
+    key = f'{base}:{field}'
+    cache.add(key, 0, ttl)
+    try:
+        count = cache.incr(key)
+    except ValueError:  # clé expirée entre les deux appels (ou cache inactif)
+        count = 1
+    if count > limit:
+        return False
+    with transaction.atomic():
+        counter, _ = DailySponsoredCounter.objects.get_or_create(
+            promotion_id=promotion_id, date=day or timezone.localdate(),
+        )
+        DailySponsoredCounter.objects.filter(pk=counter.pk).update(**{field: F(field) + 1})
+    return True
+
+
+def get_sponsored_series(promotion_ids: Iterable, start: date, end: date) -> dict:
+    """`{jour: (affichages, clics)}` cumulés des promotions, bornes incluses."""
+    rows = (
+        DailySponsoredCounter.objects.filter(promotion_id__in=list(promotion_ids), date__gte=start, date__lte=end)
+        .values('date').annotate(i=Sum('impressions'), c=Sum('clicks')).order_by('date')
+    )
+    return {row['date']: (row['i'], row['c']) for row in rows}
+
+
+def get_sponsored_totals(promotion_ids: Iterable, start: date, end: date) -> dict:
+    """`{promotion_id: (affichages, clics)}` sur la période, en une requête."""
+    rows = (
+        DailySponsoredCounter.objects.filter(promotion_id__in=list(promotion_ids), date__gte=start, date__lte=end)
+        .values('promotion_id').annotate(i=Sum('impressions'), c=Sum('clicks')).order_by('promotion_id')
+    )
+    return {row['promotion_id']: (row['i'], row['c']) for row in rows}
+
+
+def set_sponsored_history(promotion_id, rows: Iterable) -> int:
+    """Fixe des compteurs `(jour, affichages, clics)` : réservé aux données de démonstration. Sans effet si la
+    promotion a déjà des compteurs."""
+    if DailySponsoredCounter.objects.filter(promotion_id=promotion_id).exists():
+        return 0
+    created = DailySponsoredCounter.objects.bulk_create([
+        DailySponsoredCounter(promotion_id=promotion_id, date=day, impressions=impressions, clicks=clicks)
+        for day, impressions, clicks in rows
+    ])
+    return len(created)
+
+
+# --- Séries des compteurs (graphiques, L1-14) ---------------------------------------------------------------------
+
+def _counters(offer_id=None, seller=None):
+    if (offer_id is None) == (seller is None):
+        raise ValueError("Indiquer une offre OU un contexte vendeur.")
+    if offer_id is not None:
+        return DailyVisibilityCounter.objects.filter(offer_id=offer_id)
+    return DailyVisibilityCounter.objects.filter(seller_context_type=seller[0], seller_context_id=seller[1])
+
+
+def get_counter_series(start: date, end: date, *, offer_id=None, seller=None) -> dict:
+    """`{jour: {'views', 'shares', 'contacts'}}` d'une offre ou d'un contexte vendeur, bornes incluses."""
+    rows = (
+        _counters(offer_id, seller).filter(date__gte=start, date__lte=end)
+        .values('date').annotate(v=Sum('views'), s=Sum('shares'), c=Sum('contacts')).order_by('date')
+    )
+    return {row['date']: {'views': row['v'], 'shares': row['s'], 'contacts': row['c']} for row in rows}
+
+
+def get_top_offers(seller, start: date, end: date, limit: int = 5) -> list:
+    """`(offer_id, vues, contacts)` des offres les plus vues d'un contexte vendeur sur la période."""
+    rows = (
+        _counters(seller=seller).filter(date__gte=start, date__lte=end)
+        .values('offer_id').annotate(v=Sum('views'), c=Sum('contacts')).order_by('-v', '-c', 'offer_id')[:limit]
+    )
+    return [(row['offer_id'], row['v'], row['c']) for row in rows]

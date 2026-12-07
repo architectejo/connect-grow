@@ -392,6 +392,9 @@ class VerificationRulesTests(RecetteBase):
         from apps.common.tests_privacy import iter_routes
         names = [str(pattern) for pattern in iter_routes()]
         offenders = [n for n in names if any(w in n.lower() for w in ('plan', 'subscription', 'upgrade', 'buy-badge'))]
+        # DEMO-H : les abonnements aux services (`/subscriptions/`) sont des formules de PRESTATAIRES payées par des
+        # abonnés ; elles n'ouvrent ni rôle ni vérification (aucun import d'`identity` en écriture, voir leurs tests).
+        offenders = [n for n in offenders if not n.startswith('api/v1/subscriptions/')]
         # L1-11 (DEMO-C) : seul le catalogue public des plans existe, et il est en LECTURE SEULE ; il n'écrit ni rôle ni
         # pièce (étanchéité d'un achat : `apps.payments.tests_plans.EntitlementIsNotAPermissionTests`).
         self.assertEqual(offenders, ['api/v1/entitlements/plans/'], offenders)

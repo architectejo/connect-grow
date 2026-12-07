@@ -1,0 +1,186 @@
+# DEMO-D : contrat d'API Événements, calendrier et billetterie QR
+
+Références : CDC v1.2 §3.10 (EVT-001, 004 à 007), §3.14 ; règles 6 à 10 et 12 de `CLAUDE.md` ; ADR 0003 et 0009.
+Préfixe : `/api/v1/events/`. Dates ISO 8601 avec décalage. Montants en chaînes décimales (`"15.00"`), toujours avec leur devise (`USD` ou `CDF`). Identifiants : UUID.
+
+## 1. Droits
+
+| Action | Qui |
+| --- | --- |
+| Liste, calendrier, fiche, `.ics` | public (sans jeton) |
+| Acheter un billet, mes commandes, mes billets | compte connecté, à titre personnel (`X-Context` ignoré) |
+| Créer un événement | contexte actif `ORGANIZATION` (propriétaire, administrateur, éditeur) ou `PROVIDER` |
+| Modifier, reporter, types de billets | mêmes rôles, d'après le contexte détenteur de l'événement |
+| Annuler, contrôler les entrées | mêmes rôles (permis même si la publication de l'organisation est bloquée) |
+| Lire mes événements, le bilan | membres sauf `MEMBER` ; recettes : propriétaire, administrateur, prestataire |
+
+Un tiers qui vise un événement par une route `manage/` reçoit `404`. Un rôle insuffisant reçoit `403 DENY_PERMISSION`.
+
+## 2. Statuts (indépendants, règle 8)
+
+| Objet | Statuts |
+| --- | --- |
+| Événement | `DRAFT`, `PUBLISHED`, `POSTPONED` (reporté, toujours en vente), `CANCELLED` |
+| Commande | `PENDING_PAYMENT`, `CONFIRMED`, `CANCELLED`, `EXPIRED` ; `status_reason` : `payment_closed`, `reservation_elapsed`, `event_cancelled`, `event_ended`, `sold_out`, `refunded` |
+| Billet | `VALID`, `USED`, `CANCELLED` |
+| Paiement, remboursement | ceux de `payments` (inchangés) |
+
+Transitions de commande : `PENDING_PAYMENT` vers `CONFIRMED` (webhook signé), `CANCELLED` ou `EXPIRED` ; `CONFIRMED` vers `CANCELLED` ; `EXPIRED` ou `CANCELLED` vers `CONFIRMED` seulement si un paiement confirmé arrive tard et qu'il reste des places (sinon `refund_requested = true`).
+
+## 3. Objets JSON
+
+### 3.1 `EventCard`
+```json
+{
+  "id": "uuid", "title": "Concert", "status": "PUBLISHED",
+  "starts_at": "2026-12-20T18:00:00+01:00", "ends_at": "2026-12-20T22:00:00+01:00",
+  "city": {"id": "uuid", "name": "Kinshasa"},
+  "commune": {"id": "uuid", "name": "Gombe"},
+  "venue_name": "Salle Démo", "image": "https://.../x.webp",
+  "organizer": {"type": "ORGANIZATION", "id": "uuid", "display_name": "Démo Scène Events", "photo": null},
+  "is_free": false,
+  "price_from": [{"currency": "USD", "amount": "10.00"}],
+  "sold_out": false
+}
+```
+`commune`, `image`, `organizer.photo` peuvent être `null`. `price_from` est vide pour un événement gratuit.
+
+### 3.2 `EventDetail` = `EventCard` plus
+```json
+{
+  "description": "…", "address": "Avenue Exemple 1",
+  "previous_starts_at": null, "cancellation_message": "",
+  "ticketing_available": true,
+  "ticket_types": [{
+    "id": "uuid", "name": "Standard", "description": "", "price": "10.00", "currency": "USD", "is_free": false,
+    "remaining": 97, "sold_out": false, "max_per_order": 5,
+    "sales_start": null, "sales_end": null, "on_sale": true
+  }]
+}
+```
+Un événement sans type de billet est en entrée libre (`ticket_types: []`, `is_free: true`).
+
+### 3.3 `Ticket` (visible du seul détenteur)
+```json
+{
+  "id": "uuid", "code": "TKT-7KQ2M9XA", "status": "VALID",
+  "event": {"id": "uuid", "title": "…", "status": "PUBLISHED", "starts_at": "…", "ends_at": "…", "venue_name": "…"},
+  "ticket_type": {"id": "uuid", "name": "Standard"},
+  "qr_token": "CPT1.<32 hex>.<signature>",
+  "issued_at": "…", "checked_in_at": null
+}
+```
+`qr_token` est la chaîne à encoder telle quelle dans le QR code (le front dessine l'image). Il ne contient aucune donnée personnelle. Il vaut `null` si le billet est `CANCELLED`.
+
+### 3.4 `Order`
+```json
+{
+  "id": "uuid", "status": "PENDING_PAYMENT", "status_reason": "", "refund_requested": false,
+  "event": {"id": "uuid", "title": "…", "status": "PUBLISHED", "starts_at": "…", "ends_at": "…", "venue_name": "…"},
+  "ticket_type": {"id": "uuid", "name": "Standard"},
+  "quantity": 2, "unit_price": "10.00", "total_amount": "20.00", "currency": "USD",
+  "reserved_until": "…", "created_at": "…",
+  "payment": null,
+  "tickets": []
+}
+```
+`payment` : objet paiement de `payments` (`status`, `is_final`, `is_paid`, `receipt`, `msisdn_masked`…) ; `null` pour un billet gratuit. `tickets` : liste de `Ticket`, vide tant que la commande n'est pas `CONFIRMED` une première fois. Aucun frais ni commission plateforme.
+
+## 4. Routes publiques
+
+Toutes les listes paginées : `{count, next, previous, results}`, `?page=`, `?page_size=`.
+
+| Route | Paramètres | Réponse |
+| --- | --- | --- |
+| `GET /events/` | `city` (UUID ou slug), `commune`, `month` (`AAAA-MM`), `when` (`upcoming` par défaut, `past`), `free` (`true`/`false`), `organizer_type` + `organizer_id` | page de `EventCard`, par date |
+| `GET /events/calendar/` | `city` (obligatoire), `month` (mois courant par défaut), `commune`, `free` | voir ci-dessous (non paginé) |
+| `GET /events/<id>/` | | `EventDetail` ; `404` pour un brouillon ou un organisateur non public |
+| `GET /events/<id>/ics/` | | fichier `text/calendar` (« Ajouter à mon agenda ») |
+
+```json
+{"city": {"id": "uuid", "name": "Kinshasa"}, "month": "2026-12", "timezone": "Africa/Kinshasa", "count": 3,
+ "days": [{"date": "2026-12-20", "events": ["EventCard"]}]}
+```
+Seuls les jours avec au moins un événement figurent ; un événement de plusieurs jours apparaît sur chacun ; `count` compte les événements distincts (200 au plus). Les événements annulés sont absents des listes (leur fiche reste lisible).
+
+## 5. Achat et billets (connecté)
+
+### `POST /events/<id>/orders/`
+En-tête `Idempotency-Key` obligatoire (8 à 100 caractères `A-Za-z0-9_:.-`) ; la réutiliser pour toute nouvelle tentative du même achat.
+```json
+{"ticket_type_id": "uuid", "quantity": 2, "payment": {"method": "MPESA", "msisdn": "+243XXXXXXXXX"}}
+```
+Billet gratuit : sans `payment`. Un montant envoyé par le client est refusé.
+Réponse `201` (`200` avec `Idempotent-Replayed: true` au rejeu) : `Order`.
+- gratuit : `CONFIRMED`, billets présents ;
+- payant : `PENDING_PAYMENT` ; relire `GET /events/orders/<id>/` jusqu'à `CONFIRMED` ou `CANCELLED`. L'interface ne déclare jamais le succès (règle 7). Les places sont réservées jusqu'à `reserved_until` (15 min).
+
+| Statut | `code` | Cas |
+| --- | --- | --- |
+| 400 | `idempotency_key_required`, `amount_not_accepted`, ou erreurs de champ | |
+| 403 | `DENY_SECURITY` | compte restreint |
+| 404 | `not_found` | événement ou type de billet inconnu |
+| 409 | `event_not_on_sale` | annulé ou terminé |
+| 409 | `sales_closed` | hors période de vente ou type désactivé |
+| 409 | `sold_out` | avec `remaining` |
+| 409 | `ticket_limit_reached` | gratuit : plafond par compte |
+| 409 | `too_many_pending_orders` | trop de commandes en attente |
+| 409 | `idempotency_conflict` | clé réutilisée pour une autre demande |
+| 503 | `ticketing_disabled`, `payments_disabled` | interrupteurs |
+
+### Lecture
+| Route | Réponse |
+| --- | --- |
+| `GET /events/orders/` | page de `Order` (les miennes) |
+| `GET /events/orders/<id>/` | `Order` ; `404` si ce n'est pas la mienne |
+| `GET /events/tickets/` (`?event=<id>`, `?status=`) | page de `Ticket` |
+| `GET /events/tickets/<id>/` | `Ticket` ; `404` si ce n'est pas le mien |
+
+## 6. Organisateur (`/events/manage/`)
+
+### `ManagedEvent` = `EventDetail` plus
+`published_at`, `cancelled_at`, et dans chaque type de billet : `quota`, `sold`, `held`, `is_active`.
+
+| Route | Corps | Réponse |
+| --- | --- | --- |
+| `GET manage/` (`?status=`) | | page de `ManagedEvent` du contexte actif (`X-Context`) |
+| `POST manage/` | JSON ou multipart : `title` (5 à 150), `description` (10 à 5000), `city_id`, `commune_id?`, `venue_name`, `address?`, `starts_at`, `ends_at`, `image?` | `201`, `DRAFT` |
+| `GET manage/<id>/` | | `ManagedEvent` |
+| `PATCH manage/<id>/` | mêmes champs, partiels. Après publication, `starts_at`, `ends_at` et `city_id` sont refusés (utiliser le report) | `ManagedEvent` |
+| `POST manage/<id>/publish/` | | `ManagedEvent` |
+| `POST manage/<id>/postpone/` | `{"starts_at": "…", "ends_at": "…"}` | `ManagedEvent` `POSTPONED` ; détenteurs notifiés, billets conservés |
+| `POST manage/<id>/cancel/` | `{"message": "…"}` (public, 500 au plus) | `ManagedEvent` `CANCELLED` ; billets invalidés, demandes de remboursement ouvertes (aucun argent remboursé automatiquement) |
+| `POST manage/<id>/ticket-types/` | `name`, `description?`, `price`, `currency`, `quota`, `max_per_order?`, `sales_start?`, `sales_end?` | `201`, `ManagedEvent` |
+| `PATCH manage/<id>/ticket-types/<type_id>/` | mêmes champs partiels, `is_active` ; `price` et `currency` figés dès la première commande | `ManagedEvent` |
+| `POST manage/<id>/check-in/` | `{"token": "<contenu du QR>"}` | voir §7 |
+| `GET manage/<id>/summary/` | | voir ci-dessous |
+
+```json
+{"event_id": "uuid",
+ "ticket_types": [{"id": "uuid", "name": "Standard", "quota": 100, "sold": 3, "held": 0, "remaining": 97, "checked_in": 1}],
+ "totals": {"issued": 3, "checked_in": 1, "attendance_rate": 0.33},
+ "revenue": [{"currency": "USD", "amount": "30.00"}]}
+```
+`revenue` : ventes brutes des commandes confirmées ; `null` pour un éditeur ou un analyste. Aucune liste nominative des participants.
+
+Erreurs : `403 organizer_context_required` (contexte personnel) ; `409` `organizer_not_public`, `event_not_editable`, `event_not_publishable`, `event_not_postponable`, `event_not_cancellable`, `ticket_type_locked`, `quota_below_committed`, `ticket_type_limit_reached` ; `400` erreurs de champ.
+
+## 7. Contrôle des entrées
+
+`200` :
+```json
+{"result": "accepted", "ticket": {"code": "TKT-7KQ2M9XA", "ticket_type": "Standard", "status": "USED", "checked_in_at": "…"}}
+```
+| Statut | `code` | Corps en plus |
+| --- | --- | --- |
+| 400 | `ticket_invalid` | QR falsifié, illisible ou d'un autre événement |
+| 409 | `ticket_already_used` | `first_scanned_at`, `ticket_code`, `ticket_type` |
+| 409 | `ticket_cancelled` | `ticket_code`, `ticket_type` |
+
+## 8. Réglages (back-office)
+
+`EventsSettings` : `ticketing_enabled`, `reservation_minutes` (15), `max_tickets_per_order` (10), `max_pending_orders` (3), `max_ticket_types` (10). La vente payante exige aussi l'interrupteur `ticket` de `payments` (éteint par défaut, allumé par `seed_demo`) et un fournisseur capable de reverser directement au bénéficiaire (seul le faux fournisseur le simule aujourd'hui).
+
+## 9. Hors périmètre de cette démo
+
+Catégories d'événements, lien en ligne, événement privé, vues semaine, image QR / PDF / e-mail côté serveur, contrôle hors ligne, membres désignés au contrôle, corbeille.

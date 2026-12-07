@@ -73,6 +73,19 @@ Connexion par e-mail, mot de passe commun.
 7. **Achat d'une promotion en direct** (`demo.gerant.auto`) : « Promouvoir » depuis une offre, numéro de test terminé par `0001` (succès) ou `0002` (échec), par exemple `+243000000001` ; suivre le paiement jusqu'à la confirmation.
 8. **Plans** (`/plans`) : prix et quotas **de démonstration**, non validés par le client.
 
+## Messagerie et notifications en direct
+
+`python manage.py runserver 8000` lance **Daphne** : il sert à la fois l'API et les WebSocket (`/ws/messaging/`, `/ws/notifications/`). Rien d'autre à installer ni à configurer (pas de Redis). À la ligne de démarrage, vérifier la mention « Starting ASGI/Daphne ».
+
+Scénario (deux navigateurs, ou une fenêtre privée) :
+
+1. Fenêtre A : `demo.alice`, ouvrir une offre de « Démo Fleuve Informatique », envoyer un message, puis aller sur `/messages` et ouvrir la conversation.
+2. Fenêtre B : `demo.gerant.tech`, choisir le contexte de l'organisation, ouvrir `/messages` : répondre. La réponse apparaît chez Alice **sans recharger**, sous le nom de l'organisation ; la pastille des messages et la cloche se mettent à jour.
+3. `demo.admin.tech` voit la même boîte d'équipe (un message lu par un membre est lu pour l'équipe). `demo.editeur.tech` et `demo.analyste.tech` n'y ont pas accès.
+4. Repli : arrêter puis relancer le serveur ; le bandeau « Réception en direct indisponible » s'affiche, puis la connexion revient seule. Sans WebSocket, la conversation s'actualise toutes les 5 s.
+
+Limites : **une seule instance** de serveur (couche de diffusion en mémoire) ; ce qui est créé par un autre processus (commande cron, `fake_provider_deliver`) n'est pas poussé en direct, il apparaît à l'actualisation périodique.
+
 ## 6. Limites à connaître
 
 - Aucun badge de vérification n'est semé (il faudrait des pièces et une décision du personnel). Ne pas le promettre à partir de ces données.

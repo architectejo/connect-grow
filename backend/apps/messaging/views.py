@@ -1,6 +1,10 @@
 from django.db import models
 from django.db.models import OuterRef, Subquery
+from drf_spectacular.utils import extend_schema, inline_serializer
 from rest_framework import permissions, serializers, viewsets
+from rest_framework.decorators import action
+from rest_framework.exceptions import NotFound
+from rest_framework.response import Response
 
 from apps.common.contexts import CONTEXT_ORGANIZATION
 from apps.common.pagination import OptionalPagination
@@ -53,6 +57,19 @@ class ConversationViewSet(ActingContextMixin, viewsets.ReadOnlyModelViewSet):
             )
             .order_by('-updated_at')
         )
+
+    @extend_schema(
+        request=None,
+        responses=inline_serializer('ConversationReadResult', {'marked': serializers.IntegerField()}),
+    )
+    @action(detail=True, methods=['post'])
+    def read(self, request, pk=None):
+        """Marque lus les messages de l'autre côté (accès par objet, comme le détail)."""
+        try:
+            marked = services.mark_conversation_read(self.get_object(), request.user)
+        except services.ConversationAccessDenied:
+            raise NotFound("Conversation introuvable.")
+        return Response({'marked': marked})
 
 
 class MessageViewSet(ActingContextMixin, ActionScopedThrottleMixin, viewsets.ModelViewSet):

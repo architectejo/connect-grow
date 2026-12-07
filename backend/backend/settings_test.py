@@ -62,6 +62,7 @@ _TEST_STORAGE = tempfile.mkdtemp(prefix='connecteplus-tests-')
 atexit.register(shutil.rmtree, _TEST_STORAGE, ignore_errors=True)  # supprimé en fin de run
 KYC_PRIVATE_ROOT = type(KYC_PRIVATE_ROOT)(_TEST_STORAGE) / 'kyc'  # noqa: F405
 MEDIA_ROOT = os.path.join(_TEST_STORAGE, 'media')
+PRIVATE_DOCUMENTS_ROOT = type(KYC_PRIVATE_ROOT)(_TEST_STORAGE) / 'documents'  # noqa: F405
 
 # Cache factice : aucune limitation de débit (throttle) ne s'accumule d'un test à l'autre.
 # Les tests de throttling activent un cache mémoire avec @override_settings(CACHES=...).

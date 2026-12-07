@@ -296,6 +296,11 @@ def _authorize_member(actor, organization, capability, state_exempt_read=False) 
         raise ContextDenied(DENY_PERMISSION, "Votre rôle ne permet pas cette action.")
     if not capabilities.scope_allows(membership_scope(membership), capability):
         raise ContextDenied(DENY_PERMISSION, "Votre périmètre ne permet pas cette action.")
+    if not state_exempt_read:
+        # Contrôle 6 : restriction ciblée (`DENY_RESTRICTION`), APRÈS le rôle et le périmètre (ADR 0011 §4.2).
+        denial = lifecycle.restriction_denial(capability, organization.active_restriction_measures)
+        if denial is not None:
+            raise denial
     return membership
 
 

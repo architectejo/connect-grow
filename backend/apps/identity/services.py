@@ -61,8 +61,10 @@ from .lifecycle import (  # noqa: F401
     legacy_status, lifecycle_block, lifecycle_origin, role_sees_origin,
 )
 from .restrictions import (  # noqa: F401
-    IMPOSE_PERMISSION, LIFT_PERMISSION, expire_organization_restrictions, get_restriction_summary, impose_restriction,
-    lift_all_suspensions, lift_restriction, sync_restriction_summaries,
+    FALLBACK_REQUIRED_ACTION, IMPOSE_PERMISSION, LIFT_PERMISSION, expire_organization_restrictions,
+    get_restriction_summary, impose_restriction, impose_system_restriction, is_action_realizable, lift_all_suspensions,
+    lift_restriction, lift_system_restrictions, list_restrictions_for_members, presented_status,
+    sync_restriction_summaries, update_restriction_disclosure,
 )
 
 # Vérification des organisations (ADR 0006, A6, 9.4) : façade publique.

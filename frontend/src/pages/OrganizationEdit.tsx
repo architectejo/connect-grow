@@ -1,3 +1,4 @@
+import { GeoPointBlock } from "@/components/geo/GeoPointBlock";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Controller, useForm } from "react-hook-form";
@@ -309,6 +310,12 @@ function EditForm({ org }: { org: OrganizationInternal }) {
           </Button>
         </div>
       </form>
+
+      {org.capabilities.includes("org.edit_profile") && (
+        <div className="mt-6 max-w-2xl">
+          <GeoPointBlock kind="organization" id={org.id} />
+        </div>
+      )}
 
       <AlertDialog open={leaveOpen} onOpenChange={setLeaveOpen}>
         <AlertDialogContent>

@@ -68,6 +68,8 @@ export default defineConfig(({ mode }) => ({
         ],
       },
       workbox: {
+        // Notifications push (L1-08) : événements push et notificationclick
+        importScripts: ["push-sw.js"],
         // Préchargement limité à la coquille de l'application et aux pages les plus visitées :
         // les autres pages sont mises en cache à leur première ouverture (forfaits limités, CDC 2.2).
         globPatterns: [

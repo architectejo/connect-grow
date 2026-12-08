@@ -18,6 +18,7 @@ import { AppShell } from "@/components/layout/AppShell";
 import { RequireAuth } from "@/components/layout/AccountShell";
 import { CommuneSelect } from "@/components/common/CommuneSelect";
 import { AccessDenied, ErrorState, PostCard } from "@/components/common";
+import { GeoPointBlock } from "@/components/geo/GeoPointBlock";
 import { errorProps, Field, FormAlert } from "@/components/auth/FormFields";
 import { MAX_PHOTOS, PhotoPicker, photoSrc, type EditorPhoto } from "@/components/post-editor/PhotoPicker";
 import { useTranslation } from "react-i18next";
@@ -717,6 +718,9 @@ function PostEditorForm({ post }: { post?: Post }) {
             </Field>
           </section>
         )}
+
+        {/* Position approximative : seulement pour une offre existante (le serveur la rattache à l'offre publiée) */}
+        {step === 2 && post && <GeoPointBlock kind="offer" id={post.id} />}
 
         {step === 3 && (
           <section className="grid gap-6 md:grid-cols-[260px_1fr]">

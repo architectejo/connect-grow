@@ -92,7 +92,7 @@ describe("Page publique d'une organisation", () => {
     renderPage();
     expect(await screen.findByRole("heading", { level: 1, name: "Atelier Tech Kinshasa" })).toBeInTheDocument();
     expect(screen.getByText("12 abonnés")).toBeInTheDocument();
-    expect(screen.getByText("RCCM vérifié")).toBeInTheDocument();
+    expect(screen.getByText("Existence juridique vérifiée (RCCM)")).toBeInTheDocument();
     expect(await screen.findByText("Nouveauté de la semaine")).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "Suivre Atelier Tech Kinshasa" })).toBeInTheDocument();
     // Pas de formulaire de publication sans la capacité, pas de score de confiance

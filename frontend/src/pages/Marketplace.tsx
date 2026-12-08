@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, Navigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { useInView } from "react-intersection-observer";
-import { ArrowUpDown, Plus, Search, SearchX, SlidersHorizontal, X } from "lucide-react";
+import { ArrowUpDown, MapPinOff, Plus, Search, SearchX, SlidersHorizontal, X } from "lucide-react";
 import type { SellerContextType } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -14,17 +14,30 @@ import { ActiveFilters } from "@/components/marketplace/ActiveFilters";
 import { FiltersPanel } from "@/components/marketplace/FiltersPanel";
 import { usePostFilters } from "@/components/marketplace/use-post-filters";
 import { useDebouncedCallback } from "@/hooks/use-debounced-callback";
+import { NearMeControl } from "@/components/geo/NearMeControl";
+import { useNearMe } from "@/hooks/use-near-me";
+import { geoErrorKind } from "@/lib/geo";
 import { useCategories, usePostSearch, useToggleFavorite } from "@/hooks/use-marketplace";
 import { isRateLimited, rateLimitMessage } from "@/lib/errors";
 import { sellerPath } from "@/lib/post";
-import { DEFAULT_SORT, POST_SORTS, SEARCH_PAGE_SIZE, searchErrorMessage } from "@/lib/search";
+import { DEFAULT_SORT, DISTANCE_SORT, POST_SORTS, SEARCH_PAGE_SIZE, searchErrorMessage } from "@/lib/search";
 import { cn } from "@/lib/utils";
 
 const SEARCH_DEBOUNCE = 400;
 
 const Marketplace = () => {
   const { t } = useTranslation();
-  const { filters, setFilters, resetFilters, activeCount } = usePostFilters();
+  const { filters: urlFilters, setFilters, resetFilters, activeCount } = usePostFilters();
+  const nearMe = useNearMe();
+  // « Près de moi » : coordonnées gardées en mémoire (jamais dans l'URL). Sans position, le tri « distance » n'a pas de sens.
+  const filters = useMemo(
+    () => ({
+      ...urlFilters,
+      ...(nearMe.near ? { near: nearMe.near, radius_km: nearMe.radiusKm } : {}),
+      ...(!nearMe.near && urlFilters.sort === "distance" ? { sort: undefined } : {}),
+    }),
+    [urlFilters, nearMe.near, nearMe.radiusKm],
+  );
   const { data: categories = [] } = useCategories();
   const { data, isLoading, isError, error, isFetching, refetch, hasNextPage, fetchNextPage, isFetchingNextPage, isFetchNextPageError } =
     usePostSearch(filters);
@@ -79,8 +92,10 @@ const Marketplace = () => {
       ? selectedCategory.name
       : t("marketplace.allPosts");
   const hasRefinements = activeCount > 0 || !!filters.search;
-  const sort = filters.sort || DEFAULT_SORT;
-  const invalidFilters = isError ? searchErrorMessage(error) : null;
+  const sort = filters.sort || (nearMe.near ? DISTANCE_SORT.value : DEFAULT_SORT);
+  const sortOptions = nearMe.near ? [DISTANCE_SORT, ...POST_SORTS.filter((option) => option.value !== DEFAULT_SORT)] : POST_SORTS;
+  const geoError = isError ? geoErrorKind(error) : null;
+  const invalidFilters = isError && !geoError ? searchErrorMessage(error) : null;
   const priceSortWithoutCurrency =
     (sort === "price_asc" || sort === "price_desc") && !filters.currency && !filters.price_min && !filters.price_max;
 
@@ -169,7 +184,7 @@ const Marketplace = () => {
               </span>
             </SelectTrigger>
             <SelectContent className="rounded-xl">
-              {POST_SORTS.map((option) => (
+              {sortOptions.map((option) => (
                 <SelectItem key={option.value} value={option.value}>
                   {t(option.labelKey)}
                 </SelectItem>
@@ -177,6 +192,10 @@ const Marketplace = () => {
             </SelectContent>
           </Select>
         </div>
+      </div>
+
+      <div className="mt-3">
+        <NearMeControl nearMe={nearMe} idPrefix="market-near" />
       </div>
 
       {/* Catégories en accès rapide */}
@@ -240,6 +259,23 @@ const Marketplace = () => {
                 }
               />
             </div>
+          ) : geoError ? (
+            <div role="alert">
+              <EmptyState
+                icon={MapPinOff}
+                title={t(geoError === "consent_required" ? "geo.listError.consentTitle" : "marketplace.invalidTitle")}
+                description={t(`geo.listError.${geoError === "consent_required" ? "consentText" : geoError === "near_required" ? "nearRequired" : geoError === "invalid_radius" ? "invalidRadius" : "invalidCoordinates"}`)}
+                action={
+                  geoError === "consent_required" ? (
+                    <Button onClick={nearMe.openConsent}>{t("geo.listError.consentAction")}</Button>
+                  ) : (
+                    <Button variant="outline" onClick={() => { nearMe.clear(); setFilters({ sort: undefined }); }}>
+                      {t("common.reset")}
+                    </Button>
+                  )
+                }
+              />
+            </div>
           ) : isError && posts.length === 0 ? (
             <ErrorState
               description={isRateLimited(error) ? rateLimitMessage(error) : undefined}
@@ -250,7 +286,7 @@ const Marketplace = () => {
             <EmptyState
               icon={SearchX}
               title={t("marketplace.emptyTitle")}
-              description={hasRefinements ? t("marketplace.emptyFiltered") : t("marketplace.emptyNone")}
+              description={nearMe.near ? `${t("geo.empty")} ${t("geo.onlyLocated")}` : hasRefinements ? t("marketplace.emptyFiltered") : t("marketplace.emptyNone")}
               action={
                 hasRefinements ? (
                   <Button variant="outline" onClick={reset}>

@@ -5,6 +5,7 @@ import type {
   ClosureResponse,
   NameChangeBody,
   NameChangeRequest,
+  OrganizationBadges,
   OrganizationInternal,
   OrganizationKycDocument,
   OrganizationLimits,
@@ -12,6 +13,7 @@ import type {
   OrganizationVerification,
   Paginated,
   Uuid,
+  VerificationDecision,
 } from "@/api/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { invalidateContexts } from "@/hooks/use-contexts";
@@ -26,6 +28,8 @@ export const organizationKeys = {
   internal: (id: Uuid) => [...organizationKeys.all, "internal", id] as const,
   verification: (id: Uuid) => [...organizationKeys.all, "verification", id] as const,
   documents: (id: Uuid) => [...organizationKeys.all, "documents", id] as const,
+  badges: (id: Uuid) => [...organizationKeys.all, "badges", id] as const,
+  history: (id: Uuid) => [...organizationKeys.all, "verification-history", id] as const,
   restrictions: (id: Uuid, history: boolean) => [...organizationKeys.all, "restrictions", id, history ? "history" : "active"] as const,
   nameChanges: (id: Uuid) => [...organizationKeys.all, "name-changes", id] as const,
 };
@@ -199,6 +203,30 @@ export function useOrganizationDocuments(id: Uuid | undefined, { enabled = true 
     queryFn: async () => unwrapList<OrganizationKycDocument>((await apiClient.get<Paginated<OrganizationKycDocument>>(`${BASE}${id}/kyc/documents/`)).data),
     enabled: !!id && enabled,
     retry: shouldRetryQuery,
+  });
+}
+
+/** Badges précis publics d'une organisation (L1-02) : aucun numéro, aucune pièce, aucun score. */
+export function useOrganizationBadges(id: Uuid | undefined) {
+  return useQuery({
+    queryKey: organizationKeys.badges(id ?? ""),
+    queryFn: async () => (await apiClient.get<OrganizationBadges>(`${BASE}${id}/badges/`)).data,
+    enabled: !!id,
+    retry: shouldRetryQuery,
+  });
+}
+
+/** Historique des décisions de vérification (réservé à `org.verification_submit`), du plus récent au plus ancien. */
+export function useVerificationHistory(id: Uuid | undefined, { enabled = true }: { enabled?: boolean } = {}) {
+  return useInfiniteQuery({
+    queryKey: organizationKeys.history(id ?? ""),
+    queryFn: async ({ pageParam }) =>
+      (await apiClient.get<Paginated<VerificationDecision>>(`${BASE}${id}/verification/history/`, { params: pageParam > 1 ? { page: pageParam } : undefined })).data,
+    initialPageParam: 1,
+    getNextPageParam: (last, pages) => (last.next ? pages.length + 1 : undefined),
+    enabled: !!id && enabled,
+    retry: shouldRetryQuery,
+    select: (data) => data.pages.flatMap((page) => page.results),
   });
 }
 

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowRight, BadgeCheck, Building2, Loader2, MapPin, Search } from "lucide-react";
+import { ArrowRight, BadgeCheck, Building2, Loader2, MapPin, MapPinOff, Search } from "lucide-react";
 import type { City, ClaimCode, OrganizationFilters, OrganizationType, PublicOrganization } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -10,6 +10,10 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { AppShell } from "@/components/layout/AppShell";
 import { EmptyState, ErrorState, PageHeader, SellerTypeBadge, UserAvatar, VerifiedClaims } from "@/components/common";
+import { DistanceBadge } from "@/components/geo/DistanceBadge";
+import { NearMeControl } from "@/components/geo/NearMeControl";
+import { useNearMe } from "@/hooks/use-near-me";
+import { geoErrorKind } from "@/lib/geo";
 import { useCities, useOrganizationDirectory } from "@/hooks/use-marketplace";
 import { ORG_TYPES } from "@/lib/organization-form";
 import { sellerPath } from "@/lib/post";
@@ -55,8 +59,9 @@ function OrganizationCard({ organization, cities }: { organization: PublicOrgani
             <span className="truncate">{place}</span>
           </p>
           <div className="mt-2 space-y-1.5">
+            <DistanceBadge km={organization.distance_km} />
             <SellerTypeBadge contextType="ORGANIZATION" orgType={organization.org_type} compact />
-            <VerifiedClaims claims={organization.verified_claims} summary={organization.verification_summary} compact />
+            <VerifiedClaims claims={organization.verified_claims} compact />
           </div>
         </div>
       </div>
@@ -84,13 +89,15 @@ const Businesses = () => {
   const [fullyVerified, setFullyVerified] = useState(false);
   const debouncedSearch = useDebounced(search.trim());
   const { data: cities = [] } = useCities();
+  const nearMe = useNearMe();
   const filters = useMemo<OrganizationFilters>(
-    () => ({ search: debouncedSearch, org_type: orgType, claim, fully_verified: fullyVerified }),
-    [debouncedSearch, orgType, claim, fullyVerified],
+    () => ({ search: debouncedSearch, org_type: orgType, claim, fully_verified: fullyVerified, near: nearMe.near, radius_km: nearMe.near ? nearMe.radiusKm : undefined }),
+    [debouncedSearch, orgType, claim, fullyVerified, nearMe.near, nearMe.radiusKm],
   );
-  const { data, isLoading, isError, isFetching, isFetchingNextPage, hasNextPage, fetchNextPage, refetch } = useOrganizationDirectory(filters);
+  const { data, isLoading, isError, error, isFetching, isFetchingNextPage, hasNextPage, fetchNextPage, refetch } = useOrganizationDirectory(filters);
 
   const organizations = data?.organizations ?? [];
+  const geoError = isError ? geoErrorKind(error) : null;
   const filtered = !!(search || orgType || claim || fullyVerified);
   const clear = () => {
     setSearch("");
@@ -116,6 +123,8 @@ const Businesses = () => {
             className="h-12 w-full rounded-xl border bg-card pl-11 pr-4 text-base shadow-soft outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring"
           />
         </label>
+
+        <NearMeControl nearMe={nearMe} idPrefix="dir-near" />
 
         <div role="group" aria-label={t("directory.filterType")} className="flex flex-wrap gap-2">
           {[{ value: "" as const }, ...ORG_TYPES].map(({ value }) => {
@@ -171,12 +180,29 @@ const Businesses = () => {
             <Skeleton key={i} className="h-60 rounded-2xl" />
           ))}
         </div>
+      ) : geoError ? (
+        <div role="alert">
+          <EmptyState
+            icon={MapPinOff}
+            title={t("geo.listError.consentTitle")}
+            description={t(geoError === "consent_required" ? "geo.listError.consentText" : "geo.listError.invalidCoordinates")}
+            action={
+              geoError === "consent_required" ? (
+                <Button onClick={nearMe.openConsent}>{t("geo.listError.consentAction")}</Button>
+              ) : (
+                <Button variant="outline" onClick={nearMe.clear}>
+                  {t("directory.clear")}
+                </Button>
+              )
+            }
+          />
+        </div>
       ) : isError ? (
         <ErrorState onRetry={() => refetch()} isRetrying={isFetching} />
       ) : organizations.length === 0 && !hasNextPage ? (
         <EmptyState
           icon={Building2}
-          title={filtered ? t("directory.empty") : t("directory.emptyFirst")}
+          title={nearMe.near ? t("geo.empty") : filtered ? t("directory.empty") : t("directory.emptyFirst")}
           action={
             filtered && (
               <Button variant="outline" onClick={clear}>

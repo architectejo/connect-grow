@@ -42,7 +42,7 @@ export function SellerCard({ seller, rating, href, actions, className }: SellerC
             {name}
           </Link>
           <SellerTypeBadge contextType={seller.context_type} orgType={seller.org_type} />
-          <VerifiedClaims claims={seller.verified_claims} summary={seller.verification_summary} />
+          <VerifiedClaims claims={seller.verified_claims} />
         </div>
       </div>
 

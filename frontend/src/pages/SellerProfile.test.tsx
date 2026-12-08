@@ -80,7 +80,7 @@ describe("Profil public d'un vendeur (E9)", () => {
     renderAt(`/seller/organization/${ORG_ID}`);
     expect(await screen.findByRole("heading", { level: 1, name: "Atelier Test" })).toBeInTheDocument();
     expect(screen.getByText("Organisation · Entreprise")).toBeInTheDocument();
-    expect(screen.getByText("RCCM vérifié")).toBeInTheDocument();
+    expect(screen.getByText("Existence juridique vérifiée (RCCM)")).toBeInTheDocument();
     expect(screen.getByText("Atelier de couture de Gombe")).toBeInTheDocument();
     expect(screen.getByText("1 offre active")).toBeInTheDocument();
     expect(await screen.findByText("Costume sur mesure")).toBeInTheDocument();

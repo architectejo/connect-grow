@@ -95,7 +95,7 @@ function Overview({ org }: { org: OrganizationInternal }) {
 
         <Card title={t("org.home.verificationTitle")}>
           {org.verification.verified_claims.length > 0 ? (
-            <VerifiedClaims claims={org.verification.verified_claims} summary={org.verification.summary} />
+            <VerifiedClaims claims={org.verification.verified_claims} />
           ) : (
             <p className="text-sm text-muted-foreground">{t("org.home.noClaims")}</p>
           )}

@@ -33,6 +33,7 @@ const PostEditor = lazy(() => import("./pages/PostEditor.tsx"));
 const Trash = lazy(() => import("./pages/Trash.tsx"));
 const Favorites = lazy(() => import("./pages/Favorites.tsx"));
 const Notifications = lazy(() => import("./pages/Notifications.tsx"));
+const DigestUnsubscribe = lazy(() => import("./pages/DigestUnsubscribe.tsx"));
 const Settings = lazy(() => import("./pages/Settings.tsx"));
 const Profiles = lazy(() => import("./pages/Profiles.tsx"));
 const OrganizationNew = lazy(() => import("./pages/OrganizationNew.tsx"));
@@ -187,6 +188,7 @@ const App = () => {
                   <Route path="/edit-post/:id" element={<PostEditor />} />
                   <Route path="/trash" element={<Trash />} />
                   <Route path="/favorites" element={<Favorites />} />
+                  <Route path="/digest/unsubscribe" element={<DigestUnsubscribe />} />
                   <Route path="/notifications" element={<Notifications />} />
                   <Route path="/settings" element={<Settings />} />
                   <Route path="/verification" element={<VerificationRedirect />} />

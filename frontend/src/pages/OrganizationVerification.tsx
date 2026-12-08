@@ -5,6 +5,7 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState, PageHeader, VerifiedClaims } from "@/components/common";
 import { OrganizationPage } from "@/components/organizations/OrganizationPage";
+import { DecisionHistory } from "@/components/verification/DecisionHistory";
 import { DocumentRow } from "@/components/verification/DocumentRow";
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { useOrganizationDocuments, useOrganizationVerification } from "@/hooks/use-organizations";
@@ -31,7 +32,7 @@ function VerificationContent({ org }: { org: OrganizationInternal }) {
   } else if (verification.isError || !verification.data) {
     body = <ErrorState description={t("org.loadError")} onRetry={() => verification.refetch()} isRetrying={verification.isFetching} />;
   } else {
-    const { requirements, verified_claims: claims, summary } = verification.data;
+    const { requirements, verified_claims: claims } = verification.data;
     // Après une rétrogradation, ne pas réutiliser des pièces restées en cache.
     const latest = latestByType(canSubmit ? (documents.data ?? []) : []);
     const validated = requirements.filter((item) => item.status === "VALIDE").length;
@@ -42,7 +43,7 @@ function VerificationContent({ org }: { org: OrganizationInternal }) {
             {t("verif.claimsTitle")}
           </h2>
           <div className="mt-2">
-            {claims.length > 0 ? <VerifiedClaims claims={claims} summary={summary} /> : <p className="text-sm text-muted-foreground">{t("verif.noClaims")}</p>}
+            {claims.length > 0 ? <VerifiedClaims claims={claims} /> : <p className="text-sm text-muted-foreground">{t("verif.noClaims")}</p>}
           </div>
           {requirements.length > 0 && (
             <p className="mt-3 text-sm text-muted-foreground">{t("verif.validatedCount", { count: validated, total: requirements.length })}</p>
@@ -78,6 +79,8 @@ function VerificationContent({ org }: { org: OrganizationInternal }) {
           </ul>
         )}
         {!online && canSubmit && <p className="mt-3 text-sm text-muted-foreground">{t("common.offlineAction")}</p>}
+
+        {canSubmit && <DecisionHistory organizationId={org.id} />}
 
         <p className="mt-4 flex items-start gap-2 text-xs text-muted-foreground">
           <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />

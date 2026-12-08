@@ -7,6 +7,7 @@ import { OrganicSection } from "@/components/stats/OrganicSection";
 import { SponsoredSection } from "@/components/stats/SponsoredSection";
 import { ExportButton } from "@/components/stats/ExportButton";
 import { StatsDenied, StatsError, StatsSkeleton } from "@/components/stats/StatsStates";
+import { ProvenanceCard } from "@/components/geo/ProvenanceCard";
 import { useActiveContext } from "@/contexts/ActiveContextContext";
 import { useContextStats } from "@/hooks/use-stats";
 import { DASHBOARD_CAPABILITY, lacksCapability } from "@/lib/dashboard";
@@ -104,6 +105,7 @@ const Stats = () => {
           </section>
 
           <SponsoredSection block={data.sponsored} />
+          {active.type === "ORGANIZATION" && <ProvenanceCard kind="organization" id={active.id} />}
         </>
       ) : null}
     </AccountShell>

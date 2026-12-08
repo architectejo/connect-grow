@@ -1,8 +1,10 @@
 // Textes de l'interface en français. Pour ajouter le lingala : créer ln.ts avec
 // les mêmes clés et l'enregistrer dans i18n/index.ts.
 import events from "./fr-events";
+import { geo } from "./fr-geo";
 import { campaigns, giving, subscriptions } from "./fr-giving";
 import { nameChange } from "./fr-name-change";
+import { pushSettings } from "./fr-push";
 
 import { jobs, recruitment, tenders } from "./fr-recruitment";
 
@@ -719,6 +721,10 @@ const fr = {
       RCCM: {
         title: "Registre du commerce (RCCM)",
         description: "Extrait ou certificat d'immatriculation de l'organisation.",
+      },
+      NIF: {
+        title: "Numéro d'identification fiscale (NIF)",
+        description: "Attestation du numéro d'identification fiscale de l'organisation.",
       },
       ID_NATIONALE: {
         title: "Identification nationale",
@@ -1584,7 +1590,19 @@ const fr = {
       "Chaque pièce examinée et validée par notre équipe ajoute une mention précise au profil de l'organisation, par exemple « RCCM vérifié ». Cela indique que le document a été examiné : ce n'est ni une garantie de qualité, ni une recommandation.",
     claimsTitle: "Mentions affichées sur votre profil",
     noClaims: "Aucune mention pour l'instant.",
-    claimDate: "vérifiée en {{date}}",
+    claimDate: "vérifiée le {{date}}",
+    validUntil: "Badge valable jusqu'au {{date}}.",
+    expiresSoon: "Ce badge expire bientôt, le {{date}}. Envoyez une pièce à jour.",
+    expiredOn: "Ce badge a expiré le {{date}} : il n'est plus affiché.",
+    history: {
+      title: "Historique des décisions",
+      empty: "Aucune décision pour l'instant.",
+      error: "L'historique n'a pas pu être chargé.",
+      more: "Voir plus",
+      reason: "Motif : ",
+      validUntil: "Valable jusqu'au {{date}}",
+      decision: { VALIDE: "Validée", REFUSE: "Refusée", REVOQUE: "Révoquée" },
+    },
     validatedCount_one: "{{count}} pièce validée sur {{total}}",
     validatedCount_other: "{{count}} pièces validées sur {{total}}",
     notPaid: "La vérification ne peut pas être achetée. Aucun abonnement ni paiement ne la fournit. Elle ne dépend pas non plus du rôle des membres.",
@@ -1614,12 +1632,24 @@ const fr = {
     sendFailed: "L'envoi a échoué. Vérifiez votre connexion puis réessayez.",
     cannotDeleteValidated: "Une pièce validée ne peut pas être supprimée.",
   },
+  claimScopes: {
+    RCCM_VERIFIED: "L'existence légale de l'organisation a été contrôlée sur son extrait du registre du commerce (RCCM).",
+    NIF_VERIFIED: "L'identifiant fiscal de l'organisation a été contrôlé sur le document fourni.",
+    NATIONAL_ID_VERIFIED: "L'identification nationale de l'organisation a été contrôlée sur son attestation.",
+    REPRESENTATIVE_VERIFIED: "L'identité du représentant légal a été contrôlée sur sa pièce d'identité.",
+    NGO_DECREE_VERIFIED: "L'arrêté ou l'acte d'enregistrement de l'ONG a été contrôlé.",
+  },
   claims: {
-    RCCM_VERIFIED: "RCCM vérifié",
-    NATIONAL_ID_VERIFIED: "Identification nationale vérifiée",
-    REPRESENTATIVE_VERIFIED: "Représentant vérifié",
-    NGO_DECREE_VERIFIED: "Arrêté d'enregistrement vérifié",
-    summary: "Organisation vérifiée",
+    RCCM_VERIFIED: "Existence juridique vérifiée (RCCM)",
+    NIF_VERIFIED: "Identifiant fiscal vérifié (NIF)",
+    NATIONAL_ID_VERIFIED: "Identification nationale vérifiée (Id.Nat.)",
+    REPRESENTATIVE_VERIFIED: "Représentant légal vérifié",
+    NGO_DECREE_VERIFIED: "Arrêté d'enregistrement de l'ONG vérifié",
+    expiresOn: "valable jusqu'au {{date}}",
+    means: "Ce que cela signifie :",
+    meansBody: "un document précis a été examiné par l'équipe de Connecte+ à la date indiquée.",
+    notMeans: "Ce que cela ne signifie pas :",
+    notMeansBody: "cela ne garantit ni la qualité des produits ou services, ni la solvabilité ; ce n'est pas une recommandation. La vérification ne s'achète pas.",
     listLabel: "Vérifications",
     helpTrigger: "Que signifie cette mention ?",
     helpTitle: "Ce que signifie une mention de vérification",
@@ -1988,6 +2018,7 @@ const fr = {
       priceAsc: "Prix croissant",
       priceDesc: "Prix décroissant",
       rating: "Mieux notées",
+      distance: "Distance",
     },
     priceSortNote: "Les prix ne sont pas convertis : choisissez une devise pour les comparer.",
     ratingSortNote: "Les offres sans note affichée apparaissent après les autres.",
@@ -1999,6 +2030,9 @@ const fr = {
       invalid_price_range: "Le prix minimum dépasse le prix maximum.",
       invalid_currency: "La devise doit être USD ou CDF.",
       invalid_commune: "Cette commune n'est pas reconnue.",
+      invalid_coordinates: "Votre position n'est pas valide. Réessayez.",
+      invalid_radius: "Le rayon choisi n'est pas valide.",
+      near_required: "Le tri par distance demande votre position.",
       invalid_filter: "La valeur du filtre « Sur devis » n'est pas reconnue.",
       invalid_seller_type: "Ce type de vendeur n'est pas reconnu.",
       invalid_org_type: "Ce type d'organisation n'est pas reconnu.",
@@ -2677,6 +2711,8 @@ const fr = {
   recruitment,
   jobs,
   tenders,
+  geo,
+  pushSettings,
 };
 
 export default fr;

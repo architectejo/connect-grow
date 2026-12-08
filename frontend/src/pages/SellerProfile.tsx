@@ -128,7 +128,7 @@ const SellerProfile = () => {
             </div>
           </div>
 
-          <VerifiedClaims claims={seller.verified_claims} summary={seller.verification_summary} className="mt-4" />
+          <VerifiedClaims claims={seller.verified_claims} className="mt-4" />
 
           <RatingBlock kind="seller" rating={seller.seller_rating} className="mt-4 sm:max-w-xs" footer={since} />
 

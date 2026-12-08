@@ -159,7 +159,8 @@ describe("statistiques du profil actif", () => {
 
   it("erreur 500 : « Réessayer » relit les statistiques", async () => {
     let call = 0;
-    const get = mockGet(() => {
+    const get = mockGet((url) => {
+      if (!url.startsWith("stats/")) return { min_count: 10, communes: [], cities: [], hidden_zones: 0 }; // provenance (L1-10), hors sujet ici
       call += 1;
       // une relance automatique (5xx) précède l'affichage de l'erreur
       return call <= 2 ? { response: { status: 500, data: {}, headers: {} } } : contextStats();
@@ -167,7 +168,7 @@ describe("statistiques du profil actif", () => {
     renderAt("/stats", <Stats />, "/stats");
     fireEvent.click(await screen.findByRole("button", { name: "Réessayer" }));
     expect(await screen.findByRole("heading", { level: 1, name: /Fleuve/ })).toBeInTheDocument();
-    expect(get).toHaveBeenCalledTimes(3);
+    expect(get.mock.calls.filter(([url]) => String(url).startsWith("stats/"))).toHaveLength(3);
   });
 
   it("403 DENY_PERMISSION : accès refusé", async () => {

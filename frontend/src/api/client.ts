@@ -7,7 +7,7 @@ import { CONTEXT_HEADER, isContextScopedRequest } from "@/lib/context-header";
 import { apiErrorCode } from "@/lib/errors";
 
 // Endpoints qui ne doivent jamais recevoir de jeton : un jeton expiré y provoquerait un 401.
-const PUBLIC_AUTH_ENDPOINTS = ["accounts/login/", "accounts/register/", "accounts/token/refresh/"];
+const PUBLIC_AUTH_ENDPOINTS = ["accounts/login/", "accounts/register/", "accounts/token/refresh/", "interactions/digest/unsubscribe/", "interactions/push/vapid-key/"];
 const isPublicAuthEndpoint = (url?: string) => !!url && PUBLIC_AUTH_ENDPOINTS.some((path) => url.includes(path));
 // La déconnexion ne déclenche jamais de rafraîchissement : un 401 y signifie « déjà déconnecté ».
 const isLogoutEndpoint = (url?: string) => !!url && /accounts\/logout(-all)?\//.test(url);

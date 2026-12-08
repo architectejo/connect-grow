@@ -15,6 +15,9 @@ export const POST_SORTS: { value: PostSort; labelKey: string }[] = [
   { value: "rating", labelKey: "marketplace.sort.rating" },
 ];
 
+/** Tri proposé seulement avec « Près de moi » : le serveur le prend aussi par défaut quand `near` est présent. */
+export const DISTANCE_SORT = { value: "distance" as PostSort, labelKey: "marketplace.sort.distance" };
+
 /** Anciens liens partagés : `ordering=` devient `sort=`. */
 export const LEGACY_ORDERINGS: Record<PostOrdering, PostSort> = {
   "-visibility_score": "relevance",

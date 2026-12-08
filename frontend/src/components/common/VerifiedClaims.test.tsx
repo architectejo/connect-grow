@@ -11,43 +11,54 @@ import identity from "@/api/__fixtures__/backend-identity.json";
 
 vi.mock("@/hooks/use-features", () => ({ useFeatures: () => ({ exchangeEnabled: false }) }));
 
-const claim = (code: string, label = code): VerifiedClaim => ({ code, label, verified_at: "2026-09-12T10:00:00Z" });
+const claim = (code: string, label = code): VerifiedClaim => ({ code, label, verified_at: "2026-09-12T10:00:00Z", expires_at: null });
 const RCCM = claim("RCCM_VERIFIED", "RCCM vérifié");
 const IDN = claim("NATIONAL_ID_VERIFIED", "Identification nationale vérifiée");
 const REP = claim("REPRESENTATIVE_VERIFIED", "Représentant vérifié");
-const NONE = { complete: false, label: null };
 
 describe("VerifiedClaims (règle 3 : une mention dit ce qui a été vérifié)", () => {
   it("affiche une pastille précise par mention, dans une liste nommée", () => {
-    render(<VerifiedClaims claims={[RCCM, IDN]} summary={NONE} />);
+    render(<VerifiedClaims claims={[RCCM, IDN]} />);
     const list = screen.getByRole("list", { name: "Vérifications" });
     expect(within(list).getAllByRole("listitem").map((li) => li.textContent)).toEqual(
-      expect.arrayContaining([expect.stringContaining("RCCM vérifié"), expect.stringContaining("Identification nationale vérifiée")]),
+      expect.arrayContaining([expect.stringContaining("Existence juridique vérifiée (RCCM)"), expect.stringContaining("Identification nationale vérifiée (Id.Nat.)")]),
     );
   });
 
   it("n'affiche jamais « Vérifié » seul, ni « garanti »", () => {
-    const { container } = render(<VerifiedClaims claims={[RCCM, IDN, REP]} summary={{ complete: true, label: "Organisation vérifiée" }} />);
+    const { container } = render(<VerifiedClaims claims={[RCCM, IDN, REP]} />);
     const text = container.textContent ?? "";
     expect(text).not.toMatch(/(^|\s)Vérifié(\s|$)/);
     expect(text).not.toMatch(/garanti|certifi|de confiance/i);
   });
 
-  it("« Organisation vérifiée » seulement si le serveur confirme, et toujours suivie de la liste des mentions", () => {
-    const { rerender } = render(<VerifiedClaims claims={[RCCM]} summary={NONE} />);
+  it("n'affiche jamais « Organisation vérifiée » comme badge global : seulement la liste des mentions précises", () => {
+    render(<VerifiedClaims claims={[RCCM, IDN, REP]} />);
     expect(screen.queryByText("Organisation vérifiée")).not.toBeInTheDocument();
-    rerender(<VerifiedClaims claims={[RCCM, IDN, REP]} summary={{ complete: true, label: "Organisation vérifiée" }} />);
-    expect(screen.getByText("Organisation vérifiée")).toBeInTheDocument();
     expect(screen.getAllByRole("listitem")).toHaveLength(3);
   });
 
-  it("jamais « Organisation vérifiée » sans mention (liste vide : rien n'est affiché, pas de « Non vérifié »)", () => {
-    const { container } = render(<VerifiedClaims claims={[]} summary={{ complete: true, label: "Organisation vérifiée" }} />);
+  it("forme complète : date de vérification, date d'expiration et portée en infobulle", () => {
+    const withDates: VerifiedClaim = { ...claim("AUTRE_VERIFIED", "Autre vérifiée"), verified_at: "2026-09-12T10:00:00Z", scope: "Le RCCM a été contrôlé.", expires_at: "2027-09-12T10:00:00Z" };
+    render(<VerifiedClaims claims={[withDates]} />);
+    const item = screen.getByRole("listitem");
+    expect(item).toHaveTextContent(/vérifiée le 12 septembre 2026/);
+    expect(item).toHaveTextContent(/valable jusqu'au 12 septembre 2027/);
+    expect(item).toHaveAttribute("title", "Le RCCM a été contrôlé.");
+  });
+
+  it("badge NIF : libellé traduit par le code", () => {
+    render(<VerifiedClaims claims={[claim("NIF_VERIFIED", "x")]} />);
+    expect(screen.getByText("Identifiant fiscal vérifié (NIF)")).toBeInTheDocument();
+  });
+
+  it("sans mention, rien n'est affiché (liste vide : rien n'est affiché, pas de « Non vérifié »)", () => {
+    const { container } = render(<VerifiedClaims claims={[]} />);
     expect(container).toBeEmptyDOMElement();
   });
 
   it("forme compacte : deux mentions puis +N, sans synthèse ni aide", () => {
-    render(<VerifiedClaims compact claims={[RCCM, IDN, REP]} summary={{ complete: true, label: "Organisation vérifiée" }} />);
+    render(<VerifiedClaims compact claims={[RCCM, IDN, REP]} />);
     expect(screen.getAllByRole("listitem")).toHaveLength(3); // 2 mentions + « +1 »
     expect(screen.getByLabelText("et 1 autre mention de vérification")).toHaveTextContent("+1");
     expect(screen.queryByText("Organisation vérifiée")).not.toBeInTheDocument();
@@ -55,12 +66,12 @@ describe("VerifiedClaims (règle 3 : une mention dit ce qui a été vérifié)",
   });
 
   it("propose l'aide « Que signifie cette mention ? » en forme complète", () => {
-    render(<VerifiedClaims claims={[RCCM]} summary={NONE} />);
+    render(<VerifiedClaims claims={[RCCM]} />);
     expect(screen.getByRole("button", { name: "Que signifie cette mention ?" })).toBeInTheDocument();
   });
 
   it("un code inconnu du dictionnaire retombe sur le libellé du serveur", () => {
-    render(<VerifiedClaims claims={[claim("NOUVELLE_PIECE_VERIFIED", "Nouvelle pièce vérifiée")]} summary={NONE} />);
+    render(<VerifiedClaims claims={[claim("NOUVELLE_PIECE_VERIFIED", "Nouvelle pièce vérifiée")]} />);
     expect(screen.getByText("Nouvelle pièce vérifiée")).toBeInTheDocument();
   });
 });
@@ -89,7 +100,7 @@ describe("SellerCard et PostCard avec les vendeurs réels de l'API d'intégratio
     );
     expect(screen.getByText("Atelier Test")).toBeInTheDocument();
     expect(screen.getByText("Organisation · Entreprise")).toBeInTheDocument();
-    expect(screen.getByText("RCCM vérifié")).toBeInTheDocument();
+    expect(screen.getByText("Existence juridique vérifiée (RCCM)")).toBeInTheDocument();
     expect(screen.getByText(/Sur Connecte\+ depuis/)).toBeInTheDocument();
     expect(container.textContent).not.toMatch(/(^|\s)Vérifié(\s|$)/);
     expect(screen.getAllByRole("link")[0]).toHaveAttribute("href", `/seller/organization/${post.seller.context_id}`);
@@ -103,7 +114,7 @@ describe("SellerCard et PostCard avec les vendeurs réels de l'API d'intégratio
     );
     expect(screen.getByText("Sponsorisé")).toBeInTheDocument();
     expect(screen.getByText("Entreprise")).toBeInTheDocument();
-    expect(screen.getByText("RCCM vérifié")).toBeInTheDocument();
+    expect(screen.getByText("Existence juridique vérifiée (RCCM)")).toBeInTheDocument();
     const sponsored = screen.getByText("Sponsorisé").closest("span");
     expect(sponsored?.textContent).not.toMatch(/vérifi/i);
   });

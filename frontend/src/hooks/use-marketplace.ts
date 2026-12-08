@@ -132,6 +132,8 @@ export function organizationsRequestParams(filters: OrganizationFilters, page: n
     org_type: filters.org_type,
     claim: filters.claim,
     fully_verified: filters.fully_verified ? "true" : undefined,
+    near: filters.near,
+    radius_km: filters.near ? filters.radius_km : undefined,
     page,
   });
 }

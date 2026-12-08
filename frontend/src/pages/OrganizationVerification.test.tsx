@@ -51,6 +51,7 @@ beforeEach(() => {
       return { data: verification };
     }
     if (url.endsWith("/kyc/documents/")) return { data: identity.kyc_documents };
+    if (url.endsWith("/verification/history/")) return { data: identity.verification_history };
     return { data: [] };
   }) as never);
 });
@@ -75,12 +76,29 @@ const row = async (title: string) => {
 
 const upload = (input: HTMLElement, file: File) => fireEvent.change(input, { target: { files: [file] } });
 
+describe("Historique des décisions (L1-02)", () => {
+  it("affiche décisions et motifs pour le titulaire de org.verification_submit", async () => {
+    renderPage();
+    expect(await screen.findByRole("heading", { name: "Historique des décisions" })).toBeInTheDocument();
+    expect(await screen.findByText(/Document illisible/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Révoquée|Refusée|Validée/).length).toBeGreaterThan(0);
+  });
+
+  it("aucune requête d'historique sans la capacité", async () => {
+    internal = member;
+    renderPage();
+    await screen.findByText("Vérification de l'organisation");
+    expect(screen.queryByRole("heading", { name: "Historique des décisions" })).not.toBeInTheDocument();
+    expect(apiClient.get).not.toHaveBeenCalledWith(expect.stringContaining("/verification/history/"), expect.anything());
+  });
+});
+
 describe("Vérification de l'organisation (E7)", () => {
   it("états des pièces, motif du refus et mention précise ; jamais « garanti » ni « Vérifié » seul", async () => {
     const { container } = renderPage();
     const rccm = await row("Registre du commerce (RCCM)");
     expect(rccm.getByText("Validée")).toBeInTheDocument();
-    expect(rccm.getByText(/RCCM vérifié/)).toBeInTheDocument();
+    expect(rccm.getByText(/Existence juridique vérifiée/)).toBeInTheDocument();
     expect(rccm.queryByRole("button")).not.toBeInTheDocument(); // validée : ni renvoi ni suppression
     const identite = await row("Identification nationale");
     expect(identite.getByText("Refusée")).toBeInTheDocument();

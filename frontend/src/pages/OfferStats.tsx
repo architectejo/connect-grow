@@ -7,6 +7,7 @@ import { OrganicSection } from "@/components/stats/OrganicSection";
 import { SponsoredSection } from "@/components/stats/SponsoredSection";
 import { ExportButton } from "@/components/stats/ExportButton";
 import { StatsError, StatsSkeleton } from "@/components/stats/StatsStates";
+import { ProvenanceCard } from "@/components/geo/ProvenanceCard";
 import { useOfferStats } from "@/hooks/use-stats";
 import { formatLongDate } from "@/lib/format";
 import { parseStatsDays } from "@/lib/stats";
@@ -56,6 +57,7 @@ const OfferStats = () => {
         <>
           <OrganicSection title={t("statsPage.organic.title")} note={t("statsPage.organic.note")} series={data.series} totals={data.totals} emptyText={t("statsPage.empty.textOffer")} />
           <SponsoredSection block={data.sponsored} promoteHref={`/promote/offer/${data.id}`} />
+          <ProvenanceCard kind="offer" id={data.id} />
         </>
       ) : null}
     </AccountShell>

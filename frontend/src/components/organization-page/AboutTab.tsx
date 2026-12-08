@@ -51,7 +51,7 @@ export function AboutTab({ page }: { page: OrganizationPageData }) {
       <div>
         <h3 className="mb-2 text-sm font-semibold">{t("orgPage.about.verified")}</h3>
         {page.verified_claims.length > 0 ? (
-          <VerifiedClaims claims={page.verified_claims} summary={page.verification_summary} />
+          <VerifiedClaims claims={page.verified_claims} />
         ) : (
           <p className="text-sm text-muted-foreground">{t("orgPage.about.noVerified")}</p>
         )}

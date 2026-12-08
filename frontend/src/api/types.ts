@@ -43,10 +43,33 @@ export interface User {
 export interface VerifiedClaim {
     code: ClaimCode | string;
     label: string;
+    /** Ce qui a été contrôlé, en une phrase (L1-02) ; repli si le code est inconnu du client. */
+    scope?: string;
     verified_at: string | null;
+    /** Fin de validité du badge ; nul sans expiration (L1-02). */
+    expires_at?: string | null;
 }
 
-export type ClaimCode = "RCCM_VERIFIED" | "NATIONAL_ID_VERIFIED" | "REPRESENTATIVE_VERIFIED" | "NGO_DECREE_VERIFIED";
+export type ClaimCode = "RCCM_VERIFIED" | "NIF_VERIFIED" | "NATIONAL_ID_VERIFIED" | "REPRESENTATIVE_VERIFIED" | "NGO_DECREE_VERIFIED";
+
+/** `GET accounts/organizations/<id>/badges/` (public, L1-02). */
+export interface OrganizationBadges {
+    organization_id: Uuid;
+    badges: VerifiedClaim[];
+}
+
+export type VerificationDecisionKind = "VALIDE" | "REFUSE" | "REVOQUE";
+
+/** Décision de vérification d'une pièce (`verification/history/`, réservé à `org.verification_submit`). */
+export interface VerificationDecision {
+    id: Uuid;
+    document_type: KycDocumentType;
+    document_type_label: string;
+    decision: VerificationDecisionKind;
+    reason: string;
+    decided_at: string;
+    expires_at: string | null;
+}
 
 /** « Organisation vérifiée » n'existe que si toutes les pièces exigées sont validées, et se lit avec la liste des mentions. */
 export interface VerificationSummary {
@@ -112,6 +135,8 @@ export interface Post {
     views_count: number;
     likes_count: number;
     created_at: string;
+    /** Présent seulement avec `near=lat,lng` : distance arrondie à 0,5 km, jamais de coordonnées (L1-10). */
+    distance_km?: number;
     /** Cycle de vie de l'offre (remplace is_active, absent de l'API). */
     status?: PostStatus;
     expires_at?: string | null;
@@ -176,6 +201,8 @@ export interface PostFilters {
     seller_type?: SellerContextType;
     /** Commune de référence pour la proximité (D) du classement ; un identifiant invalide est ignoré par l'API. */
     near?: string;
+    /** Rayon « près de moi » en km (avec `near=lat,lng`) ; le serveur applique son plafond. */
+    radius_km?: number;
     org_type?: OrganizationType | "";
     quote_only?: "true" | "false" | "";
     /** Filtre explicite sur la note de l'offre (règle 4) : jamais appliqué sans choix de l'utilisateur. */
@@ -183,7 +210,7 @@ export interface PostFilters {
     sort?: PostSort | "";
 }
 
-export type PostSort = "relevance" | "recent" | "price_asc" | "price_desc" | "rating";
+export type PostSort = "relevance" | "recent" | "price_asc" | "price_desc" | "rating" | "distance";
 
 /** `GET …/share-meta/` (DEMO-B §3). `price`, `is_quote_only` : offres ; `org_type` : vendeurs. */
 export interface ShareMeta {
@@ -306,7 +333,7 @@ export interface AppNotification {
     context?: { type: ContextType; id: Uuid; name: string } | null;
 }
 
-export type KycDocumentType = "RCCM" | "ID_NATIONALE" | "PIECE_GERANT" | "ARRETE_ONG" | "NAME_CHANGE_PROOF";
+export type KycDocumentType = "RCCM" | "NIF" | "ID_NATIONALE" | "PIECE_GERANT" | "ARRETE_ONG" | "NAME_CHANGE_PROOF";
 export type KycStatus = "EN_ATTENTE" | "VALIDE" | "REFUSE";
 
 /**
@@ -321,6 +348,8 @@ export interface OrganizationKycDocument {
     rejection_reason?: string;
     uploaded_at: string;
     reviewed_at?: string | null;
+    /** Fin de validité du badge ; nul si non validée ou sans expiration (L1-02). */
+    expires_at?: string | null;
 }
 
 // --- Contact du vendeur et consentement par canal (ADR 0005 §5.1) ---
@@ -646,9 +675,14 @@ export interface PublicOrganization {
     verified_claims: VerifiedClaim[];
     verification_summary: VerificationSummary;
     member_since: string;
+    /** Présent seulement avec `near=lat,lng` (L1-10). */
+    distance_km?: number;
 }
 
 export interface OrganizationFilters {
+    /** `lat,lng` du visiteur (jamais stocké ni mis dans l'URL) et rayon en km. */
+    near?: string;
+    radius_km?: number;
     search?: string;
     org_type?: OrganizationType | "";
     claim?: ClaimCode | "";
@@ -1760,4 +1794,48 @@ export interface ManagedSubscriber {
 
 export interface SubscriptionPaymentBody {
     payment: PaymentInput;
+}
+
+// --- Localisation (L1-10) ---
+
+export interface GeoConsent {
+    granted: boolean;
+    granted_at: string | null;
+}
+
+export type GeoTargetKind = "offer" | "organization";
+
+/** `GET geo/provenance/<kind>/<id>/` : zones sous le seuil omises, `hidden_zones` n'est qu'un nombre de zones. */
+export interface GeoProvenance {
+    min_count: number;
+    communes: { commune_id: Uuid; count: number }[];
+    cities: { city_id: Uuid; count: number }[];
+    hidden_zones: number;
+}
+
+// --- Web Push et préférences de notification (L1-08) ---
+export type PushNotificationType = "COMMENT" | "CONTACT" | "EXCHANGE" | "MESSAGE" | "EXPIRATION" | "SYSTEM";
+export interface VapidKey {
+  public_key: string;
+  enabled: boolean;
+}
+export interface PushDevice {
+  id: string;
+  endpoint: string;
+  user_agent: string;
+  last_used_at: string | null;
+  created_at: string;
+}
+export interface NotificationPreference {
+  notification_type: PushNotificationType;
+  push_enabled: boolean;
+  mail_enabled: boolean;
+}
+export interface NotificationPreferences {
+  preferences: NotificationPreference[];
+  digest_enabled: boolean;
+}
+export interface NotificationPreferencesPatch {
+  preferences?: Array<{ notification_type: PushNotificationType; push_enabled?: boolean; mail_enabled?: boolean }>;
+  digest_enabled?: boolean;
 }

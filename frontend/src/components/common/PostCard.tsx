@@ -2,6 +2,7 @@ import { Heart, MapPin, Package } from "lucide-react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import type { Post } from "@/api/types";
+import { DistanceBadge } from "@/components/geo/DistanceBadge";
 import { useFeatures } from "@/hooks/use-features";
 import { formatRelativeDate, formatShortAge } from "@/lib/format";
 import { getPostBadges, sellerDisplayName } from "@/lib/post";
@@ -102,6 +103,8 @@ export function PostCard({ post, isFavorite, onToggleFavorite, hideSeller, class
           </time>
         </p>
 
+        <DistanceBadge km={post.distance_km} className="self-start" />
+
         {/* Carte d'annonce : la note de l'offre seulement, jamais la note du vendeur ni une note fusionnée */}
         <RatingValue rating={post.offer_rating} kind="offer" />
 
@@ -121,7 +124,7 @@ export function PostCard({ post, isFavorite, onToggleFavorite, hideSeller, class
             <div className="flex flex-wrap items-center gap-1">
               <SellerTypeBadge contextType={post.seller.context_type} orgType={post.seller.org_type} compact className="text-[11px]" />
               {/* Les mentions de vérification n'ont aucun lien avec « Sponsorisé » (règles 3 et 5) */}
-              <VerifiedClaims claims={post.seller.verified_claims} summary={post.seller.verification_summary} compact />
+              <VerifiedClaims claims={post.seller.verified_claims} compact />
             </div>
           </div>
         )}

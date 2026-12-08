@@ -26,6 +26,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useActiveContext } from "@/contexts/ActiveContextContext";
 import { usePosts, useShareMeta, useToggleFavorite } from "@/hooks/use-marketplace";
 import { useOrganizationPage } from "@/hooks/use-organization-page";
+import { useOrganizationBadges } from "@/hooks/use-organizations";
 import { usePageMeta } from "@/hooks/use-page-meta";
 import { httpStatus } from "@/lib/errors";
 import { formatMonthYear } from "@/lib/format";
@@ -77,6 +78,7 @@ const OrganizationPublicPage = () => {
   const { t } = useTranslation();
   const { id } = useParams();
   const page = useOrganizationPage(id);
+  const badges = useOrganizationBadges(id);
   const { contexts } = useActiveContext();
   const [tab, setTab] = useState("posts");
   // Le lien partagé est le chemin canonique du vendeur (`/seller/organization/<id>`), pas celui de cette route
@@ -167,7 +169,7 @@ const OrganizationPublicPage = () => {
             <span>{t("seller.offersCount", { count: org.active_offers_count })}</span>
           </p>
 
-          <VerifiedClaims claims={org.verified_claims} summary={org.verification_summary} className="mt-4" />
+          <VerifiedClaims claims={badges.data?.badges ?? org.verified_claims} className="mt-4" />
           <RatingBlock
             kind="seller"
             rating={org.seller_rating}

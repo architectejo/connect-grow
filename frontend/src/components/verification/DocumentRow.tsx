@@ -17,7 +17,8 @@ import { Button } from "@/components/ui/button";
 import { claimLabel } from "@/components/common/VerifiedClaims";
 import { useDeleteOrganizationDocument, useUploadOrganizationDocument } from "@/hooks/use-organizations";
 import { describeApiError } from "@/lib/api-errors";
-import { formatRelativeDate } from "@/lib/format";
+import { formatLongDate, formatRelativeDate } from "@/lib/format";
+import { expiryState } from "@/lib/verification-expiry";
 import { formatFileSize } from "@/lib/image";
 import { checkKycFile, KYC_ACCEPT_ATTR, uploadErrorMessage } from "@/lib/kyc-files";
 import { httpStatus } from "@/lib/errors";
@@ -54,6 +55,7 @@ export function DocumentRow({ organizationId, requirement, latest, canSubmit, on
   const docType = requirement.document_type;
   const title = t(`kyc.docs.${docType}.title`, { defaultValue: requirement.document_type_label });
   const description = t(`kyc.docs.${docType}.description`, { defaultValue: "" });
+  const expiry = status === "VALIDE" ? expiryState(latest?.expires_at) : "none";
   const canSend = canSubmit && (status === "MANQUANTE" || status === "REFUSE");
   const canDelete = canSubmit && (status === "EN_ATTENTE" || status === "REFUSE") && !!latest;
 
@@ -102,6 +104,15 @@ export function DocumentRow({ organizationId, requirement, latest, canSubmit, on
           {status === "EN_ATTENTE" && latest && <span className="font-normal opacity-80">· {t("verif.sentOn", { date: formatRelativeDate(latest.uploaded_at) })}</span>}
           {status === "VALIDE" && <span className="font-normal">· {claimLabel(t, { code: requirement.claim_code, label: requirement.claim_label })}</span>}
         </p>
+        {status === "VALIDE" && latest?.expires_at && (
+          <p className={cn("mt-2 text-sm", expiry === "soon" || expiry === "expired" ? "font-semibold text-destructive" : "text-muted-foreground")}>
+            {expiry === "expired"
+              ? t("verif.expiredOn", { date: formatLongDate(latest.expires_at) })
+              : expiry === "soon"
+                ? t("verif.expiresSoon", { date: formatLongDate(latest.expires_at) })
+                : t("verif.validUntil", { date: formatLongDate(latest.expires_at) })}
+          </p>
+        )}
         {status === "REFUSE" &&
           (requirement.rejection_reason ? (
             <p className="mt-2 rounded-lg bg-destructive/5 p-3 text-sm text-foreground">

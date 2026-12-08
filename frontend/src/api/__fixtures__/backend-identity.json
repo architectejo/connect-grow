@@ -552,7 +552,7 @@
         "document_type": "RCCM",
         "document_type_label": "RCCM",
         "claim_code": "RCCM_VERIFIED",
-        "claim_label": "RCCM vérifié",
+        "claim_label": "Existence juridique vérifiée (RCCM)",
         "status": "MANQUANTE",
         "rejection_reason": ""
       },
@@ -560,7 +560,7 @@
         "document_type": "ID_NATIONALE",
         "document_type_label": "Identification nationale",
         "claim_code": "NATIONAL_ID_VERIFIED",
-        "claim_label": "Identification nationale vérifiée",
+        "claim_label": "Identification nationale vérifiée (Id.Nat.)",
         "status": "MANQUANTE",
         "rejection_reason": ""
       },
@@ -568,7 +568,7 @@
         "document_type": "PIECE_GERANT",
         "document_type_label": "Pièce d'identité du gérant",
         "claim_code": "REPRESENTATIVE_VERIFIED",
-        "claim_label": "Représentant vérifié",
+        "claim_label": "Représentant légal vérifié",
         "status": "MANQUANTE",
         "rejection_reason": ""
       }
@@ -626,7 +626,7 @@
         "document_type": "RCCM",
         "document_type_label": "RCCM",
         "claim_code": "RCCM_VERIFIED",
-        "claim_label": "RCCM vérifié",
+        "claim_label": "Existence juridique vérifiée (RCCM)",
         "status": "EN_ATTENTE",
         "rejection_reason": ""
       },
@@ -634,7 +634,7 @@
         "document_type": "ID_NATIONALE",
         "document_type_label": "Identification nationale",
         "claim_code": "NATIONAL_ID_VERIFIED",
-        "claim_label": "Identification nationale vérifiée",
+        "claim_label": "Identification nationale vérifiée (Id.Nat.)",
         "status": "EN_ATTENTE",
         "rejection_reason": ""
       },
@@ -642,7 +642,7 @@
         "document_type": "PIECE_GERANT",
         "document_type_label": "Pièce d'identité du gérant",
         "claim_code": "REPRESENTATIVE_VERIFIED",
-        "claim_label": "Représentant vérifié",
+        "claim_label": "Représentant légal vérifié",
         "status": "MANQUANTE",
         "rejection_reason": ""
       }
@@ -747,8 +747,10 @@
     "verified_claims": [
       {
         "code": "RCCM_VERIFIED",
-        "label": "RCCM vérifié",
-        "verified_at": "2026-10-10T17:27:56.016216Z"
+        "label": "Existence juridique vérifiée (RCCM)",
+        "verified_at": "2026-10-10T17:27:56.016216Z",
+        "scope": "L'existence légale de l'organisation a été contrôlée sur son extrait du registre du commerce (RCCM).",
+        "expires_at": null
       }
     ],
     "summary": {
@@ -760,7 +762,7 @@
         "document_type": "RCCM",
         "document_type_label": "RCCM",
         "claim_code": "RCCM_VERIFIED",
-        "claim_label": "RCCM vérifié",
+        "claim_label": "Existence juridique vérifiée (RCCM)",
         "status": "VALIDE",
         "rejection_reason": ""
       },
@@ -768,7 +770,7 @@
         "document_type": "ID_NATIONALE",
         "document_type_label": "Identification nationale",
         "claim_code": "NATIONAL_ID_VERIFIED",
-        "claim_label": "Identification nationale vérifiée",
+        "claim_label": "Identification nationale vérifiée (Id.Nat.)",
         "status": "REFUSE",
         "rejection_reason": "Document illisible"
       },
@@ -776,7 +778,7 @@
         "document_type": "PIECE_GERANT",
         "document_type_label": "Pièce d'identité du gérant",
         "claim_code": "REPRESENTATIVE_VERIFIED",
-        "claim_label": "Représentant vérifié",
+        "claim_label": "Représentant légal vérifié",
         "status": "MANQUANTE",
         "rejection_reason": ""
       }
@@ -786,8 +788,10 @@
     "verified_claims": [
       {
         "code": "RCCM_VERIFIED",
-        "label": "RCCM vérifié",
-        "verified_at": "2026-10-10T17:27:56.016216Z"
+        "label": "Existence juridique vérifiée (RCCM)",
+        "verified_at": "2026-10-10T17:27:56.016216Z",
+        "scope": "L'existence légale de l'organisation a été contrôlée sur son extrait du registre du commerce (RCCM).",
+        "expires_at": null
       }
     ],
     "summary": {
@@ -799,7 +803,7 @@
         "document_type": "RCCM",
         "document_type_label": "RCCM",
         "claim_code": "RCCM_VERIFIED",
-        "claim_label": "RCCM vérifié",
+        "claim_label": "Existence juridique vérifiée (RCCM)",
         "status": "VALIDE",
         "rejection_reason": ""
       },
@@ -807,7 +811,7 @@
         "document_type": "ID_NATIONALE",
         "document_type_label": "Identification nationale",
         "claim_code": "NATIONAL_ID_VERIFIED",
-        "claim_label": "Identification nationale vérifiée",
+        "claim_label": "Identification nationale vérifiée (Id.Nat.)",
         "status": "REFUSE",
         "rejection_reason": ""
       },
@@ -815,7 +819,7 @@
         "document_type": "PIECE_GERANT",
         "document_type_label": "Pièce d'identité du gérant",
         "claim_code": "REPRESENTATIVE_VERIFIED",
-        "claim_label": "Représentant vérifié",
+        "claim_label": "Représentant légal vérifié",
         "status": "MANQUANTE",
         "rejection_reason": ""
       }
@@ -876,8 +880,10 @@
       "verified_claims": [
         {
           "code": "RCCM_VERIFIED",
-          "label": "RCCM vérifié",
-          "verified_at": "2026-10-10T18:27:56.016216+01:00"
+          "label": "Existence juridique vérifiée (RCCM)",
+          "verified_at": "2026-10-10T18:27:56.016216+01:00",
+          "scope": "L'existence légale de l'organisation a été contrôlée sur son extrait du registre du commerce (RCCM).",
+          "expires_at": null
         }
       ],
       "summary": {
@@ -930,8 +936,10 @@
         "verified_claims": [
           {
             "code": "RCCM_VERIFIED",
-            "label": "RCCM vérifié",
-            "verified_at": "2026-10-10T18:27:56.016216+01:00"
+            "label": "Existence juridique vérifiée (RCCM)",
+            "verified_at": "2026-10-10T18:27:56.016216+01:00",
+            "scope": "L'existence légale de l'organisation a été contrôlée sur son extrait du registre du commerce (RCCM).",
+            "expires_at": null
           }
         ],
         "verification_summary": {
@@ -1061,8 +1069,10 @@
       "verified_claims": [
         {
           "code": "RCCM_VERIFIED",
-          "label": "RCCM vérifié",
-          "verified_at": "2026-10-10T17:27:56.016216Z"
+          "label": "Existence juridique vérifiée (RCCM)",
+          "verified_at": "2026-10-10T17:27:56.016216Z",
+          "scope": "L'existence légale de l'organisation a été contrôlée sur son extrait du registre du commerce (RCCM).",
+          "expires_at": null
         }
       ],
       "verification_summary": {
@@ -1119,8 +1129,10 @@
       "verified_claims": [
         {
           "code": "RCCM_VERIFIED",
-          "label": "RCCM vérifié",
-          "verified_at": "2026-10-10T17:27:56.016216Z"
+          "label": "Existence juridique vérifiée (RCCM)",
+          "verified_at": "2026-10-10T17:27:56.016216Z",
+          "scope": "L'existence légale de l'organisation a été contrôlée sur son extrait du registre du commerce (RCCM).",
+          "expires_at": null
         }
       ],
       "verification_summary": {
@@ -1178,8 +1190,10 @@
       "verified_claims": [
         {
           "code": "RCCM_VERIFIED",
-          "label": "RCCM vérifié",
-          "verified_at": "2026-10-10T17:27:56.016216Z"
+          "label": "Existence juridique vérifiée (RCCM)",
+          "verified_at": "2026-10-10T17:27:56.016216Z",
+          "scope": "L'existence légale de l'organisation a été contrôlée sur son extrait du registre du commerce (RCCM).",
+          "expires_at": null
         }
       ],
       "verification_summary": {
@@ -1237,8 +1251,10 @@
       "verified_claims": [
         {
           "code": "RCCM_VERIFIED",
-          "label": "RCCM vérifié",
-          "verified_at": "2026-10-10T17:27:56.016216Z"
+          "label": "Existence juridique vérifiée (RCCM)",
+          "verified_at": "2026-10-10T17:27:56.016216Z",
+          "scope": "L'existence légale de l'organisation a été contrôlée sur son extrait du registre du commerce (RCCM).",
+          "expires_at": null
         }
       ],
       "verification_summary": {
@@ -1296,8 +1312,10 @@
         "verified_claims": [
           {
             "code": "RCCM_VERIFIED",
-            "label": "RCCM vérifié",
-            "verified_at": "2026-10-10T17:27:56.016216Z"
+            "label": "Existence juridique vérifiée (RCCM)",
+            "verified_at": "2026-10-10T17:27:56.016216Z",
+            "scope": "L'existence légale de l'organisation a été contrôlée sur son extrait du registre du commerce (RCCM).",
+            "expires_at": null
           }
         ],
         "verification_summary": {
@@ -1464,8 +1482,10 @@
         "verified_claims": [
           {
             "code": "RCCM_VERIFIED",
-            "label": "RCCM vérifié",
-            "verified_at": "2026-10-10T17:27:56.016216Z"
+            "label": "Existence juridique vérifiée (RCCM)",
+            "verified_at": "2026-10-10T17:27:56.016216Z",
+            "scope": "L'existence légale de l'organisation a été contrôlée sur son extrait du registre du commerce (RCCM).",
+            "expires_at": null
           }
         ],
         "verification_summary": {
@@ -2028,5 +2048,42 @@
   "leave_suspended_editor": {
     "status": 204,
     "body": null
+  },
+  "badges_public": {
+    "organization_id": "0bbc6cdf-a888-4eef-a4f3-214010e77b12",
+    "badges": [
+      {
+        "code": "RCCM_VERIFIED",
+        "label": "Existence juridique vérifiée (RCCM)",
+        "scope": "L'existence légale de l'organisation a été contrôlée sur son extrait du registre du commerce (RCCM).",
+        "verified_at": "2026-12-01T10:00:00Z",
+        "expires_at": "2027-12-01T10:00:00Z"
+      }
+    ]
+  },
+  "verification_history": {
+    "count": 2,
+    "next": null,
+    "previous": null,
+    "results": [
+      {
+        "id": "5b1f1c0e-5c3e-4b0e-9a55-0a1d2f3b4c01",
+        "document_type": "NIF",
+        "document_type_label": "NIF",
+        "decision": "REFUSE",
+        "reason": "Document illisible",
+        "decided_at": "2026-12-05T09:00:00Z",
+        "expires_at": null
+      },
+      {
+        "id": "5b1f1c0e-5c3e-4b0e-9a55-0a1d2f3b4c02",
+        "document_type": "RCCM",
+        "document_type_label": "RCCM",
+        "decision": "VALIDE",
+        "reason": "",
+        "decided_at": "2026-12-01T10:00:00Z",
+        "expires_at": "2027-12-01T10:00:00Z"
+      }
+    ]
   }
 }

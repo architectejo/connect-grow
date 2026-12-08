@@ -221,8 +221,31 @@ describe("liste publique des organisations", () => {
   it("une mention est un code précis traduit par le front, jamais « Vérifié » seul", () => {
     const claim = (page.results[0].verified_claims as Row[])[0];
     expect(claim.code).toBe("RCCM_VERIFIED");
-    expect(t(`claims.${claim.code as string}`)).toBe("RCCM vérifié");
+    expect(t(`claims.${claim.code as string}`)).toBe("Existence juridique vérifiée (RCCM)");
     expect(JSON.stringify(page)).not.toMatch(/is_verified/);
+  });
+});
+
+describe("badges précis et historique KYB (L1-02)", () => {
+  it("badges publics : code, label, scope, dates ; jamais de numéro ni de score", () => {
+    const body = f.badges_public as unknown as { organization_id: string; badges: Row[] };
+    expect(Object.keys(body).sort()).toEqual(["badges", "organization_id"]);
+    for (const badge of body.badges) {
+      expect(Object.keys(badge).sort()).toEqual(["code", "expires_at", "label", "scope", "verified_at"]);
+      expect(t(`claims.${badge.code as string}`)).not.toMatch(/^claims\./);
+      expect(t(`claimScopes.${badge.code as string}`)).not.toMatch(/^claimScopes\./);
+    }
+    expect(JSON.stringify(body)).not.toMatch(/score|trust|summary/i);
+  });
+
+  it("historique paginé : décisions traduites, motif et type de pièce NIF connus", () => {
+    const page = f.verification_history as unknown as { results: Row[] };
+    expect(mismatches(page as unknown as Row, PAGE)).toEqual([]);
+    for (const row of page.results) {
+      expect(Object.keys(row).sort()).toEqual(["decided_at", "decision", "document_type", "document_type_label", "expires_at", "id", "reason"]);
+      expect(t(`verif.history.decision.${row.decision as string}`)).not.toMatch(/^verif\./);
+      expect(t(`kyc.docs.${row.document_type as string}.title`)).not.toMatch(/^kyc\./);
+    }
   });
 });
 

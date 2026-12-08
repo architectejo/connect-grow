@@ -26,6 +26,8 @@ import { ImageField } from "@/components/common/ImageField";
 import { CommuneSelect } from "@/components/common/CommuneSelect";
 import { errorProps, Field, fieldInputClass, FormAlert, PasswordInput, PhoneInput } from "@/components/auth/FormFields";
 import { ContactSettingsSection } from "@/components/settings/ContactSettingsSection";
+import { NotificationSettingsSection } from "@/components/settings/NotificationSettingsSection";
+import { GeoConsentSection } from "@/components/geo/GeoConsentSection";
 import { OtpStep } from "@/components/auth/OtpStep";
 import { useAuth } from "@/contexts/AuthContext";
 import { useChangePassword, useUpdateProfile } from "@/hooks/use-account";
@@ -243,6 +245,8 @@ function ContactTab() {
       </p>
       <ChangePhoneDialog open={open} onOpenChange={setOpen} />
       <ContactSettingsSection />
+      <GeoConsentSection />
+      <NotificationSettingsSection />
     </div>
   );
 }

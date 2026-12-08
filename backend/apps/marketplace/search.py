@@ -21,10 +21,10 @@ from .models import Offer
 
 PRICE_LIMIT = Decimal('99999999.99')  # borne de Offer.price (10 chiffres dont 2 décimales)
 SELLER_TYPES = (CONTEXT_USER, CONTEXT_PROVIDER, CONTEXT_ORGANIZATION)
-SORT_RELEVANCE, SORT_RECENT, SORT_PRICE_ASC, SORT_PRICE_DESC, SORT_RATING = (
-    'relevance', 'recent', 'price_asc', 'price_desc', 'rating',
+SORT_RELEVANCE, SORT_RECENT, SORT_PRICE_ASC, SORT_PRICE_DESC, SORT_RATING, SORT_DISTANCE = (
+    'relevance', 'recent', 'price_asc', 'price_desc', 'rating', 'distance',
 )
-SORTS = (SORT_RELEVANCE, SORT_RECENT, SORT_PRICE_ASC, SORT_PRICE_DESC, SORT_RATING)
+SORTS = (SORT_RELEVANCE, SORT_RECENT, SORT_PRICE_ASC, SORT_PRICE_DESC, SORT_RATING, SORT_DISTANCE)
 ID_CHUNK = 500  # lots d'identifiants : reste sous la limite de variables de SQLite
 
 

@@ -25,7 +25,7 @@ from apps.moderation.services import record_audit
 from . import capabilities, services
 from .permissions import REVIEW_KYC_PERMISSION
 from .models import (
-    ContactConsent, HighAssuranceCategory, IdentitySettings, KycDocument, Membership, OtpCode,
+    ContactConsent, KycDecision, HighAssuranceCategory, IdentitySettings, KycDocument, Membership, OtpCode,
     Organization, OrganizationCreationReview, OrganizationNameChangeRequest, OrganizationNameHistory, OrganizationRestorationRequest, OrganizationRestriction, RestrictionCategory, OrganizationDocumentRequirement, OrganizationInvitation,
     PrimaryAdminNomination, ProviderProfile, User,
 )
@@ -144,7 +144,7 @@ class KycDocumentAdmin(admin.ModelAdmin):
     list_select_related = ('organization', 'reviewed_by')
     readonly_fields = (
         'organization', 'document_type', 'status', 'rejection_reason',
-        'reviewed_by', 'reviewed_at', 'created_at', 'updated_at',
+        'reviewed_by', 'reviewed_at', 'expires_at', 'created_at', 'updated_at',
     )
 
     @staticmethod
@@ -173,6 +173,31 @@ class KycDocumentAdmin(admin.ModelAdmin):
                     context=(CONTEXT_ORGANIZATION, document.organization_id),
                 )
         return response
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(KycDecision)
+class KycDecisionAdmin(admin.ModelAdmin):
+    """Historique des décisions KYB : lecture seule, réservée à `review_kycdocument` (aucune donnée de pièce)."""
+
+    list_display = ('organization', 'document_type', 'decision', 'decided_by', 'created_at')
+    list_filter = ('decision', 'document_type')
+    search_fields = ('organization__name',)
+    list_select_related = ('organization', 'decided_by')
+
+    def has_module_permission(self, request):
+        return request.user.has_perm(REVIEW_KYC_PERMISSION)
+
+    def has_view_permission(self, request, obj=None):
+        return request.user.has_perm(REVIEW_KYC_PERMISSION)
 
     def has_add_permission(self, request):
         return False
@@ -761,7 +786,7 @@ class ProviderProfileAdmin(ReadOnlyAdmin):
 class OrganizationDocumentRequirementAdmin(admin.ModelAdmin):
     """Pièces exigées par type d'organisation (règle 11) ; chaque modification est journalisée (règle 12)."""
 
-    list_display = ('org_type', 'document_type', 'position')
+    list_display = ('org_type', 'document_type', 'position', 'validity_months')
     list_filter = ('org_type',)
 
     def save_model(self, request, obj, form, change):

@@ -112,7 +112,7 @@ def _validated_exists(document_type=None):
     """Sous-requête : l'organisation externe a une pièce VALIDE (du type donné, sinon du type exigé de la
     ligne d'exigence courante)."""
     documents = KycDocument.objects.filter(
-        KycDocument.counting_q(), organization_id=OuterRef('pk'), status=KycDocument.STATUS_VALIDE,
+        KycDocument.counting_q(), verification.valid_now_q(), organization_id=OuterRef('pk'), status=KycDocument.STATUS_VALIDE,
     )
     if document_type is not None:
         documents = documents.filter(document_type=document_type)
@@ -185,7 +185,7 @@ def public_organizations_queryset(params):
 def _missing_requirement():
     """Sous-requête : au moins une pièce exigée du type de l'organisation n'est pas validée."""
     validated = KycDocument.objects.filter(
-        KycDocument.counting_q(), organization_id=OuterRef(OuterRef('pk')), status=KycDocument.STATUS_VALIDE,
+        KycDocument.counting_q(), verification.valid_now_q(), organization_id=OuterRef(OuterRef('pk')), status=KycDocument.STATUS_VALIDE,
         document_type=OuterRef('document_type'),
     )
     return Exists(
@@ -195,7 +195,7 @@ def _missing_requirement():
 
 def _document_for_claim(code):
     """Type de pièce correspondant à un code de claim (table de présentation de `identity.verification`)."""
-    for document_type, (claim_code, _) in verification.CLAIMS.items():
+    for document_type, (claim_code, _, _scope) in verification.CLAIMS.items():
         if claim_code == code:
             return document_type
     return None

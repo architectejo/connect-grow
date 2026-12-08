@@ -41,6 +41,7 @@ EXPECTED_PUBLIC = {
     ('get', 'api/v1/interactions/reviews/'),
     ('get', 'api/v1/interactions/reviews/<pk>/'),
     ('get', 'api/v1/accounts/organizations/'),  # liste publique minimale des organisations (L0-09g)
+    ('get', 'api/v1/accounts/organizations/<org_id>/badges/'),  # badges précis d'une organisation publique (L1-02)
     ('post', 'api/v1/accounts/register/'),
     ('post', 'api/v1/accounts/login/'),
     ('post', 'api/v1/accounts/token/refresh/'),
@@ -65,6 +66,10 @@ EXPECTED_PUBLIC = {
     ('get', 'api/v1/campaigns/<pk>/'),
     ('get', 'api/v1/subscriptions/plans/'),
     ('get', 'api/v1/subscriptions/plans/<pk>/'),
+    # Notifications (L1-08) : clé publique VAPID ; désabonnement du résumé par jeton signé (GET lien du courriel, POST one-click).
+    ('get', 'api/v1/interactions/push/vapid-key/'),
+    ('get', 'api/v1/interactions/digest/unsubscribe/'),
+    ('post', 'api/v1/interactions/digest/unsubscribe/'),
 }
 
 # Routes qui doivent figurer dans le parcours (garde contre un parcours qui raterait des vues).
@@ -175,7 +180,7 @@ class PermissionDefaultsTests(TestCase):
 # doit être ajouté ici ; `test_every_installed_domain_is_covered` le rappelle.
 ALL_DOMAINS = {'catalog', 'identity', 'marketplace', 'visibility', 'reviews', 'messaging', 'notifications',
                'moderation', 'payments', 'platform_core', 'follows', 'events',
-               'jobs', 'tenders', 'campaigns', 'subscriptions'}
+               'jobs', 'tenders', 'campaigns', 'subscriptions', 'geo'}
 DECOUPLED_APPS = tuple(sorted(ALL_DOMAINS))
 APPS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -415,7 +420,7 @@ SCHEDULED_COMMANDS = {
     'sync_organization_restrictions', 'process_organization_lifecycle',
     'expire_payments', 'poll_refunds', 'reconcile_payments', 'expire_entitlements', 'expire_promotions',
     'expire_ticket_orders',  # billets (DEMO-D) : libère les places non payées
-    'close_ended_campaigns', 'renew_subscriptions',  # DEMO-H : campagnes échues ; rappels et échéances d'abonnements
+    'close_ended_campaigns', 'renew_subscriptions', 'send_daily_digest',  # DEMO-H : campagnes échues ; rappels et échéances d'abonnements
 }
 
 

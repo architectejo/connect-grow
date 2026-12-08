@@ -36,6 +36,7 @@ from .views_invitations import (
     OrganizationInvitationRejectView, OrganizationInvitationsView,
 )
 from .views_verification import (
+    OrganizationKycDecisionListView, OrganizationPublicBadgesView,
     OrganizationKycDocumentDeleteView, OrganizationKycDocumentListCreateView, OrganizationVerificationView,
 )
 from .views_provider import ProviderActivateView, ProviderArchiveView, ProviderDetailView
@@ -136,6 +137,10 @@ urlpatterns = [
          name='organization_kyc_documents'),
     path('organizations/<uuid:org_id>/kyc/documents/<uuid:pk>/', OrganizationKycDocumentDeleteView.as_view(),
          name='organization_kyc_document_delete'),
+    path('organizations/<uuid:org_id>/verification/history/', OrganizationKycDecisionListView.as_view(),
+         name='organization_verification_history'),
+    path('organizations/<uuid:org_id>/badges/', OrganizationPublicBadgesView.as_view(),
+         name='organization_public_badges'),
     path('organizations/<uuid:org_id>/verification/', OrganizationVerificationView.as_view(),
          name='organization_verification'),
 ]

@@ -37,3 +37,49 @@ class Notification(BaseModel):
 
     def __str__(self):
         return f"Notification pour {self.user_id} : {self.title}"
+
+
+class NotificationPreference(BaseModel):
+    """Canaux activés par type de notification (CDC 3.15). Absence de ligne = valeurs par défaut (tout activé) :
+    on n'écrit une ligne que lorsque l'utilisateur change un réglage."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='notification_preferences')
+    notification_type = models.CharField(max_length=20, choices=Notification.NotificationType.choices)
+    push_enabled = models.BooleanField(default=True)
+    email_enabled = models.BooleanField(default=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['user', 'notification_type'], name='notif_pref_unique')]
+
+
+class DigestSetting(BaseModel):
+    """Réglage global du résumé quotidien par e-mail ; absence de ligne = activé."""
+
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='digest_setting')
+    digest_enabled = models.BooleanField(default=True)
+
+
+class PushSubscription(BaseModel):
+    """Abonnement Web Push d'un navigateur (un utilisateur peut en avoir plusieurs). Les clés `p256dh` et `auth`
+    sont des secrets de chiffrement du navigateur : jamais renvoyées par l'API."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='push_subscriptions')
+    endpoint = models.CharField(max_length=500, unique=True)
+    p256dh = models.CharField(max_length=255)
+    auth = models.CharField(max_length=255)
+    user_agent = models.CharField(max_length=255, blank=True, default='')
+    last_used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+        indexes = [models.Index(fields=['user'], name='push_sub_user')]
+
+
+class DigestLog(BaseModel):
+    """Un résumé par utilisateur et par jour : garantit l'idempotence de `send_daily_digest`."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='digest_logs')
+    day = models.DateField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['user', 'day'], name='digest_log_unique')]

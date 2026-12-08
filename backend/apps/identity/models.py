@@ -225,6 +225,7 @@ class KycDocument(BaseModel):
     DOC_ID_NATIONALE = 'ID_NATIONALE'
     DOC_PIECE_GERANT = 'PIECE_GERANT'
     DOC_ARRETE_ONG = 'ARRETE_ONG'
+    DOC_NIF = 'NIF'  # Numéro d'impôt : pièce exigible, non exigée par défaut (règle 11, configurable)
     # Justificatif d'une demande de changement de nom (ADR 0011 §4.7, L1-20-B5) : ne prouve JAMAIS un badge.
     DOC_NAME_CHANGE_PROOF = 'NAME_CHANGE_PROOF'
     # Pièces qu'une organisation peut se voir EXIGER (`OrganizationDocumentRequirement`) : jamais le justificatif de nom.
@@ -233,6 +234,7 @@ class KycDocument(BaseModel):
         (DOC_ID_NATIONALE, "Identification nationale"),
         (DOC_PIECE_GERANT, "Pièce d'identité du gérant"),
         (DOC_ARRETE_ONG, "Arrêté d'enregistrement de l'ONG"),
+        (DOC_NIF, "Numéro d'impôt (NIF)"),
     )
     DOC_TYPE_CHOICES = REQUIREMENT_TYPE_CHOICES + ((DOC_NAME_CHANGE_PROOF, "Justificatif de changement de nom"),)
     # Types qu'on peut rattacher à une demande de changement de nom.
@@ -263,6 +265,9 @@ class KycDocument(BaseModel):
         related_name='kyc_reviews',
     )
     reviewed_at = models.DateTimeField(null=True, blank=True)
+    # Fin de validité du badge issu de cette pièce (L1-02) : calculée à la validation depuis
+    # `OrganizationDocumentRequirement.validity_months` ; vide = sans expiration.
+    expires_at = models.DateTimeField(null=True, blank=True)
     # Demande de changement de nom à laquelle la pièce est rattachée (L1-20-B5) : tant que la demande n'est pas
     # `COMPLETED`, la pièce ne donne AUCUN badge et ne verrouille pas le nom (`counting_q`).
     name_change_request = models.ForeignKey(
@@ -1404,6 +1409,8 @@ class OrganizationDocumentRequirement(BaseModel):
     org_type = models.CharField(max_length=30, choices=ORG_TYPE_CHOICES)
     document_type = models.CharField(max_length=20, choices=KycDocument.REQUIREMENT_TYPE_CHOICES)
     position = models.PositiveSmallIntegerField(default=0)
+    # Durée de validité du badge en mois (L1-02, règle 11) ; vide = sans expiration.
+    validity_months = models.PositiveSmallIntegerField(null=True, blank=True)
 
     class Meta:
         ordering = ['org_type', 'position']
@@ -1413,6 +1420,34 @@ class OrganizationDocumentRequirement(BaseModel):
 
     def __str__(self):
         return f"{self.org_type} : {self.document_type}"
+
+
+class KycDecision(BaseModel):
+    """Historique des décisions sur les pièces d'une organisation (L1-02) : une ligne par décision, conservée même si
+    la pièce est ensuite remplacée. Le motif est visible du demandeur : aucune donnée personnelle."""
+
+    DECISION_VALIDATED = 'VALIDE'
+    DECISION_REFUSED = 'REFUSE'
+    DECISION_REVOKED = 'REVOQUE'
+    DECISION_CHOICES = (
+        (DECISION_VALIDATED, "Validée"), (DECISION_REFUSED, "Refusée"), (DECISION_REVOKED, "Révoquée"),
+    )
+
+    organization = models.ForeignKey('Organization', on_delete=models.CASCADE, related_name='kyc_decisions')
+    document = models.ForeignKey('KycDocument', on_delete=models.SET_NULL, null=True, blank=True, related_name='decisions')
+    document_type = models.CharField(max_length=20)
+    decision = models.CharField(max_length=10, choices=DECISION_CHOICES)
+    reason = models.TextField(blank=True)
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='kyc_decisions',
+    )
+    expires_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.document_type} {self.decision} — organisation {self.organization_id}"
 
 
 class LegacyAccountMapping(BaseModel):

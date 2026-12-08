@@ -384,7 +384,7 @@ class InternalTests(ApiBase):
         self.assertEqual({r['document_type']: r['state'] for r in partial['required']},
                          {'RCCM': 'VALIDE', 'ID_NATIONALE': 'EN_ATTENTE', 'PIECE_GERANT': 'REFUSE'})
         self.assertEqual([c['code'] for c in partial['verified_claims']], ['RCCM_VERIFIED'])
-        self.assertEqual(partial['verified_claims'][0]['label'], 'RCCM vérifié')
+        self.assertEqual(partial['verified_claims'][0]['label'], 'Existence juridique vérifiée (RCCM)')
         self.assertTrue(partial['verified_claims'][0]['verified_at'])
         self.assertFalse(partial['summary']['complete'])
 
@@ -742,7 +742,7 @@ class PublicListTests(TestCase):
         self.assertEqual(set(item), PUBLIC_KEYS)
         self.assertEqual(item['city_id'], str(city.id))
         self.assertEqual([c['code'] for c in item['verified_claims']], ['RCCM_VERIFIED'])
-        self.assertEqual(set(item['verified_claims'][0]), {'code', 'label', 'verified_at'})
+        self.assertEqual(set(item['verified_claims'][0]), {'code', 'label', 'scope', 'verified_at', 'expires_at'})
         self.assertEqual(set(item['verification_summary']), {'complete', 'label'})
         text = response.content.decode()
         for secret in (NIF, MEMBER_EMAIL, MEMBER_PHONE, MEMBER_NAME, 'Secret-Membre', 'kyc', 'status', 'members', 'is_verified'):
@@ -916,7 +916,7 @@ class GuardAndRulesTests(TestCase):
 
         seen = {}
         for route, callback in _walk(get_resolver()):
-            if route.startswith('api/v1/accounts/organizations/') and '/kyc/' not in route and not route.endswith('/verification/'):
+            if route.startswith('api/v1/accounts/organizations/') and '/kyc/' not in route and not route.endswith(('/verification/', '/verification/history/')):
                 view_class = _view_class(callback)
                 seen[route] = (_write_methods(callback, view_class), getattr(view_class, 'acting_context_exempt', ''))
         self.assertEqual(

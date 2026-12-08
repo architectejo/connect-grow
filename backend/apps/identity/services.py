@@ -87,7 +87,7 @@ from .restrictions import (  # noqa: F401
 
 # Vérification des organisations (ADR 0006, A6, 9.4) : façade publique.
 from .verification import (  # noqa: F401
-    delete_kyb_document, get_organization_verification, get_verification_summaries, get_verified_claims,
+    delete_kyb_document, get_organization_verification, get_public_badges, list_kyb_decisions, get_verification_summaries, get_verified_claims,
     list_kyb_documents, submit_kyb_document,
 )
 
@@ -208,7 +208,10 @@ def decide_kyc_document(document_id, reviewer, decision, reason=''):
     from django.db import transaction
     from apps.common.contexts import CONTEXT_ORGANIZATION
     from apps.platform_core.services import publish_event
-    from .models import KycDocument, Organization
+    from datetime import timedelta
+
+    from . import verification
+    from .models import KycDecision, KycDocument, Organization
 
     if decision not in (KycDocument.STATUS_VALIDE, KycDocument.STATUS_REFUSE):
         raise KycError("decision doit être VALIDE ou REFUSE.")
@@ -247,6 +250,17 @@ def decide_kyc_document(document_id, reviewer, decision, reason=''):
             raise KycError("Cette pièce a déjà fait l'objet d'une décision.", 409)
         doc.refresh_from_db()
 
+        expires_at = None
+        if decision == KycDocument.STATUS_VALIDE:
+            months = verification.validity_months_for(organization.org_type, doc.document_type)
+            if months:
+                expires_at = now + timedelta(days=30 * months)
+                KycDocument.objects.filter(pk=doc.pk).update(expires_at=expires_at)
+                doc.expires_at = expires_at
+        verification.record_decision(
+            doc, KycDecision.DECISION_REVOKED if revoking else decision, reason if decision == KycDocument.STATUS_REFUSE else '',
+            reviewer, expires_at,
+        )
         action = 'KYC_REVOKED' if revoking else f'KYC_{decision}'
         record_audit(
             reviewer, action, target=doc,
@@ -875,3 +889,13 @@ def get_contact_endpoint(seller_id, channel) -> ContactEndpoint:
     if point is None or consent.phone_last4 != point.phone[-4:]:
         raise ChannelNotConsented()
     return ContactEndpoint(phone_e164=point.phone)
+
+
+def get_user_for_digest(user_id):
+    """Coordonnées minimales (`email`, `full_name`) d'un compte ACTIF pour le résumé quotidien, ou `None`."""
+    from types import SimpleNamespace
+
+    from .models import User
+
+    row = User.objects.filter(id=user_id, is_active=True).values('email', 'full_name').first()
+    return SimpleNamespace(**row) if row else None

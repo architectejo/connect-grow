@@ -22,6 +22,7 @@ from apps.identity import services as identity_services
 from apps.identity.services import capability_permission
 from apps.moderation.permissions import can_moderate
 from apps.common.utils import parse_uuid
+from apps.geo import services as geo_services
 from apps.visibility import services as visibility_services
 
 from . import search, services
@@ -168,12 +169,49 @@ class OfferViewSet(identity_services.ActingContextMixin, ActionScopedThrottleMix
 
     def apply_filters(self, queryset):
         """Filtres de la recherche (L1-06, CDC 3.2 et 3.3) : voir `search.filter_offers` et le contrat DEMO-B."""
-        return search.filter_offers(queryset, self.request.query_params)
+        queryset = search.filter_offers(queryset, self.request.query_params)
+        distances = self.get_near_distances()
+        if distances is not None:
+            queryset = queryset.filter(id__in=list(distances))
+        return queryset
+
+    def get_near_distances(self):
+        """`{offre: distance_km}` si `near=lat,lng` est fourni (L1-10), sinon None. Consentement exigé ; les
+        coordonnées du visiteur ne sont ni stockées ni journalisées. Calculé une fois par requête."""
+        if not hasattr(self, '_near_distances'):
+            params = self.request.query_params
+            self._near_distances = None
+            if geo_services.is_near_coordinates(params):
+                near = geo_services.parse_near(params, self.request.user)
+                self._near_distances = geo_services.nearby(geo_services.TARGET_OFFER, near)
+        return self._near_distances
 
     def list(self, request, *args, **kwargs):
-        if self.action == 'list' and search.read_sort(request.query_params) == search.SORT_RATING:
-            return self._list_by_rating()
-        return super().list(request, *args, **kwargs)
+        sort = search.read_sort(request.query_params)
+        distances = self.get_near_distances()
+        if sort == search.SORT_DISTANCE and distances is None:
+            raise search.invalid('sort', 'near_required', "Le tri par distance nécessite le paramètre near=lat,lng.")
+        if sort == search.SORT_RATING:
+            response = self._list_by_rating()
+        elif distances is not None and (sort in (None, search.SORT_DISTANCE)) and 'ordering' not in request.query_params:
+            response = self._list_by_distance(distances)
+        else:
+            response = super().list(request, *args, **kwargs)
+        if distances is not None:
+            rows = response.data['results'] if isinstance(response.data, dict) else response.data
+            for row in rows:
+                row['distance_km'] = distances.get(parse_uuid(row['id']))
+        return response
+
+    def _list_by_distance(self, distances):
+        """Tri par distance croissante (L1-10) : ordre calculé en Python, page chargée dans cet ordre."""
+        queryset = self.filter_queryset(self.get_queryset())
+        present = set(queryset.values_list('id', flat=True))
+        ordered_ids = [offer_id for offer_id in distances if offer_id in present]
+        page_ids = self.paginate_queryset(ordered_ids)
+        rows = search.load_in_order(queryset, list(page_ids if page_ids is not None else ordered_ids))
+        serializer = self.get_serializer(rows, many=True)
+        return self.get_paginated_response(serializer.data) if page_ids is not None else Response(serializer.data)
 
     def _list_by_rating(self):
         """`sort=rating` (tri explicite par note d'offre) : l'ordre est calculé hors SQL sur les identifiants,
@@ -324,6 +362,9 @@ class OfferViewSet(identity_services.ActingContextMixin, ActionScopedThrottleMix
         )
         if (request.user.is_authenticated or anon_id) and not is_owner:
             services.register_view(instance, visibility_services.build_viewer_key(request.user, anon_id))
+        if request.user.is_authenticated and not is_owner:
+            # Provenance (CDC 3.9) : zone déclarée du visiteur, seulement avec son consentement.
+            geo_services.record_visit(request.user, geo_services.TARGET_OFFER, instance.pk)
 
         response = Response(self.get_serializer(instance).data)
         if not request.user.is_authenticated and anon_id is None:

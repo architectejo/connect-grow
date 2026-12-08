@@ -18,6 +18,8 @@ from typing import Iterable
 from django.conf import settings
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
+from django.db.models import Q
+from django.utils import timezone
 from rest_framework import serializers, status
 from rest_framework.exceptions import ErrorDetail
 
@@ -26,7 +28,7 @@ from apps.moderation.services import record_audit
 
 from . import capabilities, name_changes
 from .kyc_files import detect_kyc_file_type, sanitize_kyc_image, validate_kyc_file
-from .models import KycDocument, Organization, OrganizationDocumentRequirement
+from .models import KycDecision, KycDocument, Organization, OrganizationDocumentRequirement
 from .organizations import OrganizationError, _authorize_member, _lock_organization
 
 logger = logging.getLogger(__name__)
@@ -34,10 +36,26 @@ logger = logging.getLogger(__name__)
 # Libellés précis (CDC §3.1, doc 07 §3) : chacun dit exactement ce qui a été vérifié, ni « sûre », ni
 # « solvable », ni « recommandée ». Présentation seulement : les pièces EXIGÉES viennent de la base.
 CLAIMS = {
-    KycDocument.DOC_RCCM: ('RCCM_VERIFIED', "RCCM vérifié"),
-    KycDocument.DOC_ID_NATIONALE: ('NATIONAL_ID_VERIFIED', "Identification nationale vérifiée"),
-    KycDocument.DOC_PIECE_GERANT: ('REPRESENTATIVE_VERIFIED', "Représentant vérifié"),
-    KycDocument.DOC_ARRETE_ONG: ('NGO_DECREE_VERIFIED', "Arrêté d'enregistrement de l'ONG vérifié"),
+    KycDocument.DOC_RCCM: (
+        'RCCM_VERIFIED', "Existence juridique vérifiée (RCCM)",
+        "L'existence légale de l'organisation a été contrôlée sur son extrait du registre du commerce (RCCM).",
+    ),
+    KycDocument.DOC_NIF: (
+        'NIF_VERIFIED', "Identifiant fiscal vérifié (NIF)",
+        "Le numéro d'impôt (NIF) de l'organisation a été contrôlé sur le document officiel.",
+    ),
+    KycDocument.DOC_ID_NATIONALE: (
+        'NATIONAL_ID_VERIFIED', "Identification nationale vérifiée (Id.Nat.)",
+        "L'identification nationale de l'organisation a été contrôlée sur le document officiel.",
+    ),
+    KycDocument.DOC_PIECE_GERANT: (
+        'REPRESENTATIVE_VERIFIED', "Représentant légal vérifié",
+        "L'identité du représentant légal a été contrôlée sur sa pièce d'identité.",
+    ),
+    KycDocument.DOC_ARRETE_ONG: (
+        'NGO_DECREE_VERIFIED', "Arrêté d'enregistrement de l'ONG vérifié",
+        "L'arrêté d'enregistrement de l'ONG a été contrôlé sur le document officiel.",
+    ),
 }
 SUMMARY_LABEL = "Organisation vérifiée"
 
@@ -47,9 +65,23 @@ STATUS_MISSING = 'MANQUANTE'
 DOC_TYPE_LABELS = dict(KycDocument.DOC_TYPE_CHOICES)
 
 
-def _claim(document_type, verified_at):
-    code, label = CLAIMS.get(document_type, (f'{document_type}_VERIFIED', f'{document_type} vérifié'))
-    return {'code': code, 'label': label, 'verified_at': verified_at}
+def _claim(document_type, verified_at, expires_at=None):
+    code, label, scope = CLAIMS.get(
+        document_type, (f'{document_type}_VERIFIED', f'{document_type} vérifié', "Pièce contrôlée par l'équipe de vérification."),
+    )
+    return {'code': code, 'label': label, 'scope': scope, 'verified_at': verified_at, 'expires_at': expires_at}
+
+
+def valid_now_q():
+    """Pièces dont le badge n'est pas expiré (sans expiration, ou expiration à venir)."""
+    return Q(expires_at__isnull=True) | Q(expires_at__gt=timezone.now())
+
+
+def validity_months_for(org_type, document_type):
+    """Durée de validité (mois) configurée pour cette pièce et ce type d'organisation, sinon `None`."""
+    return OrganizationDocumentRequirement.objects.filter(
+        org_type=org_type, document_type=document_type,
+    ).values_list('validity_months', flat=True).first()
 
 
 def _required_types_by_org_type(org_types) -> dict:
@@ -73,16 +105,17 @@ def get_verification_summaries(org_ids: Iterable) -> dict:
         return {}
     org_types = dict(Organization.objects.filter(pk__in=ids).values_list('pk', 'org_type'))
     required = _required_types_by_org_type(org_types.values())
-    validated = defaultdict(dict)  # org -> type -> date de vérification la plus récente
+    validated = defaultdict(dict)  # org -> type -> (date de vérification la plus récente, expiration)
+    # Un badge expiré ne compte plus (L1-02) : `expires_at` vide = sans expiration.
     rows = KycDocument.objects.filter(
-        KycDocument.counting_q(), organization_id__in=ids, status=KycDocument.STATUS_VALIDE,
+        KycDocument.counting_q(), valid_now_q(), organization_id__in=ids, status=KycDocument.STATUS_VALIDE,
     ).values_list(
-        'organization_id', 'document_type', 'reviewed_at',
+        'organization_id', 'document_type', 'reviewed_at', 'expires_at',
     )
-    for org_id, document_type, reviewed_at in rows:
+    for org_id, document_type, reviewed_at, expires_at in rows:
         known = validated[org_id].get(document_type)
-        if known is None or (reviewed_at is not None and reviewed_at > known):
-            validated[org_id][document_type] = reviewed_at
+        if known is None or (reviewed_at is not None and (known[0] is None or reviewed_at > known[0])):
+            validated[org_id][document_type] = (reviewed_at, expires_at)
 
     result = {}
     for org_id in ids:
@@ -95,7 +128,7 @@ def get_verification_summaries(org_ids: Iterable) -> dict:
         ordered = [t for t in needed if t in proven]
         complete = bool(needed) and all(t in proven for t in needed)
         result[org_id] = {
-            'verified_claims': [_claim(t, proven[t]) for t in ordered],
+            'verified_claims': [_claim(t, *proven[t]) for t in ordered],
             'summary': {'complete': complete, 'label': SUMMARY_LABEL if complete else None},
         }
     return result
@@ -282,3 +315,35 @@ def delete_kyb_document(actor, organization_id, document_id) -> None:
         _audit(actor, 'KYC_DELETED', document, organization,
                f"document_type={document.document_type}; status={document.status}")
         document.delete()
+
+
+# --- Badges publics et historique ---------------------------------------------------------------
+
+def get_public_badges(organization_id):
+    """Badges précis d'une organisation visible publiquement : libellé, portée, dates ; jamais de numéro ni de pièce.
+    `None` si l'organisation n'est pas publique (404 côté vue, aucun oracle d'existence). Aucun badge global, aucun
+    score : la liste peut être vide."""
+    from .organization_reads import public_organizations_queryset
+
+    try:
+        organization = public_organizations_queryset({}).filter(pk=organization_id).first()
+    except (ValueError, TypeError, DjangoValidationError):
+        organization = None
+    if organization is None:
+        return None
+    data = get_verification_summaries([organization.pk])[organization.pk]
+    return {'organization_id': str(organization.pk), 'badges': data['verified_claims']}
+
+
+def list_kyb_decisions(actor, organization_id):
+    """Historique des décisions de l'organisation (capacité `org.verification_submit`), du plus récent au plus ancien."""
+    organization, _ = _load_for_read(actor, organization_id, KYB_DETAIL_CAPABILITY)
+    return organization.kyc_decisions.order_by('-created_at', 'pk')
+
+
+def record_decision(document, decision, reason, reviewer, expires_at):
+    """Ligne d'historique d'une décision (appelée par `decide_kyc_document`, dans sa transaction)."""
+    return KycDecision.objects.create(
+        organization_id=document.organization_id, document=document, document_type=document.document_type,
+        decision=decision, reason=reason or '', decided_by=reviewer, expires_at=expires_at,
+    )

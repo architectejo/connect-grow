@@ -27,7 +27,7 @@ PNG = PNG_BYTES
 PDF = PDF_BYTES
 RCCM, IDN, REP, ARRETE = 'RCCM', 'ID_NATIONALE', 'PIECE_GERANT', 'ARRETE_ONG'
 EVENT = 'identity.organization_verification_changed'
-DOC_KEYS = {'id', 'document_type', 'document_type_label', 'status', 'rejection_reason', 'uploaded_at', 'reviewed_at'}
+DOC_KEYS = {'id', 'document_type', 'document_type_label', 'status', 'rejection_reason', 'uploaded_at', 'reviewed_at', 'expires_at'}
 
 
 def upload(content=PNG, name='piece.png'):
@@ -289,7 +289,7 @@ class ClaimsTests(VerificationBase):
         self.decide(self.make_doc(RCCM), reviewer())
         self.make_doc(IDN)  # en attente : aucun claim
         data = self.summary()
-        self.assertEqual([(c['code'], c['label']) for c in data['verified_claims']], [('RCCM_VERIFIED', 'RCCM vérifié')])
+        self.assertEqual([(c['code'], c['label']) for c in data['verified_claims']], [('RCCM_VERIFIED', 'Existence juridique vérifiée (RCCM)')])
         self.assertIsNotNone(data['verified_claims'][0]['verified_at'])
         self.assertEqual(data['summary'], {'complete': False, 'label': None})
 
@@ -298,7 +298,7 @@ class ClaimsTests(VerificationBase):
         data = self.summary()
         self.assertEqual(
             [c['label'] for c in data['verified_claims']],
-            ["RCCM vérifié", "Identification nationale vérifiée", "Représentant vérifié"],
+            ["Existence juridique vérifiée (RCCM)", "Identification nationale vérifiée (Id.Nat.)", "Représentant légal vérifié"],
         )
         self.assertEqual(data['summary'], {'complete': True, 'label': 'Organisation vérifiée'})
 

@@ -78,6 +78,7 @@ INSTALLED_APPS = [
     'apps.notifications',
     'apps.messaging',
     'apps.marketplace',
+    'apps.geo',
     'apps.reviews',
     'apps.payments',
     'apps.moderation',
@@ -416,3 +417,22 @@ SPECTACULAR_SETTINGS = {
     'PREPROCESSING_HOOKS': ['apps.common.openapi.only_v1_endpoints'],
     'POSTPROCESSING_HOOKS': ['apps.common.openapi.add_context_header'],
 }
+
+
+# --- Notifications : Web Push et résumé quotidien (L1-08) ---
+# Clés VAPID : générées hors dépôt, fournies par l'environnement ; jamais en dur.
+VAPID_PUBLIC_KEY = os.getenv('VAPID_PUBLIC_KEY', '')
+VAPID_PRIVATE_KEY = os.getenv('VAPID_PRIVATE_KEY', '')
+VAPID_CLAIMS_SUBJECT = os.getenv('VAPID_CLAIMS_SUBJECT', 'mailto:contact@example.com')
+# fake (journal seulement, défaut) | pywebpush (nécessite `pip install pywebpush`)
+WEBPUSH_PROVIDER = os.getenv('WEBPUSH_PROVIDER', 'fake')
+# E-mail : console en développement ; SMTP en production.
+EMAIL_BACKEND = os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend')
+EMAIL_HOST = os.getenv('EMAIL_HOST', 'localhost')
+EMAIL_PORT = int(os.getenv('EMAIL_PORT', '25'))
+EMAIL_HOST_USER = os.getenv('EMAIL_HOST_USER', '')
+EMAIL_HOST_PASSWORD = os.getenv('EMAIL_HOST_PASSWORD', '')
+EMAIL_USE_TLS = os.getenv('EMAIL_USE_TLS', 'False') == 'True'
+DEFAULT_FROM_EMAIL = os.getenv('DEFAULT_FROM_EMAIL', 'Connecte+ <no-reply@connecte.plus>')
+# URL publique de l'API, pour les liens des courriels (désabonnement du résumé).
+API_PUBLIC_URL = os.getenv('API_PUBLIC_URL', 'http://localhost:8000')

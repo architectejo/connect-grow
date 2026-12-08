@@ -22,6 +22,7 @@ from rest_framework.views import APIView
 
 from apps.common.pagination import StandardPagination
 from apps.common.utils import parse_uuid
+from apps.geo import services as geo_services
 
 from . import capabilities
 from .services import (
@@ -143,7 +144,10 @@ def _lifecycle(organization, role):
 
 
 def _claim(claim):
-    return {'code': claim['code'], 'label': claim['label'], 'verified_at': _iso(claim['verified_at'])}
+    return {
+        'code': claim['code'], 'label': claim['label'], 'scope': claim.get('scope', ''),
+        'verified_at': _iso(claim['verified_at']), 'expires_at': _iso(claim.get('expires_at')),
+    }
 
 
 def serialize_public(request, organization, category_ids, verification):
@@ -182,12 +186,23 @@ class OrganizationViewSet(viewsets.ViewSet):
 
     def list(self, request):
         paginator = StandardPagination()
-        page = paginator.paginate_queryset(public_organizations_queryset(request.query_params), request, view=self)
+        queryset = public_organizations_queryset(request.query_params)
+        distances = None
+        if geo_services.is_near_coordinates(request.query_params):
+            # « Près de moi » (L1-10) : consentement exigé ; tri par distance, distance arrondie seulement.
+            near = geo_services.parse_near(request.query_params, request.user)
+            distances = geo_services.nearby(geo_services.TARGET_ORGANIZATION, near)
+            found = {org.pk: org for org in queryset.filter(pk__in=list(distances))}
+            queryset = [found[pk] for pk in distances if pk in found]
+        page = paginator.paginate_queryset(queryset, request, view=self)
         categories = get_category_ids_by_organization(page)
         verification = get_verification_data(page)
-        results = [
-            serialize_public(request, org, categories.get(org.pk, []), verification[org.pk]) for org in page
-        ]
+        results = []
+        for org in page:
+            row = serialize_public(request, org, categories.get(org.pk, []), verification[org.pk])
+            if distances is not None:
+                row['distance_km'] = distances.get(org.pk)
+            results.append(row)
         return paginator.get_paginated_response(results)
 
     @extend_schema(

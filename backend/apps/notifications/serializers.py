@@ -3,7 +3,7 @@ from rest_framework import serializers
 from apps.common.serializers import PreloadingListSerializer
 from apps.identity import services as identity_services
 
-from .models import Notification
+from .models import Notification, PushSubscription
 
 
 class NotificationListSerializer(PreloadingListSerializer):
@@ -43,3 +43,28 @@ class NotificationSerializer(serializers.ModelSerializer):
         if key not in self.context.get(self.NAMES_KEY, {}):
             self.preload([obj], self.context)
         return {'type': obj.context_type, 'id': str(obj.context_id), 'name': self.context[self.NAMES_KEY].get(key)}
+
+
+class PushSubscriptionSerializer(serializers.ModelSerializer):
+    """Entrée : `endpoint`, `p256dh`, `auth` (format de `PushSubscription.toJSON()` : `keys.p256dh`/`keys.auth`
+    acceptés). Les clés ne sont jamais renvoyées."""
+
+    p256dh = serializers.CharField(max_length=255, write_only=True)
+    auth = serializers.CharField(max_length=255, write_only=True)
+    endpoint = serializers.URLField(max_length=500)
+
+    class Meta:
+        model = PushSubscription
+        fields = ['id', 'endpoint', 'p256dh', 'auth', 'user_agent', 'last_used_at', 'created_at']
+        read_only_fields = ['id', 'user_agent', 'last_used_at', 'created_at']
+        extra_kwargs = {'endpoint': {'validators': []}}
+
+    def to_internal_value(self, data):
+        if hasattr(data, 'get') and isinstance(data.get('keys'), dict):
+            data = {**data, **{k: data['keys'].get(k) for k in ('p256dh', 'auth')}}
+        return super().to_internal_value(data)
+
+    def validate_endpoint(self, value):
+        if not value.startswith('https://'):
+            raise serializers.ValidationError("L'endpoint doit utiliser HTTPS.")
+        return value

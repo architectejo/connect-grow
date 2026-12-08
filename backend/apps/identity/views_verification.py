@@ -3,6 +3,7 @@
 L'organisation vient du chemin ; l'autorisation se fait d'après le rôle réel du demandeur dans CETTE
 organisation, jamais d'après l'en-tête `X-Context` (ADR 6.4). Aucune réponse ne contient l'URL ni le contenu
 d'un fichier : le téléchargement reste réservé à `review_kycdocument` (`kyc/documents/<uuid>/download/`)."""
+from rest_framework.exceptions import NotFound
 from rest_framework import generics, permissions, status
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -10,9 +11,10 @@ from rest_framework.views import APIView
 from apps.common.contexts import CONTEXT_ORGANIZATION
 from apps.common.pagination import StandardPagination
 
-from .serializers import OrganizationKycDocumentSerializer
+from .serializers import KycDecisionSerializer, OrganizationKycDocumentSerializer
 from .services import (
-    ActingContextMixin, delete_kyb_document, get_organization_verification, list_kyb_documents, submit_kyb_document,
+    ActingContextMixin, delete_kyb_document, get_organization_verification, get_public_badges, list_kyb_decisions, list_kyb_documents,
+    submit_kyb_document,
 )
 from .throttles import KycWriteThrottle
 
@@ -62,3 +64,31 @@ class OrganizationVerificationView(ActingContextMixin, APIView):
 
     def get(self, request, org_id):
         return _private(Response(get_organization_verification(request.user, org_id)))
+
+
+class OrganizationKycDecisionListView(ActingContextMixin, generics.ListAPIView):
+    """Historique des décisions de l'organisation (capacité `org.verification_submit`), paginé."""
+
+    permission_classes = [permissions.IsAuthenticated]
+    serializer_class = KycDecisionSerializer
+    pagination_class = StandardPagination
+
+    def get_queryset(self):
+        return list_kyb_decisions(self.request.user, self.kwargs['org_id'])
+
+    def list(self, request, *args, **kwargs):
+        return _private(super().list(request, *args, **kwargs))
+
+
+class OrganizationPublicBadgesView(APIView):
+    """`GET organizations/<uuid>/badges/` public : badges précis (libellé, portée, dates), jamais de numéro ni de pièce.
+    Organisation non publique ou inconnue : 404 identique."""
+
+    acting_context_exempt = "lecture publique des badges d'une organisation : ignore X-Context"
+    permission_classes = [permissions.AllowAny]
+
+    def get(self, request, org_id):
+        data = get_public_badges(org_id)
+        if data is None:
+            raise NotFound("Organisation introuvable.")
+        return Response(data)

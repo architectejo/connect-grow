@@ -17,6 +17,7 @@ urlpatterns = [
     path('api/v1/', include('apps.follows.urls')),
     path('api/v1/payments/', include('apps.payments.urls')),
     path('api/v1/events/', include('apps.events.urls')),
+    path('api/v1/geo/', include('apps.geo.urls')),
     path('api/v1/campaigns/', include('apps.campaigns.urls')),
     path('api/v1/subscriptions/', include('apps.subscriptions.urls')),
     # Plans et droits commerciaux, promotions « Sponsorisé » : servis par l'app `payments` (démo, voir ADR 0009).

@@ -28,3 +28,13 @@ def notification_saved(sender, instance, created, raw=False, **kwargs):
 @receiver(notifications_changed, dispatch_uid='notifications.realtime.changed')
 def notifications_updated(sender, user_id, **kwargs):
     _broadcast(user_id, {'type': 'notifications.changed'})
+
+
+@receiver(post_save, sender=Notification, dispatch_uid='notifications.push.created')
+def notification_pushed(sender, instance, created, raw=False, **kwargs):
+    """Web Push après enregistrement (jamais avant : la persistance d'abord)."""
+    if raw or not created:
+        return
+    from . import push
+
+    transaction.on_commit(lambda: push.send_for_notification(instance), robust=True)

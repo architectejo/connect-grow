@@ -9,7 +9,7 @@ from rest_framework_simplejwt.settings import api_settings
 from apps.catalog import services as catalog_services
 from apps.common.serializers import PreloadingListSerializer
 
-from .models import KycDocument, OtpCode, User, normalize_email, phone_validator
+from .models import KycDecision, KycDocument, OtpCode, User, normalize_email, phone_validator
 from .permissions import REVIEW_KYC_PERMISSION
 from .services import validate_new_password
 
@@ -286,5 +286,23 @@ class OrganizationKycDocumentSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = KycDocument
-        fields = ['id', 'document_type', 'document_type_label', 'status', 'rejection_reason', 'uploaded_at', 'reviewed_at']
+        fields = [
+            'id', 'document_type', 'document_type_label', 'status', 'rejection_reason', 'uploaded_at', 'reviewed_at',
+            'expires_at',
+        ]
         read_only_fields = fields
+
+
+class KycDecisionSerializer(serializers.ModelSerializer):
+    """Décision de l'équipe de vérification sur une pièce (historique visible du demandeur). Jamais le nom du décideur."""
+
+    document_type_label = serializers.SerializerMethodField()
+    decided_at = serializers.DateTimeField(source='created_at', read_only=True)
+
+    class Meta:
+        model = KycDecision
+        fields = ['id', 'document_type', 'document_type_label', 'decision', 'reason', 'decided_at', 'expires_at']
+        read_only_fields = fields
+
+    def get_document_type_label(self, obj):
+        return dict(KycDocument.DOC_TYPE_CHOICES).get(obj.document_type, obj.document_type)

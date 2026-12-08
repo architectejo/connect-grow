@@ -1,6 +1,7 @@
 import { formatDuration, intervalToDuration } from "date-fns";
 import { fr } from "date-fns/locale";
 import i18n from "@/i18n";
+import { describeApiError, isRestrictionDenial } from "@/lib/api-errors";
 import { apiErrorCode, apiErrorMessage, httpStatus, retryAfterSeconds } from "@/lib/errors";
 
 const KNOWN_CODES = [
@@ -40,6 +41,9 @@ export function humanizeSeconds(seconds: number): string {
  */
 export function reviewErrorMessage(error: unknown, action?: "delete"): string {
   const code = apiErrorCode(error);
+
+  // Restriction ciblée (réponse aux avis bloquée) : texte par mesure, jamais le `detail` du serveur
+  if (isRestrictionDenial(error)) return describeApiError(error);
 
   // DELETE refusé alors que PATCH reste permis : l'explication porte sur la suppression seulement
   if (action === "delete" && code === "review_locked") return i18n.t("reviews.errors.review_locked_delete");

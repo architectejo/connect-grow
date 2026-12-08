@@ -1,13 +1,14 @@
 import { useId } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { CheckCircle2 } from "lucide-react";
+import { CheckCircle2, Info } from "lucide-react";
 import type { OrganizationInternal } from "@/api/types";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { PageHeader, RoleBadge, SellerTypeBadge, UserAvatar, VerifiedClaims } from "@/components/common";
 import { LegacyOrgNotice } from "@/components/profiles/LegacyOrgNotice";
-import { ArchiveOrganizationCard, LeaveOrganizationCard } from "@/components/organizations/OrganizationActions";
+import { CloseOrganizationCard } from "@/components/organizations/CloseOrganizationCard";
+import { LeaveOrganizationCard } from "@/components/organizations/OrganizationActions";
 import { OrganizationPage } from "@/components/organizations/OrganizationPage";
 import { useActiveContext } from "@/contexts/ActiveContextContext";
 import { capabilityLabelKeys } from "@/lib/organization-form";
@@ -66,6 +67,18 @@ function Overview({ org }: { org: OrganizationInternal }) {
         </Alert>
       )}
 
+      {org.name_change?.open_request_id && (
+        <Alert className="mb-4">
+          <Info className="h-4 w-4" aria-hidden />
+          <AlertDescription className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span>{t("org.home.nameChangeOpen")}</span>
+            <Button asChild variant="link" className="h-auto p-0">
+              <Link to={`/organizations/${org.id}/name-change`}>{t("orgEdit.followNameChange")}</Link>
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+
       <LegacyOrgNotice only={org.id} />
 
       <div className="grid gap-4 lg:grid-cols-2">
@@ -114,7 +127,7 @@ function Overview({ org }: { org: OrganizationInternal }) {
         </Card>
 
         <LeaveOrganizationCard org={org} />
-        <ArchiveOrganizationCard org={org} />
+        <CloseOrganizationCard org={org} />
       </div>
     </>
   );

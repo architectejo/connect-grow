@@ -11,7 +11,7 @@ import { lostMessageKey } from "@/lib/api-errors";
 interface ContextLostAlertProps {
   reason: LostReason;
   lostName: string;
-  /** Organisation perdue : le lien « Voir l'état » n'apparaît que si le serveur la confirme suspendue ou archivée. */
+  /** Organisation perdue : le lien « Voir l'état » n'apparaît que si le serveur la confirme suspendue, en fermeture ou archivée. */
   lostId?: string;
   onDismiss: () => void;
 }
@@ -23,7 +23,7 @@ interface ContextLostAlertProps {
 export function ContextLostAlert({ reason, lostName, lostId, onDismiss }: ContextLostAlertProps) {
   const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
-  const showStatusLink = !!lostId && (reason === "org_suspended" || reason === "org_archived");
+  const showStatusLink = !!lostId && (reason === "org_suspended" || reason === "org_closing" || reason === "org_archived");
 
   useEffect(() => {
     ref.current?.focus();

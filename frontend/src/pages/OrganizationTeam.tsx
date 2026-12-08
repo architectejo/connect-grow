@@ -1,8 +1,10 @@
 import { Suspense, lazy, useCallback, useId, useRef, useState } from "react";
 import { UserPlus } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import type { OrganizationInternal } from "@/api/types";
 import { PageHeader, RoleBadge } from "@/components/common";
 import { LeaveOrganizationCard } from "@/components/organizations/OrganizationActions";
+import { useOrganizationAnnouncer } from "@/components/organizations/organization-announcer";
 import { OrganizationPage } from "@/components/organizations/OrganizationPage";
 import { InvitationsPanel, type InvitationsPanelHandle } from "@/components/team/InvitationsPanel";
 import { MembersPanel } from "@/components/team/MembersPanel";
@@ -25,9 +27,10 @@ type TeamTab = "members" | "invitations";
  * Pour les rôles qui gèrent les membres (`org.manage_members`) : bouton « Inviter une personne » et onglet « Invitations »
  * (requête à l'ouverture de l'onglet seulement). Une seule région `aria-live` annonce le résultat des actions.
  */
-const OrganizationTeam = () => {
+function TeamContent({ org }: { org: OrganizationInternal }) {
   const { t } = useTranslation();
-  const [announcement, setAnnouncement] = useState("");
+  // Région vivante unique : celle de la page d'organisation (spec L1-17 §13)
+  const { announce: setAnnouncement } = useOrganizationAnnouncer();
   const [rolesOpen, setRolesOpen] = useState(false);
   const [tab, setTab] = useState<TeamTab>("members");
   const [inviteOpen, setInviteOpen] = useState(false);
@@ -73,15 +76,12 @@ const OrganizationTeam = () => {
       });
   };
 
+  const canManage = org.capabilities.includes("org.manage_members");
+  // Bouton et dialogue d'invitation seulement s'il existe au moins un rôle que l'acteur peut déléguer
+  const canInvite = canManage && invitableRoles(org.my_role).length > 0;
+  // Revue de création (contrat §7.4.1) : bouton visible mais désactivé, avec l'explication ; le dialogue ne s'ouvre pas
+  const underReview = org.governance?.under_review === true;
   return (
-    <OrganizationPage section="team">
-      {(org) => {
-        const canManage = org.capabilities.includes("org.manage_members");
-        // Bouton et dialogue d'invitation seulement s'il existe au moins un rôle que l'acteur peut déléguer
-        const canInvite = canManage && invitableRoles(org.my_role).length > 0;
-        // Revue de création (contrat §7.4.1) : bouton visible mais désactivé, avec l'explication ; le dialogue ne s'ouvre pas
-        const underReview = org.governance?.under_review === true;
-        return (
           <div className="mx-auto max-w-4xl">
             <PageHeader
               title={t("team.title")}
@@ -107,10 +107,6 @@ const OrganizationTeam = () => {
                 {t("team.invite.underReviewHint")}
               </p>
             )}
-            <div role="status" aria-live="polite" className="sr-only">
-              {announcement}
-            </div>
-
             <TeamPendingActions
               org={org}
               onAnnounce={setAnnouncement}
@@ -182,10 +178,9 @@ const OrganizationTeam = () => {
               </CollapsibleContent>
             </Collapsible>
           </div>
-        );
-      }}
-    </OrganizationPage>
   );
-};
+}
+
+const OrganizationTeam = () => <OrganizationPage section="team">{(org) => <TeamContent org={org} />}</OrganizationPage>;
 
 export default OrganizationTeam;

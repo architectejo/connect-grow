@@ -28,6 +28,8 @@ export interface OrganizationFormValues {
   description: string;
   commune_id: string;
   nif: string;
+  /** Dénomination légale (`org.edit_profile`) ; absent quand le champ n'est pas affiché. */
+  legal_name?: string;
   category_ids: Uuid[];
 }
 
@@ -45,6 +47,13 @@ export function organizationSchema(limits: OrganizationLimits, t: Translate, opt
     description: z.string().max(limits.description_max_length, t("orgNew.descriptionTooLong", { max: limits.description_max_length })),
     commune_id: z.string(),
     nif: z.string().trim().max(NIF_MAX_LENGTH, t("orgNew.nifTooLong")),
+    // Vide permis ; sinon mêmes bornes que le nom (le serveur reste la référence)
+    legal_name: z
+      .string()
+      .trim()
+      .max(limits.name_max_length, t("orgNew.nameTooLong", { max: limits.name_max_length }))
+      .refine((value) => value === "" || value.length >= limits.name_min_length, t("orgNew.nameRequired", { min: limits.name_min_length }))
+      .optional(),
     category_ids: z
       .array(z.string())
       .max(limits.max_categories_per_context, t("categories.max", { count: limits.max_categories_per_context })),
@@ -64,6 +73,7 @@ export function toOrganizationInput(values: OrganizationFormValues, cities: City
     ...(values.org_type ? { org_type: values.org_type } : {}),
     description: values.description.trim(),
     nif: values.nif.trim(),
+    ...(values.legal_name !== undefined ? { legal_name: values.legal_name.trim() } : {}),
     category_ids: values.category_ids,
     city_id: commune ? cityIdOfCommune(cities, commune) : null,
     commune_id: commune,
@@ -107,6 +117,8 @@ export function diffOrganizationInput(original: OrganizationInternal, next: Orga
   if (next.name !== original.name) changes.name = next.name;
   if (next.description !== original.description) changes.description = next.description;
   if (original.nif !== null && next.nif !== original.nif) changes.nif = next.nif;
+  // Lisible seulement avec `org.edit_profile` (`null` ou absent ailleurs) : jamais envoyé sans valeur d'origine
+  if (typeof original.legal_name === "string" && next.legal_name !== undefined && next.legal_name !== original.legal_name) changes.legal_name = next.legal_name;
   if (!sameSet(next.category_ids, original.category_ids)) changes.category_ids = next.category_ids;
   if (next.commune_id !== original.commune_id || next.city_id !== original.city_id) {
     changes.city_id = next.city_id;

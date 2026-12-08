@@ -127,9 +127,9 @@ export function toSelection(userId: Uuid, context: AvailableContext): ActiveSele
 
 /**
  * Pourquoi le profil actif a été quitté. Les quatre premières valeurs sont les codes `DENY_*` du serveur ;
- * `org_suspended` et `org_archived` sont déduites de `unavailable` (le serveur confirme le statut de l'organisation).
+ * `org_suspended`, `org_closing` et `org_archived` sont déduites de `unavailable` (le serveur confirme le statut de l'organisation).
  */
-export type LostReason = "CONTEXT" | "RELATION" | "SECURITY" | "OBJECT_STATE" | "left" | "archived" | "org_suspended" | "org_archived";
+export type LostReason = "CONTEXT" | "RELATION" | "SECURITY" | "OBJECT_STATE" | "left" | "archived" | "org_suspended" | "org_closing" | "org_archived";
 
 export type Reconciliation =
   | { kind: "personal" }

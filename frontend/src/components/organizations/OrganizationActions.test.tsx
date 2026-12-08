@@ -6,7 +6,7 @@ import "@/i18n";
 import apiClient from "@/api/client";
 import type { OrganizationInternal } from "@/api/types";
 import identity from "@/api/__fixtures__/backend-identity.json";
-import { ArchiveOrganizationCard, LeaveOrganizationCard } from "./OrganizationActions";
+import { LeaveOrganizationCard } from "./OrganizationActions";
 
 const leaveActive = vi.fn();
 const switchToPersonal = vi.fn();
@@ -95,53 +95,5 @@ describe("Quitter l'organisation (E4/E6)", () => {
     renderCard(<LeaveOrganizationCard org={analyst} />);
     expect(screen.getByRole("button", { name: "Quitter l'organisation" })).toBeDisabled();
     expect(screen.getByText("Reconnectez-vous pour effectuer cette action.")).toBeInTheDocument();
-  });
-});
-
-describe("Archiver l'organisation (administrateur principal)", () => {
-  it("réservé aux détenteurs de org.archive : rien pour un administrateur ou un analyste", () => {
-    const { container } = renderCard(<ArchiveOrganizationCard org={analyst} />);
-    expect(container).toBeEmptyDOMElement();
-  });
-
-  it("« Je comprends » obligatoire avant de pouvoir archiver", async () => {
-    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ data: { ...owner, status: "ARCHIVED" } });
-    renderCard(<ArchiveOrganizationCard org={owner} />);
-    fireEvent.click(screen.getByRole("button", { name: "Archiver l'organisation" }));
-    const dialog = await screen.findByRole("alertdialog");
-    const confirm = within(dialog).getByRole("button", { name: "Archiver l'organisation" });
-    expect(confirm).toBeDisabled();
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Je comprends" }));
-    expect(confirm).toBeEnabled();
-    fireEvent.click(confirm);
-    // Archivage voulu : la vue d'état s'affiche, sans alerte « profil perdu »
-    expect(await screen.findByText("Vue de l'état (page)")).toBeInTheDocument();
-    expect(post).toHaveBeenCalledWith(`accounts/organizations/${owner.id}/archive/`);
-    expect(leaveActive).not.toHaveBeenCalled();
-    expect(switchToPersonal).not.toHaveBeenCalled();
-  });
-
-  it("archiver l'organisation active : retour silencieux au profil personnel (aucune alerte)", async () => {
-    activeState.active = { type: "ORGANIZATION", id: owner.id };
-    vi.spyOn(apiClient, "post").mockResolvedValue({ status: 200, data: { ...owner, status: "ARCHIVED" } });
-    renderCard(<ArchiveOrganizationCard org={owner} />);
-    fireEvent.click(screen.getByRole("button", { name: "Archiver l'organisation" }));
-    const dialog = await screen.findByRole("alertdialog");
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Je comprends" }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Archiver l'organisation" }));
-    await screen.findByText("Vue de l'état (page)");
-    expect(switchToPersonal).toHaveBeenCalledTimes(1);
-    expect(leaveActive).not.toHaveBeenCalled();
-  });
-
-  it("droit retiré entre-temps (DENY_PERMISSION) : message de rôle, la page reste", async () => {
-    vi.spyOn(apiClient, "post").mockRejectedValue({ response: { status: 403, data: { detail: "x", code: "DENY_PERMISSION" } } });
-    renderCard(<ArchiveOrganizationCard org={owner} />);
-    fireEvent.click(screen.getByRole("button", { name: "Archiver l'organisation" }));
-    const dialog = await screen.findByRole("alertdialog");
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Je comprends" }));
-    fireEvent.click(within(dialog).getByRole("button", { name: "Archiver l'organisation" }));
-    expect(await screen.findByText(/Votre rôle ne permet pas cette action/)).toBeInTheDocument();
-    expect(leaveActive).not.toHaveBeenCalled();
   });
 });

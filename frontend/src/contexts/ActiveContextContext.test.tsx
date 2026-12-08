@@ -182,7 +182,7 @@ describe("profil mémorisé", () => {
   it("absent de results mais présent dans unavailable (SUSPENDED) : alerte spécifique avec l'identifiant", async () => {
     remember(shop);
     server = all.filter((c) => c.id !== shop.id);
-    serverUnavailable = [{ ...shop, status: "SUSPENDED", capabilities: ["org.leave"] }];
+    serverUnavailable = [{ ...shop, lifecycle_status: "ACTIVE", restrictions: { suspended: true, measures: ["FULL_SUSPENSION"] }, lifecycle_origin: null, capabilities: ["org.leave"] }];
     const { result } = setup();
     await waitFor(() => expect(result.current.ctx.lost).not.toBeNull());
     expect(result.current.ctx.lost).toEqual({ reason: "org_suspended", lostName: "Boutique Test", lostId: shop.id });
@@ -195,7 +195,7 @@ describe("profil mémorisé", () => {
     const { result } = setup();
     await waitFor(() => expect(result.current.ctx.active.confirmed).toBe(true));
     server = all.filter((c) => c.id !== shop.id);
-    serverUnavailable = [{ ...shop, status: "ARCHIVED", capabilities: ["org.leave"] }];
+    serverUnavailable = [{ ...shop, lifecycle_status: "ARCHIVED", restrictions: { suspended: false, measures: [] }, lifecycle_origin: null, capabilities: ["org.leave"] }];
     deny("DENY_OBJECT_STATE");
     await waitFor(() => expect(result.current.ctx.lost?.reason).toBe("org_archived"));
   });
@@ -209,12 +209,31 @@ describe("profil mémorisé", () => {
     await waitFor(() => expect(result.current.ctx.lost?.reason).toBe("SECURITY"));
   });
 
-  it("unavailable absent : liste vide, status absent traité comme ACTIVE", async () => {
+  it("fermeture en cours (CLOSING), même suspendue : le cycle de vie l'emporte, alerte « fermeture en cours » (spec L1-17 §4.6)", async () => {
+    remember(shop);
+    server = all.filter((c) => c.id !== shop.id);
+    serverUnavailable = [{ ...shop, lifecycle_status: "CLOSING", restrictions: { suspended: true, measures: ["FULL_SUSPENSION"] }, lifecycle_origin: "MEMBERS", capabilities: ["org.leave"] }];
+    const { result } = setup();
+    await waitFor(() => expect(result.current.ctx.lost).not.toBeNull());
+    expect(result.current.ctx.lost).toEqual({ reason: "org_closing", lostName: "Boutique Test", lostId: shop.id });
+  });
+
+  it("un refus DENY_RESTRICTION ne fait jamais perdre le profil actif et ne recharge pas la liste", async () => {
+    remember(shop);
+    const { result } = setup();
+    await waitFor(() => expect(result.current.ctx.active.confirmed).toBe(true));
+    deny("DENY_RESTRICTION");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(result.current.ctx.lost).toBeNull();
+    expect(result.current.ctx.active.id).toBe(shop.id);
+  });
+
+  it("unavailable absent : liste vide, cycle de vie absent traité comme ACTIVE", async () => {
     server = all.map(({ status: _status, ...rest }) => rest as unknown as AvailableContext);
     const { result } = setup();
     await waitFor(() => expect(result.current.ctx.contexts.length).toBeGreaterThan(0));
     expect(result.current.ctx.unavailable).toEqual([]);
-    expect(result.current.ctx.contexts.every((c) => c.status === "ACTIVE")).toBe(true);
+    expect(result.current.ctx.contexts.filter((c) => c.type === "ORGANIZATION").every((c) => c.lifecycle_status === "ACTIVE")).toBe(true);
   });
 
   it("l'alerte s'efface seule après 30 minutes", async () => {

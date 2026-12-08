@@ -14,6 +14,7 @@ import {
   type LostReason,
 } from "@/lib/active-context";
 import { isContextDenyCode, lostReasonFor } from "@/lib/api-errors";
+import { organizationStates } from "@/lib/organization-state";
 
 /** Durée d'affichage maximale de l'alerte « profil perdu » (D8) : fermable avant, jamais un simple toast. */
 export const LOST_ALERT_MAX_MS = 30 * 60 * 1000;
@@ -64,6 +65,14 @@ interface ActiveContextValue {
 
 const ActiveContextContext = createContext<ActiveContextValue | undefined>(undefined);
 
+/** Raison de perte d'un profil devenu indisponible : fermeture ou archivage avant suspension (spec L1-17 §4.6). */
+function lostReasonOfUnavailable(org: UnavailableOrganization): LostReason {
+  const { lifecycle, suspended } = organizationStates(org);
+  if (lifecycle === "CLOSING") return "org_closing";
+  if (lifecycle === "ARCHIVED") return "org_archived";
+  return suspended ? "org_suspended" : "org_archived";
+}
+
 const isDependent = (query: { queryKey: readonly unknown[] }) => isContextDependentQuery(query.queryKey);
 
 export function ActiveContextProvider({ children }: { children: ReactNode }) {
@@ -107,7 +116,8 @@ export function ActiveContextProvider({ children }: { children: ReactNode }) {
         pendingReason.current = null;
         // Le serveur confirme le statut : texte spécifique, sinon le texte générique du code de refus
         const unavailableOrg = data.unavailable.find((org) => org.id === result.lostId);
-        if (unavailableOrg) reason = unavailableOrg.status === "SUSPENDED" ? "org_suspended" : "org_archived";
+        // Le cycle de vie, plus durable, l'emporte sur la suspension (spec L1-17 §4.6)
+        if (unavailableOrg) reason = lostReasonOfUnavailable(unavailableOrg);
         leaveSelection();
         setLost({ reason, lostName: result.lostName, lostId: result.lostId });
       } else if (current) {

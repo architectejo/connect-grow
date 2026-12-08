@@ -1,5 +1,5 @@
 {
-  "_note": "Forme de GET accounts/contexts/ (apps/identity/views.py ContextListView, ADR 0006 section 9.1) : 9 cles par element (status ajoute par L0-09 UX-SUSP, contrat de la spec section 3), capacites de apps/identity/capabilities.py. Identifiants et noms fictifs, aucune donnee personnelle.",
+  "_note": "Forme de GET accounts/contexts/ (apps/identity/views.py ContextListView, ADR 0006 section 9.1) : elements de results : 9 cles (+ lifecycle_status, restrictions et restricted_capabilities pour une organisation) ; elements de unavailable : 12 cles (contrat L1-17 section 1.2, `status` deprecie conserve jusqu a son retrait), capacites de apps/identity/capabilities.py. Identifiants et noms fictifs, aucune donnee personnelle.",
   "response": {
     "count": 4,
     "next": null,
@@ -24,30 +24,34 @@
         "photo": "http://testserver/media/organization_logos/x.webp",
         "capabilities": ["org.view_internal", "org.leave", "org.edit_profile", "org.manage_members", "org.manage_roles", "org.verification_submit", "offer.view_internal", "offer.publish", "offer.edit", "offer.delete", "review.reply", "contact.view_requesters", "contact.manage_channels", "message.reply", "stats.view"],
         "migrated_from_business": true,
-        "status": "ACTIVE"
+        "status": "ACTIVE",
+        "lifecycle_status": "ACTIVE", "restrictions": {"suspended": false, "measures": []}, "restricted_capabilities": []
       },
       {
         "type": "ORGANIZATION", "id": "44444444-4444-4444-8444-444444444444", "name": "Collectif Test", "role": "ANALYST", "org_type": "ONG",
         "photo": null,
         "capabilities": ["org.view_internal", "org.leave", "offer.view_internal", "stats.view"],
         "migrated_from_business": false,
-        "status": "ACTIVE"
+        "status": "ACTIVE",
+        "lifecycle_status": "ACTIVE", "restrictions": {"suspended": false, "measures": []}, "restricted_capabilities": []
       }
     ],
     "unavailable": [
       {
         "type": "ORGANIZATION", "id": "55555555-5555-4555-8555-555555555555", "name": "Atelier Suspendu", "role": "OWNER", "org_type": "ENTREPRISE",
         "photo": null,
-        "capabilities": ["org.leave"],
+        "capabilities": ["org.archive", "org.leave", "org.view_restrictions"],
         "migrated_from_business": true,
-        "status": "SUSPENDED"
+        "status": "SUSPENDED",
+        "lifecycle_status": "ACTIVE", "restrictions": {"suspended": true, "measures": ["FULL_SUSPENSION"]}, "lifecycle_origin": null
       },
       {
         "type": "ORGANIZATION", "id": "66666666-6666-4666-8666-666666666666", "name": "Association Archivee", "role": "EDITOR", "org_type": "ONG",
         "photo": null,
         "capabilities": ["org.leave"],
         "migrated_from_business": false,
-        "status": "ARCHIVED"
+        "status": "ARCHIVED",
+        "lifecycle_status": "ARCHIVED", "restrictions": {"suspended": false, "measures": []}, "lifecycle_origin": null
       }
     ]
   }

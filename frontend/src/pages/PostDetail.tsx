@@ -329,6 +329,11 @@ const PostDetail = () => {
             isOwner={isOwner}
             currentUserId={user?.id}
             sellerName={sellerName}
+            sellerOrganization={
+              post.seller.context_type === "ORGANIZATION"
+                ? { id: post.seller.context_id, canViewRestrictions: contexts.some((c) => c.type === "ORGANIZATION" && c.id === post.seller.context_id && c.capabilities.includes("org.view_restrictions")) }
+                : undefined
+            }
           />
         </div>
       </div>

@@ -13,7 +13,8 @@ import { AppShell } from "@/components/layout/AppShell";
 import { RequireAuth } from "@/components/layout/AccountShell";
 import { useActiveContext } from "@/contexts/ActiveContextContext";
 import { messageKeys, useConversationMessages, useConversations, useMarkConversationRead, type ConversationItem, type MessageItem } from "@/hooks/use-messages";
-import { organizationDeniedKey } from "@/lib/api-errors";
+import { getApiErrorCode, isRestrictionDenial, organizationDeniedKey, restrictionMeasure } from "@/lib/api-errors";
+import { RestrictionNotice } from "@/components/common/RestrictionNotice";
 import { httpStatus } from "@/lib/errors";
 import { formatClockTime } from "@/lib/format";
 import { conversationBadge, filterConversations, isConversationNotFound, participantName, sendMessageErrorMessage } from "@/lib/messages";
@@ -67,11 +68,17 @@ const Messages = () => {
         }
     }, [thread.data]);
 
+    const [sendBlock, setSendBlock] = useState<
+        { kind: "restriction"; conversation: string; measure: string | null } | { kind: "unavailable"; conversation: string } | null
+    >(null);
+    const blockHere = sendBlock && activeConv && sendBlock.conversation === activeConv.id ? sendBlock : null;
+
     const handleSendMessage = async (e: React.FormEvent) => {
         e.preventDefault();
         if (!newMessage.trim() || !activeConv || isSending) return;
 
         setIsSending(true);
+        setSendBlock(null);
         try {
             const res = await apiClient.post<MessageItem>("interactions/messages/", {
                 conversation: activeConv.id,
@@ -93,6 +100,16 @@ const Messages = () => {
                 ),
             );
         } catch (error) {
+            // Restriction ciblée (membre) : notice au-dessus de la saisie, message conservé, jamais « accès refusé » (spec L1-17 §6.3)
+            if (isRestrictionDenial(error) && active.type === "ORGANIZATION") {
+                setSendBlock({ kind: "restriction", conversation: activeConv.id, measure: restrictionMeasure(error) });
+                return;
+            }
+            // Acheteur : refus neutre, saisie désactivée pour cette conversation (le message reste lisible, l'historique aussi)
+            if (getApiErrorCode(error) === "seller_contact_unavailable" || (isRestrictionDenial(error) && active.type !== "ORGANIZATION")) {
+                setSendBlock({ kind: "unavailable", conversation: activeConv.id });
+                return;
+            }
             // 429 : « Trop de tentatives, réessayez dans N secondes » ; refus DENY_* : organisation suspendue, rôle retiré ; l'envoi n'est pas relancé
             toast.error(sendMessageErrorMessage(error, active.type === "ORGANIZATION"));
             if (isConversationNotFound(error)) {
@@ -325,6 +342,19 @@ const Messages = () => {
 
                                 {/* Input */}
                                 <div className="p-4 bg-card border-t border-border">
+                                    {blockHere?.kind === "restriction" && (
+                                        <RestrictionNotice
+                                            className="mb-3"
+                                            measure={blockHere.measure}
+                                            organizationId={active.id}
+                                            canViewDetail={active.capabilities.includes("org.view_restrictions")}
+                                        />
+                                    )}
+                                    {blockHere?.kind === "unavailable" && (
+                                        <p role="alert" className="mb-3 text-sm text-muted-foreground">
+                                            {t("errors.code.seller_contact_unavailable")}
+                                        </p>
+                                    )}
                                     <form onSubmit={handleSendMessage} className="flex gap-3">
                                         <Input 
                                             aria-label={t("messages.composerLabel")}
@@ -332,12 +362,12 @@ const Messages = () => {
                                             className="flex-1 h-12 rounded-2xl bg-muted/50 border-none px-6 focus:ring-primary/20"
                                             value={newMessage}
                                             onChange={(e) => setNewMessage(e.target.value)}
-                                            disabled={isSending}
+                                            disabled={isSending || blockHere?.kind === "unavailable"}
                                         />
                                         <Button 
                                             type="submit" 
                                             className="h-12 w-12 rounded-2xl shadow-primary-glow"
-                                            disabled={!newMessage.trim() || isSending}
+                                            disabled={!newMessage.trim() || isSending || blockHere?.kind === "unavailable"}
                                             aria-label={t("messages.send")}
                                         >
                                             {isSending ? <Loader2 className="animate-spin" /> : <Send size={20} />}

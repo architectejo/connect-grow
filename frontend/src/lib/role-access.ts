@@ -13,6 +13,8 @@ export const CAPABILITY_GROUPS: Readonly<Record<string, AccessGroup>> = {
   "org.edit_profile": "organization",
   "org.verification_submit": "organization",
   "org.archive": "organization",
+  "org.view_restrictions": "organization",
+  "org.confirm_activity": "organization",
   "org.leave": "organization",
   "org.manage_members": "team",
   "org.manage_roles": "team",

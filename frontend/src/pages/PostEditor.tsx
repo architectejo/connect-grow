@@ -27,11 +27,13 @@ import { useActiveContext } from "@/contexts/ActiveContextContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { marketplaceKeys, useCategories, useCities, usePost } from "@/hooks/use-marketplace";
 import { accountKeys } from "@/hooks/use-account";
+import { invalidateContexts } from "@/hooks/use-contexts";
 import { categoryIcon } from "@/lib/category-icons";
 import { mediaUrl } from "@/lib/media";
 import { offerAccess } from "@/lib/post";
 import { clearDraft, readDraft, writeDraft } from "@/lib/draft";
-import { describeApiError, getApiErrorCode } from "@/lib/api-errors";
+import { describeApiError, getApiErrorCode, isRestrictionDenial, restrictionMeasure } from "@/lib/api-errors";
+import { RestrictionNotice } from "@/components/common/RestrictionNotice";
 import { apiErrorMessage } from "@/lib/errors";
 import { contextTypeLabel } from "@/components/layout/ContextSwitcher";
 import { parseApiErrors } from "@/lib/validation";
@@ -201,6 +203,9 @@ function PostEditorForm({ post }: { post?: Post }) {
   const [photos, setPhotos] = useState<EditorPhoto[]>(originalPhotos);
   const [photoError, setPhotoError] = useState<string>();
   const [generalError, setGeneralError] = useState<string>();
+  /** Refus `DENY_RESTRICTION` (publication bloquée) : le brouillon reste dans le formulaire, la notice reçoit le focus (spec L1-17 §6.3). */
+  const [restriction, setRestriction] = useState<{ measure: string | null } | null>(null);
+  const restrictionRef = useRef<HTMLDivElement>(null);
   const [isSaving, setIsSaving] = useState(false);
   const topRef = useRef<HTMLDivElement>(null);
 
@@ -274,6 +279,7 @@ function PostEditorForm({ post }: { post?: Post }) {
       return;
     }
     setGeneralError(undefined);
+    setRestriction(null);
     setIsSaving(true);
     const v = form.getValues();
 
@@ -350,6 +356,12 @@ function PostEditorForm({ post }: { post?: Post }) {
     } catch (error) {
       // Refus d'autorisation : message dédié, jamais d'écriture sous un autre profil (le brouillon reste dans le formulaire)
       const code = getApiErrorCode(error);
+      if (isRestrictionDenial(error) && active.type === "ORGANIZATION") {
+        setRestriction({ measure: restrictionMeasure(error) });
+        void invalidateContexts(queryClient);
+        requestAnimationFrame(() => restrictionRef.current?.focus());
+        return;
+      }
       if (code) {
         setGeneralError(
           code === "DENY_OBJECT_STATE" && active.type === "PROVIDER"
@@ -737,6 +749,9 @@ function PostEditorForm({ post }: { post?: Post }) {
           </section>
         )}
 
+        {restriction && (
+          <RestrictionNotice ref={restrictionRef} measure={restriction.measure} organizationId={active.id} canViewDetail={active.capabilities.includes("org.view_restrictions")} />
+        )}
         <FormAlert message={generalError} />
 
         {/* Navigation entre étapes : barre collante sur mobile */}

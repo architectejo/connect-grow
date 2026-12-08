@@ -4,10 +4,13 @@ import { apiErrorCode, apiErrorMessage, httpStatus, isRateLimited, rateLimitMess
 import type { LostReason } from "@/lib/active-context";
 
 /** Refus d'autorisation (403) du serveur (ADR 0006 §9). */
-export const DENY_CODES = ["DENY_CONTEXT", "DENY_RELATION", "DENY_PERMISSION", "DENY_SECURITY", "DENY_OBJECT_STATE"] as const;
+export const DENY_CODES = ["DENY_CONTEXT", "DENY_RELATION", "DENY_PERMISSION", "DENY_SECURITY", "DENY_OBJECT_STATE", "DENY_RESTRICTION"] as const;
 export type DenyCode = (typeof DENY_CODES)[number];
 
-/** Les quatre codes qui peuvent signifier que le profil actif n'est plus utilisable (règle 9.1). */
+/**
+ * Les quatre codes qui peuvent signifier que le profil actif n'est plus utilisable (règle 9.1).
+ * `DENY_RESTRICTION` n'en fait volontairement pas partie : une restriction ciblée ne fait jamais perdre le profil (spec L1-17 §6.1).
+ */
 export const CONTEXT_DENY_CODES = ["DENY_CONTEXT", "DENY_RELATION", "DENY_SECURITY", "DENY_OBJECT_STATE"] as const;
 export type ContextDenyCode = (typeof CONTEXT_DENY_CODES)[number];
 
@@ -65,6 +68,17 @@ const BUSINESS_CODES = [
   "post_limit_reached",
   "not_following",
   "post_not_found",
+  // Cycle de vie des organisations (L1-17, contrat §3 et §7)
+  "closure_already_requested",
+  "closure_not_pending",
+  "organization_not_dormant",
+  // Demande de modification du nom (L1-17-B5, contrat §4.3)
+  "nothing_to_change",
+  "not_applicable",
+  "name_change_not_required",
+  "name_change_already_open",
+  "name_change_not_open",
+  "name_change_request_not_found",
 ] as const;
 export type BusinessCode = (typeof BUSINESS_CODES)[number];
 
@@ -87,6 +101,7 @@ export function lostReasonFor(code: ContextDenyCode): LostReason {
 export function lostMessageKey(reason: LostReason): string {
   if (reason === "left" || reason === "archived") return `errors.lost.${reason}`;
   if (reason === "org_suspended") return "errors.lost.suspended";
+  if (reason === "org_closing") return "errors.lost.closing";
   if (reason === "org_archived") return "errors.lost.archivedByStatus";
   return `errors.deny.${reason}.lost`;
 }
@@ -98,6 +113,32 @@ export interface DescribeOptions {
   demote?: boolean;
   /** Texte de repli quand le code est inconnu. */
   fallback?: string;
+  /**
+   * Écran d'un acheteur ou d'un tiers : un refus de restriction ne dit jamais qu'une restriction existe (contrat L1-17 §0, §5 ;
+   * règle 10). Le texte neutre de `seller_contact_unavailable` est affiché à sa place.
+   */
+  asBuyer?: boolean;
+}
+
+/** Mesures dont le refus a un texte dédié (`errors.restriction.<mesure>`) ; toute autre valeur donne le texte générique. */
+const RESTRICTION_TEXT_MEASURES = ["PUBLICATION_BLOCK", "REVIEW_REPLY_BLOCK", "MESSAGING_BLOCK", "TEAM_CHANGES_BLOCK", "PROFILE_EDIT_BLOCK", "CONTACT_BLOCK"] as const;
+
+/** Refus 403 `DENY_RESTRICTION` (restriction ciblée, membres seulement) ? */
+export const isRestrictionDenial = (error: unknown) => httpStatus(error) === 403 && apiErrorCode(error) === "DENY_RESTRICTION";
+
+/**
+ * Clé `measure` d'un refus `DENY_RESTRICTION`, ou null (autre erreur, clé absente ou de type inattendu).
+ * Valeur libre : elle ne sert qu'à choisir une clé i18n, jamais à être affichée.
+ */
+export function restrictionMeasure(error: unknown): string | null {
+  if (!isRestrictionDenial(error)) return null;
+  const measure = (error as { response?: { data?: { measure?: unknown } } }).response?.data?.measure;
+  return typeof measure === "string" ? measure : null;
+}
+
+/** Clé i18n du texte d'un refus de restriction pour un membre. */
+export function restrictionTextKey(measure: string | null): string {
+  return (RESTRICTION_TEXT_MEASURES as readonly string[]).includes(measure ?? "") ? `errors.restriction.${measure}` : "errors.restriction.generic";
 }
 
 /**
@@ -113,6 +154,7 @@ export function describeApiError(error: unknown, options: DescribeOptions = {}):
   if (isRateLimited(error) && code !== "post_limit_reached") return rateLimitMessage(error);
   if (httpStatus(error) === 403 && isDenyCode(code)) {
     if (code === "DENY_PERMISSION") return t(options.inOrganization ? "errors.deny.PERMISSION.org" : "errors.deny.PERMISSION.generic");
+    if (code === "DENY_RESTRICTION") return t(options.asBuyer ? "errors.code.seller_contact_unavailable" : restrictionTextKey(restrictionMeasure(error)));
     return t(`errors.deny.${code.replace("DENY_", "")}.action`);
   }
   if (isBusinessCode(code)) {

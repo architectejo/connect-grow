@@ -2,6 +2,7 @@
 // les mêmes clés et l'enregistrer dans i18n/index.ts.
 import events from "./fr-events";
 import { campaigns, giving, subscriptions } from "./fr-giving";
+import { nameChange } from "./fr-name-change";
 
 import { jobs, recruitment, tenders } from "./fr-recruitment";
 
@@ -75,7 +76,7 @@ const fr = {
     ANALYST: "Analyste",
     MEMBER: "Membre",
     OWNER_desc:
-      "Répond de l'organisation sur Connecte+. Gère toute l'équipe, y compris les administrateurs, propose d'autres administrateurs principaux et peut archiver l'organisation.",
+      "Répond de l'organisation sur Connecte+. Gère toute l'équipe, y compris les administrateurs, propose d'autres administrateurs principaux et peut fermer l'organisation.",
     ADMIN_desc: "Gère le profil, la vérification, l'équipe (sauf les administrateurs principaux), les contacts et les messages.",
     EDITOR_desc: "Publie et modifie les offres, répond aux avis et voit qui a demandé à être contacté.",
     ANALYST_desc: "Consulte les statistiques et les offres. Ne peut rien modifier.",
@@ -392,7 +393,7 @@ const fr = {
       },
       SECURITY: {
         lost: "Votre profil n'est plus disponible pour le moment. Vous agissez maintenant sous votre profil personnel.",
-        action: "Cette action est temporairement impossible : le compte ou l'organisation est limité. Contactez le support de Connecte+.",
+        action: "Cette action est temporairement impossible : le compte ou l'organisation est limité.",
       },
       OBJECT_STATE: {
         lost: "Ce profil est archivé. Vous agissez maintenant sous votre profil personnel.",
@@ -401,11 +402,10 @@ const fr = {
     },
     code: {
       last_owner:
-        "Vous êtes le dernier administrateur principal : vous ne pouvez pas quitter l'organisation. Un autre administrateur principal doit d'abord être nommé, ou l'organisation doit être archivée.",
+        "Vous êtes le dernier administrateur principal : vous ne pouvez pas quitter l'organisation. Un autre administrateur principal doit d'abord être nommé, ou l'organisation doit être fermée.",
       last_owner_demote: "Une organisation doit toujours avoir au moins un administrateur principal.",
       phone_verification_required: "Vérifiez d'abord votre numéro de téléphone de connexion pour créer une organisation.",
-      name_locked_by_verification:
-        "Le nom ne peut plus être modifié car une pièce de vérification a été validée. Pour le changer, contactez le support de Connecte+.",
+      name_locked_by_verification: "Le nom est verrouillé depuis la vérification. Faites une demande de modification du nom.",
       nif_locked_by_verification:
         "Le NIF ne peut plus être modifié car une pièce de vérification a été validée. Pour le changer, contactez le support de Connecte+.",
       seller_not_settable: "L'opération n'a pas abouti. Réessayez.",
@@ -458,6 +458,26 @@ const fr = {
       post_limit_reached: "Le nombre maximal de publications par jour est atteint pour cette organisation. Réessayez demain.",
       not_following: "Vous ne suivez plus cette page.",
       post_not_found: "Cette publication n'existe plus.",
+      closure_already_requested: "La fermeture de cette organisation a déjà été demandée.",
+      closure_not_pending: "Aucune fermeture n'est en cours pour cette organisation.",
+      organization_not_dormant: "L'organisation est déjà considérée comme active.",
+      nothing_to_change: "Indiquez un nom différent du nom actuel.",
+      not_applicable: "Ce type de modification ne permet pas de proposer cette dénomination légale. Choisissez « Changer la dénomination légale ».",
+      name_change_not_required: "Le nom n'est pas verrouillé : vous pouvez le modifier directement dans le profil.",
+      name_change_already_open: "Une demande est déjà en cours pour cette organisation.",
+      name_change_not_open: "Cette demande n'est plus en cours.",
+      name_change_request_not_found: "Cette demande n'existe plus.",
+    },
+    restriction: {
+      PUBLICATION_BLOCK: "La publication d'offres est restreinte pour cette organisation. Votre saisie est conservée.",
+      REVIEW_REPLY_BLOCK: "La réponse aux avis est restreinte pour cette organisation. Votre texte est conservé.",
+      MESSAGING_BLOCK: "La messagerie est restreinte pour cette organisation. Votre message est conservé.",
+      TEAM_CHANGES_BLOCK: "Les changements d'équipe sont restreints pour cette organisation. Chacun peut toujours la quitter.",
+      PROFILE_EDIT_BLOCK: "La modification du profil est restreinte pour cette organisation. Vos modifications sont conservées dans le formulaire.",
+      CONTACT_BLOCK: "Les demandes de contact sont restreintes pour cette organisation.",
+      generic: "Cette action est actuellement restreinte pour cette organisation.",
+      askAdmin: "Le détail est visible des administrateurs principaux et des administrateurs de l'organisation.",
+      seeDetail: "Voir le détail",
     },
     lost: {
       title: "Votre profil actif a changé",
@@ -465,6 +485,7 @@ const fr = {
       left: "Vous avez quitté l'organisation. Vous agissez maintenant sous votre profil personnel.",
       archived: "L'organisation est archivée. Vous agissez maintenant sous votre profil personnel.",
       suspended: "Cette organisation est suspendue. Vous agissez maintenant sous votre profil personnel.",
+      closing: "La fermeture de cette organisation est en cours. Vous agissez maintenant sous votre profil personnel.",
       archivedByStatus: "Cette organisation est archivée. Vous agissez maintenant sous votre profil personnel.",
       dismiss: "J'ai compris",
     },
@@ -711,6 +732,10 @@ const fr = {
         title: "Arrêté d'enregistrement",
         description: "Arrêté ou acte d'enregistrement de l'association ou de l'ONG.",
       },
+      NAME_CHANGE_PROOF: {
+        title: "Justificatif de changement de nom",
+        description: "Pièce qui prouve le changement du nom de l'organisation.",
+      },
     },
     delete: "Supprimer",
     deleteConfirmTitle: "Supprimer ce document ?",
@@ -892,29 +917,47 @@ const fr = {
     denied: {
       relation: "Vous n'avez pas accès à cette organisation.",
       security: "Cet accès est limité pour le moment.",
-      accountRestricted: "Votre compte est limité pour le moment. Pour en savoir plus, contactez le support de Connecte+.",
+      accountRestricted: "Votre compte est limité pour le moment.",
       archived: "Cette organisation est archivée.",
     },
     status: {
       SUSPENDED: "Suspendue",
       ARCHIVED: "Archivée",
+      CLOSING: "Fermeture en cours",
+      DORMANT: "Inactive",
+      RESTRICTED: "Restriction en cours",
       aria: "Statut de l'organisation : {{status}}",
     },
     unavailable: {
-      title: { SUSPENDED: "Cette organisation est suspendue", ARCHIVED: "Cette organisation est archivée" },
+      title: {
+        SUSPENDED: "Cette organisation est suspendue",
+        ARCHIVED: "Cette organisation est archivée",
+        CLOSING: "La fermeture de cette organisation est en cours",
+      },
       body: {
         SUSPENDED: "Ses offres ne sont plus visibles du public. Vous ne pouvez plus la modifier ni agir en son nom pour le moment.",
         ARCHIVED: "Ses offres ne sont plus visibles du public. Elle ne peut plus être modifiée.",
+        CLOSING:
+          "Ses offres ne sont plus visibles du public. L'équipe ne peut plus agir en son nom. Un administrateur principal peut annuler la fermeture tant qu'elle n'a pas pris effet.",
       },
       recourse: {
         SUSPENDED: {
-          OWNER: "Pour en savoir plus sur cette suspension, contactez le support de Connecte+.",
-          other: "Pour en savoir plus, adressez-vous à un administrateur principal de l'organisation ou au support de Connecte+.",
+          other: "Le détail de cette mesure est visible des administrateurs principaux et des administrateurs de l'organisation.",
         },
         ARCHIVED: {
-          OWNER: "Un archivage ne peut pas être annulé depuis l'application. Pour toute question, contactez le support de Connecte+.",
           other: "Pour toute question, adressez-vous à un administrateur principal de l'organisation.",
         },
+      },
+      archivedByConnecte: "Cette organisation a été archivée par décision de Connecte+.",
+      effectiveAt: "Elle prendra effet au plus tôt le {{date}}.",
+      effectivePending: "Elle prendra effet dès que les dernières vérifications seront terminées.",
+      closingNoDate: "La fermeture est en cours.",
+      seeDetail: "Voir le détail et l'action requise",
+      seeRestrictions: "Voir les restrictions",
+      restoration: {
+        available: "Une restauration exceptionnelle peut être demandée. Elle est examinée par l'équipe Connecte+ et n'est jamais automatique.",
+        link: "Demander une restauration",
+        noLink: "Une organisation archivée ne peut pas être rouverte depuis l'application.",
       },
       migrated: "Cette organisation vient de votre ancien compte entreprise.",
       blockedTitle: "Ce qui n'est pas possible actuellement",
@@ -926,7 +969,6 @@ const fr = {
         team: "Gérer l'équipe et les rôles.",
       },
       leaveBody: "Vous perdrez l'accès à cette organisation. Elle n'apparaîtra plus dans vos profils.",
-      archivedDone: "Organisation archivée.",
       listTitle: "Organisations indisponibles",
       listDescription: "Vous ne pouvez plus agir au nom de ces organisations.",
       see: "Voir l'état",
@@ -935,6 +977,69 @@ const fr = {
       pageTitle: "{{name}} · {{status}}",
     },
     loadError: "Impossible de charger cette organisation.",
+    closure: {
+      cardTitle: "Fermer l'organisation",
+      cardBody: "Réservé aux administrateurs principaux. L'organisation et ses offres ne seront plus visibles.",
+      open: "Fermer l'organisation",
+      title: "Fermer « {{name}} » ?",
+      effectsTitle: "Ce qui va se passer",
+      effects: {
+        public: "Le profil et les offres de l'organisation ne seront plus visibles du public.",
+        team: "Plus personne ne pourra agir au nom de l'organisation. Chaque membre pourra encore la quitter.",
+        history: "Les avis, l'historique et les informations de l'organisation sont conservés.",
+        cancel: "Tant que la fermeture est en cours, un administrateur principal peut l'annuler. Tous les membres sont prévenus.",
+        restore:
+          "Une fois la fermeture effective, l'organisation ne peut être rouverte que par une restauration exceptionnelle, examinée par l'équipe Connecte+.",
+      },
+      delayImmediate: "La fermeture prend effet immédiatement, sauf si des éléments en cours doivent d'abord se terminer.",
+      delayDays_one: "La fermeture prend effet au plus tôt dans {{count}} jour.",
+      delayDays_other: "La fermeture prend effet au plus tôt dans {{count}} jours.",
+      suspendedNote: "La suspension en cours restera en vigueur après la fermeture.",
+      reasonLabel: "Pourquoi fermez-vous l'organisation ?",
+      reason: {
+        activity_ended: "L'activité a pris fin",
+        duplicate: "Cette organisation est un doublon",
+        merged_into_other: "Elle a rejoint une autre organisation",
+        no_longer_needed: "Nous n'utilisons plus Connecte+ pour cette organisation",
+        other: "Autre raison",
+        mergedHint: "Rien n'est transféré automatiquement vers l'autre organisation : avis, mentions de vérification et offres restent attachés à celle-ci.",
+      },
+      confirmLabel: "Je confirme la fermeture de cette organisation",
+      submit: "Fermer l'organisation",
+      doneArchived: "Organisation fermée.",
+      doneClosing: "Fermeture demandée. Elle prendra effet au plus tôt le {{date}}.",
+      doneClosingNoDate: "Fermeture demandée.",
+      obligationsIntro: "La fermeture attend la fin des éléments suivants :",
+      obligation: {
+        payments_open: "des paiements en cours",
+        refunds_open: "des remboursements en cours",
+        tickets_sold: "des billets vendus pour un événement à venir",
+        subscriptions_active: "des services souscrits en cours",
+        provider_unavailable: "une vérification technique, qui sera refaite automatiquement",
+        other: "d'autres éléments en cours",
+      },
+      err: {
+        permission: "Seul un administrateur principal actif peut fermer l'organisation ou annuler sa fermeture.",
+        alreadyArchived: "La fermeture de cette organisation a déjà pris effet.",
+        alreadyRequested: "La fermeture de cette organisation a déjà été demandée.",
+        notPending: "Aucune fermeture n'est en cours pour cette organisation.",
+        reasonRequired: "Choisissez le motif de la fermeture.",
+      },
+      cancelTitle: "Annuler la fermeture",
+      cancelBody: "L'organisation redeviendra active, avec son équipe et ses offres.",
+      cancelConfirmTitle: "Annuler la fermeture de « {{name}} » ?",
+      cancelConfirmBody: "Tous les membres seront prévenus.",
+      cancelConfirm: "Annuler la fermeture",
+      cancelBack: "Retour",
+      cancelled: "Fermeture annulée. L'organisation est de nouveau active.",
+    },
+    dormant: {
+      title: "Organisation considérée comme inactive",
+      body: "Aucune activité n'a été constatée depuis longtemps. L'organisation n'apparaît plus dans l'annuaire, mais son profil et ses offres restent visibles.",
+      confirm: "Confirmer que l'organisation est active",
+      askAdmin: "Un administrateur principal ou un administrateur peut confirmer qu'elle est toujours active.",
+      done: "Merci. L'organisation est de nouveau considérée comme active.",
+    },
     home: {
       activate: "Agir sous ce profil",
       createdTitle: "Votre organisation est créée.",
@@ -948,11 +1053,106 @@ const fr = {
       publicTitle: "Profil public",
       seePublic: "Voir le profil public",
       editProfile: "Modifier le profil",
+      nameChangeOpen: "Une demande de modification du nom est en cours. Le nom actuel reste affiché jusqu'à la décision.",
       leaveTitle: "Quitter l'organisation",
       leaveBody: "Vous perdrez l'accès à cette organisation. Les offres de l'organisation lui restent.",
-      archiveTitle: "Archiver l'organisation",
-      archiveBody: "Réservé aux administrateurs principaux. Les offres de l'organisation ne seront plus visibles.",
       alreadyLeft: "Vous ne faites plus partie de cette organisation.",
+    },
+  },
+  restrictions: {
+    title: "Restrictions",
+    activeHeading: "Restrictions en cours ({{count}})",
+    back: "Retour à l'organisation",
+    showHistory: "Voir les restrictions passées",
+    historyHeading: "Restrictions passées",
+    historyEmpty: "Aucune restriction passée.",
+    loadMore: "Voir la suite",
+    empty: {
+      title: "Aucune restriction en cours",
+      body: "Toutes les fonctions de l'organisation sont disponibles.",
+    },
+    reduced: {
+      title: "Ce qui est restreint",
+      who: "Le détail et l'action à mener sont visibles des administrateurs principaux et des administrateurs de l'organisation.",
+    },
+    stale: "Affichage de la dernière version enregistrée.",
+    pageTitle: "Restrictions · {{name}}",
+    loadError: "Impossible de charger les restrictions de cette organisation.",
+  },
+  restriction: {
+    status: { ACTIVE: "En cours", LIFTED: "Levée", EXPIRED: "Expirée" },
+    field: {
+      category: "Catégorie",
+      explanation: "Ce que cela veut dire",
+      reason: "Motif communiqué",
+      scope: "Ce qui est concerné",
+      since: "Depuis",
+      until: "Jusqu'au",
+      action: "Action requise",
+      appeal: "Recours",
+    },
+    reasonLimited: "Le détail du motif n'est pas communiqué, pour protéger une vérification en cours ou d'autres personnes.",
+    untilLifted: "Jusqu'à la levée de la mesure",
+    liftedOn: "Levée le {{date}}",
+    expiredOn: "Expirée le {{date}}",
+    measure: {
+      FULL_SUSPENSION: {
+        label: "Suspension de l'organisation",
+        effect: "Le profil et les offres ne sont plus visibles du public. L'équipe ne peut plus agir au nom de l'organisation.",
+      },
+      PUBLIC_VISIBILITY_HIDDEN: {
+        label: "Profil masqué au public",
+        effect: "Le profil et les offres ne sont pas visibles du public. L'équipe peut continuer à travailler.",
+      },
+      PUBLICATION_BLOCK: {
+        label: "Publication bloquée",
+        effect: "Impossible de publier, de modifier ou de renouveler une offre. Mettre une offre en pause ou la supprimer reste possible.",
+      },
+      CONTACT_BLOCK: {
+        label: "Contact bloqué",
+        effect: "Les visiteurs ne peuvent ni demander à être contactés ni voir les moyens de contact de l'organisation.",
+      },
+      MESSAGING_BLOCK: {
+        label: "Messagerie bloquée",
+        effect: "Personne ne peut ouvrir une nouvelle conversation avec l'organisation, et l'équipe ne peut pas répondre aux messages.",
+      },
+      REVIEW_REPLY_BLOCK: {
+        label: "Réponse aux avis bloquée",
+        effect: "L'équipe ne peut pas répondre aux avis.",
+      },
+      TEAM_CHANGES_BLOCK: {
+        label: "Équipe figée",
+        effect: "Impossible d'inviter, de confirmer, de nommer, de changer un rôle ou de retirer une personne. Chacun peut toujours quitter l'organisation.",
+      },
+      PROFILE_EDIT_BLOCK: {
+        label: "Modification du profil bloquée",
+        effect: "Impossible de modifier le profil. Une demande de modification du nom reste possible.",
+      },
+    },
+    action: {
+      NONE: "Aucune action n'est demandée.",
+      CONTACT_SUPPORT: "Un échange avec l'équipe Connecte+ est nécessaire.",
+      SUBMIT_DOCUMENTS: "Envoyer des pièces de vérification.",
+      REGULARIZE_GOVERNANCE: "Régulariser l'administration de l'organisation.",
+      REMOVE_CONTENT: "Retirer le contenu concerné.",
+      UPDATE_PROFILE: "Mettre à jour le profil de l'organisation.",
+      AWAIT_REVIEW: "Aucune action de votre part : l'équipe Connecte+ examine la situation.",
+    },
+    actionLink: {
+      SUBMIT_DOCUMENTS: "Envoyer les pièces",
+      UPDATE_PROFILE: "Modifier le profil",
+      REMOVE_CONTENT: "Voir les offres de l'organisation",
+      help: "Voir comment faire",
+    },
+    appeal: {
+      none: "Aucun recours n'est prévu pour cette mesure.",
+      available: "Un réexamen de cette mesure peut être demandé.",
+      deadline: "Jusqu'au {{date}}.",
+      link: "Demander un réexamen",
+    },
+    banner: {
+      title: "Certaines fonctions de cette organisation sont restreintes",
+      detail: "Voir le détail et l'action requise",
     },
   },
   capability: {
@@ -966,7 +1166,7 @@ const fr = {
     manage_channels: "Gérer les moyens de contact",
     messages: "Répondre aux messages",
     stats: "Consulter les statistiques",
-    archive: "Archiver l'organisation",
+    archive: "Fermer l'organisation",
     view_internal: "Consulter l'espace de l'organisation et son équipe",
   },
   orgEdit: {
@@ -974,9 +1174,13 @@ const fr = {
     description: "Ces informations sont visibles sur le profil public de l'organisation, sauf le NIF.",
     typeLabel: "Type d'organisation",
     typeFixed: "Le type d'organisation ne peut pas être modifié.",
-    nameLocked: "Le nom ne peut plus être modifié car une pièce de vérification a été validée. Pour le changer, contactez le support de Connecte+.",
-    nameLockedPending:
-      "Le nom ne peut plus être modifié tant qu'une pièce de vérification est en cours d'examen ou validée. Pour le changer, contactez le support de Connecte+.",
+    displayNameLabel: "Nom affiché",
+    legalNameLabel: "Dénomination légale",
+    legalNameHint: "Nom officiel enregistré (RCCM ou arrêté). Il n'est pas affiché publiquement pour l'instant.",
+    nameLocked: "Le nom est verrouillé depuis la vérification. Pour le changer, faites une demande de modification du nom.",
+    requestNameChange: "Demander une modification du nom",
+    nameChangeOpen: "Une demande de modification du nom est en cours d'examen.",
+    followNameChange: "Suivre la demande",
     nifLocked: "Le NIF ne peut plus être modifié car une pièce de vérification a été validée. Pour le changer, contactez le support de Connecte+.",
     removeLogo: "Retirer le logo",
     save: "Enregistrer",
@@ -1202,12 +1406,6 @@ const fr = {
       "Vous perdrez immédiatement l'accès à cette organisation, à ses offres et à ses messages. Votre compte personnel et vos propres offres ne changent pas. Les offres de l'organisation lui restent.",
     leaveConfirm: "Quitter l'organisation",
     left: "Vous avez quitté l'organisation.",
-    archiveTitle: "Archiver cette organisation ?",
-    archiveBody:
-      "Les offres de l'organisation ne seront plus visibles. L'archivage ne peut pas être annulé depuis l'application. Tous les membres perdront l'accès à ce profil.",
-    archiveConsent: "Je comprends",
-    archiveConfirm: "Archiver l'organisation",
-    archived: "Organisation archivée.",
   },
   nomination: {
     kind: {
@@ -1611,7 +1809,9 @@ const fr = {
       org_view_internal: "Voir l'espace interne de l'organisation",
       org_edit_profile: "Modifier le profil de l'organisation",
       org_verification_submit: "Envoyer les pièces de vérification",
-      org_archive: "Archiver l'organisation",
+      org_archive: "Fermer l'organisation",
+      org_view_restrictions: "Consulter les restrictions de l'organisation",
+      org_confirm_activity: "Confirmer l'activité de l'organisation",
       org_leave: "Quitter l'organisation",
       org_manage_members: "Inviter et retirer des membres",
       org_manage_roles: "Changer les rôles",
@@ -2305,6 +2505,7 @@ const fr = {
   giving,
   campaigns,
   subscriptions,
+  nameChange,
   pay: {
     demo: "Démonstration",
     days_one: "{{count}} jour",

@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -28,8 +28,12 @@ import { errorProps, Field, fieldInputClass, FormAlert } from "@/components/auth
 import { OrganizationPage } from "@/components/organizations/OrganizationPage";
 import { useCities } from "@/hooks/use-marketplace";
 import { useOnlineStatus } from "@/hooks/use-online-status";
-import { useOrganizationLimits, useUpdateOrganization } from "@/hooks/use-organizations";
-import { describeApiError, getApiErrorCode } from "@/lib/api-errors";
+import { organizationKeys, useOrganizationLimits, useUpdateOrganization } from "@/hooks/use-organizations";
+import { describeApiError, getApiErrorCode, isRestrictionDenial, restrictionMeasure } from "@/lib/api-errors";
+import { RestrictionNotice } from "@/components/common/RestrictionNotice";
+import { invalidateContexts } from "@/hooks/use-contexts";
+import { useQueryClient } from "@tanstack/react-query";
+import { isNameLocked } from "@/lib/name-change";
 import {
   buildOrganizationBody,
   diffOrganizationInput,
@@ -48,6 +52,7 @@ const valuesOf = (org: OrganizationInternal): OrganizationFormValues => ({
   description: org.description,
   commune_id: org.commune_id ?? "",
   nif: org.nif ?? "",
+  ...(typeof org.legal_name === "string" ? { legal_name: org.legal_name } : {}),
   category_ids: org.category_ids,
 });
 
@@ -60,9 +65,19 @@ function EditForm({ org }: { org: OrganizationInternal }) {
   const limits = limitsData ?? FALLBACK_LIMITS;
   const update = useUpdateOrganization(org.id);
   const locks = lockedFields(org);
+  /** `name_locked` du serveur fait foi ; verrou posé entre-temps (409) : relu, et le lien de demande reste affiché. */
+  const [lockRace, setLockRace] = useState(false);
+  const nameLocked = isNameLocked(org) || lockRace;
+  const canRequestNameChange = org.capabilities.includes("org.request_name_change");
+  const openRequestId = org.name_change?.open_request_id ?? null;
+  const showLegalName = typeof org.legal_name === "string";
   const [logo, setLogo] = useState<{ file: File; preview: string } | null>(null);
   const [removeLogo, setRemoveLogo] = useState(false);
   const [formError, setFormError] = useState<string>();
+  /** Refus `DENY_RESTRICTION` (modification du profil bloquée) : les champs saisis sont conservés (spec L1-17 §6.3). */
+  const [restriction, setRestriction] = useState<{ measure: string | null } | null>(null);
+  const restrictionRef = useRef<HTMLDivElement>(null);
+  const queryClient = useQueryClient();
   const [leaveOpen, setLeaveOpen] = useState(false);
   const categoriesLabelId = useId();
 
@@ -82,14 +97,18 @@ function EditForm({ org }: { org: OrganizationInternal }) {
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
 
-  const lockedText = locks.name === "validated" ? t("orgEdit.nameLocked") : t("orgEdit.nameLockedPending");
+  const lockedText = t("orgEdit.nameLocked");
 
   const onSubmit = form.handleSubmit(async (values) => {
     setFormError(undefined);
+    setRestriction(null);
     if (!online || update.isPending) return;
     const changes = diffOrganizationInput(org, toOrganizationInput(values, cities));
     // Un champ verrouillé n'est jamais envoyé : le serveur resterait de toute façon la référence (409)
-    if (locks.name) delete changes.name;
+    if (nameLocked) {
+      delete changes.name;
+      delete changes.legal_name;
+    }
     if (locks.nif) delete changes.nif;
     if (Object.keys(changes).length === 0 && !logo && !removeLogo) return;
     try {
@@ -99,11 +118,21 @@ function EditForm({ org }: { org: OrganizationInternal }) {
       setRemoveLogo(false);
       toast.success(t("orgEdit.saved"));
     } catch (error) {
+      if (isRestrictionDenial(error)) {
+        setRestriction({ measure: restrictionMeasure(error) });
+        void invalidateContexts(queryClient);
+        requestAnimationFrame(() => restrictionRef.current?.focus());
+        return;
+      }
       const code = getApiErrorCode(error);
       if (code === "name_locked_by_verification") {
-        // Le serveur fait foi : le nom est remis à sa valeur d'origine
+        // Le serveur fait foi : les noms sont remis à leur valeur d'origine, le verrou est relu
+        const legalOnly = changes.name === undefined && changes.legal_name !== undefined;
         form.setValue("name", org.name, { shouldDirty: false });
-        form.setError("name", { message: t("errors.code.name_locked_by_verification") }, { shouldFocus: true });
+        if (showLegalName) form.setValue("legal_name", org.legal_name ?? "", { shouldDirty: false });
+        form.setError(legalOnly ? "legal_name" : "name", { message: t("errors.code.name_locked_by_verification") }, { shouldFocus: true });
+        setLockRace(true);
+        void queryClient.invalidateQueries({ queryKey: organizationKeys.internal(org.id) });
         return;
       }
       if (code === "nif_locked_by_verification") {
@@ -119,6 +148,7 @@ function EditForm({ org }: { org: OrganizationInternal }) {
       let first = true;
       const mapped: [keyof OrganizationFormValues, string | undefined][] = [
         ["name", fields.name],
+        ["legal_name", fields.legal_name],
         ["description", fields.description],
         ["nif", fields.nif],
         ["category_ids", fields.category_ids],
@@ -145,16 +175,46 @@ function EditForm({ org }: { org: OrganizationInternal }) {
           <p className="mt-1.5 text-xs text-muted-foreground">{t("orgEdit.typeFixed")}</p>
         </div>
 
-        <Field label={t("orgNew.name")} htmlFor="org-name" error={errors.name?.message} hint={locks.name ? lockedText : t("orgNew.nameHint")}>
+        <Field label={t("orgEdit.displayNameLabel")} htmlFor="org-name" error={errors.name?.message} hint={nameLocked ? lockedText : t("orgNew.nameHint")}>
           <Input
             id="org-name"
-            readOnly={!!locks.name}
+            readOnly={nameLocked}
             autoComplete="organization"
             className={fieldInputClass}
             {...errorProps("org-name", errors.name?.message)}
             {...form.register("name")}
           />
         </Field>
+
+        {showLegalName && (
+          <Field label={t("orgEdit.legalNameLabel")} htmlFor="org-legal-name" error={errors.legal_name?.message} hint={nameLocked ? lockedText : t("orgEdit.legalNameHint")}>
+            <Input
+              id="org-legal-name"
+              readOnly={nameLocked}
+              autoComplete="off"
+              className={fieldInputClass}
+              {...errorProps("org-legal-name", errors.legal_name?.message)}
+              {...form.register("legal_name")}
+            />
+          </Field>
+        )}
+
+        {nameLocked && canRequestNameChange && (
+          <div className="-mt-3 text-sm">
+            {openRequestId ? (
+              <p className="flex flex-wrap items-center gap-x-3">
+                <span>{t("orgEdit.nameChangeOpen")}</span>
+                <Button asChild variant="link" className="h-auto p-0">
+                  <Link to={`/organizations/${org.id}/name-change`}>{t("orgEdit.followNameChange")}</Link>
+                </Button>
+              </p>
+            ) : (
+              <Button asChild variant="link" className="h-auto p-0">
+                <Link to={`/organizations/${org.id}/name-change`}>{t("orgEdit.requestNameChange")}</Link>
+              </Button>
+            )}
+          </div>
+        )}
 
         <Field
           label={t("orgNew.descriptionLabel")}
@@ -233,6 +293,9 @@ function EditForm({ org }: { org: OrganizationInternal }) {
           }
         />
 
+        {restriction && (
+          <RestrictionNotice ref={restrictionRef} measure={restriction.measure} organizationId={org.id} canViewDetail={org.capabilities.includes("org.view_restrictions")} />
+        )}
         <FormAlert message={formError} />
         {!online && <p className="text-sm text-muted-foreground">{t("common.offlineAction")}</p>}
 

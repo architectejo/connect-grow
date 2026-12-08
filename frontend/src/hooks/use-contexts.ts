@@ -18,15 +18,27 @@ export const CONTEXTS_STALE_TIME_MS = 5 * 60 * 1000;
 export const CONTEXTS_URL = "accounts/contexts/";
 
 /**
- * Normalise la réponse de `contexts/` : `status` absent vaut `ACTIVE`, `unavailable` absent vaut `[]`,
- * et seules les organisations `SUSPENDED` ou `ARCHIVED` sont gardées dans `unavailable`.
+ * Normalise la réponse de `contexts/` : `unavailable` absent vaut `[]` ; `lifecycle_status` absent vaut `ACTIVE` et `restrictions`
+ * absent vaut « ni suspendue, ni mesure » sur les organisations. Le champ `status` déprécié n'est jamais lu.
  */
 export function parseContexts(data: ContextsResponse | AvailableContext[] | null | undefined): ContextsData {
   const body = Array.isArray(data) ? { results: data, unavailable: undefined } : (data ?? { results: [], unavailable: undefined });
-  const results = (body.results ?? []).map((item) => ({ ...item, status: item.status ?? "ACTIVE" }));
-  const unavailable = (body.unavailable ?? []).filter(
-    (item): item is UnavailableOrganization => item?.type === "ORGANIZATION" && (item.status === "SUSPENDED" || item.status === "ARCHIVED"),
+  const results = (body.results ?? []).map((item) =>
+    item.type === "ORGANIZATION"
+      ? { ...item, lifecycle_status: item.lifecycle_status ?? "ACTIVE", restrictions: item.restrictions ?? { suspended: false, measures: [] }, restricted_capabilities: item.restricted_capabilities ?? [] }
+      : item,
   );
+  const unavailable = (body.unavailable ?? [])
+    .filter((item) => item?.type === "ORGANIZATION")
+    .map(
+      (item): UnavailableOrganization => ({
+        ...item,
+        capabilities: item.capabilities ?? [],
+        lifecycle_status: item.lifecycle_status ?? "ACTIVE",
+        restrictions: item.restrictions ?? { suspended: false, measures: [] },
+        lifecycle_origin: item.lifecycle_origin ?? null,
+      }),
+    );
   return { results, unavailable };
 }
 

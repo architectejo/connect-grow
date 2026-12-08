@@ -141,9 +141,10 @@ describe("OrganizationPage : bannière sur toutes les sections", () => {
     const banner = screen.getByTestId("governance-review");
     const nav = screen.getByRole("navigation");
     expect(banner.compareDocumentPosition(nav) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    // Une seule bannière, aucune région vivante ajoutée
+    // Une seule bannière ; elle n'ajoute aucune région vivante : seule la région unique de la page d'organisation existe (spec L1-17 §13)
     expect(screen.getAllByTestId("governance-review")).toHaveLength(1);
-    expect(document.querySelectorAll("[aria-live]")).toHaveLength(0);
+    expect(document.querySelectorAll("[aria-live]")).toHaveLength(1);
+    expect(banner.closest("[aria-live]")).toBeNull();
   });
 
   it("organisation en revue : le premier titre du document est le h1 de la section", async () => {

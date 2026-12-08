@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Building2 } from "lucide-react";
 import { RoleBadge, SellerTypeBadge, UserAvatar } from "@/components/common";
-import { OrganizationStatusBadge } from "@/components/organizations/OrganizationStatusBadge";
+import { OrganizationStatusBadges } from "@/components/organizations/OrganizationStatusBadge";
 import { Button } from "@/components/ui/button";
 import { useUnavailableOrganizations } from "@/contexts/ActiveContextContext";
 
@@ -37,7 +37,7 @@ export function UnavailableOrganizationsSection() {
                 <div className="mt-1 flex flex-wrap items-center gap-1.5">
                   <SellerTypeBadge contextType="ORGANIZATION" orgType={org.org_type} />
                   <RoleBadge role={org.role} />
-                  <OrganizationStatusBadge status={org.status} />
+                  <OrganizationStatusBadges org={org} includeRestricted={false} />
                 </div>
               </div>
               <Button asChild variant="outline" size="sm">

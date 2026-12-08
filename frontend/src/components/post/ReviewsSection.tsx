@@ -18,8 +18,10 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErrorState } from "@/components/common/StateViews";
+import { RestrictionNotice } from "@/components/common/RestrictionNotice";
 import { UserAvatar } from "@/components/common/UserAvatar";
 import { useAuthorResponse, useReportFakeContact, useReviewEligibility, useReviewMutations, useReviews } from "@/hooks/use-reviews";
+import { isRestrictionDenial, restrictionMeasure } from "@/lib/api-errors";
 import { formatRelativeDate } from "@/lib/format";
 import { reviewErrorMessage } from "@/lib/review-errors";
 import { REVIEW_MAX_LENGTH } from "@/lib/review-validation";
@@ -48,10 +50,12 @@ interface ReviewsSectionProps {
   isOwner: boolean;
   currentUserId?: Uuid;
   sellerName: string;
+  /** Vendeur organisation : sert à expliquer un refus `DENY_RESTRICTION` (réponse aux avis bloquée) à un membre. */
+  sellerOrganization?: { id: Uuid; canViewRestrictions: boolean };
 }
 
 /** Avis après contact : liste, droit d'avis (éligibilité serveur), formulaire, réponse du vendeur et signalement. */
-export function ReviewsSection({ postId, isOwner, currentUserId, sellerName }: ReviewsSectionProps) {
+export function ReviewsSection({ postId, isOwner, currentUserId, sellerName, sellerOrganization }: ReviewsSectionProps) {
   const { t } = useTranslation();
   const reviewsQuery = useReviews(postId);
   const reviews = reviewsQuery.data ?? [];
@@ -322,10 +326,15 @@ export function ReviewsSection({ postId, isOwner, currentUserId, sellerName }: R
             className="min-h-[110px] rounded-xl"
             aria-label={t("reviews.replyLabel")}
           />
-          {reply.isError && (
-            <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
-              {reviewErrorMessage(reply.error)}
-            </p>
+          {reply.isError && isRestrictionDenial(reply.error) && sellerOrganization ? (
+            // Réponse bloquée par une restriction : le texte saisi est conservé (spec L1-17 §6.3)
+            <RestrictionNotice measure={restrictionMeasure(reply.error)} organizationId={sellerOrganization.id} canViewDetail={sellerOrganization.canViewRestrictions} />
+          ) : (
+            reply.isError && (
+              <p role="alert" className="rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
+                {reviewErrorMessage(reply.error)}
+              </p>
+            )
           )}
           <DialogFooter className="gap-2">
             <Button variant="ghost" onClick={() => setReplyingTo(null)}>

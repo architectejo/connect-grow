@@ -20,11 +20,11 @@ beforeEach(() => {
 });
 
 describe("contrat de contexts/ (fixture)", () => {
-  it("chaque élément porte exactement les 9 clés du contrat", () => {
+  it("chaque élément porte exactement les 9 clés du contrat (+ cycle de vie, restrictions et capacités restreintes pour une organisation)", () => {
+    const base = ["capabilities", "id", "migrated_from_business", "name", "org_type", "photo", "role", "status", "type"];
     for (const item of contexts) {
-      expect(Object.keys(item).sort()).toEqual(
-        ["capabilities", "id", "migrated_from_business", "name", "org_type", "photo", "role", "status", "type"].sort(),
-      );
+      const expected = item.type === "ORGANIZATION" ? [...base, "lifecycle_status", "restrictions", "restricted_capabilities"] : base;
+      expect(Object.keys(item).sort()).toEqual(expected.sort());
     }
   });
 });

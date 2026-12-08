@@ -41,6 +41,8 @@ const OrganizationEdit = lazy(() => import("./pages/OrganizationEdit.tsx"));
 const OrganizationTeam = lazy(() => import("./pages/OrganizationTeam.tsx"));
 const OrganizationInvitation = lazy(() => import("./pages/OrganizationInvitation.tsx"));
 const OrganizationVerification = lazy(() => import("./pages/OrganizationVerification.tsx"));
+const OrganizationNameChange = lazy(() => import("./pages/OrganizationNameChange.tsx"));
+const OrganizationRestrictions = lazy(() => import("./pages/OrganizationRestrictions.tsx"));
 const Messages = lazy(() => import("./pages/Messages.tsx"));
 const Businesses = lazy(() => import("./pages/Businesses.tsx"));
 const OrganizationPublicPage = lazy(() => import("./pages/OrganizationPublicPage.tsx"));
@@ -214,6 +216,10 @@ const App = () => {
                   <Route path="/organizations/:id/edit" element={<OrganizationEdit />} />
                   <Route path="/organizations/:id/team" element={<OrganizationTeam />} />
                   <Route path="/organizations/:id/verification" element={<OrganizationVerification />} />
+                  {/* Demande de modification du nom d'une organisation (L1-17 E26) */}
+                  <Route path="/organizations/:id/name-change" element={<OrganizationNameChange />} />
+                  {/* Restrictions d'une organisation (L1-17 E19) : lien des notifications de restriction */}
+                  <Route path="/organizations/:id/restrictions" element={<OrganizationRestrictions />} />
                   {/* Emplois, candidatures et appels d'offres (DEMO-E) */}
                   <Route path="/jobs" element={<Jobs />} />
                   <Route path="/jobs/applications" element={<MyApplications />} />

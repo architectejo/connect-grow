@@ -21,8 +21,9 @@ describe("describeApiError : refus DENY_*", () => {
     expect(describeApiError(deny("DENY_PERMISSION"))).toBe(fr.errors.deny.PERMISSION.generic);
   });
 
-  it("couvre les cinq codes du contrat", () => {
-    expect(DENY_CODES).toEqual(["DENY_CONTEXT", "DENY_RELATION", "DENY_PERMISSION", "DENY_SECURITY", "DENY_OBJECT_STATE"]);
+  it("couvre les six codes du contrat (dont DENY_RESTRICTION, L1-17)", () => {
+    expect(DENY_CODES).toEqual(["DENY_CONTEXT", "DENY_RELATION", "DENY_PERMISSION", "DENY_SECURITY", "DENY_OBJECT_STATE", "DENY_RESTRICTION"]);
+    expect(isContextDenyCode("DENY_RESTRICTION")).toBe(false); // ne fait jamais perdre le profil
     expect(isDenyCode("DENY_RELATION")).toBe(true);
     expect(isDenyCode("DENY_AUTRE")).toBe(false);
     expect(isContextDenyCode("DENY_PERMISSION")).toBe(false); // ne fait jamais perdre le profil

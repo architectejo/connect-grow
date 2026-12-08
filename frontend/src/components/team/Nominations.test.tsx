@@ -11,6 +11,7 @@ import identity from "@/api/__fixtures__/backend-identity.json";
 import OrganizationTeam from "@/pages/OrganizationTeam";
 
 // Section « À traiter » : nominations d'un Administrateur principal (L1-01-F5, spec D2 §4.4, §4.6, §10 ; contrat §7.3)
+import { OrganizationAnnouncerProvider } from "@/components/organizations/organization-announcer";
 
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ isAuthenticated: true, user: { phone: "+243810000000" } }) }));
 const online = vi.hoisted(() => ({ value: true }));
@@ -18,7 +19,8 @@ vi.mock("@/hooks/use-online-status", () => ({ useOnlineStatus: () => online.valu
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() } }));
 const current = vi.hoisted(() => ({ org: null as unknown }));
 vi.mock("@/components/organizations/OrganizationPage", () => ({
-  OrganizationPage: ({ children }: { children: (org: unknown) => ReactNode }) => <div>{children(current.org)}</div>,
+  // La page réelle héberge la région d'annonce unique (spec L1-17 §13)
+  OrganizationPage: ({ children }: { children: (org: unknown) => ReactNode }) => <OrganizationAnnouncerProvider>{children(current.org)}</OrganizationAnnouncerProvider>,
 }));
 vi.mock("@/contexts/ActiveContextContext", () => ({ useActiveContext: () => ({ leaveActive: vi.fn(), switchToPersonal: vi.fn(), active: { type: "USER", id: "u" } }) }));
 

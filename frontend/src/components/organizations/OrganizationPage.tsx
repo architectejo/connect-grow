@@ -6,7 +6,8 @@ import { AccessDenied, ErrorState } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AccountShell } from "@/components/layout/AccountShell";
-import { GovernanceBanner } from "@/components/organizations/GovernanceBanner";
+import { OrganizationAnnouncerProvider } from "@/components/organizations/organization-announcer";
+import { OrganizationStateBanners } from "@/components/organizations/OrganizationStateBanners";
 import { OrganizationUnavailableView } from "@/components/organizations/OrganizationUnavailableView";
 import { useOptionalActiveContext } from "@/contexts/ActiveContextContext";
 import { useOnlineStatus } from "@/hooks/use-online-status";
@@ -63,7 +64,8 @@ interface OrganizationPageProps {
 
 /**
  * Gabarit des pages `organizations/:id/*` : charge `OrganizationInternal` et traite les états
- * (chargement, erreur avec « Réessayer », refus DENY_RELATION / DENY_SECURITY / DENY_OBJECT_STATE) et rend la bannière de gouvernance (E18).
+ * (chargement, erreur avec « Réessayer », refus DENY_RELATION / DENY_SECURITY / DENY_OBJECT_STATE) et rend les bannières d'état (E18, E20 :
+ * restriction, gouvernance, inactivité) ainsi que la région d'annonce unique de la page (spec L1-17 §13).
  * L'organisation vient du chemin : le profil actif n'a pas à être celui de l'organisation (ADR 0006 §6.4).
  */
 export function OrganizationPage({ section, children, hideTabs }: OrganizationPageProps) {
@@ -112,8 +114,8 @@ export function OrganizationPage({ section, children, hideTabs }: OrganizationPa
   } else if (query.data) {
     body = (
       <>
-        {/* E18 : sur toutes les sections, pour tous les rôles (contrat §7.6) */}
-        <GovernanceBanner governance={query.data.governance} />
+        {/* E18 et E20 : sur toutes les sections, pour tous les rôles (contrat §7.6, spec L1-17 §5.1) */}
+        <OrganizationStateBanners org={query.data} />
         {!hideTabs && <OrganizationTabs org={query.data} section={section} />}
         {/* Remontage à chaque organisation : fenêtres, saisies et mots de passe ne survivent jamais à un changement d'organisation */}
         <Fragment key={query.data.id}>{children(query.data)}</Fragment>
@@ -121,5 +123,9 @@ export function OrganizationPage({ section, children, hideTabs }: OrganizationPa
     );
   }
 
-  return <AccountShell>{body}</AccountShell>;
+  return (
+    <AccountShell>
+      <OrganizationAnnouncerProvider>{body}</OrganizationAnnouncerProvider>
+    </AccountShell>
+  );
 }

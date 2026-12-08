@@ -306,7 +306,7 @@ export interface AppNotification {
     context?: { type: ContextType; id: Uuid; name: string } | null;
 }
 
-export type KycDocumentType = "RCCM" | "ID_NATIONALE" | "PIECE_GERANT" | "ARRETE_ONG";
+export type KycDocumentType = "RCCM" | "ID_NATIONALE" | "PIECE_GERANT" | "ARRETE_ONG" | "NAME_CHANGE_PROOF";
 export type KycStatus = "EN_ATTENTE" | "VALIDE" | "REFUSE";
 
 /**
@@ -417,21 +417,31 @@ export interface AvailableContext {
   capabilities: string[];
   /** Organisation issue d'un ancien compte entreprise. */
   migrated_from_business: boolean;
-  /** `ACTIVE` dans `results`. Absent (serveur plus ancien) : traité comme `ACTIVE`. */
-  status: OrganizationStatus;
+  /** @deprecated Dérivé par le serveur (contrat L1-17 §1.1), retiré ensuite : ne plus le lire, utiliser `lifecycle_status` et `restrictions`. */
+  status?: OrganizationStatus;
   /** Organisations de `results` seulement (contrat §7.6) ; absent : serveur antérieur à B8, aucune bannière ni badge. */
   governance?: OrganizationGovernance;
+  /** Organisations seulement (contrat L1-17 §1.2) ; absent : `ACTIVE`. */
+  lifecycle_status?: LifecycleStatus;
+  /** Organisations seulement ; absent : `{ suspended: false, measures: [] }`. */
+  restrictions?: RestrictionSummary;
+  /** Capacités du rôle que les restrictions ciblées retirent (QD-1) ; jamais une capacité que le rôle n'a pas. */
+  restricted_capabilities?: string[];
 }
 
 /**
- * Organisation `SUSPENDED` ou `ARCHIVED` dont le compte est membre actif (L0-09 UX-SUSP, section 3).
+ * Organisation suspendue, en fermeture (`CLOSING`) ou `ARCHIVED` dont le compte est membre actif (L0-09 UX-SUSP, section 3).
  * Jamais de motif, de date, d'auteur de décision, de NIF ni de liste de membres (règle 10).
  */
-export interface UnavailableOrganization extends Omit<AvailableContext, "type" | "status" | "role" | "org_type" | "governance"> {
+export interface UnavailableOrganization extends Omit<AvailableContext, "type" | "role" | "org_type" | "governance" | "restricted_capabilities"> {
   type: "ORGANIZATION";
-  status: "SUSPENDED" | "ARCHIVED";
   role: OrganizationRole;
   org_type: OrganizationType;
+  /** `CLOSING`, `ARCHIVED`, ou `ACTIVE`/`DORMANT` quand l'organisation est suspendue (contrat L1-17 §1.2). */
+  lifecycle_status: LifecycleStatus;
+  restrictions: RestrictionSummary;
+  /** Qui a provoqué la dernière transition ; `null` sans `org.view_restrictions`. */
+  lifecycle_origin: LifecycleOrigin | null;
 }
 
 export interface ContextsResponse {
@@ -443,7 +453,7 @@ export interface ContextsResponse {
   unavailable?: UnavailableOrganization[];
 }
 
-/** Réponse de `contexts/` normalisée par le front : `unavailable` toujours présent, `status` toujours renseigné. */
+/** Réponse de `contexts/` normalisée par le front : `unavailable` toujours présent, `lifecycle_status` et `restrictions` toujours renseignés. */
 export interface ContextsData {
   results: AvailableContext[];
   unavailable: UnavailableOrganization[];
@@ -451,7 +461,77 @@ export interface ContextsData {
 
 // --- Organisations (ADR 0006 §9.2, §17.2, §19.1) ---
 
+/** @deprecated Statut dérivé (contrat L1-17 §1.1) : lire `LifecycleStatus` et `RestrictionSummary`. */
 export type OrganizationStatus = "ACTIVE" | "SUSPENDED" | "ARCHIVED";
+
+/** Cycle de vie d'une organisation (contrat L1-17 §0.1). `ERASED` n'est jamais servi aux membres. */
+export type LifecycleStatus = "ACTIVE" | "DORMANT" | "CLOSING" | "ARCHIVED";
+/** Qui a provoqué la dernière transition du cycle de vie (jamais l'auteur). */
+export type LifecycleOrigin = "MEMBERS" | "CONNECTE_PLUS" | "AUTOMATIC";
+
+/** Mesures de restriction (contrat L1-17 §0.1). `FULL_SUSPENSION` = suspension totale. */
+export type RestrictionMeasure =
+  | "FULL_SUSPENSION"
+  | "PUBLICATION_BLOCK"
+  | "PUBLIC_VISIBILITY_HIDDEN"
+  | "CONTACT_BLOCK"
+  | "MESSAGING_BLOCK"
+  | "REVIEW_REPLY_BLOCK"
+  | "TEAM_CHANGES_BLOCK"
+  | "PROFILE_EDIT_BLOCK";
+/** Mesures ciblées : toutes sauf la suspension totale. */
+export type TargetedMeasure = Exclude<RestrictionMeasure, "FULL_SUSPENSION">;
+
+/** Résumé lu sans requête de plus (contrat §0.2) : `measures` contient `FULL_SUSPENSION` si et seulement si `suspended`. */
+export interface RestrictionSummary {
+  suspended: boolean;
+  measures: RestrictionMeasure[];
+}
+
+/** `OrganizationInternal.lifecycle` (contrat §0.2). `closure_effective_at` n'est non nul qu'en `CLOSING`. */
+export interface Lifecycle {
+  status: LifecycleStatus;
+  since: string;
+  closure_effective_at: string | null;
+  origin: LifecycleOrigin | null;
+}
+
+export type RestrictionStatus = "ACTIVE" | "LIFTED" | "EXPIRED";
+export type RestrictionDisclosure = "STANDARD" | "LIMITED";
+export type RequiredActionCode = "NONE" | "CONTACT_SUPPORT" | "SUBMIT_DOCUMENTS" | "REGULARIZE_GOVERNANCE" | "REMOVE_CONTENT" | "UPDATE_PROFILE" | "AWAIT_REVIEW";
+
+/**
+ * Restriction lue par `organizations/<id>/restrictions/` (`org.view_restrictions`, contrat §2.1). Liste blanche stricte :
+ * jamais de note interne, d'auteur, d'origine ni de motif de levée (règle 10).
+ */
+export interface OrganizationRestriction {
+  id: Uuid;
+  status: RestrictionStatus;
+  measure: RestrictionMeasure;
+  scope: MembershipScope;
+  category: { code: string; label: string };
+  /** Texte de la catégorie, configuré en back-office. */
+  explanation: string;
+  /** `null` quand `disclosure` vaut `LIMITED`. */
+  communicated_reason: string | null;
+  disclosure: RestrictionDisclosure;
+  since: string;
+  ends_at: string | null;
+  required_action: { code: RequiredActionCode; detail: string | null };
+  appeal: { mode: "NONE" | "SUPPORT_REQUEST"; deadline: string | null };
+  lifted_at: string | null;
+}
+
+export type ClosureReasonCode = "activity_ended" | "duplicate" | "merged_into_other" | "no_longer_needed" | "other";
+export type PendingObligationCode = "payments_open" | "refunds_open" | "tickets_sold" | "subscriptions_active" | "provider_unavailable";
+
+/** Réponse de `POST` et `DELETE organizations/<id>/closure/` (contrat §3.1, §3.2). Codes d'obligations seulement : aucune donnée personnelle. */
+export interface ClosureResponse {
+  organization_id: Uuid;
+  lifecycle_status: LifecycleStatus;
+  closure_effective_at: string | null;
+  pending_obligations: string[];
+}
 
 /**
  * État de gouvernance d'une organisation (contrat §7.6), indépendant du statut (règle 8).
@@ -489,7 +569,8 @@ export interface OrganizationInternal {
     city_id: Uuid | null;
     commune_id: Uuid | null;
     category_ids: Uuid[];
-    status: OrganizationStatus;
+    /** @deprecated Dérivé (contrat L1-17 §1.1) : ne plus le lire, utiliser `lifecycle` et `restrictions`. */
+    status?: OrganizationStatus;
     created_at: string;
     my_role: OrganizationRole;
     capabilities: string[];
@@ -498,6 +579,58 @@ export interface OrganizationInternal {
     verification: OrganizationVerificationBlock;
     /** Contrat §7.6 ; absent : serveur antérieur à B8 (aucune bannière). */
     governance?: OrganizationGovernance;
+    /** Contrat L1-17 §1.1 ; `lifecycle.origin` n'est servi qu'aux détenteurs de `org.view_restrictions`. */
+    lifecycle?: Lifecycle;
+    restrictions?: RestrictionSummary;
+    /** Capacités que les restrictions ciblées retirent au demandeur (QD-1). */
+    restricted_capabilities?: string[];
+    /** Vrai si modifier `name` ou `legal_name` renverrait `409 name_locked_by_verification`. */
+    name_locked?: boolean;
+    /** [B5] Dénomination légale : chaîne pour `org.edit_profile`, `null` pour les autres rôles ; absent : serveur antérieur. Jamais publique. */
+    legal_name?: string | null;
+    /** [B5] Demande de modification du nom en cours ; `null` (ou `open_request_id` nul) sans `org.request_name_change`. */
+    name_change?: { open_request_id: Uuid | null } | null;
+}
+
+export type NameChangeStatus = "DOCUMENTS_REQUIRED" | "PENDING_REVIEW" | "COMPLETED" | "REJECTED" | "CANCELLED" | "VOID";
+export type NameChangeType = "TYPO_CORRECTION" | "DISPLAY_NAME_CHANGE" | "LEGAL_NAME_CHANGE";
+export type NameChangeReason = "typo" | "rebranding" | "legal_rename" | "legal_form_change" | "other";
+export type NameChangeDecisionReason = "approved" | "documents_insufficient" | "authority_not_established" | "new_entity_required" | "protected_name_conflict" | "other";
+
+/** Pièce rattachée à une demande : métadonnées seulement, jamais de fichier ni d'URL (contrat L1-17 §4.2). */
+export interface NameChangeDocument {
+    id: Uuid;
+    document_type: KycDocumentType;
+    status: KycStatus;
+}
+
+/** Demande de modification du nom (contrat L1-17 §4.2). Jamais l'identité du demandeur (seulement `is_mine`) ni celle du réviseur. */
+export interface NameChangeRequest {
+    id: Uuid;
+    status: NameChangeStatus;
+    change_type: NameChangeType;
+    current_display_name: string;
+    current_legal_name: string;
+    proposed_display_name: string;
+    proposed_legal_name: string;
+    reason_code: NameChangeReason;
+    note: string;
+    documents: NameChangeDocument[];
+    requested_at: string;
+    decided_at: string | null;
+    decision_reason: NameChangeDecisionReason | null;
+    is_mine: boolean;
+}
+
+/** Corps de `POST name-change-requests/` (contrat L1-17 §4.3) : un nom non modifié est une chaîne vide. */
+export interface NameChangeBody {
+    change_type: NameChangeType;
+    proposed_display_name: string;
+    proposed_legal_name: string;
+    reason_code: NameChangeReason;
+    note: string;
+    confirm: true;
+    password: string;
 }
 
 /** Élément de la liste publique `organizations/` : liste blanche stricte, ni NIF, ni statut, ni coordonnées, ni membres. */
@@ -532,6 +665,8 @@ export interface OrganizationLimits {
     invitation_ttl_days?: number;
     /** Nombre maximal d'invitations ouvertes (contrat §7.5) : facultatif, jamais affiché. */
     max_pending_invitations?: number;
+    /** Délai de fermeture en jours (contrat L1-17 §3.1, C3) : 0 = immédiate sans obligation ; absent, aucune durée n'est annoncée. */
+    closure_delay_days?: number;
 }
 
 /**
@@ -730,6 +865,8 @@ export interface OrganizationInput {
     org_type?: OrganizationType;
     description: string;
     nif: string;
+    /** [B5] Dénomination légale (`org.edit_profile`) ; chaîne vide permise. */
+    legal_name?: string;
     category_ids: Uuid[];
     city_id: Uuid | null;
     commune_id: Uuid | null;

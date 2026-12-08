@@ -137,6 +137,7 @@ class IdentitySettingsAuditTests(TestCase):
             'closure_delay_days': settings_row.closure_delay_days,
             'orphan_restrict_after_days': settings_row.orphan_restrict_after_days,
             'orphan_archive_after_days': settings_row.orphan_archive_after_days,
+            'restoration_request_ttl_days': settings_row.restoration_request_ttl_days, 'name_change_request_ttl_days': settings_row.name_change_request_ttl_days,
             'org_creation_review_window_days': settings_row.org_creation_review_window_days,
             'org_creation_review_threshold': settings_row.org_creation_review_threshold,
             'org_creation_review_max_pending': settings_row.org_creation_review_max_pending,

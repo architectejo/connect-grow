@@ -54,7 +54,7 @@ from .invitations import (  # noqa: F401
 # Lectures des organisations : état de vérification dérivé, liste publique, limites (ADR 0006, 9.2 et 17.2).
 from .organization_reads import (  # noqa: F401
     get_category_ids_by_organization, get_internal_verification, get_organization_limits, get_verification_data,
-    is_name_locked, public_organizations_queryset, governance_block, get_organization_governance,
+    get_open_name_change_id, is_name_locked, public_organizations_queryset, governance_block, get_organization_governance,
 )
 
 # Cycle de vie et restrictions des organisations (ADR 0011) : façade publique.
@@ -66,7 +66,19 @@ from .lifecycle_ops import (  # noqa: F401
     archive_by_staff, cancel_closure, compute_last_activity, open_closure_obligations, process_organization_lifecycle,
     request_closure, resume_organization,
 )
+from .restoration import (  # noqa: F401
+    DECIDE_PERMISSION as DECIDE_RESTORATION_PERMISSION, GROUNDS as RESTORATION_GROUNDS,
+    CHECK_NAMES as RESTORATION_CHECK_NAMES, PREPARE_PERMISSION as PREPARE_RESTORATION_PERMISSION, REJECT_REASONS as RESTORATION_REJECT_REASONS,
+    cancel_restoration_request, complete_restoration_checks, decide_restoration, record_restoration_request,
+)
+from .name_changes import (  # noqa: F401
+    DECISION_APPROVE as NAME_CHANGE_APPROVE, DECISION_DOCUMENTS_REQUIRED as NAME_CHANGE_DOCUMENTS_REQUIRED,
+    DECISION_REJECT as NAME_CHANGE_REJECT, REJECT_REASONS as NAME_CHANGE_REJECT_REASONS,
+    REVIEW_PERMISSION as REVIEW_NAME_CHANGE_PERMISSION, cancel_name_change_request, create_name_change_request,
+    list_name_change_requests, review_name_change_request,
+)
 from .restrictions import (  # noqa: F401
+    RESTORATION_LIFT_CATEGORY, is_lift_scoped,
     FALLBACK_REQUIRED_ACTION, IMPOSE_PERMISSION, LIFT_PERMISSION, expire_organization_restrictions,
     get_restriction_summary, impose_restriction, impose_system_restriction, is_action_realizable, lift_all_suspensions,
     lift_restriction, lift_system_restrictions, list_restrictions_for_members, presented_status,

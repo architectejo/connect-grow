@@ -76,6 +76,16 @@ _TYPES = (
     # `request_id`, `closure_effective_at` (ISO, `CLOSING` seulement) et la clé additive `finalized_immediately` ; UUID et
     # codes seulement (jamais nom, motif libre). Abonné : `notifications.notify_organization_lifecycle`.
     EventType('identity.organization_lifecycle_changed'),
+    # ADR 0011 §7 (L1-17-B4) : demande de restauration d'une organisation archivée. `organization_id`, `request_id`,
+    # `change` (`recorded`, `ready`, `completed`, `rejected`, `cancelled`, `voided`), `requester_id` (nul si le demandeur n'a
+    # pas de compte), `actor_id` (nul = système) et la clé additive `reverification_required` (`completed`) ; UUID et codes
+    # seulement (jamais note interne, référence de dossier, nom). Abonné : `notifications.notify_restoration_outcome`.
+    EventType('identity.organization_restoration_changed'),
+    # ADR 0011 §7 (L1-20-B5) : demande de changement de nom d'une organisation. `organization_id`, `request_id`, `change_type`,
+    # `change` (`requested`, `documents_required`, `ready`, `completed`, `rejected`, `cancelled`, `voided`), `requester_id`
+    # (nul si le compte a disparu), `actor_id` (nul = système) et la clé additive `verifications_reset` (`completed`) ; UUID
+    # et codes seulement (jamais un nom, ancien ni nouveau, ni une note). Abonné : `notifications.notify_name_change`.
+    EventType('identity.organization_name_change_changed'),
     # Émetteur : `decide_kyc_document` (T4) ; abonné `notifications.notify_kyb_decision` (T6).
     EventType('identity.organization_verification_changed'),
     # Version 2 (ADR 0006, section 8) : `seller_id` (compte) remplacé par `seller_context_type`/`seller_context_id` ;

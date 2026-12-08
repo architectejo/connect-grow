@@ -24,7 +24,7 @@ from rest_framework.exceptions import ErrorDetail
 from apps.common.contexts import CONTEXT_ORGANIZATION, DENY_RELATION, ContextDenied
 from apps.moderation.services import record_audit
 
-from . import capabilities
+from . import capabilities, name_changes
 from .kyc_files import detect_kyc_file_type, sanitize_kyc_image, validate_kyc_file
 from .models import KycDocument, Organization, OrganizationDocumentRequirement
 from .organizations import OrganizationError, _authorize_member, _lock_organization
@@ -74,7 +74,9 @@ def get_verification_summaries(org_ids: Iterable) -> dict:
     org_types = dict(Organization.objects.filter(pk__in=ids).values_list('pk', 'org_type'))
     required = _required_types_by_org_type(org_types.values())
     validated = defaultdict(dict)  # org -> type -> date de vérification la plus récente
-    rows = KycDocument.objects.filter(organization_id__in=ids, status=KycDocument.STATUS_VALIDE).values_list(
+    rows = KycDocument.objects.filter(
+        KycDocument.counting_q(), organization_id__in=ids, status=KycDocument.STATUS_VALIDE,
+    ).values_list(
         'organization_id', 'document_type', 'reviewed_at',
     )
     for org_id, document_type, reviewed_at in rows:
@@ -108,7 +110,7 @@ def get_verification_state(organization) -> dict:
     """Bloc `verification` interne : claims, synthèse et état de chaque pièce exigée (jamais d'URL de fichier)."""
     data = get_verification_summaries([organization.pk])[organization.pk]
     latest = {}
-    for doc in organization.kyc_documents.order_by('-created_at'):
+    for doc in organization.kyc_documents.filter(KycDocument.counting_q()).order_by('-created_at'):
         latest.setdefault(doc.document_type, doc)
     requirements = []
     for document_type in _required_types_by_org_type([organization.org_type]).get(organization.org_type, []):
@@ -193,14 +195,22 @@ def _discard_file(stored_file):
         logger.exception("Suppression d'un fichier de pièce orphelin impossible.")
 
 
-def submit_kyb_document(actor, organization_id, document_type, file) -> KycDocument:
+def submit_kyb_document(actor, organization_id, document_type, file, name_change_request_id=None) -> KycDocument:
     """Dépôt (ou remplacement) d'une pièce par un propriétaire ou un administrateur (`org.verification_submit`).
 
     Une pièce du même type en attente ou refusée est remplacée (ligne supprimée, son fichier part avec elle après
     validation de la transaction, trace d'audit) ; une pièce déjà validée ne se remplace pas (409). Les images
     JPEG et PNG sont ré-encodées sans métadonnées (EXIF, GPS) avant stockage ; les PDF restent tels quels.
-    Si une erreur survient après l'écriture du fichier, celui-ci est supprimé avant de relancer l'erreur."""
+    Si une erreur survient après l'écriture du fichier, celui-ci est supprimé avant de relancer l'erreur.
+
+    `name_change_request_id` (L1-20-B5) : la pièce est un justificatif d'une demande de changement de nom ouverte de CETTE
+    organisation (types `NAME_CHANGE_PROOF`, `RCCM`, `ARRETE_ONG`) ; elle n'est pas soumise aux pièces exigées, ne remplace
+    jamais une pièce ordinaire, ne donne aucun badge avant l'aboutissement de la demande, et fait passer une demande en
+    attente de pièces à l'examen (404 `name_change_request_not_found`, 409 `name_change_not_open`)."""
+    attached = name_change_request_id not in (None, '')
     _validate_input(document_type, file)
+    if attached and document_type not in KycDocument.NAME_CHANGE_DOC_TYPES:
+        raise _field_error('document_type', "Ce type de pièce ne peut pas justifier un changement de nom.", 'invalid_choice')
     file_type = detect_kyc_file_type(file)
     stored = sanitize_kyc_image(file, file_type)
     document = None
@@ -208,14 +218,24 @@ def submit_kyb_document(actor, organization_id, document_type, file) -> KycDocum
         with transaction.atomic():
             organization = _lock_organization(organization_id)
             _authorize_member(actor, organization, 'org.verification_submit')
-            required = OrganizationDocumentRequirement.objects.filter(org_type=organization.org_type)
-            if not required.filter(document_type=document_type).exists():
-                raise _field_error(
-                    'document_type', "Cette pièce n'est pas exigée pour ce type d'organisation.",
-                    'document_type_not_required',
-                )
+            name_request = None
+            if attached:
+                name_request = name_changes.lock_open_request(organization, name_change_request_id)
+            else:
+                required = OrganizationDocumentRequirement.objects.filter(org_type=organization.org_type)
+                if not required.filter(document_type=document_type).exists():
+                    raise _field_error(
+                        'document_type', "Cette pièce n'est pas exigée pour ce type d'organisation.",
+                        'document_type_not_required',
+                    )
             existing = list(organization.kyc_documents.select_for_update())
-            same_type = [d for d in existing if d.document_type == document_type]
+            if attached:
+                same_type = [
+                    d for d in existing if d.document_type == document_type and d.name_change_request_id == name_request.pk
+                ]
+            else:
+                held = name_changes.held_request_ids(organization)  # pièces d'une demande non aboutie : à part
+                same_type = [d for d in existing if d.document_type == document_type and d.name_change_request_id not in held]
             if any(d.status == KycDocument.STATUS_VALIDE for d in same_type):
                 raise OrganizationError("Cette pièce est déjà validée.", 'document_already_validated')
             if len(existing) - len(same_type) >= settings.KYC_MAX_DOCUMENTS_PER_PROFILE:
@@ -223,13 +243,21 @@ def submit_kyb_document(actor, organization_id, document_type, file) -> KycDocum
                     "Nombre maximal de pièces atteint.", 'document_limit_reached', status.HTTP_400_BAD_REQUEST,
                 )
 
-            document = KycDocument(organization=organization, uploaded_by=actor, document_type=document_type, file=stored)
+            document = KycDocument(
+                organization=organization, uploaded_by=actor, document_type=document_type, file=stored,
+                name_change_request=name_request,
+            )
             document.save()
             for old in same_type:
                 _audit(actor, 'KYC_REPLACED', old, organization,
                        f"document_type={old.document_type}; old_status={old.status}")
                 old.delete()
-            _audit(actor, 'KYC_SUBMITTED', document, organization, f"document_type={document_type}")
+            _audit(
+                actor, 'KYC_SUBMITTED', document, organization,
+                f"document_type={document_type}" + (f"; name_change_request={name_request.pk}" if attached else ""),
+            )
+            if attached:
+                name_changes.document_attached(actor, organization, name_request)
     except BaseException:
         if document is not None and getattr(document.file, '_committed', False):
             _discard_file(document.file)  # fichier réellement stocké, mais ligne annulée

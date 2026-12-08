@@ -225,12 +225,18 @@ class KycDocument(BaseModel):
     DOC_ID_NATIONALE = 'ID_NATIONALE'
     DOC_PIECE_GERANT = 'PIECE_GERANT'
     DOC_ARRETE_ONG = 'ARRETE_ONG'
-    DOC_TYPE_CHOICES = (
+    # Justificatif d'une demande de changement de nom (ADR 0011 §4.7, L1-20-B5) : ne prouve JAMAIS un badge.
+    DOC_NAME_CHANGE_PROOF = 'NAME_CHANGE_PROOF'
+    # Pièces qu'une organisation peut se voir EXIGER (`OrganizationDocumentRequirement`) : jamais le justificatif de nom.
+    REQUIREMENT_TYPE_CHOICES = (
         (DOC_RCCM, "RCCM"),
         (DOC_ID_NATIONALE, "Identification nationale"),
         (DOC_PIECE_GERANT, "Pièce d'identité du gérant"),
         (DOC_ARRETE_ONG, "Arrêté d'enregistrement de l'ONG"),
     )
+    DOC_TYPE_CHOICES = REQUIREMENT_TYPE_CHOICES + ((DOC_NAME_CHANGE_PROOF, "Justificatif de changement de nom"),)
+    # Types qu'on peut rattacher à une demande de changement de nom.
+    NAME_CHANGE_DOC_TYPES = (DOC_NAME_CHANGE_PROOF, DOC_RCCM, DOC_ARRETE_ONG)
 
     REASON_MAX_LENGTH = 500
 
@@ -257,10 +263,23 @@ class KycDocument(BaseModel):
         related_name='kyc_reviews',
     )
     reviewed_at = models.DateTimeField(null=True, blank=True)
+    # Demande de changement de nom à laquelle la pièce est rattachée (L1-20-B5) : tant que la demande n'est pas
+    # `COMPLETED`, la pièce ne donne AUCUN badge et ne verrouille pas le nom (`counting_q`).
+    name_change_request = models.ForeignKey(
+        'OrganizationNameChangeRequest', on_delete=models.SET_NULL, null=True, blank=True, related_name='documents',
+    )
 
     class Meta:
         ordering = ['-created_at']
         permissions = [('review_kycdocument', "Peut examiner, décider et télécharger les pièces KYC")]
+
+    @classmethod
+    def counting_q(cls):
+        """Pièces qui comptent pour un badge ou pour le verrou du nom : jamais un justificatif de changement de nom, et
+        jamais une pièce rattachée à une demande qui n'est pas aboutie (le nouveau nom n'hérite de rien, règle 3)."""
+        return ~models.Q(document_type=cls.DOC_NAME_CHANGE_PROOF) & (
+            models.Q(name_change_request__isnull=True) | models.Q(name_change_request__status='COMPLETED')
+        )
 
     def __str__(self):
         return f"{self.get_document_type_display()} — organisation {self.organization_id} ({self.status})"
@@ -489,6 +508,22 @@ class IdentitySettings(SingletonSettingsModel):
         help_text="Jours sans administrateur principal avant l'archivage de l'organisation (1 à 3 650, strictement "
                   "supérieur au délai de restriction si les deux sont renseignés) ; 0 = désactivé.",
     )
+    restoration_request_ttl_days = models.PositiveSmallIntegerField(
+        default=30, validators=[MinValueValidator(7), MaxValueValidator(365)],
+        help_text="Durée, en jours, pendant laquelle une demande de restauration d'organisation reste ouverte avant "
+                  "d'être classée sans suite (7 à 365). Valeur provisoire, à confirmer.",
+    )
+    # Changement de nom (ADR 0011 §4.8, L1-20-B5).
+    display_name_change_requires_document = models.BooleanField(
+        default=True,
+        help_text="Un changement du nom d'affichage exige au moins un justificatif validé avant d'être approuvé. "
+                  "Un changement de dénomination légale en exige toujours un ; une correction de faute de frappe, jamais.",
+    )
+    name_change_request_ttl_days = models.PositiveSmallIntegerField(
+        default=60, validators=[MinValueValidator(7), MaxValueValidator(365)],
+        help_text="Durée, en jours, pendant laquelle une demande de changement de nom reste ouverte avant d'être "
+                  "classée sans suite (7 à 365). Valeur provisoire, à confirmer.",
+    )
 
     # Champs de la revue de création (ADR 0010 D8) : modifiables par le seul groupe « Vérification » (permission
     # `change_creation_review_settings`, contrôlée par l'admin), en lecture seule pour les autres (L1-01-B9).
@@ -566,6 +601,9 @@ class Organization(BaseModel):
     )
     # Non public (règle 10).
     nif = models.CharField(max_length=50, blank=True)
+    # Dénomination légale (ADR 0011 D9, L1-20-B5) : non publique en V1 (L1-02c décidera), minimisée comme le NIF ; protégée
+    # comme `name` par le verrou de vérification (changement par demande contrôlée).
+    legal_name = models.CharField(max_length=255, blank=True, default='')
     # Adresse générale seulement : références par UUID vers `catalog`.
     city_id = models.UUIDField(null=True, blank=True, db_index=True)
     commune_id = models.UUIDField(null=True, blank=True, db_index=True)
@@ -791,6 +829,257 @@ class OrganizationLifecycleTransition(BaseModel):
 
     def __str__(self):
         return f"{self.from_status} -> {self.to_status} ({self.reason})"
+
+
+class OrganizationRestorationRequest(BaseModel):
+    """Demande de restauration d'une organisation `ARCHIVED` (ADR 0011 D5, §4.6, §5.3), traitée par le seul personnel
+    avec double contrôle : la personne qui enregistre (`recorded_by`) et celle qui prépare les contrôles (`prepared_by`)
+    ne sont jamais celle qui décide (`decided_by`). Une seule demande ouverte par organisation (invariant de service,
+    sous verrou d'organisation). `internal_note` : PERSONNEL SEUL, jamais dans l'audit, l'outbox ni une notification.
+    La restauration rouvre le MÊME objet (`ARCHIVED -> ACTIVE`) et ne lève aucune restriction."""
+
+    STATUS_OPEN = 'OPEN'
+    STATUS_READY = 'READY_FOR_DECISION'
+    STATUS_COMPLETED = 'COMPLETED'
+    STATUS_REJECTED = 'REJECTED'
+    STATUS_CANCELLED = 'CANCELLED'
+    STATUS_VOID = 'VOID'
+    STATUS_CHOICES = (
+        (STATUS_OPEN, "Ouverte"),
+        (STATUS_READY, "Prête pour décision"),
+        (STATUS_COMPLETED, "Restaurée"),
+        (STATUS_REJECTED, "Refusée"),
+        (STATUS_CANCELLED, "Retirée"),
+        (STATUS_VOID, "Sans suite"),
+    )
+    OPEN_STATUSES = (STATUS_OPEN, STATUS_READY)
+
+    CHANNEL_SUPPORT = 'SUPPORT'
+    CHANNEL_IN_APP = 'IN_APP'  # réservé (ADR 0011 §2.6)
+    CHANNEL_CHOICES = ((CHANNEL_SUPPORT, "Aide et support"), (CHANNEL_IN_APP, "Dans l'application"))
+
+    GROUND_ARCHIVING_ERROR = 'archiving_error'
+    GROUND_TECHNICAL_ERROR = 'technical_error'
+    GROUND_CLOSURE_WITHOUT_AUTHORITY = 'closure_without_authority'
+    GROUND_LEGITIMATE_CONTEST = 'legitimate_contest'
+    GROUND_OTHER = 'other'
+    GROUND_CHOICES = (
+        (GROUND_ARCHIVING_ERROR, "Archivage par erreur"),
+        (GROUND_TECHNICAL_ERROR, "Erreur technique"),
+        (GROUND_CLOSURE_WITHOUT_AUTHORITY, "Fermeture sans autorité"),
+        (GROUND_LEGITIMATE_CONTEST, "Contestation légitime"),
+        (GROUND_OTHER, "Autre motif"),
+    )
+
+    DECISION_RESTORED = 'restored'
+    DECISION_AUTHORITY_NOT_ESTABLISHED = 'authority_not_established'
+    DECISION_DATA_UNAVAILABLE = 'data_unavailable'
+    DECISION_RESTRICTION_PREVENTS = 'restriction_prevents'
+    DECISION_NEW_ENTITY_REQUIRED = 'new_entity_required'
+    DECISION_OTHER = 'other'
+    # Clôtures sans décision d'une personne (commande planifiée) : `expired`, `organization_unavailable`.
+    DECISION_EXPIRED = 'expired'
+    DECISION_ORGANIZATION_UNAVAILABLE = 'organization_unavailable'
+    DECISION_CHOICES = (
+        (DECISION_RESTORED, "Restaurée"),
+        (DECISION_AUTHORITY_NOT_ESTABLISHED, "Autorité non établie"),
+        (DECISION_DATA_UNAVAILABLE, "Données indisponibles"),
+        (DECISION_RESTRICTION_PREVENTS, "Une restriction l'empêche"),
+        (DECISION_NEW_ENTITY_REQUIRED, "Nouvelle entité requise"),
+        (DECISION_OTHER, "Autre motif"),
+        (DECISION_EXPIRED, "Échue"),
+        (DECISION_ORGANIZATION_UNAVAILABLE, "Organisation indisponible"),
+    )
+
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='restoration_requests')
+    requester = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    channel = models.CharField(max_length=20, choices=CHANNEL_CHOICES, default=CHANNEL_SUPPORT)
+    # Référence opaque du dossier d'aide (L1-21) : jamais un nom ni un contact.
+    support_case_ref = models.CharField(max_length=64, blank=True, default='')
+    ground = models.CharField(max_length=30, choices=GROUND_CHOICES)
+    # Instantané de `Organization.lifecycle_reason` au moment de la demande.
+    archived_reason = models.CharField(max_length=30, blank=True, default='')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_OPEN)
+    check_data_available = models.BooleanField(default=False)
+    check_organization_identity = models.BooleanField(default=False)
+    check_representative_authority = models.BooleanField(default=False)
+    check_restrictions_reviewed = models.BooleanField(default=False)
+    reverification_required = models.BooleanField(default=True)
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    prepared_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    decided_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    prepared_at = models.DateTimeField(null=True, blank=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decision_reason = models.CharField(max_length=30, blank=True, default='', choices=DECISION_CHOICES)
+    internal_note = models.TextField(blank=True, default='', validators=[MaxLengthValidator(2000)])
+
+    CHECK_FIELDS = (
+        'check_data_available', 'check_organization_identity', 'check_representative_authority',
+        'check_restrictions_reviewed',
+    )
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['organization', 'status'], name='orgrest_org_status'),
+            models.Index(fields=['status', 'created_at'], name='orgrest_status_created'),
+        ]
+        permissions = [
+            ('prepare_organizationrestorationrequest', "Peut enregistrer et préparer une demande de restauration"),
+            ('decide_organizationrestorationrequest', "Peut décider d'une demande de restauration"),
+        ]
+        verbose_name = "Demande de restauration d'organisation"
+        verbose_name_plural = "Demandes de restauration d'organisation"
+
+    def __str__(self):
+        return f"Restauration ({self.status})"
+
+
+class OrganizationNameChangeRequest(BaseModel):
+    """Demande de changement de nom d'une organisation dont le nom est verrouillé (ADR 0011 D9, §4.7, §5.4, §6.7 ; Q35).
+    Le nom public reste l'ancien jusqu'à la décision de l'équipe « Vérification » ; le nouveau nom n'hérite d'aucun badge.
+    Une seule demande ouverte par organisation (invariant de service, sous verrou d'organisation). Les noms proposés sont
+    des données de la demande : jamais dans l'audit ni dans l'outbox."""
+
+    TYPE_TYPO = 'TYPO_CORRECTION'
+    TYPE_DISPLAY = 'DISPLAY_NAME_CHANGE'
+    TYPE_LEGAL = 'LEGAL_NAME_CHANGE'
+    TYPE_CHOICES = (
+        (TYPE_TYPO, "Correction d'une faute de frappe"),
+        (TYPE_DISPLAY, "Changement du nom d'affichage"),
+        (TYPE_LEGAL, "Changement de la dénomination légale"),
+    )
+
+    STATUS_DOCUMENTS_REQUIRED = 'DOCUMENTS_REQUIRED'
+    STATUS_PENDING_REVIEW = 'PENDING_REVIEW'
+    STATUS_COMPLETED = 'COMPLETED'
+    STATUS_REJECTED = 'REJECTED'
+    STATUS_CANCELLED = 'CANCELLED'
+    STATUS_VOID = 'VOID'
+    STATUS_CHOICES = (
+        (STATUS_DOCUMENTS_REQUIRED, "Pièces à fournir"),
+        (STATUS_PENDING_REVIEW, "En cours d'examen"),
+        (STATUS_COMPLETED, "Appliquée"),
+        (STATUS_REJECTED, "Refusée"),
+        (STATUS_CANCELLED, "Annulée"),
+        (STATUS_VOID, "Sans suite"),
+    )
+    OPEN_STATUSES = (STATUS_DOCUMENTS_REQUIRED, STATUS_PENDING_REVIEW)
+
+    REASON_TYPO = 'typo'
+    REASON_REBRANDING = 'rebranding'
+    REASON_LEGAL_RENAME = 'legal_rename'
+    REASON_LEGAL_FORM_CHANGE = 'legal_form_change'
+    REASON_OTHER = 'other'
+    REASON_CHOICES = (
+        (REASON_TYPO, "Faute de frappe ou d'orthographe"),
+        (REASON_REBRANDING, "Nouveau nom commercial"),
+        (REASON_LEGAL_RENAME, "Changement de dénomination enregistré"),
+        (REASON_LEGAL_FORM_CHANGE, "Changement de forme juridique"),
+        (REASON_OTHER, "Autre raison"),
+    )
+
+    DECISION_APPROVED = 'approved'
+    DECISION_DOCUMENTS_INSUFFICIENT = 'documents_insufficient'
+    DECISION_AUTHORITY_NOT_ESTABLISHED = 'authority_not_established'
+    DECISION_NEW_ENTITY_REQUIRED = 'new_entity_required'
+    DECISION_PROTECTED_NAME_CONFLICT = 'protected_name_conflict'
+    DECISION_OTHER = 'other'
+    DECISION_CHOICES = (
+        (DECISION_APPROVED, "Approuvée"),
+        (DECISION_DOCUMENTS_INSUFFICIENT, "Pièces insuffisantes"),
+        (DECISION_AUTHORITY_NOT_ESTABLISHED, "Autorité non établie"),
+        (DECISION_NEW_ENTITY_REQUIRED, "Nouvelle entité requise"),
+        (DECISION_PROTECTED_NAME_CONFLICT, "Conflit avec un nom protégé"),
+        (DECISION_OTHER, "Autre motif"),
+    )
+
+    VOID_ORGANIZATION_UNAVAILABLE = 'organization_unavailable'
+    VOID_NAME_CHANGED_MEANWHILE = 'name_changed_meanwhile'
+    VOID_SUPERSEDED = 'superseded'
+    VOID_EXPIRED = 'expired'
+    VOID_CHOICES = (
+        (VOID_ORGANIZATION_UNAVAILABLE, "Organisation indisponible"),
+        (VOID_NAME_CHANGED_MEANWHILE, "Nom modifié entre-temps"),
+        (VOID_SUPERSEDED, "Remplacée"),
+        (VOID_EXPIRED, "Échue"),
+    )
+
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='name_change_requests')
+    requested_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    change_type = models.CharField(max_length=30, choices=TYPE_CHOICES)
+    current_display_name = models.CharField(max_length=255)
+    current_legal_name = models.CharField(max_length=255, blank=True, default='')
+    proposed_display_name = models.CharField(max_length=255, blank=True, default='')
+    proposed_legal_name = models.CharField(max_length=255, blank=True, default='')
+    reason_code = models.CharField(max_length=30, choices=REASON_CHOICES)
+    requester_note = models.CharField(max_length=500, blank=True, default='')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_PENDING_REVIEW)
+    reviewed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+    decision_reason = models.CharField(max_length=30, blank=True, default='', choices=DECISION_CHOICES)
+    decided_at = models.DateTimeField(null=True, blank=True)
+    applied_at = models.DateTimeField(null=True, blank=True)
+    void_reason = models.CharField(max_length=30, blank=True, default='', choices=VOID_CHOICES)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=['organization', 'status'], name='orgname_org_status'),
+            models.Index(fields=['status', 'created_at'], name='orgname_status_created'),
+        ]
+        permissions = [
+            ('review_organizationnamechangerequest', "Peut examiner et décider d'une demande de changement de nom"),
+        ]
+        verbose_name = "Demande de changement de nom d'organisation"
+        verbose_name_plural = "Demandes de changement de nom d'organisation"
+
+    def __str__(self):
+        return f"Changement de nom ({self.change_type}, {self.status})"
+
+
+class OrganizationNameHistory(BaseModel):
+    """Historique append-only des noms d'une organisation (ADR 0011 §4.7, anti-usurpation, Q1) : toute modification de
+    `name` ou `legal_name`, verrouillée ou non, écrit une ligne. Aucune mise à jour ni suppression par l'application
+    (admin en lecture seule) ; les noms n'y sont lisibles que du personnel (accès restreint)."""
+
+    FREE_EDIT = 'FREE_EDIT'
+    CHANGE_TYPE_CHOICES = OrganizationNameChangeRequest.TYPE_CHOICES + ((FREE_EDIT, "Modification ordinaire"),)
+
+    organization = models.ForeignKey(Organization, on_delete=models.CASCADE, related_name='name_history')
+    old_display_name = models.CharField(max_length=255, blank=True, default='')
+    new_display_name = models.CharField(max_length=255, blank=True, default='')
+    old_legal_name = models.CharField(max_length=255, blank=True, default='')
+    new_legal_name = models.CharField(max_length=255, blank=True, default='')
+    change_type = models.CharField(max_length=30, choices=CHANGE_TYPE_CHOICES)
+    request = models.ForeignKey(
+        OrganizationNameChangeRequest, on_delete=models.SET_NULL, null=True, blank=True, related_name='history',
+    )
+    applied_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+',
+    )
+
+    class Meta:
+        indexes = [models.Index(fields=['organization', 'created_at'], name='orgnamehist_org')]
+        verbose_name = "Historique de nom d'organisation"
+        verbose_name_plural = "Historique des noms d'organisation"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValidationError("L'historique des noms ne se modifie pas.")
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"Nom ({self.change_type})"
 
 
 class Membership(BaseModel):
@@ -1113,7 +1402,7 @@ class OrganizationDocumentRequirement(BaseModel):
     provisoires posées par la migration 0007 (Q-CLI2)."""
 
     org_type = models.CharField(max_length=30, choices=ORG_TYPE_CHOICES)
-    document_type = models.CharField(max_length=20, choices=KycDocument.DOC_TYPE_CHOICES)
+    document_type = models.CharField(max_length=20, choices=KycDocument.REQUIREMENT_TYPE_CHOICES)
     position = models.PositiveSmallIntegerField(default=0)
 
     class Meta:

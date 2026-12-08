@@ -120,6 +120,7 @@ class InvitationSettingsTests(TestCase):
             'dormancy_after_days': row.dormancy_after_days, 'closure_delay_days': row.closure_delay_days,
             'orphan_restrict_after_days': row.orphan_restrict_after_days,
             'orphan_archive_after_days': row.orphan_archive_after_days,
+            'restoration_request_ttl_days': row.restoration_request_ttl_days, 'name_change_request_ttl_days': row.name_change_request_ttl_days,
         }
         data.update(extra)
         return data

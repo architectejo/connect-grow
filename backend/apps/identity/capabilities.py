@@ -58,6 +58,9 @@ CAPABILITIES = {
     'org.manage_roles': _OWNER_ADMIN,
     'org.archive': _OWNER,
     'org.verification_submit': _OWNER_ADMIN,
+    # Demander un changement de nom (ADR 0011 D9, QD-5 : mêmes rôles que `org.verification_submit`) : permise sous
+    # `PROFILE_EDIT_BLOCK` (c'est le remède d'un nom verrouillé) ; refusée sous suspension totale, fermeture et archivage.
+    'org.request_name_change': _OWNER_ADMIN,
     # Lire le détail des restrictions de son organisation (ADR 0011 D4) : jamais bloquée par une mesure, permise sous
     # suspension, fermeture et archivage.
     'org.view_restrictions': _OWNER_ADMIN,
@@ -263,7 +266,7 @@ MEASURE_BLOCKED_CAPABILITIES = {
 # test échoue si une capacité nouvelle n'est dans aucune des deux tables.
 UNRESTRICTABLE_CAPABILITIES = frozenset({
     'org.view_internal', CAP_ORG_LEAVE, 'org.archive', 'org.verification_submit', 'org.view_restrictions',
-    'org.confirm_activity', 'offer.view_internal', 'offer.delete', 'contact.view_requesters', 'contact.manage_channels', 'stats.view',
+    'org.request_name_change', 'org.confirm_activity', 'offer.view_internal', 'offer.delete', 'contact.view_requesters', 'contact.manage_channels', 'stats.view',
 })
 
 # Entrées d'un ACHETEUR ou d'un tiers vers une organisation (ADR 0011 §6.1, contrat L1-17 §5) et mesures qui les refusent.

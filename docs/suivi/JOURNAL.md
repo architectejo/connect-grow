@@ -295,3 +295,15 @@ Développeurs seuls (relecture, audit, recette et design formel reportés après
 - **Vérifié** : 2736 tests (agent), 236 relancés par le chef de projet ; `makemigrations --check` propre.
 - **À trancher avec le client (QO-8)** : durées de dormance, de restriction et d'archivage d'une organisation sans administrateur principal.
 - **Dette** : aucun module ne s'est encore inscrit au registre d'obligations (billets, paiements, campagnes, abonnements).
+
+## 2026-12-08 — L1-17-B4, L1-20-B5 et front du cycle de vie
+
+- **B4** (dev-backend) : restauration d'une organisation archivée par demande, double contrôle, revérification (restriction système), expiration, notifications ; migration 0028. Aucune route : administration seulement.
+- **B5** (dev-backend) : changement de nom contrôlé (`legal_name`, historique, demandes, pièces justificatives exclues des badges, revue du groupe « Vérification ») ; migration 0029, retour arrière rejoué.
+- **F-L17-1 à 3** (dev-frontend) : écran « Restrictions », vue indisponible par axe, bannières, fermeture avec mot de passe, annulation, reprise après dormance (1746 tests front).
+- **À trancher avec le client** : durées de restauration (30 jours) et de demande de nom (60 jours) provisoires ; remise à zéro des pièces à un simple changement de nom d'affichage.
+- **Audits reportés après la démo** : S-L17-2 à S-L17-4 (restrictions, restauration, changement de nom).
+
+- **F-L17-4** (dev-frontend) : demande de modification du nom (formulaire, justificatifs, suivi, annulation), `legal_name` dans le profil, message du nom verrouillé.
+- **Vérifié par le chef de projet (08/12)** : `identity` 1480 tests, modération + notifications + common + marketplace 860 tests, front 1771 tests, lint sans erreur, build OK ; `makemigrations --check` propre.
+- **Cycle de vie des organisations (L1-17, L1-19, L1-20)** : développement terminé (B1 à B5, F-L17-1 à 4). Reste : audits S-L17-1 à S-L17-4, relecture, recette, valeurs des durées (QO-8).

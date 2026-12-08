@@ -21,6 +21,7 @@ CAP_REVIEW_REPLY = 'review.reply'
 CAP_OFFER_EDIT = 'offer.edit'
 CAP_LEAVE = identity_services.CAP_ORG_LEAVE  # détenue par tous les rôles : sert à joindre toute l'équipe
 CAP_VERIFICATION_SUBMIT = 'org.verification_submit'
+CAP_REQUEST_NAME_CHANGE = 'org.request_name_change'  # administrateurs principaux et administrateurs (ADR 0011 D9)
 CAP_VIEW_RESTRICTIONS = 'org.view_restrictions'  # administrateurs principaux et administrateurs (ADR 0011 D4)
 CAP_CONFIRM_ACTIVITY = 'org.confirm_activity'  # administrateurs principaux et administrateurs (ADR 0011 D8)
 
@@ -581,6 +582,91 @@ def notify_organization_lifecycle(event):
             user_id=recipient, notification_type=services.SYSTEM, title=title, content=content,
             link=f'/organizations/{organization}', context=(CONTEXT_ORGANIZATION, organization),
         )
+
+
+@subscribe('identity.organization_restoration_changed', name='notifications.notify_restoration_outcome')
+def notify_restoration_outcome(event):
+    """Issue d'une demande de restauration (ADR 0011 §7, textes neutres : jamais le motif, la note interne, les contrôles ni
+    l'identité du personnel ; destinataires résolus À LA LIVRAISON). Seules `completed` et `rejected` sont annoncées :
+    - `completed` : les administrateurs de l'organisation (`org.view_restrictions` : Administrateur principal et
+      Administrateur) et la personne demandeuse si elle a un compte, une seule fois chacun ; si une revérification est exigée,
+      le texte l'annonce ;
+    - `rejected` : la personne demandeuse seulement (elle peut ne plus être membre : notification personnelle).
+    Les autres changements (enregistrement, préparation, retrait, classement sans suite) ne notifient personne."""
+    payload = event.payload
+    organization_id, change = _require(payload, 'organization_id', 'change')
+    if change not in ('completed', 'rejected'):
+        return
+    organization = _user_id(organization_id)
+    requester = payload.get('requester_id')
+    requester_id = _user_id(requester) if requester else None
+    if requester_id is not None and requester_id not in identity_services.get_full_names([requester_id]):
+        requester_id = None  # compte disparu : rien à notifier
+    name = _organization_name(organization)
+    if change == 'rejected':
+        if requester_id is not None:
+            services.notify(
+                user_id=requester_id, notification_type=services.SYSTEM, title="Demande de restauration",
+                content=f"Votre demande de restauration de « {name} » n'a pas été acceptée.",
+            )
+        return
+    content = f"« {name} » a été restaurée."
+    if payload.get('reverification_required'):
+        content += " Elle redeviendra publique après vérification."
+    recipients = [str(user) for user in identity_services.get_organization_recipients(organization, CAP_VIEW_RESTRICTIONS)]
+    for recipient in recipients:
+        services.notify(
+            user_id=recipient, notification_type=services.SYSTEM, title="Organisation restaurée", content=content,
+            link=f'/organizations/{organization}', context=(CONTEXT_ORGANIZATION, organization),
+        )
+    if requester_id is not None and str(requester_id) not in recipients:
+        services.notify(
+            user_id=requester_id, notification_type=services.SYSTEM, title="Organisation restaurée", content=content,
+        )
+
+
+_NAME_CHANGE_MESSAGES = {
+    'documents_required': (
+        "Pièces demandées",
+        "Des pièces supplémentaires sont nécessaires pour la demande de changement de nom de « {name} ».",
+    ),
+    'completed': ("Nom modifié", "Le nom de « {name} » a été modifié."),
+    'rejected': (
+        "Demande de changement de nom refusée",
+        "La demande de changement de nom de « {name} » n'a pas été acceptée.",
+    ),
+}
+
+
+@subscribe('identity.organization_name_change_changed', name='notifications.notify_name_change')
+def notify_name_change(event):
+    """Suite d'une demande de changement de nom (ADR 0011 §7) : `documents_required`, `completed` et `rejected` seulement
+    (les autres changements ne notifient personne). Destinataires résolus À LA LIVRAISON : les administrateurs principaux et
+    administrateurs de l'organisation (`org.request_name_change`) et la personne demandeuse si elle a encore un compte, une
+    seule fois chacun. Textes neutres : jamais le motif de la décision, ni une note, ni l'identité du personnel ; l'ancien et
+    le nouveau nom ne sont pas cités (le nom lu est celui d'aujourd'hui). À l'application, le texte rappelle que les
+    vérifications de l'ancien nom sont à refaire quand elles ont été remises à zéro (règle 3)."""
+    payload = event.payload
+    organization_id, change = _require(payload, 'organization_id', 'change')
+    if change not in _NAME_CHANGE_MESSAGES:
+        return
+    organization = _user_id(organization_id)
+    title, template = _NAME_CHANGE_MESSAGES[change]
+    content = template.format(name=_organization_name(organization))
+    if change == 'completed' and payload.get('verifications_reset'):
+        content += " Les vérifications obtenues pour l'ancien nom sont à refaire."
+    recipients = [str(user) for user in identity_services.get_organization_recipients(organization, CAP_REQUEST_NAME_CHANGE)]
+    requester = payload.get('requester_id')
+    requester_id = _user_id(requester) if requester else None
+    if requester_id is not None and requester_id not in identity_services.get_full_names([requester_id]):
+        requester_id = None  # compte disparu : rien à notifier
+    for recipient in recipients:
+        services.notify(
+            user_id=recipient, notification_type=services.SYSTEM, title=title, content=content,
+            link=f'/organizations/{organization}', context=(CONTEXT_ORGANIZATION, organization),
+        )
+    if requester_id is not None and str(requester_id) not in recipients:
+        services.notify(user_id=requester_id, notification_type=services.SYSTEM, title=title, content=content)
 
 
 @subscribe('identity.organization_governance_changed', name='notifications.notify_governance_change')

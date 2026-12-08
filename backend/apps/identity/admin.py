@@ -26,7 +26,7 @@ from . import capabilities, services
 from .permissions import REVIEW_KYC_PERMISSION
 from .models import (
     ContactConsent, HighAssuranceCategory, IdentitySettings, KycDocument, Membership, OtpCode,
-    Organization, OrganizationCreationReview, OrganizationRestriction, RestrictionCategory, OrganizationDocumentRequirement, OrganizationInvitation,
+    Organization, OrganizationCreationReview, OrganizationNameChangeRequest, OrganizationNameHistory, OrganizationRestorationRequest, OrganizationRestriction, RestrictionCategory, OrganizationDocumentRequirement, OrganizationInvitation,
     PrimaryAdminNomination, ProviderProfile, User,
 )
 
@@ -353,7 +353,7 @@ class UpdateRestrictionForm(forms.Form):
 class LiftRestrictionForm(forms.Form):
     lift_reason = forms.ChoiceField(label="Motif de levée", choices=[
         ('resolved', "Résolu"), ('appeal_upheld', "Recours accepté"), ('issued_in_error', "Posée par erreur"),
-        ('superseded', "Remplacée"), ('other', "Autre"),
+        ('superseded', "Remplacée"), ('reverification_done', "Revérification effectuée"), ('other', "Autre"),
     ])
 
 
@@ -369,6 +369,50 @@ class NominationDecisionForm(forms.Form):
     reason_code = forms.ChoiceField(label="Motif", choices=[
         ('authority_confirmed', "Autorité confirmée"), ('authority_not_established', "Autorité non établie"),
         ('documents_required', "Pièces nécessaires"), ('conflict_detected', "Conflit détecté"), ('other', "Autre"),
+    ])
+
+
+class RestorationRequestForm(forms.Form):
+    """Enregistrement d'une demande de restauration reçue par l'aide (ADR 0011 §6.6) : motif codé, référence opaque du
+    dossier, compte demandeur facultatif (identifiant), note interne (personnel seul)."""
+
+    ground = forms.ChoiceField(label="Motif de la demande", choices=OrganizationRestorationRequest.GROUND_CHOICES)
+    support_case_ref = forms.CharField(label="Référence du dossier d'aide", max_length=64, required=False)
+    requester_id = forms.UUIDField(label="Identifiant du compte demandeur (facultatif)", required=False)
+    internal_note = forms.CharField(
+        label="Note interne (personnel seul)", max_length=2000, required=False, widget=forms.Textarea,
+    )
+
+
+class RestorationChecksForm(forms.Form):
+    """Contrôles de Q34 : les quatre cochés pour passer à la décision ; revérification exigée par défaut (D6 b)."""
+
+    data_available = forms.BooleanField(label="Les données de l'organisation sont disponibles", required=False)
+    organization_identity = forms.BooleanField(label="L'identité de l'organisation est établie", required=False)
+    representative_authority = forms.BooleanField(label="L'autorité du représentant est établie", required=False)
+    restrictions_reviewed = forms.BooleanField(label="Les restrictions en vigueur ont été examinées", required=False)
+    reverification_required = forms.BooleanField(
+        label="Exiger une revérification avant de rendre l'organisation publique", required=False, initial=True,
+        help_text="À décocher seulement avec une note interne qui en donne la raison.",
+    )
+    internal_note = forms.CharField(
+        label="Note interne (personnel seul)", max_length=2000, required=False, widget=forms.Textarea,
+    )
+
+
+class RestorationRejectForm(forms.Form):
+    decision_reason = forms.ChoiceField(label="Motif du refus", choices=[
+        ('authority_not_established', "Autorité non établie"), ('data_unavailable', "Données indisponibles"),
+        ('restriction_prevents', "Une restriction l'empêche"), ('new_entity_required', "Nouvelle entité requise"),
+        ('other', "Autre"),
+    ])
+
+
+class NameChangeRejectForm(forms.Form):
+    decision_reason = forms.ChoiceField(label="Motif du refus", choices=[
+        ('documents_insufficient', "Pièces insuffisantes"), ('authority_not_established', "Autorité non établie"),
+        ('new_entity_required', "Nouvelle entité requise"), ('protected_name_conflict', "Conflit avec un nom protégé"),
+        ('other', "Autre"),
     ])
 
 
@@ -437,7 +481,7 @@ class OrganizationAdmin(ReadOnlyAdmin):
     exclude = ('logo', 'nif', 'created_by', 'legacy_business_profile_id')
     actions = [
         'suspend_selected', 'restrict_selected', 'lift_suspension_selected', 'clear_creation_review_selected',
-        'set_assurance_level_selected', 'archive_selected',
+        'set_assurance_level_selected', 'archive_selected', 'request_restoration_selected',
     ]
 
     @admin.display(boolean=True, description="Suspendue")
@@ -452,6 +496,9 @@ class OrganizationAdmin(ReadOnlyAdmin):
 
     def has_archive_permission(self, request):
         return request.user.has_perm(services.ARCHIVE_STAFF_PERMISSION)
+
+    def has_request_restoration_permission(self, request):
+        return services.has_verification_permission(request.user, services.PREPARE_RESTORATION_PERMISSION)
 
     def has_review_creation_permission(self, request):
         return services.has_verification_permission(request.user, services.REVIEW_CREATION_PERMISSION)
@@ -523,6 +570,24 @@ class OrganizationAdmin(ReadOnlyAdmin):
                 request, queryset, lambda org: services.archive_by_staff(request.user, org.pk, data['reason_code']),
             ),
             intro="L'archivage ne lève aucune restriction. La restauration passe par une demande à l'aide Connecte+.",
+        )
+
+    @admin.action(
+        description="Enregistrer une demande de restauration (organisations archivées sélectionnées)",
+        permissions=['request_restoration'],
+    )
+    def request_restoration_selected(self, request, queryset):
+        return _action_form(
+            self, request, queryset, RestorationRequestForm, 'request_restoration_selected',
+            "Enregistrer une demande de restauration", "Enregistrer",
+            lambda data: self._run(
+                request, queryset,
+                lambda org: services.record_restoration_request(
+                    request.user, org.pk, data['requester_id'], data['ground'], data['support_case_ref'],
+                    data['internal_note'],
+                ),
+            ),
+            intro="La demande est ensuite préparée (contrôles), puis décidée par une AUTRE personne : double contrôle.",
         )
 
     @admin.action(description="Lever la suspension des organisations sélectionnées", permissions=['lift'])
@@ -788,6 +853,14 @@ class OrganizationRestrictionAdmin(ReadOnlyAdmin):
     def has_update_permission(self, request):
         return request.user.has_perm(services.IMPOSE_PERMISSION)
 
+    def get_queryset(self, request):
+        """Le groupe « Vérification » ne voit (et ne lève) que les restrictions de revérification posées à la
+        restauration (ADR 0011 §9) ; la portée est aussi contrôlée par le service."""
+        queryset = super().get_queryset(request)
+        if services.is_lift_scoped(request.user):
+            queryset = queryset.filter(source_type='restoration', category__code=services.RESTORATION_LIFT_CATEGORY)
+        return queryset
+
     @admin.action(description="Lever les restrictions sélectionnées", permissions=['lift'])
     def lift_selected(self, request, queryset):
         return _action_form(
@@ -813,6 +886,184 @@ class OrganizationRestrictionAdmin(ReadOnlyAdmin):
             self, request, queryset, UpdateRestrictionForm, 'update_selected', "Modifier une restriction", "Modifier",
             lambda data: None, intro=RESTRICTION_CONSIGNE,
         )
+
+
+@admin.register(OrganizationRestorationRequest)
+class OrganizationRestorationRequestAdmin(ReadOnlyAdmin):
+    """Demandes de restauration (ADR 0011 D5, §6.6, §9) : lecture seule ; l'équipe Vérification prépare les contrôles
+    (permission `identity.prepare_organizationrestorationrequest`), une AUTRE personne, du groupe « Administrateur »,
+    décide (permission `identity.decide_organizationrestorationrequest`). Tout passe par les services (double contrôle,
+    conflit d'intérêts, revalidation, audit) ; aucun compte n'est affiché. Les dossiers en conflit d'intérêts ne sont pas
+    présentés au membre du personnel."""
+
+    list_display = ('organization', 'status', 'ground', 'archived_reason', 'reverification_required', 'created_at')
+    list_filter = ('status', 'ground', 'reverification_required')
+    search_fields = ('organization__name',)
+    list_select_related = ('organization',)
+    ordering = ('created_at',)
+    exclude = ('requester', 'recorded_by', 'prepared_by', 'decided_by')
+    actions = ['prepare_selected', 'approve_selected', 'reject_selected', 'cancel_selected']
+
+    def has_prepare_permission(self, request):
+        return services.has_verification_permission(request.user, services.PREPARE_RESTORATION_PERMISSION)
+
+    def has_decide_permission(self, request):
+        return request.user.has_perm(services.DECIDE_RESTORATION_PERMISSION)
+
+    def get_queryset(self, request):
+        conflicts = services.reviewer_conflict_organization_ids(request.user)
+        return super().get_queryset(request).exclude(
+            Q(organization_id__in=conflicts) | Q(requester_id=request.user.pk),
+        )
+
+    @admin.action(description="Préparer les contrôles des demandes sélectionnées", permissions=['prepare'])
+    def prepare_selected(self, request, queryset):
+        form = RestorationChecksForm(request.POST if 'apply' in request.POST else None)
+        if 'apply' in request.POST and form.is_valid():
+            data = form.cleaned_data
+            checks = {name: data[name] for name in services.RESTORATION_CHECK_NAMES}
+            _run_each(
+                self, request, queryset,
+                lambda item: services.complete_restoration_checks(
+                    request.user, item.pk, checks, data['reverification_required'], data['internal_note'] or None,
+                ),
+                noun="demande(s)",
+            )
+            return None
+        return _action_form(
+            self, request, queryset, RestorationChecksForm, 'prepare_selected', "Préparer les contrôles", "Enregistrer",
+            lambda data: None,
+        )
+
+    @admin.action(description="Approuver (restaurer) les demandes sélectionnées", permissions=['decide'])
+    def approve_selected(self, request, queryset):
+        if 'apply' in request.POST:
+            _run_each(
+                self, request, queryset,
+                lambda item: services.decide_restoration(request.user, item.pk, 'APPROVE', 'restored'),
+                noun="demande(s)",
+            )
+            return None
+        return _action_form(
+            self, request, queryset, forms.Form, 'approve_selected', "Restaurer des organisations", "Restaurer",
+            lambda data: None,
+            intro="L'organisation rouvre telle quelle ; aucune restriction n'est levée. Si une revérification est exigée, "
+                  "elle reste non publique jusqu'à la levée de la restriction de revérification.",
+        )
+
+    @admin.action(description="Refuser les demandes sélectionnées", permissions=['decide'])
+    def reject_selected(self, request, queryset):
+        return _action_form(
+            self, request, queryset, RestorationRejectForm, 'reject_selected', "Refuser des demandes", "Refuser",
+            lambda data: _run_each(
+                self, request, queryset,
+                lambda item: services.decide_restoration(request.user, item.pk, 'REJECT', data['decision_reason']),
+                noun="demande(s)",
+            ),
+        )
+
+    @admin.action(description="Retirer les demandes sélectionnées", permissions=['prepare'])
+    def cancel_selected(self, request, queryset):
+        if 'apply' in request.POST:
+            _run_each(
+                self, request, queryset, lambda item: services.cancel_restoration_request(request.user, item.pk),
+                noun="demande(s)",
+            )
+            return None
+        return _action_form(
+            self, request, queryset, forms.Form, 'cancel_selected', "Retirer des demandes", "Retirer",
+            lambda data: None,
+        )
+
+
+@admin.register(OrganizationNameChangeRequest)
+class OrganizationNameChangeRequestAdmin(ReadOnlyAdmin):
+    """Demandes de changement de nom (ADR 0011 D9, L1-20-B5) : lecture seule ; l'équipe « Vérification » décide (permission
+    `identity.review_organizationnamechangerequest`) : approuver, demander des pièces, refuser. Tout passe par les services
+    (conflit d'intérêts, double contrôle avec la validation des pièces, revalidation sous verrou, audit sans nom). Le nom
+    actuel et le nom proposé sont affichés au seul personnel autorisé ; aucun compte n'est affiché. Les dossiers en conflit
+    d'intérêts ne sont pas présentés. Les pièces se valident dans la file KYC (`review_kycdocument`)."""
+
+    list_display = ('organization', 'change_type', 'status', 'reason_code', 'created_at')
+    list_filter = ('status', 'change_type', 'reason_code')
+    search_fields = ('organization__name',)
+    list_select_related = ('organization',)
+    ordering = ('created_at',)
+    exclude = ('requested_by', 'reviewed_by')
+    actions = ['approve_selected', 'documents_required_selected', 'reject_selected']
+
+    def has_review_permission(self, request):
+        return services.has_verification_permission(request.user, services.REVIEW_NAME_CHANGE_PERMISSION)
+
+    def has_view_permission(self, request, obj=None):
+        return self.has_review_permission(request) and super().has_view_permission(request, obj)
+
+    def get_queryset(self, request):
+        conflicts = services.reviewer_conflict_organization_ids(request.user)
+        return super().get_queryset(request).exclude(
+            Q(organization_id__in=conflicts) | Q(requested_by_id=request.user.pk),
+        )
+
+    @admin.action(description="Approuver les demandes sélectionnées (appliquer le nouveau nom)", permissions=['review'])
+    def approve_selected(self, request, queryset):
+        if 'apply' in request.POST:
+            _run_each(
+                self, request, queryset,
+                lambda item: services.review_name_change_request(request.user, item.pk, services.NAME_CHANGE_APPROVE),
+                noun="demande(s)",
+            )
+            return None
+        return _action_form(
+            self, request, queryset, forms.Form, 'approve_selected', "Approuver des changements de nom", "Approuver",
+            lambda data: None,
+            intro="Le nouveau nom est appliqué. Les vérifications obtenues pour l'ancien nom sont retirées (sauf pour une "
+                  "simple correction de faute de frappe) : le nouveau nom n'hérite de rien.",
+        )
+
+    @admin.action(description="Demander des pièces pour les demandes sélectionnées", permissions=['review'])
+    def documents_required_selected(self, request, queryset):
+        if 'apply' in request.POST:
+            _run_each(
+                self, request, queryset,
+                lambda item: services.review_name_change_request(
+                    request.user, item.pk, services.NAME_CHANGE_DOCUMENTS_REQUIRED,
+                ),
+                noun="demande(s)",
+            )
+            return None
+        return _action_form(
+            self, request, queryset, forms.Form, 'documents_required_selected', "Demander des pièces", "Demander",
+            lambda data: None,
+        )
+
+    @admin.action(description="Refuser les demandes sélectionnées", permissions=['review'])
+    def reject_selected(self, request, queryset):
+        return _action_form(
+            self, request, queryset, NameChangeRejectForm, 'reject_selected', "Refuser des demandes", "Refuser",
+            lambda data: _run_each(
+                self, request, queryset,
+                lambda item: services.review_name_change_request(
+                    request.user, item.pk, services.NAME_CHANGE_REJECT, data['decision_reason'],
+                ),
+                noun="demande(s)",
+            ),
+        )
+
+
+@admin.register(OrganizationNameHistory)
+class OrganizationNameHistoryAdmin(ReadOnlyAdmin):
+    """Historique des noms (append-only, anti-usurpation) : lecture seule, réservé au personnel qui peut examiner les
+    demandes de changement de nom ; aucun compte n'est affiché."""
+
+    list_display = ('organization', 'change_type', 'created_at')
+    list_filter = ('change_type',)
+    search_fields = ('organization__name',)
+    list_select_related = ('organization',)
+    ordering = ('-created_at',)
+    exclude = ('applied_by', 'request')
+
+    def has_view_permission(self, request, obj=None):
+        return services.has_verification_permission(request.user, services.REVIEW_NAME_CHANGE_PERMISSION) and super().has_view_permission(request, obj)
 
 
 @admin.register(RestrictionCategory)

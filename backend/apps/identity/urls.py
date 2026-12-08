@@ -21,7 +21,7 @@ from .views import (
 )
 from .views_account_blockers import AccountDeletionBlockersView
 from .views_organizations import (
-    OrganizationClosureView, OrganizationResumeView, OrganizationDetailView, OrganizationInternalView, OrganizationLeaveView,
+    OrganizationClosureView, OrganizationNameChangeCancelView, OrganizationNameChangeRequestsView, OrganizationResumeView, OrganizationDetailView, OrganizationInternalView, OrganizationLeaveView,
     OrganizationLimitsView, OrganizationMemberDetailView, OrganizationMembersView, OrganizationRestrictionsView,
     OrganizationViewSet,
 )
@@ -73,6 +73,11 @@ urlpatterns = [
          name='organization_restrictions'),
     # Fermeture (L1-17-B3) : remplace `archive/`, supprimée.
     path('organizations/<uuid:pk>/closure/', OrganizationClosureView.as_view(), name='organization_closure'),
+    # Changement de nom (L1-20-B5)
+    path('organizations/<uuid:pk>/name-change-requests/', OrganizationNameChangeRequestsView.as_view(),
+         name='organization_name_change_requests'),
+    path('organizations/<uuid:pk>/name-change-requests/<uuid:request_id>/cancel/',
+         OrganizationNameChangeCancelView.as_view(), name='organization_name_change_cancel'),
     path('organizations/<uuid:pk>/resume/', OrganizationResumeView.as_view(), name='organization_resume'),
     path('organizations/<uuid:pk>/leave/', OrganizationLeaveView.as_view(), name='organization_leave'),
     path('organizations/<uuid:pk>/members/', OrganizationMembersView.as_view(), name='organization_members'),

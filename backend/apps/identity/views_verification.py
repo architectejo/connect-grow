@@ -42,6 +42,7 @@ class OrganizationKycDocumentListCreateView(ActingContextMixin, generics.ListCre
         document = submit_kyb_document(
             request.user, self.kwargs['org_id'],
             data.get('document_type') if hasattr(data, 'get') else None, request.FILES.get('file'),
+            name_change_request_id=data.get('name_change_request_id') if hasattr(data, 'get') else None,
         )
         return _private(Response(OrganizationKycDocumentSerializer(document).data, status=status.HTTP_201_CREATED))
 

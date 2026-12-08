@@ -38,8 +38,8 @@ from apps.platform_core.services import publish_event
 from . import capabilities, lifecycle
 from .capabilities import ROLE_OWNER, ROLES
 from .models import (
-    IdentitySettings, KycDocument, Membership, Organization, OrganizationCategory, OrganizationInvitation, ORG_TYPES,
-    ProviderProfile, User,
+    IdentitySettings, KycDocument, Membership, Organization, OrganizationCategory, OrganizationInvitation,
+    OrganizationNameChangeRequest, OrganizationNameHistory, ORG_TYPES, ProviderProfile, User,
 )
 from .throttles import FailureLimiter
 
@@ -62,6 +62,7 @@ STATUS_REASON_ARCHIVED = 'archived'
 STATUS_REASON_CLOSING = 'closing'
 STATUS_REASON_DORMANT = 'dormant'
 STATUS_REASON_RESUMED = 'resumed'
+STATUS_REASON_RESTORED = 'restored'
 STATUS_REASON_OWNERS_CHANGED = 'owners_changed'
 STATUS_REASON_CREATION_REVIEW_CLEARED = 'creation_review_cleared'
 
@@ -75,6 +76,7 @@ GOVERNANCE_PRIMARY_ADMIN_RESTORED = 'primary_admin_restored'
 STATE_CAUSE_MEMBERSHIP = 'membership'  # siège d'administrateur principal : départ, retrait, rôle, nomination
 STATE_CAUSE_ACCOUNT = 'account'  # désactivation (sanction bloquante comprise) ou réactivation d'un compte
 STATE_CAUSE_SYNC = 'sync'  # rattrapage de la commande `sync_organization_governance`
+STATE_CAUSE_RESTORATION = 'restoration'  # revérification de la gouvernance à la restauration (ADR 0011 §6.6)
 
 REVIEW_CREATION_PERMISSION = 'identity.review_organization_creation'
 
@@ -597,6 +599,53 @@ def _check_name(name, errors):
     return normalized
 
 
+def _check_legal_name(legal_name, errors):
+    """Dénomination légale (L1-20-B5) : chaîne vide permise ; sinon mêmes règles que le nom (`invalid_name`)."""
+    if legal_name is None:
+        return ''
+    normalized = normalize_name(legal_name)
+    if normalized is None:
+        errors['legal_name'] = _error("La dénomination légale contient un caractère non autorisé.", 'invalid_name')
+        return ''
+    if normalized and not NAME_MIN_LENGTH <= len(normalized) <= NAME_MAX_LENGTH:
+        errors['legal_name'] = _error(
+            f"La dénomination légale doit contenir de {NAME_MIN_LENGTH} à {NAME_MAX_LENGTH} caractères.", 'invalid_name',
+        )
+    return normalized
+
+
+NAME_LOCKED_MESSAGE = "Le nom est verrouillé depuis la vérification. Faites une demande de modification du nom."
+
+
+def has_open_name_change(organization) -> bool:
+    return OrganizationNameChangeRequest.objects.filter(
+        organization=organization, status__in=OrganizationNameChangeRequest.OPEN_STATUSES,
+    ).exists()
+
+
+def has_verification_pieces(organization) -> bool:
+    """Une pièce de vérification de l'organisation est validée ou en cours d'examen (ADR 0006 A13). Les pièces
+    rattachées à une demande de changement de nom n'en font pas partie (`KycDocument.counting_q`)."""
+    return KycDocument.objects.filter(
+        KycDocument.counting_q(), organization=organization,
+        status__in=(KycDocument.STATUS_VALIDE, KycDocument.STATUS_EN_ATTENTE),
+    ).exists()
+
+
+def name_is_locked(organization) -> bool:
+    """Le nom (d'affichage ou légal) est verrouillé : badge de vérification (pièce validée ou en cours d'examen) OU demande
+    de changement de nom en cours (ADR 0011 D9, A13 étendu). Deux requêtes au plus."""
+    return has_verification_pieces(organization) or has_open_name_change(organization)
+
+
+def record_name_history(organization, change_type, old_display, new_display, old_legal, new_legal, actor, request=None):
+    """Ligne d'historique des noms (append-only), dans la transaction de l'appelant."""
+    return OrganizationNameHistory.objects.create(
+        organization=organization, change_type=change_type, old_display_name=old_display, new_display_name=new_display,
+        old_legal_name=old_legal, new_legal_name=new_legal, request=request, applied_by=actor,
+    )
+
+
 def _check_categories(category_ids, errors):
     try:
         return validate_category_ids(category_ids)
@@ -780,7 +829,7 @@ def _discard_logo(organization):
 
 
 # Champs d'identité modifiables par l'API (`org.edit_profile`). `org_type` est immuable (A13).
-UPDATABLE_FIELDS = ('name', 'description', 'logo', 'category_ids', 'city_id', 'commune_id', 'nif')
+UPDATABLE_FIELDS = ('name', 'legal_name', 'description', 'logo', 'category_ids', 'city_id', 'commune_id', 'nif')
 
 
 def _discard_stored_file(name, storage):
@@ -806,10 +855,12 @@ def update_organization(actor, organization_id, **changes) -> Organization:
     jamais un éditeur ni un analyste, Q-CP3). Seules les clés présentes sont lues ; `logo=None` retire le logo.
 
     - `org_type` : refusé (400 `org_type_immutable`), le type ne change pas par l'API ;
-    - le nom ne peut plus changer dès qu'une pièce de l'organisation est validée ou en attente d'examen (409
-      `name_locked_by_verification`, ADR 0006 A13 et §18) et le NIF dès qu'une pièce est validée (409
-      `nif_locked_by_verification`) : un compte vérifié ne se renomme pas sans nouvelle
-      vérification (règle 3) ; un nom inchangé après normalisation n'est pas un renommage ;
+    - le nom et la dénomination légale (`legal_name`) ne peuvent plus changer dès qu'une pièce de l'organisation est
+      validée ou en attente d'examen, ou qu'une demande de changement de nom est ouverte (409
+      `name_locked_by_verification` : passer par une demande de changement de nom, ADR 0011 D9) et le NIF dès qu'une pièce
+      est validée (409 `nif_locked_by_verification`) : un compte vérifié ne se renomme pas sans nouvelle
+      vérification (règle 3) ; un nom inchangé après normalisation n'est pas un renommage ; les pièces rattachées à une
+      demande de nom ne comptent pas ; toute modification de nom écrit `OrganizationNameHistory(FREE_EDIT)` ;
     - l'autorisation est (re)faite sous verrou, juste avant l'écriture (révocation ou suspension entre-temps) ;
     - audit synchrone `ORG_UPDATED` (noms de champs seulement, jamais les valeurs) et événement
       `identity.organization_updated` dans la même transaction ; rien n'est écrit si rien ne change."""
@@ -831,6 +882,8 @@ def update_organization(actor, organization_id, **changes) -> Organization:
             values = {}
             if 'name' in changes:
                 values['name'] = _check_name(changes['name'], errors)
+            if 'legal_name' in changes:
+                values['legal_name'] = _check_legal_name(changes['legal_name'], errors)
             if 'description' in changes:
                 values['description'] = _check_description(changes['description'], errors)
             if 'nif' in changes:
@@ -849,14 +902,13 @@ def update_organization(actor, organization_id, **changes) -> Organization:
             if errors:
                 raise serializers.ValidationError(errors)
 
-            pieces = KycDocument.objects.filter(organization=organization)
-            if values.get('name') is not None and values['name'] != organization.name and pieces.filter(
-                    status__in=(KycDocument.STATUS_VALIDE, KycDocument.STATUS_EN_ATTENTE)).exists():
-                raise OrganizationError(
-                    "Le nom ne peut plus être modifié : une pièce de l'organisation est validée ou en cours "
-                    "d'examen. Contactez le support pour un changement de nom.",
-                    'name_locked_by_verification',
-                )
+            pieces = KycDocument.objects.filter(KycDocument.counting_q(), organization=organization)
+            name_changes = (
+                values.get('name') is not None and values['name'] != organization.name,
+                values.get('legal_name') is not None and values['legal_name'] != organization.legal_name,
+            )
+            if any(name_changes) and name_is_locked(organization):
+                raise OrganizationError(NAME_LOCKED_MESSAGE, 'name_locked_by_verification')
             if values.get('nif') is not None and values['nif'] != organization.nif and pieces.filter(
                     status=KycDocument.STATUS_VALIDE).exists():
                 raise OrganizationError(
@@ -866,7 +918,8 @@ def update_organization(actor, organization_id, **changes) -> Organization:
                 )
 
             touched = []
-            for field in ('name', 'description', 'nif', 'city_id', 'commune_id'):
+            old_names = (organization.name, organization.legal_name)
+            for field in ('name', 'legal_name', 'description', 'nif', 'city_id', 'commune_id'):
                 if field in values and values[field] != getattr(organization, field):
                     setattr(organization, field, values[field])
                     touched.append(field)
@@ -893,6 +946,18 @@ def update_organization(actor, organization_id, **changes) -> Organization:
                     raise_assurance_level_from_categories(organization)
             if not touched:
                 return organization
+            if 'name' in touched or 'legal_name' in touched:
+                # Anti-usurpation (Q1) : toute modification d'un nom écrit l'historique ; les valeurs n'y sont lisibles que
+                # du personnel, jamais dans l'audit.
+                record_name_history(
+                    organization, OrganizationNameHistory.FREE_EDIT, old_names[0], organization.name, old_names[1],
+                    organization.legal_name, actor,
+                )
+                record_audit(
+                    actor, 'ORG_NAME_CHANGED', target=organization,
+                    details=f"organization={organization.pk}; change_type={OrganizationNameHistory.FREE_EDIT}",
+                    context=(CONTEXT_ORGANIZATION, organization.pk),
+                )
             record_audit(
                 actor, 'ORG_UPDATED', target=organization,
                 details=f"organization={organization.pk}; fields={','.join(touched)}",

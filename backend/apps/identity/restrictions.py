@@ -33,6 +33,12 @@ from .organizations import (
 IMPOSE_PERMISSION = 'identity.impose_organizationrestriction'
 LIFT_PERMISSION = 'identity.lift_organizationrestriction'
 
+# Levée limitée du groupe « Vérification » (ADR 0011 §9) : il ne lève que les restrictions de revérification posées à la
+# restauration (origine `restoration`, catégorie `verification_identity`). Contrôle en service, pas seulement par groupe.
+VERIFICATION_GROUP = 'Vérification'
+ADMINISTRATOR_GROUP = 'Administrateur'
+RESTORATION_LIFT_CATEGORY = 'verification_identity'
+
 # Mesures que le personnel peut poser : les huit (ADR 0011 §4.2). Chacune a son effet testé (`tests_restrictions.py`).
 IMPOSABLE_MEASURES = capabilities.MEASURES
 
@@ -175,6 +181,25 @@ def _refuse_on_interest_conflict(actor, organization, operation):
             context=(CONTEXT_ORGANIZATION, organization.pk),
         )
         raise _interest_conflict_error(operation)
+
+
+def is_lift_scoped(actor) -> bool:
+    """Vrai si la permission de levée de cet acteur vient du seul groupe « Vérification » : il n'est ni superutilisateur ni
+    membre du groupe « Administrateur » (les comptes qui tiennent la permission autrement gardent leur portée)."""
+    if actor.is_superuser:
+        return False
+    names = set(actor.groups.filter(name__in=(VERIFICATION_GROUP, ADMINISTRATOR_GROUP)).values_list('name', flat=True))
+    return VERIFICATION_GROUP in names and ADMINISTRATOR_GROUP not in names
+
+
+def _ensure_lift_in_scope(actor, restriction):
+    if is_lift_scoped(actor) and not (
+        restriction.source_type == OrganizationRestriction.SOURCE_RESTORATION
+        and restriction.category.code == RESTORATION_LIFT_CATEGORY
+    ):
+        raise ContextDenied(
+            DENY_PERMISSION, "Vous ne pouvez lever que les restrictions de revérification posées après une restauration.",
+        )
 
 
 def _ensure_action_compatible(required_action, measures):
@@ -481,9 +506,13 @@ def lift_restriction(actor, restriction_id, lift_reason) -> OrganizationRestrict
     if lift_reason not in STAFF_LIFT_REASONS:
         raise _field_error('lift_reason', "Motif de levée inconnu.", 'invalid')
     parsed = parse_uuid(restriction_id)
-    known = OrganizationRestriction.objects.select_related('organization').filter(pk=parsed).first() if parsed else None
+    known = (
+        OrganizationRestriction.objects.select_related('organization', 'category').filter(pk=parsed).first()
+        if parsed else None
+    )
     if known is None:
         raise OrganizationError("Cette restriction n'existe pas ou n'est plus en vigueur.", 'invalid_status')
+    _ensure_lift_in_scope(actor, known)
     _refuse_on_interest_conflict(actor, known.organization, 'lift')
     return _lift(known, actor, lift_reason)
 

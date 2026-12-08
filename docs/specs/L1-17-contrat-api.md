@@ -331,3 +331,13 @@ Poser, modifier, lever une restriction ; gérer les catégories ; archiver par d
 - La connexion met à jour `last_login` (signal d'activité d'un administrateur principal ou administrateur).
 - Registre d'obligations vide en V1 : chaque module s'inscrit dans `IDENTITY_CLOSURE_OBLIGATION_PROVIDERS` (fonction `open_closure_obligations(context_type, id) -> list[str]`). Échec fermé : un module absent ou en erreur bloque la fermeture (`provider_unavailable`).
 - Durées de dormance et d'orpheline à 0 (désactivées) tant que le client n'a pas tranché (QO-8). Propositions : dormance 365 jours, restriction 30 jours, archivage 180 jours.
+
+## Amendement B4 et B5 (08/12/2026)
+
+- Migrations : B4 = `0028_organization_restoration`, B5 = `0029_organization_name_change`. B4 n'expose aucune route (services et admin seulement ; pas de bouton de restauration en V1).
+- B5 : réglage supplémentaire `name_change_request_ttl_days` (60 jours, bornes 7 à 365, provisoire).
+- B5 : la correction de faute de frappe et le changement de nom d'affichage ne portent que sur le nom d'affichage (`400 not_applicable` si une dénomination légale est proposée) ; le changement de dénomination légale exige un `legal_name` différent ; rien à changer = `400 nothing_to_change`.
+- B5 : codes d'erreur réservés au personnel (aucune route) : `name_change_not_ready`, `name_change_documents_missing`, `name_changed_meanwhile`, `organization_not_operational`.
+- B5 : à l'approbation d'un changement de nom d'affichage ou de dénomination légale, les autres pièces ordinaires validées ou en attente passent `REFUSE` (à redéposer) ; une correction de faute de frappe les conserve. Décision à confirmer avec le client pour un simple changement de nom d'affichage.
+- B5 : double contrôle = l'approbateur n'est pas celui qui a validé une pièce rattachée à la demande (`403 four_eyes_required`) ; sans pièce exigée, seul le contrôle de conflit d'intérêts s'applique.
+- B5 : lecture de la liste des demandes permise aussi en fermeture ou archivage (écriture refusée).

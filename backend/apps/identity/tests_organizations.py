@@ -37,6 +37,7 @@ EXPECTED_MATRIX = {
     'org.manage_roles': {OWNER, ADMIN},
     'org.archive': {OWNER},
     'org.verification_submit': {OWNER, ADMIN},
+    'org.request_name_change': {OWNER, ADMIN},  # ADR 0011 D9 (L1-20-B5)
     'org.view_restrictions': {OWNER, ADMIN},  # ADR 0011 D4 (L1-17-B1)
     'org.confirm_activity': {OWNER, ADMIN},  # ADR 0011 D8, QD-2 (L1-17-B3)
     'offer.view_internal': {OWNER, ADMIN, EDITOR, ANALYST},
@@ -69,7 +70,7 @@ class CapabilityMatrixTests(SimpleTestCase):
         self.assertEqual({k: set(v) for k, v in capabilities.CAPABILITIES.items()}, EXPECTED_MATRIX)
 
     def test_every_role_and_capability_pair(self):
-        self.assertEqual(capabilities.ROLES, (OWNER, ADMIN, EDITOR, ANALYST, MEMBER))  # 5 rôles x 18 capacités
+        self.assertEqual(capabilities.ROLES, (OWNER, ADMIN, EDITOR, ANALYST, MEMBER))  # 5 rôles x 19 capacités
         for capability, allowed in EXPECTED_MATRIX.items():
             for role in capabilities.ROLES:
                 with self.subTest(capability=capability, role=role):

@@ -17,7 +17,10 @@ from rest_framework.exceptions import ErrorDetail
 from apps.moderation import services as moderation_services
 
 from . import capabilities, organizations, verification
-from .models import KycDocument, Membership, Organization, OrganizationCategory, OrganizationDocumentRequirement
+from .models import (
+    KycDocument, Membership, Organization, OrganizationCategory, OrganizationDocumentRequirement,
+    OrganizationNameChangeRequest,
+)
 
 SEARCH_MAX_LENGTH = 100
 STATE_NONE = 'NONE'
@@ -75,11 +78,17 @@ def get_organization_governance(organization) -> dict:
 
 
 def is_name_locked(organization) -> bool:
-    """Vrai si `PATCH name` renverrait `409 name_locked_by_verification` : une pièce de l'organisation est validée ou en
-    cours d'examen (contrat L1-17 §1.1). Une requête."""
-    return KycDocument.objects.filter(
-        organization=organization, status__in=(KycDocument.STATUS_VALIDE, KycDocument.STATUS_EN_ATTENTE),
-    ).exists()
+    """Vrai si `PATCH name` ou `legal_name` renverrait `409 name_locked_by_verification` : une pièce de vérification de
+    l'organisation est validée ou en cours d'examen, ou une demande de changement de nom est ouverte (contrat L1-17 §1.1,
+    §4.1). Les pièces rattachées à une demande de nom ne comptent pas. Deux requêtes au plus."""
+    return organizations.name_is_locked(organization)
+
+
+def get_open_name_change_id(organization):
+    """Identifiant de la demande de changement de nom ouverte, sinon `None` (contrat L1-17 §1.1, `name_change`)."""
+    return OrganizationNameChangeRequest.objects.filter(
+        organization=organization, status__in=OrganizationNameChangeRequest.OPEN_STATUSES,
+    ).values_list('pk', flat=True).first()
 
 
 def get_organization_limits() -> dict:
@@ -102,7 +111,9 @@ def get_organization_limits() -> dict:
 def _validated_exists(document_type=None):
     """Sous-requête : l'organisation externe a une pièce VALIDE (du type donné, sinon du type exigé de la
     ligne d'exigence courante)."""
-    documents = KycDocument.objects.filter(organization_id=OuterRef('pk'), status=KycDocument.STATUS_VALIDE)
+    documents = KycDocument.objects.filter(
+        KycDocument.counting_q(), organization_id=OuterRef('pk'), status=KycDocument.STATUS_VALIDE,
+    )
     if document_type is not None:
         documents = documents.filter(document_type=document_type)
     return Exists(documents)
@@ -174,7 +185,7 @@ def public_organizations_queryset(params):
 def _missing_requirement():
     """Sous-requête : au moins une pièce exigée du type de l'organisation n'est pas validée."""
     validated = KycDocument.objects.filter(
-        organization_id=OuterRef(OuterRef('pk')), status=KycDocument.STATUS_VALIDE,
+        KycDocument.counting_q(), organization_id=OuterRef(OuterRef('pk')), status=KycDocument.STATUS_VALIDE,
         document_type=OuterRef('document_type'),
     )
     return Exists(

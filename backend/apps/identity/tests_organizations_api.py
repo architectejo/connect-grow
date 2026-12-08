@@ -33,6 +33,7 @@ INTERNAL_KEYS = {
     'id', 'name', 'org_type', 'description', 'logo', 'nif', 'city_id', 'commune_id', 'category_ids', 'status',
     'created_at', 'my_role', 'capabilities', 'migrated_from_business', 'verification', 'governance',
     'lifecycle', 'restrictions', 'restricted_capabilities', 'name_locked',
+    'legal_name', 'name_change',
 }
 VERIFICATION_KEYS = {'required', 'verified_claims', 'summary'}
 PUBLIC_KEYS = {
@@ -924,6 +925,9 @@ class GuardAndRulesTests(TestCase):
                 'api/v1/accounts/organizations/', 'api/v1/accounts/organizations/<uuid:pk>/',
                 'api/v1/accounts/organizations/<uuid:pk>/closure/', 'api/v1/accounts/organizations/<uuid:pk>/resume/',
                 'api/v1/accounts/organizations/<uuid:pk>/leave/',
+                # Changement de nom (L1-20-B5, contrat L1-17 §4)
+                'api/v1/accounts/organizations/<uuid:pk>/name-change-requests/',
+                'api/v1/accounts/organizations/<uuid:pk>/name-change-requests/<uuid:request_id>/cancel/',
                 'api/v1/accounts/organizations/<uuid:pk>/members/<uuid:membership_id>/',
                 # Nominations d'un administrateur principal (L1-01-B9, contrat §7.3) ; `transfer-ownership/` retirée
                 'api/v1/accounts/organizations/<uuid:pk>/primary-admin-nominations/',

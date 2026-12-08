@@ -32,6 +32,7 @@ ADMINISTRATOR_EXTRA_PERMISSIONS = {
     'identity.organizationrestriction': ['view', '=impose_organizationrestriction', '=lift_organizationrestriction'],
     'identity.restrictioncategory': ['view', 'add', 'change'],
     'identity.organizationlifecycletransition': ['view'],
+    'identity.organizationrestorationrequest': ['view', '=decide_organizationrestorationrequest'],
     'identity.membership': ['view'],
     'identity.organizationdocumentrequirement': ['view', 'add', 'change', 'delete'],
     'identity.identitysettings': ['view', 'change'],
@@ -56,6 +57,14 @@ VERIFICATION_PERMISSIONS = {
     'identity.primaryadminnomination': ['view', '=review_primaryadminnomination'],
     'identity.highassurancecategory': ['view', 'add', 'change', 'delete'],
     'identity.membership': ['view'],
+    # Restauration d'une organisation archivée (ADR 0011 §9) : le groupe prépare les contrôles ; la levée de la restriction
+    # de revérification posée à la restauration est limitée PAR LE SERVICE (origine `restoration`, catégorie
+    # `verification_identity`). Il ne décide jamais (l'Administrateur décide : double contrôle).
+    'identity.organizationrestorationrequest': ['view', '=prepare_organizationrestorationrequest'],
+    # Changement de nom (ADR 0011 D9, L1-20-B5) : décidé par le seul groupe « Vérification » ; historique des noms en lecture.
+    'identity.organizationnamechangerequest': ['view', '=review_organizationnamechangerequest'],
+    'identity.organizationnamehistory': ['view'],
+    'identity.organizationrestriction': ['view', '=lift_organizationrestriction'],
     # Lecture des réglages, écriture des seuls seuils de revue de création (contrôlée par l'admin, L1-01-B9).
     'identity.identitysettings': ['view', '=change_creation_review_settings'],
 }

@@ -27,6 +27,7 @@ from . import capabilities
 from .services import (
     CLOSURE_REASONS, FALLBACK_REQUIRED_ACTION, cancel_closure, change_role, create_organization_ex, get_active_role,
     get_category_ids_by_organization,
+    cancel_name_change_request, create_name_change_request, get_open_name_change_id, list_name_change_requests,
     get_internal_verification, get_organization_for_member, get_organization_governance, get_organization_limits,
     get_verification_data, get_restriction_summary, is_action_realizable, is_name_locked, lifecycle_block, legacy_status,
     role_sees_origin,
@@ -47,7 +48,7 @@ _ISO = DateTimeField()
 
 CREATE_FIELDS = ('name', 'org_type', 'description', 'nif', 'category_ids', 'city_id', 'commune_id', 'logo')
 # `org_type` est lu pour être refusé explicitement (400 `org_type_immutable`).
-UPDATE_FIELDS = ('name', 'org_type', 'description', 'nif', 'category_ids', 'city_id', 'commune_id', 'logo')
+UPDATE_FIELDS = ('name', 'legal_name', 'org_type', 'description', 'nif', 'category_ids', 'city_id', 'commune_id', 'logo')
 
 
 def _iso(value):
@@ -102,6 +103,8 @@ def serialize_internal(request, organization, role):
         'description': organization.description, 'logo': _logo_url(request, organization),
         # Minimisation (règle 10) : le NIF n'est lu que par les rôles qui peuvent le modifier.
         'nif': organization.nif if 'org.edit_profile' in capabilities.capabilities_for_role(role) else None,
+        # Dénomination légale (L1-20-B5) : minimisée comme le NIF (rôles qui peuvent modifier le profil).
+        'legal_name': organization.legal_name if 'org.edit_profile' in capabilities.capabilities_for_role(role) else None,
         'city_id': str(organization.city_id) if organization.city_id else None,
         'commune_id': str(organization.commune_id) if organization.commune_id else None,
         'category_ids': [str(c) for c in category_ids],
@@ -113,6 +116,11 @@ def serialize_internal(request, organization, role):
             role, capabilities.ORGANIZATION_SCOPE, organization.active_restriction_measures,
         ),
         'name_locked': is_name_locked(organization),
+        # Demande de changement de nom (L1-20-B5) : seulement pour les rôles qui peuvent la demander.
+        'name_change': (
+            {'open_request_id': _uuid_str(get_open_name_change_id(organization))}
+            if capabilities.role_has_capability(role, 'org.request_name_change') else None
+        ),
         'my_role': role, 'capabilities': capabilities.capabilities_for_role(role),
         'migrated_from_business': organization.legacy_business_profile_id is not None,
         'governance': get_organization_governance(organization),
@@ -122,6 +130,10 @@ def serialize_internal(request, organization, role):
             'summary': verification['summary'],
         },
     }
+
+
+def _uuid_str(value):
+    return str(value) if value else None
 
 
 def _lifecycle(organization, role):
@@ -566,3 +578,107 @@ class OrganizationMemberDetailView(APIView):
     def delete(self, request, pk, membership_id):
         remove_member(request.user, pk, membership_id)
         return _private(Response(status=status.HTTP_204_NO_CONTENT))
+
+
+# --- Changement de nom (L1-20-B5, contrat L1-17 §4) ---------------------------------------------------------------
+
+NAME_CHANGE_REQUEST_SCHEMA = inline_serializer('OrganizationNameChangeBody', {
+    'change_type': serializers.CharField(),
+    'proposed_display_name': serializers.CharField(required=False, allow_blank=True),
+    'proposed_legal_name': serializers.CharField(required=False, allow_blank=True),
+    'reason_code': serializers.CharField(),
+    'note': serializers.CharField(required=False, allow_blank=True),
+    'confirm': serializers.BooleanField(),
+    'password': serializers.CharField(write_only=True),
+})
+NAME_CHANGE_SCHEMA = inline_serializer('NameChangeRequest', {
+    'id': serializers.UUIDField(), 'status': serializers.CharField(), 'change_type': serializers.CharField(),
+    'current_display_name': serializers.CharField(), 'current_legal_name': serializers.CharField(),
+    'proposed_display_name': serializers.CharField(), 'proposed_legal_name': serializers.CharField(),
+    'reason_code': serializers.CharField(), 'note': serializers.CharField(),
+    'documents': inline_serializer('NameChangeDocument', {
+        'id': serializers.UUIDField(), 'document_type': serializers.CharField(), 'status': serializers.CharField(),
+    }, many=True),
+    'requested_at': serializers.DateTimeField(), 'decided_at': serializers.DateTimeField(allow_null=True),
+    'decision_reason': serializers.CharField(allow_null=True), 'is_mine': serializers.BooleanField(),
+})
+
+
+def serialize_name_change(request, actor):
+    """`NameChangeRequest` (contrat L1-17 §4.2) : jamais l'identité du demandeur (seulement `is_mine`) ni du réviseur, ni
+    une URL de fichier. Les pièces sont lues dans le préchargement de la demande."""
+    documents = sorted(request.documents.all(), key=lambda document: (document.created_at, str(document.pk)))
+    return {
+        'id': str(request.pk), 'status': request.status, 'change_type': request.change_type,
+        'current_display_name': request.current_display_name, 'current_legal_name': request.current_legal_name,
+        'proposed_display_name': request.proposed_display_name, 'proposed_legal_name': request.proposed_legal_name,
+        'reason_code': request.reason_code, 'note': request.requester_note,
+        'documents': [
+            {'id': str(document.pk), 'document_type': document.document_type, 'status': document.status}
+            for document in documents
+        ],
+        'requested_at': _iso(request.created_at), 'decided_at': _iso(request.decided_at),
+        'decision_reason': request.decision_reason or None, 'is_mine': request.requested_by_id == actor.pk,
+    }
+
+
+@method_decorator(sensitive_post_parameters('password'), name='dispatch')
+class OrganizationNameChangeRequestsView(APIView):
+    """`GET`/`POST organizations/<uuid>/name-change-requests/` : liste et dépôt d'une demande de changement de nom
+    (`org.request_name_change`, Administrateur principal et Administrateur ; mot de passe ressaisi à la création)."""
+
+    acting_context_exempt = EXEMPT_REASON
+    permission_classes = [permissions.IsAuthenticated]
+    http_method_names = ['get', 'post', 'head', 'options']
+
+    def get_throttles(self):
+        if self.request is not None and self.request.method == 'POST':
+            return [OrganizationSensitiveThrottle()]
+        return []
+
+    @extend_schema(
+        operation_id='organizations_name_change_requests_list', responses=None,
+        parameters=[OpenApiParameter('page', int, required=False), OpenApiParameter('page_size', int, required=False)],
+        description="Demandes de changement de nom, plus récentes d'abord (paginé).",
+    )
+    def get(self, request, pk):
+        queryset = list_name_change_requests(request.user, pk)
+        paginator = StandardPagination()
+        page = paginator.paginate_queryset(queryset, request, view=self)
+        return _private(paginator.get_paginated_response([serialize_name_change(item, request.user) for item in page]))
+
+    @extend_schema(
+        operation_id='organizations_name_change_requests_create', request=NAME_CHANGE_REQUEST_SCHEMA,
+        responses={201: NAME_CHANGE_SCHEMA},
+        description=(
+            "Dépose une demande de changement de nom. 400 : `change_type`, `reason_code`, `invalid_name`, "
+            "`nothing_to_change`, `confirm` ; 403 `reauthentication_failed` ; 409 `name_change_not_required` (utiliser "
+            "`PATCH`), `name_change_already_open`."
+        ),
+    )
+    def post(self, request, pk):
+        data = _body(request)
+        created = create_name_change_request(
+            request.user, pk, data.get('change_type'), data.get('proposed_display_name'),
+            data.get('proposed_legal_name'), data.get('reason_code'), data.get('note'), data.get('confirm') is True,
+            data.get('password'),
+        )
+        return _private(Response(serialize_name_change(created, request.user), status=status.HTTP_201_CREATED))
+
+
+class OrganizationNameChangeCancelView(APIView):
+    """`POST organizations/<uuid>/name-change-requests/<uuid>/cancel/` : annulation par le demandeur ou l'Administrateur
+    principal effectif."""
+
+    acting_context_exempt = EXEMPT_REASON
+    permission_classes = [permissions.IsAuthenticated]
+    throttle_classes = [OrganizationWriteThrottle]
+    http_method_names = ['post', 'options']
+
+    @extend_schema(
+        operation_id='organizations_name_change_requests_cancel', request=None, responses=NAME_CHANGE_SCHEMA,
+        description="403 `DENY_PERMISSION` (ni demandeur ni administrateur principal) ; 404 ; 409 `name_change_not_open`.",
+    )
+    def post(self, request, pk, request_id):
+        cancelled = cancel_name_change_request(request.user, pk, request_id)
+        return _private(Response(serialize_name_change(cancelled, request.user)))

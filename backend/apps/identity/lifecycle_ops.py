@@ -31,7 +31,7 @@ from apps.common.utils import parse_uuid
 from apps.moderation.services import record_audit
 from apps.platform_core.services import publish_event
 
-from . import capabilities, governance, lifecycle
+from . import capabilities, governance, lifecycle, name_changes
 from .models import Membership, Organization, OrganizationLifecycleTransition, OrganizationRestriction
 from .organizations import (
     STATUS_REASON_ARCHIVED, STATUS_REASON_CLOSING, STATUS_REASON_DORMANT, STATUS_REASON_RESUMED, OrganizationError,
@@ -111,13 +111,15 @@ def _publish_lifecycle(organization, from_status, to_status, reason, actor, extr
 
 def _transition(
     organization, to_status, reason, actor, audit_action, audit_details, status_reason, touch_activity=False,
-    effective_at=None, extra_payload=None, status_extra=None,
+    effective_at=None, extra_payload=None, status_extra=None, request_id=None,
 ):
     """Transition COMPLÈTE dans la transaction de l'appelant, organisation verrouillée : écriture et historique
     (`lifecycle.change_lifecycle`), audit, nominations ouvertes invalidées à l'entrée en `CLOSING` ou `ARCHIVED` (§5.1),
     événements de cycle de vie et de visibilité (`deliver_now`, ADR 0006 §19.3 n°3)."""
     from_status = organization.lifecycle_status
-    lifecycle.change_lifecycle(organization, to_status, reason, actor, closure_effective_at=effective_at)
+    lifecycle.change_lifecycle(
+        organization, to_status, reason, actor, request_id=request_id, closure_effective_at=effective_at,
+    )
     if touch_activity:
         now = timezone.now()
         Organization.objects.filter(pk=organization.pk).update(last_activity_at=now)
@@ -128,6 +130,7 @@ def _transition(
     )
     if to_status in (capabilities.LIFECYCLE_CLOSING, capabilities.LIFECYCLE_ARCHIVED):
         governance.void_open_nominations(actor, organization)
+        name_changes.void_open_requests(actor, organization)
     _publish_lifecycle(organization, from_status, to_status, reason, actor, extra_payload)
     _publish_status_change(organization, status_reason, actor, status_extra)
 
@@ -310,6 +313,8 @@ class LifecycleRunSummary:
     orphans_restricted: int = 0
     orphans_archived: int = 0
     governance_lifted: int = 0
+    restorations_voided: int = 0
+    name_changes_voided: int = 0
     errors: int = 0
 
 
@@ -343,13 +348,16 @@ def _guarded(summary, organization_id, operation):
 def process_organization_lifecycle(now=None) -> LifecycleRunSummary:
     """Commande horaire, idempotente, par lots de 500 (ADR 0011 §6.3) : (1) finalisation des fermetures échues ;
     (2) activité puis dormance et sortie de dormance ; (3) organisations sans administrateur principal : archivage
-    système, restriction système de publication, levée des restrictions de gouvernance revenues à l'ordre. Un délai nul
-    désactive l'étape correspondante. Les demandes de restauration échues (§6.3 n°4) relèvent de L1-17-B4."""
+    système, restriction système de publication, levée des restrictions de gouvernance revenues à l'ordre ; (4) demandes
+    de restauration échues ou devenues sans objet -> `VOID` ; (5) demandes de changement de nom échues ou devenues sans objet
+    -> `VOID` (L1-20-B5). Un délai nul désactive l'étape correspondante."""
     now = now or timezone.now()
     summary = LifecycleRunSummary()
     _step_finalize_closures(now, summary)
     _step_dormancy(now, summary)
     _step_orphans(now, summary)
+    _step_restorations(now, summary)
+    _step_name_changes(now, summary)
     return summary
 
 
@@ -363,6 +371,28 @@ def _step_finalize_closures(now, summary):
         for organization_id in ids:
             if _guarded(summary, organization_id, lambda: _finalize_closure(organization_id, now)):
                 summary.finalized += 1
+
+
+def _step_restorations(now, summary):
+    """Étape 4 (ADR 0011 §6.3) : demandes de restauration échues (durée `restoration_request_ttl_days`) ou dont l'organisation
+    n'est plus archivée -> `VOID`. Import local : `restoration` importe ce module."""
+    from . import restoration
+
+    due = restoration.due_restoration_requests(now)
+    for ids in _batches(due):
+        for request_id in ids:
+            if _guarded(summary, request_id, lambda: restoration.void_restoration_request(request_id, now)):
+                summary.restorations_voided += 1
+
+
+def _step_name_changes(now, summary):
+    """Étape 5 (L1-20-B5) : demandes de changement de nom échues (`name_change_request_ttl_days`) ou dont l'organisation n'est
+    plus exploitable -> `VOID`."""
+    due = name_changes.due_name_change_requests(now)
+    for ids in _batches(due):
+        for request_id in ids:
+            if _guarded(summary, request_id, lambda: name_changes.void_name_change_request(request_id, now)):
+                summary.name_changes_voided += 1
 
 
 def _step_dormancy(now, summary):

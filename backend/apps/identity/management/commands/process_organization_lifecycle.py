@@ -16,5 +16,7 @@ class Command(BaseCommand):
                 f"{summary.finalized} fermeture(s) finalisée(s) ; {summary.dormant} mise(s) en dormance ; "
                 f"{summary.resumed} reprise(s) ; {summary.orphans_restricted} orpheline(s) restreinte(s) ; "
                 f"{summary.orphans_archived} orpheline(s) archivée(s) ; {summary.governance_lifted} restriction(s) de "
-                f"gouvernance levée(s) ; {summary.errors} erreur(s)."
+                f"gouvernance levée(s) ; {summary.restorations_voided} demande(s) de restauration classée(s) sans suite ; "
+                f"{summary.name_changes_voided} demande(s) de changement de nom classée(s) sans suite ; "
+                f"{summary.errors} erreur(s)."
             ))

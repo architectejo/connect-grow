@@ -1198,7 +1198,9 @@ def is_exchange_enabled() -> bool:
 
 def get_public_features() -> dict:
     """Fonctionnalités activables, publiques et sans donnée personnelle (lues par le front)."""
-    return {'exchange_enabled': is_exchange_enabled()}
+    from apps.platform_core import features
+
+    return {'exchange_enabled': is_exchange_enabled(), **features.get_public_flags()}
 
 
 def create_exchange_proposal(*, offer: Offer, sender, message: str) -> ExchangeProposal:

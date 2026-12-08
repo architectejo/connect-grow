@@ -61,6 +61,9 @@ const PromotionStats = lazy(() => import("./pages/PromotionStats.tsx"));
 const Jobs = lazy(() => import("./pages/Jobs.tsx"));
 const JobDetail = lazy(() => import("./pages/JobDetail.tsx"));
 const MyApplications = lazy(() => import("./pages/MyApplications.tsx"));
+const BackofficeFeatures = lazy(() => import("./pages/BackofficeFeatures.tsx"));
+const BackofficeFinance = lazy(() => import("./pages/BackofficeFinance.tsx"));
+const OrganizationSocial = lazy(() => import("./pages/OrganizationSocial.tsx"));
 const OrganizationJobs = lazy(() => import("./pages/OrganizationJobs.tsx"));
 const OrganizationJobApplications = lazy(() => import("./pages/OrganizationJobApplications.tsx"));
 const Tenders = lazy(() => import("./pages/Tenders.tsx"));
@@ -229,6 +232,10 @@ const App = () => {
                   <Route path="/tenders" element={<Tenders />} />
                   <Route path="/tenders/submissions" element={<MySubmissions />} />
                   <Route path="/tenders/:id" element={<TenderDetail />} />
+                  <Route path="/admin" element={<Navigate to="/admin/features" replace />} />
+                  <Route path="/admin/features" element={<BackofficeFeatures />} />
+                  <Route path="/admin/finance" element={<BackofficeFinance />} />
+                  <Route path="/organizations/:id/social" element={<OrganizationSocial />} />
                   <Route path="/organizations/:id/jobs" element={<OrganizationJobs />} />
                   <Route path="/organizations/:id/jobs/:offerId/applications" element={<OrganizationJobApplications />} />
                   <Route path="/organizations/:id/tenders" element={<OrganizationTenders />} />

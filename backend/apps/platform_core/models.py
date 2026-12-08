@@ -73,3 +73,18 @@ class OutboxDelivery(BaseModel):
 
     def __str__(self):
         return f"{self.handler} ({self.get_status_display()})"
+
+
+class FeatureFlag(BaseModel):
+    """Interrupteur de fonctionnalité du back-office (L1-15, règle 11). Une ligne n'existe qu'après un premier
+    changement ; sans ligne, la valeur par défaut du catalogue (`features.FEATURES`) s'applique (fonction allumée)."""
+
+    key = models.CharField(max_length=40, unique=True)
+    enabled = models.BooleanField(default=True)
+
+    class Meta:
+        verbose_name = "interrupteur de fonctionnalité"
+        verbose_name_plural = "interrupteurs de fonctionnalités"
+
+    def __str__(self):
+        return f"{self.key} ({'actif' if self.enabled else 'coupé'})"

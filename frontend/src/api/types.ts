@@ -1839,3 +1839,88 @@ export interface NotificationPreferencesPatch {
   preferences?: Array<{ notification_type: PushNotificationType; push_enabled?: boolean; mail_enabled?: boolean }>;
   digest_enabled?: boolean;
 }
+
+// --- Diffusion sur Facebook (L2-10) ---
+export type SocialContentType = "EVENT" | "CAMPAIGN" | "JOB";
+export type SocialPostStatus = "PENDING" | "SENT" | "FAILED";
+export interface SocialOptions {
+    publish_events: boolean;
+    publish_campaigns: boolean;
+    publish_jobs: boolean;
+}
+export interface SocialConnection {
+    connected: boolean;
+    status: "ACTIVE" | "DISCONNECTED" | "NONE";
+    page: { id: string; name: string } | null;
+    options: SocialOptions;
+    connected_at?: string | null;
+    disconnected_at?: string | null;
+}
+export interface SocialConnectBody extends Partial<SocialOptions> {
+    page_id: string;
+    page_name: string;
+    /** Écrit seulement : jamais renvoyé par le serveur. */
+    access_token: string;
+}
+export interface SocialPost {
+    id: Uuid;
+    content_type: SocialContentType;
+    content_id: Uuid;
+    sponsored: boolean;
+    status: SocialPostStatus;
+    attempts: number;
+    error: string;
+    external_id: string;
+    message: string;
+    sent_at: string | null;
+    next_attempt_at: string | null;
+    created_at: string;
+}
+
+// --- Back-office (L1-15, contrat docs/specs/L1-15-contrat-api.md) ---
+
+export interface StepUpStatus {
+  active: boolean;
+  valid_until: string | null;
+  validity_minutes: number;
+}
+
+export interface FeatureSwitch {
+  key: string;
+  label: string;
+  enabled: boolean;
+}
+
+export type FinanceGroupBy = "day" | "month";
+export type FinanceExportKind = "payments" | "refunds" | "cases";
+
+export interface FinanceReceiptByPurpose {
+  purpose_type: string;
+  currency: Currency;
+  count: number;
+  item_amount: string;
+  provider_fee: string;
+  total_amount: string;
+}
+
+export interface FinanceSeriesPoint {
+  period: string;
+  currency: Currency;
+  count: number;
+  total_amount: string;
+}
+
+export interface FinanceDashboard {
+  period: { from: string; to: string; group_by?: FinanceGroupBy };
+  receipts_by_purpose: FinanceReceiptByPurpose[];
+  receipts_series: FinanceSeriesPoint[];
+  payment_statuses: Record<string, number>;
+  refund_statuses: Record<string, { count: number; by_currency?: Record<string, string | number> }>;
+  reconciliation: {
+    payments_to_reconcile: number;
+    open_cases_by_type: Record<string, number>;
+    open_cases_total: number;
+    webhook_outcomes?: Record<string, number>;
+    last_runs?: unknown;
+  };
+}

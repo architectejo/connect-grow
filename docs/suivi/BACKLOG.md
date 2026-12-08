@@ -65,20 +65,20 @@ Le code existant a été écrit sur la base du CDC v1.0. Ces tâches l'alignent 
 | DEMO-1 | Première vague de démo : L1-03, L1-05, L1-06 (sans distance), L1-07, L1-09 (sans aperçu serveur), L1-11 à L1-13 (faux fournisseur), L1-17-B1, `seed_demo` | dev-backend, dev-paiements, dev-frontend | En relecture : livré et testé ; relecture, audit et recette reportés après la démo | docs/DEMO.md |
 | L1-17-DEV | Cycle de vie, restrictions ciblées, fermeture, dormance, restauration, changement de nom : B1 à B5 et F-L17-1 à 4 | dev-backend, dev-frontend | En relecture : développement terminé et testé ; audits S-L17-1 à 4, relecture et recette reportés après la démo | ADR 0011 |
 | DEMO-2 | Deuxième vague de démo : L2-01 à L2-03, L2-05 à L2-09, L1-14 (graphiques), avec fronts | dev-backend, dev-paiements, dev-temps-reel, dev-frontend | En relecture : livré et testé ; relecture, audit et recette reportés après la démo | docs/DEMO.md |
-| L1-02 | Vérification KYB des organisations avec badge précis | dev-backend, dev-frontend, auditeur-securite | À faire | §3.1 — TRU-003 |
+| L1-02 | Vérification KYB des organisations avec badge précis | dev-backend, dev-frontend, auditeur-securite | Fait (démo, relecture/audit après démo) | §3.1 — TRU-003 |
 | L1-03 | Page publique d'organisation façon Facebook (onglets, couverture, abonnés) | designer-ux, dev-backend, dev-frontend | À faire | §3.2 — ORG-001 |
 | L1-04 | Profil public prestataire individuel | designer-ux, dev-frontend | À faire | §3.2 — ORG-002 |
 | L1-05 | Offres : champs v1.2 (« Sur devis », partage social, type de vendeur visible) | dev-backend, dev-frontend | À faire | §3.3 — MKT-001/002 |
 | L1-06 | Recherche : filtre par distance et par note, tri par note | dev-backend, dev-frontend | À faire | §3.3 |
 | L1-07 | Suivre un profil + notifications de nouvelles publications + préférences + regroupement anti-spam | dev-backend, dev-frontend | À faire | §3.7 — NTF-001 |
-| L1-08 | Notifications web push (PWA) et résumé e-mail quotidien | dev-temps-reel, dev-frontend | À faire | §3.7 |
+| L1-08 | Notifications web push (PWA) et résumé e-mail quotidien | dev-temps-reel, dev-frontend | Fait (démo, fournisseur push factice) | §3.7 |
 | L1-09 | Partage social : boutons + balises Open Graph | dev-frontend, dev-backend | À faire | §3.8 |
-| L1-10 | Localisation : consentement, stockage commune/ville, tri par distance, statistiques de provenance avec seuil de 10 | dev-backend, dev-frontend, auditeur-securite | À faire | §3.9 |
+| L1-10 | Localisation : consentement, stockage commune/ville, tri par distance, statistiques de provenance avec seuil de 10 | dev-backend, dev-frontend, auditeur-securite | Fait (démo, relecture/audit après démo) | §3.9 |
 | L1-11 | Plans et droits commerciaux (entitlements) configurables | architecte-technique, dev-backend | À faire | §3.5 — ENT-001/002 |
 | L1-12 | Module `payments` générique : interface fournisseur, faux fournisseur, intentions, webhooks, remboursements, rapprochement | architecte-technique, dev-paiements, auditeur-securite | À faire | §3.14 — COM-001/002/006 |
 | L1-13 | Promotions : achat, ciblage, emplacements sponsorisés (1 sur 5), libellé, suspension | dev-backend, dev-paiements, dev-frontend | À faire | §3.5 — PRM-001 |
 | L1-14 | Graphiques de visibilité par offre, par profil et par promotion ; export CSV | dev-backend, dev-frontend | À faire | §3.6 |
-| L1-15 | Back-office : finance, promotions et plans, interrupteurs, seconde authentification | dev-backend, auditeur-securite | À faire | §3.17 |
+| L1-15 | Back-office : finance, promotions et plans, interrupteurs, seconde authentification | dev-backend, auditeur-securite | Fait (démo ; SMS réel du step-up à brancher) | §3.17 |
 | L1-16 | Recette du lot 1 | qa-testeur | À faire | §10.3 |
 
 ## Lot 2 — Engagement
@@ -94,7 +94,7 @@ Le code existant a été écrit sur la base du CDC v1.0. Ces tâches l'alignent 
 | L2-07 | Offres d'emploi et candidatures | dev-backend, dev-frontend, auditeur-securite | À faire | §3.13 — JOB-001/003/004 |
 | L2-08 | Appels d'offres et soumissions scellées | architecte-technique, dev-backend, dev-frontend, auditeur-securite | À faire | §3.13 |
 | L2-09 | Messagerie temps réel, boîte d'équipe | dev-temps-reel, dev-frontend | À faire | §3.15 — MSG-001/002 |
-| L2-10 | Publication automatique sur page Facebook | dev-backend | Bloqué (validation Meta) | §3.8 |
+| L2-10 | Publication automatique sur page Facebook | dev-backend | Fait en démo (fournisseur factice ; Meta réel bloqué) | §3.8 |
 | L2-11 | Recette du lot 2 | qa-testeur | À faire | §10.3 |
 
 ## Fin de projet

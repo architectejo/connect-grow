@@ -180,7 +180,7 @@ class PermissionDefaultsTests(TestCase):
 # doit être ajouté ici ; `test_every_installed_domain_is_covered` le rappelle.
 ALL_DOMAINS = {'catalog', 'identity', 'marketplace', 'visibility', 'reviews', 'messaging', 'notifications',
                'moderation', 'payments', 'platform_core', 'follows', 'events',
-               'jobs', 'tenders', 'campaigns', 'subscriptions', 'geo'}
+               'jobs', 'tenders', 'campaigns', 'subscriptions', 'geo', 'social'}
 DECOUPLED_APPS = tuple(sorted(ALL_DOMAINS))
 APPS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -420,7 +420,7 @@ SCHEDULED_COMMANDS = {
     'sync_organization_restrictions', 'process_organization_lifecycle',
     'expire_payments', 'poll_refunds', 'reconcile_payments', 'expire_entitlements', 'expire_promotions',
     'expire_ticket_orders',  # billets (DEMO-D) : libère les places non payées
-    'close_ended_campaigns', 'renew_subscriptions', 'send_daily_digest',  # DEMO-H : campagnes échues ; rappels et échéances d'abonnements
+    'close_ended_campaigns', 'renew_subscriptions', 'send_daily_digest', 'publish_social_posts',  # DEMO-H : campagnes échues ; rappels et échéances d'abonnements
 }
 
 

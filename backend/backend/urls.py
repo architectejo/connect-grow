@@ -20,6 +20,7 @@ urlpatterns = [
     path('api/v1/geo/', include('apps.geo.urls')),
     path('api/v1/campaigns/', include('apps.campaigns.urls')),
     path('api/v1/subscriptions/', include('apps.subscriptions.urls')),
+    path('api/v1/social/', include('apps.social.urls')),
     # Plans et droits commerciaux, promotions « Sponsorisé » : servis par l'app `payments` (démo, voir ADR 0009).
     path('api/v1/entitlements/', include('apps.payments.urls_plans')),
     path('api/v1/promotions/', include('apps.payments.urls_promotions')),
@@ -29,6 +30,9 @@ urlpatterns = [
     path('api/v1/interactions/', include('apps.marketplace.urls_interactions')),
     path('api/v1/interactions/', include('apps.messaging.urls')),
     path('api/v1/interactions/', include('apps.notifications.urls')),
+    # Back-office (L1-15) : interrupteurs, seconde authentification, finance. Personnel seul, jamais public.
+    path('api/v1/backoffice/', include('apps.identity.urls_backoffice')),
+    path('api/v1/backoffice/', include('apps.payments.urls_backoffice')),
     path('api/v1/moderation/forbidden-items/', include('apps.catalog.urls_forbidden')),
     path('api/v1/moderation/', include('apps.moderation.urls')),
     # Documentation OpenAPI (ADR 0007) : le schéma est de la structure (aucune donnée), toujours servi.

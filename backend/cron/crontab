@@ -27,3 +27,4 @@ SHELL=/bin/sh
 30 * * * * . /etc/environment; cd /app && python manage.py renew_subscriptions >> /proc/1/fd/1 2>> /proc/1/fd/2
 35 * * * * . /etc/environment; cd /app && python manage.py process_organization_lifecycle >> /proc/1/fd/1 2>> /proc/1/fd/2
 0 7 * * * . /etc/environment; cd /app && python manage.py send_daily_digest >> /proc/1/fd/1 2>> /proc/1/fd/2
+*/5 * * * * . /etc/environment; cd /app && python manage.py publish_social_posts >> /proc/1/fd/1 2>> /proc/1/fd/2

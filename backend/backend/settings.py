@@ -88,6 +88,7 @@ INSTALLED_APPS = [
     'apps.tenders',
     'apps.campaigns',
     'apps.subscriptions',
+    'apps.social',
 ]
 
 MIDDLEWARE = [
@@ -99,6 +100,7 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware', # Protection contre le Clickjacking
+    'apps.platform_core.middleware.FeatureSwitchMiddleware',  # interrupteurs de fonctionnalités (L1-15)
     'apps.common.middleware.ApiCacheHeadersMiddleware',  # Vary/Cache-Control de l'API (vie privée)
 ]
 
@@ -426,6 +428,10 @@ VAPID_PRIVATE_KEY = os.getenv('VAPID_PRIVATE_KEY', '')
 VAPID_CLAIMS_SUBJECT = os.getenv('VAPID_CLAIMS_SUBJECT', 'mailto:contact@example.com')
 # fake (journal seulement, défaut) | pywebpush (nécessite `pip install pywebpush`)
 WEBPUSH_PROVIDER = os.getenv('WEBPUSH_PROVIDER', 'fake')
+# --- Diffusion sociale (L2-10) ---
+# fake (journal seulement, défaut) | meta (API Graph, non testé : jamais en démo)
+SOCIAL_PROVIDER = os.getenv('SOCIAL_PROVIDER', 'fake')
+SOCIAL_PUBLIC_BASE_URL = os.getenv('SOCIAL_PUBLIC_BASE_URL', 'http://localhost:8080')
 # E-mail : console en développement ; SMTP en production.
 EMAIL_BACKEND = os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend')
 EMAIL_HOST = os.getenv('EMAIL_HOST', 'localhost')

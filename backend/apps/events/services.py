@@ -274,6 +274,9 @@ def publish(user, event_id) -> Event:
         event.status, event.published_at = Event.PUBLISHED, timezone.now()
         event.save(update_fields=['status', 'published_at', 'updated_at'])
         _audit(user, 'EVENT_PUBLISHED', event, event)
+        publish_event('events.event_published', aggregate_type='event', aggregate_id=event.id, payload={
+            'event_id': str(event.id), 'organizer_context_type': event.organizer_context_type,
+            'organizer_context_id': str(event.organizer_context_id)})
     return event
 
 

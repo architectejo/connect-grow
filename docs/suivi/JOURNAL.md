@@ -307,3 +307,13 @@ Développeurs seuls (relecture, audit, recette et design formel reportés après
 - **F-L17-4** (dev-frontend) : demande de modification du nom (formulaire, justificatifs, suivi, annulation), `legal_name` dans le profil, message du nom verrouillé.
 - **Vérifié par le chef de projet (08/12)** : `identity` 1480 tests, modération + notifications + common + marketplace 860 tests, front 1771 tests, lint sans erreur, build OK ; `makemigrations --check` propre.
 - **Cycle de vie des organisations (L1-17, L1-19, L1-20)** : développement terminé (B1 à B5, F-L17-1 à 4). Reste : audits S-L17-1 à S-L17-4, relecture, recette, valeurs des durées (QO-8).
+
+## 08/12/2026 — Lot démo : localisation, push, KYB précis, Facebook, back-office
+
+- **L1-10** (dev-backend, dev-frontend) : app `geo` (consentement, positions arrondies à 500 m, filtre « près de moi », distance arrondie, provenance avec seuil 10 configurable). Visiteur anonyme : 403 `geo_consent_required`.
+- **L1-08** (dev-temps-reel, dev-frontend) : abonnements Web Push (fournisseur factice par défaut, `pywebpush` non installé), préférences par type, résumé quotidien `send_daily_digest` (cron 07:00), désabonnement en un clic.
+- **L1-02** (dev-backend, dev-frontend) : badges précis (code, portée, date, expiration), type NIF, historique des décisions `KycDecision`, `GET .../badges/` public ; badge global « Organisation vérifiée » retiré du front (`verification_summary` reste côté API, à trancher avec le client).
+- **L2-10** (dev-backend, dev-frontend) : app `social`, jeton de page chiffré, publication automatique événements/campagnes/emplois (fournisseur factice ; Meta non testé), commande `publish_social_posts` (cron 5 min).
+- **L1-15** (dev-backend, dev-frontend) : interrupteurs de fonctionnalités (middleware central, 403 `feature_disabled`), tableau finance et exports CSV, step-up OTP du personnel ; pages `/admin/features` et `/admin/finance`.
+- **Vérifié** : lots backend verts (504 puis 898 tests), `makemigrations --check` propre, lint 0 erreur, build OK.
+- **Points ouverts** : SMS réel pour le step-up, droits du personnel non exposés au front, pas de relecture ni audit (géolocalisation, push, KYB, Facebook, step-up, middleware d'interrupteurs) avant la démo, durées et textes de portée à valider par le client.

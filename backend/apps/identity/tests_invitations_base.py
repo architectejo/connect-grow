@@ -109,7 +109,7 @@ class InvitationSettingsTests(TestCase):
         data = {
             'max_memberships_hard_limit': row.max_memberships_hard_limit,
             'max_categories_per_context': row.max_categories_per_context,
-            'kyb_file_retention_days': row.kyb_file_retention_days,
+            'kyb_file_retention_days': row.kyb_file_retention_days, 'staff_step_up_minutes': row.staff_step_up_minutes,
             'invitation_ttl_days': 7, 'max_pending_invitations': 20, 'invitation_history_days': 30,
             'admin_invitation_confirmation_hours': row.admin_invitation_confirmation_hours,
             'org_creation_review_window_days': row.org_creation_review_window_days,

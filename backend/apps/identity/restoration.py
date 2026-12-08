@@ -201,7 +201,7 @@ def _all_checks(request) -> bool:
 def _publish(organization, request, change, actor, **extra):
     """`identity.organization_restoration_changed` (ADR 0011 §7) : UUID et codes seulement."""
     publish_event(
-        EVENT_TYPE, aggregate_type='organization', aggregate_id=organization.pk,
+        'identity.organization_restoration_changed', aggregate_type='organization', aggregate_id=organization.pk,
         payload={
             'organization_id': str(organization.pk), 'request_id': str(request.pk), 'change': change,
             'requester_id': str(request.requester_id) if request.requester_id else None,

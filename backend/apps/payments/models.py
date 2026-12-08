@@ -92,6 +92,10 @@ class Payment(BaseModel):
     lock_seq = models.PositiveIntegerField(default=0)
 
     class Meta:
+        permissions = [
+            ('view_finance_dashboard', "Peut consulter le tableau de bord finance"),
+            ('export_finance', "Peut exporter les journaux financiers (CSV)"),
+        ]
         constraints = [models.UniqueConstraint(fields=['payer_id', 'idempotency_key'], name='uniq_payment_payer_key')]
         indexes = [
             models.Index(fields=['status', 'expires_at'], name='pay_status_expires'),

@@ -46,6 +46,16 @@ ADMINISTRATOR_EXTRA_PERMISSIONS = {
     'moderation.auditlog': ['view'],  # journal en lecture seule : jamais modifiable
     'reviews.reviewsettings': ['view', 'change'],
     'moderation.moderationsettings': ['view', 'change'],
+    'platform_core.featureflag': ['view', 'change'],  # interrupteurs de fonctionnalités (L1-15) ; seconde authentification exigée
+}
+
+# Personnel finance (L1-15) : lecture seule du tableau de bord et exports CSV (sans donnée personnelle), remboursements
+# et écarts de rapprochement (droits d'écriture déjà exigés par le moteur, avec seconde authentification). Aucun accès
+# aux comptes, messages ni pièces d'identité.
+FINANCE_PERMISSIONS = {
+    'payments.payment': ['view', '=view_finance_dashboard', '=export_finance'],
+    'payments.refund': ['view', 'change'],
+    'payments.reconciliationcase': ['view'],
 }
 
 
@@ -101,9 +111,13 @@ class Command(BaseCommand):
         verification_group, _ = Group.objects.get_or_create(name='Vérification')
         verification_group.permissions.set(verification_perms)
 
+        finance_perms = _permissions_for(FINANCE_PERMISSIONS)
+        finance_group, _ = Group.objects.get_or_create(name='Finance')
+        finance_group.permissions.set(finance_perms)
+
         if options['verbosity'] > 0:
             self.stdout.write(self.style.SUCCESS(
                 f"Rôles à jour : Modérateur ({len(moderator_perms)} permissions), "
                 f"Administrateur ({len(admin_perms)} permissions), "
-                f"Vérification ({len(verification_perms)} permissions)."
+                f"Vérification ({len(verification_perms)} permissions), Finance ({len(finance_perms)} permissions)."
             ))

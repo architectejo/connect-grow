@@ -151,11 +151,13 @@ class OtpCode(BaseModel):
     PURPOSE_LOGIN = 'LOGIN'
     PURPOSE_PASSWORD_RESET = 'PASSWORD_RESET'
     PURPOSE_CONTACT_VERIFY = 'CONTACT_VERIFY'
+    PURPOSE_STAFF_STEP_UP = 'STAFF_STEP_UP'
     PURPOSE_CHOICES = (
         (PURPOSE_REGISTER, "Inscription"),
         (PURPOSE_LOGIN, "Connexion"),
         (PURPOSE_PASSWORD_RESET, "Réinitialisation du mot de passe"),
         (PURPOSE_CONTACT_VERIFY, "Vérification du numéro de contact"),
+        (PURPOSE_STAFF_STEP_UP, "Seconde authentification du personnel"),
     )
 
     VALIDITY_MINUTES = 10
@@ -450,6 +452,12 @@ class IdentitySettings(SingletonSettingsModel):
         default=False,
         help_text="Autorise les canaux Appel et WhatsApp pour une organisation (fermé tant que le client n'a pas "
                   "validé le consentement des organisations).",
+    )
+
+    staff_step_up_minutes = models.PositiveSmallIntegerField(
+        default=10, validators=[MinValueValidator(1), MaxValueValidator(60)],
+        help_text="Durée de validité (1 à 60 minutes) de la seconde authentification du personnel (OTP) pour les "
+                  "actions sensibles du back-office : interrupteurs, exports financiers, remboursements.",
     )
 
     kyb_file_retention_days = models.PositiveIntegerField(
@@ -1457,3 +1465,15 @@ class LegacyAccountMapping(BaseModel):
 
     user_id = models.UUIDField(unique=True)
     organization_id = models.UUIDField()
+
+
+class StaffStepUp(BaseModel):
+    """Seconde authentification du personnel (L1-15) : une ligne par membre, prolongée à chaque OTP réussi. Les actions
+    sensibles du back-office exigent `expires_at` dans le futur. Aucun code ni numéro n'est stocké ici."""
+
+    user = models.OneToOneField(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='staff_step_up')
+    expires_at = models.DateTimeField()
+
+    class Meta:
+        verbose_name = "seconde authentification du personnel"
+        verbose_name_plural = "secondes authentifications du personnel"

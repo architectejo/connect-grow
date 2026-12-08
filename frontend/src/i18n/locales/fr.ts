@@ -5,6 +5,8 @@ import { geo } from "./fr-geo";
 import { campaigns, giving, subscriptions } from "./fr-giving";
 import { nameChange } from "./fr-name-change";
 import { pushSettings } from "./fr-push";
+import { backoffice } from "./fr-backoffice";
+import { social } from "./fr-social";
 
 import { jobs, recruitment, tenders } from "./fr-recruitment";
 
@@ -469,6 +471,8 @@ const fr = {
       name_change_already_open: "Une demande est déjà en cours pour cette organisation.",
       name_change_not_open: "Cette demande n'est plus en cours.",
       name_change_request_not_found: "Cette demande n'existe plus.",
+      feature_disabled: "Cette fonctionnalité est temporairement désactivée.",
+      second_factor_required: "Confirmez votre identité pour effectuer cette action.",
     },
     restriction: {
       PUBLICATION_BLOCK: "La publication d'offres est restreinte pour cette organisation. Votre saisie est conservée.",
@@ -918,6 +922,7 @@ const fr = {
       team: "Équipe",
       jobs: "Emplois",
       tenders: "Appels d'offres",
+      social: "Facebook",
       aria: "Sections de l'organisation",
     },
     denied: {
@@ -2713,6 +2718,8 @@ const fr = {
   tenders,
   geo,
   pushSettings,
+  social,
+  backoffice,
 };
 
 export default fr;

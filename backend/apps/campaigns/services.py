@@ -233,6 +233,8 @@ def publish(user, campaign_id) -> Campaign:
         campaign.status, campaign.published_at = Campaign.ACTIVE, timezone.now()
         campaign.save(update_fields=['status', 'published_at', 'updated_at'])
         _audit(user, 'CAMPAIGN_PUBLISHED', campaign)
+        publish_event('campaigns.campaign_published', aggregate_type='campaign', aggregate_id=campaign.id, payload={
+            'campaign_id': str(campaign.id), 'organization_id': str(campaign.organization_id)})
     return campaign
 
 

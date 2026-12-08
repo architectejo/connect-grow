@@ -186,7 +186,7 @@ def documents_needed(request) -> bool:
 def _publish(organization, request, change, actor, **extra):
     """`identity.organization_name_change_changed` (ADR 0011 §7) : UUID et codes seulement, jamais un nom."""
     publish_event(
-        EVENT_TYPE, aggregate_type='organization', aggregate_id=organization.pk,
+        'identity.organization_name_change_changed', aggregate_type='organization', aggregate_id=organization.pk,
         payload={
             'organization_id': str(organization.pk), 'request_id': str(request.pk), 'change_type': request.change_type,
             'change': change, 'requester_id': str(request.requested_by_id) if request.requested_by_id else None,

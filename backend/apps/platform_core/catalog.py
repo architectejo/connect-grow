@@ -24,7 +24,7 @@ class EventType:
 _TYPES = (
     # DEMO-E : emploi et appels d'offres ; UUID et codes seulement (ni candidat, ni montant). Traces sans
     # abonné pour l'instant (notifications à brancher).
-    EventType('jobs.offer_published', no_subscriber=True),
+    EventType('jobs.offer_published'),  # abonné : `social.queue_job_post` (L2-10)
     EventType('jobs.application_received', no_subscriber=True),
     EventType('jobs.application_status_changed', no_subscriber=True),
     EventType('tenders.tender_published', no_subscriber=True),
@@ -122,6 +122,9 @@ _TYPES = (
     EventType('follows.post_published'),
     # DEMO-D : événements et billetterie. UUID et codes seulement. `ticket_refund_required` : abonné `payments` (ouvre
     # une demande de remboursement, sans rembourser) ; annulation et report : abonnés `events` (avis aux détenteurs).
+    # L2-10 : publication d'un événement ou d'une campagne ; UUID et code de contexte seulement. Abonnés `social.*`.
+    EventType('events.event_published'),
+    EventType('campaigns.campaign_published'),
     EventType('events.event_cancelled'),
     EventType('events.event_postponed'),
     EventType('events.ticket_refund_required'),

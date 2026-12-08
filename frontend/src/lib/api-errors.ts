@@ -79,6 +79,9 @@ const BUSINESS_CODES = [
   "name_change_already_open",
   "name_change_not_open",
   "name_change_request_not_found",
+  // Back-office (L1-15)
+  "feature_disabled",
+  "second_factor_required",
 ] as const;
 export type BusinessCode = (typeof BUSINESS_CODES)[number];
 

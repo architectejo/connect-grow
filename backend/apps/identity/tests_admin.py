@@ -126,7 +126,7 @@ class IdentitySettingsAuditTests(TestCase):
         data = {
             'max_memberships_hard_limit': settings_row.max_memberships_hard_limit,
             'max_categories_per_context': settings_row.max_categories_per_context,
-            'kyb_file_retention_days': old + 30,
+            'kyb_file_retention_days': old + 30, 'staff_step_up_minutes': settings_row.staff_step_up_minutes,
             'invitation_ttl_days': settings_row.invitation_ttl_days,
             'max_pending_invitations': settings_row.max_pending_invitations,
             'invitation_history_days': settings_row.invitation_history_days,

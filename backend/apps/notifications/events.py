@@ -767,7 +767,7 @@ def notify_followers_of_post(event):
         recipients = follows_services.claim_post_notification_recipients(CONTEXT_ORGANIZATION, organization)
         if not recipients:
             return
-        content = "« {name} » a publié une nouvelle publication.".format(name=_organization_name(organization))
+        content = "{name} a publié du nouveau contenu.".format(name=_organization_name(organization))
         for recipient in recipients:
             services.notify(
                 user_id=recipient, notification_type=services.SYSTEM, title="Nouvelle publication", content=content,

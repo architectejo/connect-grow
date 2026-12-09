@@ -13,6 +13,7 @@ inverses du compte (`offers_created`, `memberships`). Le contenu est dans `apps/
 import io
 import random
 import secrets
+import unicodedata
 from contextlib import contextmanager
 from datetime import timedelta
 from decimal import Decimal
@@ -69,6 +70,23 @@ def _drain_outbox():
             return
 
 
+_FONT_CANDIDATES = ('arial.ttf', 'segoeui.ttf', 'DejaVuSans.ttf', 'LiberationSans-Regular.ttf', 'FreeSans.ttf')
+
+
+def _font(size):
+    """Police TrueType système (accents) ; repli sur la police intégrée, signalé par `accents=False`."""
+    for candidate in _FONT_CANDIDATES:
+        try:
+            return ImageFont.truetype(candidate, size), True
+        except OSError:
+            continue
+    return ImageFont.load_default(size=size), False
+
+
+def _strip_accents(text):
+    return ''.join(c for c in unicodedata.normalize('NFD', text) if unicodedata.category(c) != 'Mn')
+
+
 def _picture(label, color, name, size=(960, 720)):
     """Image générée localement (aucun téléchargement) : fond uni, formes et libellé."""
     rng = random.Random(label)
@@ -79,7 +97,11 @@ def _picture(label, color, name, size=(960, 720)):
         x, y = rng.randint(-100, width), rng.randint(-100, height)
         radius = rng.randint(60, 260)
         draw.ellipse((x, y, x + radius, y + radius), fill=(255, 255, 255, rng.randint(18, 55)))
-    font = ImageFont.load_default(size=max(width // 22, 28))
+    font, accents = _font(max(width // 22, 28))
+    footer_font, _ = _font(24)
+    footer = "Image de démonstration"
+    if not accents:  # police sans glyphes accentués : texte normalisé plutôt que des carrés
+        label, footer = _strip_accents(label), _strip_accents(footer)
     lines, line = [], ''
     for word in label.split():
         candidate = f'{line} {word}'.strip()
@@ -92,7 +114,7 @@ def _picture(label, color, name, size=(960, 720)):
     top = height // 2 - len(lines) * font.size // 2
     for index, text in enumerate(lines):
         draw.text((width // 2, top + index * font.size * 1.3), text, font=font, fill='white', anchor='mm')
-    draw.text((width // 2, height - 40), "Image de démonstration", font=ImageFont.load_default(size=24),
+    draw.text((width // 2, height - 40), footer, font=footer_font,
               fill=(255, 255, 255, 190), anchor='mm')
     buffer = io.BytesIO()
     image.save(buffer, format='JPEG', quality=85)

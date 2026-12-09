@@ -89,7 +89,7 @@ export function RatingBlock({ rating, kind, footer, className }: RatingBlockProp
           <span className="text-sm font-medium text-muted-foreground" aria-hidden>
             {rating.count > 0
               ? `${t("rating.notEnough")} (${t("rating.count", { count: rating.count })})`
-              : t("rating.none")}
+              : t(kind === "seller" ? "rating.noneSeller" : "rating.none")}
           </span>
         )}
       </div>

@@ -95,7 +95,7 @@ const Stats = () => {
                         {offer.title}
                       </Link>
                       <p className="text-xs tabular-nums text-muted-foreground">
-                        {t("statsPage.topOffers.item", { views: formatExact(offer.views), contacts: formatExact(offer.contacts) })}
+                        {t("statsPage.topOffers.item", { views: t("statsPage.topOffers.views", { count: offer.views, formatted: formatExact(offer.views) }), contacts: t("statsPage.topOffers.contacts", { count: offer.contacts, formatted: formatExact(offer.contacts) }) })}
                       </p>
                     </div>
                   </li>

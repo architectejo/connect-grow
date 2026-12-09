@@ -108,7 +108,7 @@ const SellerProfile = () => {
           <div className="absolute -right-10 -top-10 h-48 w-48 rounded-full bg-sun/25 blur-3xl" />
         </div>
         <div className="px-5 pb-6 md:px-8">
-          <div className="-mt-12 flex flex-col gap-4 md:-mt-14 md:flex-row md:items-end md:justify-between">
+          <div className="relative z-10 -mt-12 flex flex-col gap-4 md:-mt-14 md:flex-row md:items-end md:justify-between">
             <div className="flex items-end gap-4">
               <UserAvatar src={seller.photo} name={seller.display_name} size="xl" shape={shape} className="ring-4 ring-card" />
               <div className="min-w-0 space-y-1.5 pb-1">

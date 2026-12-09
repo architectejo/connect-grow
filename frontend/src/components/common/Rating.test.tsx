@@ -47,4 +47,9 @@ describe("RatingBlock", () => {
     render(<RatingBlock kind="seller" rating={{ average: null, count: 2 }} />);
     expect(screen.getByText("Pas encore assez d'avis (2 avis)")).toBeInTheDocument();
   });
+
+  it("vendeur sans avis : formulation propre au vendeur (les avis des offres sont à part)", () => {
+    render(<RatingBlock kind="seller" rating={{ average: null, count: 0 }} />);
+    expect(screen.getByText(/Pas encore d'avis sur ce vendeur/)).toBeInTheDocument();
+  });
 });

@@ -206,8 +206,8 @@ const Messages = () => {
                                                 </div>
                                                 <div className="flex-1 min-w-0">
                                                     <div className="flex justify-between items-center mb-1 gap-2">
-                                                        <span className="font-bold text-sm truncate">{name}</span>
-                                                        <span className="text-[10px] text-muted-foreground shrink-0">
+                                                        <span className="min-w-0 flex-1 font-bold text-sm truncate">{name}</span>
+                                                        <span className="shrink-0 whitespace-nowrap text-[10px] tabular-nums text-muted-foreground">
                                                             {conv.last_message && formatClockTime(conv.last_message.created_at)}
                                                         </span>
                                                     </div>

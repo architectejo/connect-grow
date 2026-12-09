@@ -26,6 +26,7 @@ ACCOUNTS = {
     'support': ("Samuel Support Démo", '+243000000501', 'Gombe'),
     'finance': ("Fanny Finance Démo", '+243000000502', 'Gombe'),
     'verif': ("Vincent Vérificateur Démo", '+243000000503', 'Gombe'),
+    'admin': ("Adèle Administratrice Démo", '+243000000504', 'Gombe'),
 }
 
 ROLE_LABELS = {
@@ -47,6 +48,7 @@ ROLE_LABELS = {
     'support': "Personnel : groupe Support (demandes d'aide)",
     'finance': "Personnel : groupe Finance (paiements, remboursements)",
     'verif': "Personnel : groupe Vérification (pièces KYB)",
+    'admin': "Personnel : groupe Administrateur (interrupteurs, réglages)",
 }
 
 ORGANIZATIONS = (

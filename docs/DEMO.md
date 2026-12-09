@@ -64,6 +64,7 @@ Connexion par e-mail, mot de passe commun.
 | `demo.support` | Personnel, groupe **Support** (demandes d'aide) : back-office `/admin/` |
 | `demo.finance` | Personnel, groupe **Finance** (paiements, remboursements) |
 | `demo.verif` | Personnel, groupe **Vérification** (pièces KYB ; a validé les pièces semées) |
+| `demo.admin` | Personnel, groupe **Administrateur** (interrupteurs de fonctionnalités `/admin/features`, réglages) |
 
 Les comptes du personnel ont le mot de passe commun (`--password`) et l'accès au back-office ; leurs droits viennent des groupes de `setup_roles` (lancé aussi par `seed_demo`).
 
@@ -104,7 +105,7 @@ Les comptes du personnel ont le mot de passe commun (`--password`) et l'accès a
 2. `demo.gerant.tech`, écran de vérification : état de chaque pièce.
 3. **Expiration** : `seed_demo` règle lui-même la durée de validité des pièces exigées (12 mois, via le service d'identité, journalisée dans l'AuditLog) avant de valider les pièces. Les décisions semées ayant 10, 60, 150 et 340 jours, les badges ont des échéances variées dont une dans environ 20 jours. Hors démonstration, la durée se règle dans le back-office (« Pièces exigées par type d'organisation », champ « Validité en mois ») ; sans durée, aucun badge n'expire.
 
-**Personnel.** Se connecter à `/admin/` en `demo.support` (demandes d'aide uniquement) puis en `demo.finance` (paiements) : chaque compte ne voit que les écrans de son groupe.
+**Personnel.** Se connecter à `/admin/` en `demo.support` (demandes d'aide uniquement) puis en `demo.finance` (paiements) : chaque compte ne voit que les écrans de son groupe. `demo.verif` : validation des pièces ; `demo.admin` : changement des interrupteurs et des réglages de la plateforme.
 
 ### Commandes planifiées à lancer à la main
 

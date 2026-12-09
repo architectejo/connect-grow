@@ -4,7 +4,7 @@ export const social = {
   description: "Publiez automatiquement vos événements, campagnes et offres d'emploi sur la page Facebook de l'organisation.",
   noAccess: "Seuls les administrateurs de l'organisation peuvent gérer la diffusion.",
   connection: {
-    title: "Page connectée",
+    title: "Connexion à Facebook",
     none: "Aucune page Facebook n'est connectée.",
     disconnected: "La page a été déconnectée. Connectez-la de nouveau pour reprendre la diffusion.",
     active: "Connectée",

@@ -133,14 +133,14 @@ const BackofficeFinance = () => {
               <Card title={t("backoffice.finance.paymentStatuses")}>
                 <dl className="space-y-1 text-sm">
                   {statuses.map(([status, n]) => (
-                    <div key={status} className="flex justify-between"><dt>{t(`backoffice.finance.status.${status}`, { defaultValue: status })}</dt><dd>{n}</dd></div>
+                    <div key={status} className="flex justify-between"><dt>{t(`backoffice.finance.status.${status}`, { defaultValue: t("backoffice.finance.status.unknown", { status }) })}</dt><dd>{n}</dd></div>
                   ))}
                 </dl>
               </Card>
               <Card title={t("backoffice.finance.refundStatuses")}>
                 <dl className="space-y-1 text-sm">
                   {refunds.map(([status, v]) => (
-                    <div key={status} className="flex justify-between"><dt>{t(`backoffice.finance.status.${status}`, { defaultValue: status })}</dt><dd>{v.count}</dd></div>
+                    <div key={status} className="flex justify-between"><dt>{t(`backoffice.finance.status.${status}`, { defaultValue: t("backoffice.finance.status.unknown", { status }) })}</dt><dd>{v.count}</dd></div>
                   ))}
                 </dl>
               </Card>
@@ -150,7 +150,7 @@ const BackofficeFinance = () => {
               <p className="text-sm font-medium">{t("backoffice.finance.openCases", { count: data.reconciliation.open_cases_total })}</p>
               <ul className="text-sm text-muted-foreground">
                 {Object.entries(data.reconciliation.open_cases_by_type).map(([type, n]) => (
-                  <li key={type}>{type} : {n}</li>
+                  <li key={type}>{t(`backoffice.finance.caseType.${type}`, { defaultValue: type })} : {n}</li>
                 ))}
               </ul>
             </Card>

@@ -132,6 +132,11 @@ class SeedDemoTests(TestCase):
         self.assertTrue(staff.has_perm('support.add_supportmessage'))
         self.assertTrue(get_user_model().objects.get(email='demo.finance@example.com').groups.filter(name='Finance').exists())
 
+        admin = get_user_model().objects.get(email='demo.admin@example.com')
+        self.assertTrue(admin.is_staff)
+        self.assertTrue(admin.groups.filter(name='Administrateur').exists())
+        self.assertTrue(admin.has_perm('platform_core.change_featureflag'))
+
         second = _run(password=PASSWORD)
         self.assertEqual(_counts(), first)
         self.assertNotIn('impossible', second)

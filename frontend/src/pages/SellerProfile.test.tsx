@@ -100,6 +100,15 @@ describe("Profil public d'un vendeur (E9)", () => {
     expect(container.textContent).not.toMatch(/\+243|@|score de confiance/i);
   });
 
+  it("le bloc nom + boutons est positionné au-dessus du bandeau de couverture (z-index)", async () => {
+    renderAt(`/seller/organization/${ORG_ID}`);
+    const title = await screen.findByRole("heading", { level: 1 });
+    const row = title.closest(".-mt-12") as HTMLElement;
+    expect(row).not.toBeNull();
+    expect(row.className).toMatch(/(^| )relative( |$)/);
+    expect(row.className).toMatch(/(^| )z-10( |$)/);
+  });
+
   it("aucune coordonnée, aucun bouton de contact, aucun score de confiance", async () => {
     const { container } = renderAt(`/seller/organization/${ORG_ID}`);
     await screen.findByRole("heading", { level: 1 });

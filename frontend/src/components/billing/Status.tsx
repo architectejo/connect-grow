@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import { Ban, CheckCircle2, Clock, Loader2, SearchCheck, TimerOff, XCircle, type LucideIcon } from "lucide-react";
 import type { Payment, PromotionStatus } from "@/api/types";
-import { Badge } from "@/components/ui/badge";
+import { Badge, badgeVariants } from "@/components/ui/badge";
 import { paymentView, type PaymentView } from "@/lib/billing";
 import { formatDateTime, formatPrice } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -30,9 +30,7 @@ export function PromotionStatusBadge({ status }: { status: PromotionStatus }) {
   const { t } = useTranslation();
   const tone = status === "ACTIVE" ? "bg-success/10 text-success" : status === "SUSPENDED" ? "bg-destructive/10 text-destructive" : "bg-muted text-foreground";
   return (
-    <Badge variant="outline" className={cn("border-transparent", tone)}>
-      {t(`pay.promotion.status.${status}`)}
-    </Badge>
+    <span className={cn(badgeVariants({ variant: "outline" }), "border-transparent", tone)}>{t(`pay.promotion.status.${status}`)}</span>
   );
 }
 

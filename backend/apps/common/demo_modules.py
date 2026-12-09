@@ -24,7 +24,7 @@ COMMUNE_POINTS = {
     'Barumbu': (-4.3000, 15.3250), 'Lingwala': (-4.3180, 15.2950), 'Matete': (-4.3830, 15.3420),
     'Ngaba': (-4.3990, 15.3100),
 }
-STAFF_GROUPS = {'support': 'Support', 'finance': 'Finance', 'verif': 'Vérification'}
+STAFF_GROUPS = {'support': 'Support', 'finance': 'Finance', 'verif': 'Vérification', 'admin': 'Administrateur'}
 GEO_VISITOR = 'alice'
 KYB_ORGANIZATIONS = ('tech', 'mode', 'ong')
 KYB_VALIDITY_MONTHS = 12  # durée de validité des pièces de démonstration (réglée via le service identity)

@@ -269,7 +269,7 @@ function SocialContent({ org }: { org: OrganizationInternal }) {
   const online = useOnlineStatus();
   const conn = useSocialConnection(org.id);
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 pb-24">
       <PageHeader title={t("social.title")} description={t("social.description")} />
       {conn.isLoading ? (
         <Skeleton className="h-40 rounded-2xl" aria-busy="true" />

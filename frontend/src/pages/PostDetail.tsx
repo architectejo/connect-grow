@@ -21,7 +21,7 @@ import { allowedChannelsOf } from "@/lib/contact-reveal";
 import { formatCount, formatRelativeDate } from "@/lib/format";
 import { mediaUrl } from "@/lib/media";
 import { getPostBadges, offerAccess, sellerDisplayName } from "@/lib/post";
-import { shareUrl } from "@/lib/share";
+import { serverShareUrl, shareUrl } from "@/lib/share";
 import { cn } from "@/lib/utils";
 
 // Graphique réservé au vendeur : Recharts (≈100 Ko) n'est téléchargé que par lui
@@ -140,7 +140,7 @@ const PostDetail = () => {
   const badges = getPostBadges(post);
   const requireAuth = (open: () => void) => () => (isAuthenticated ? open() : navigate(loginPath(`/post/${post.id}`)));
   const shareProps = {
-    url: url!,
+    url: serverShareUrl("offer", post.id, url!),
     title: post.title,
     text: t("postDetail.shareText", { title: post.title }),
   };

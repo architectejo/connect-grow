@@ -325,3 +325,10 @@ Développeurs seuls (relecture, audit, recette et design formel reportés après
 - **C0-429** : plus aucune durée dans le corps des 429, `Retry-After` arrondi à la minute.
 - **Vérifié** : lot backend 582 tests OK, `makemigrations --check` propre, lint 0 erreur, build OK.
 - **Points ouverts** : aucun e-mail de support (jeton visiteur à conserver), corps d'article en texte brut, relecture/audit après la démo.
+
+## 09/12/2026 (suite) — Profil vendeur, fermeture de compte, aperçus de partage
+
+- **L1-04** : profil vendeur complété (ville, commune, catégorie, abonnés, ancienneté ; suivre, avis par contexte).
+- **F3** : section « Fermer mon compte » (blocages) ; la fermeture elle-même passe par le support, aucun endpoint de fermeture en V1 à ce stade.
+- **L1-12-OG** : pages `GET /api/v1/share/<kind>/<id>/` avec balises Open Graph ; le bouton « Partager » copie cette URL (offres, vendeurs, organisations ; événements/emplois/campagnes sans bouton). HTTPS et réglage Nginx requis en production.
+- **À trancher avec le client** : horaires et zone de service (aucun champ), ville du prestataire, TROC-01, fermeture de compte en libre-service.

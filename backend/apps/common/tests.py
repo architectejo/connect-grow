@@ -34,6 +34,9 @@ EXPECTED_PUBLIC = {
     # Métadonnées de partage Open Graph (L1-09, DEMO-B) : lecture seule, données déjà publiques, même 404 pour tout refus.
     ('get', 'api/v1/marketplace/sellers/<context_type>/<context_id>/share-meta/'),
     ('get', 'api/v1/marketplace/posts/<pk>/share-meta/'),
+    # Aperçus Open Graph HTML pour les robots de partage (L1-12-OG) : mêmes données que share-meta.
+    ('get', 'api/v1/share/seller/<ctype>/<cid>/'),
+    ('get', 'api/v1/share/<kind>/<ident>/'),
     ('get', 'api/v1/pages/organizations/<pk>/'),  # page publique d'organisation (DEMO-A)
     ('get', 'api/v1/pages/organizations/<pk>/posts/'),  # fil public de l'organisation (DEMO-A)
     ('get', 'api/v1/moderation/forbidden-items/'),

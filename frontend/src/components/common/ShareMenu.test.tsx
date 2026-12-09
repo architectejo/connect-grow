@@ -2,6 +2,7 @@ import { fireEvent, render, renderHook, screen, waitFor } from "@testing-library
 import { afterEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
 import { usePageMeta } from "@/hooks/use-page-meta";
+import { serverShareUrl } from "@/lib/share";
 import { ShareMenu } from "./ShareMenu";
 
 const URL = "https://site.test/post/1";
@@ -41,6 +42,21 @@ describe("Partage", () => {
     open();
     fireEvent.click(screen.getByRole("button", { name: "Partager avec une application" }));
     await waitFor(() => expect(share).toHaveBeenCalledWith({ title: "Vélo", text: "Vélo", url: URL }));
+  });
+});
+
+describe("Lien d'aperçu serveur", () => {
+  it("copie l'URL share et la donne à WhatsApp", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    const share = serverShareUrl("offer", "uuid-1", URL, "https://api.example.cd/api/v1/");
+    render(<ShareMenu url={share} title="Vélo" label="Partager l'annonce" />);
+    fireEvent.click(screen.getByRole("button", { name: "Partager l'annonce" }));
+    expect(screen.getByRole("link", { name: "WhatsApp (nouvel onglet)" }).getAttribute("href")).toContain(
+      encodeURIComponent("share/offer/uuid-1/"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Copier le lien" }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("https://api.example.cd/api/v1/share/offer/uuid-1/"));
   });
 });
 

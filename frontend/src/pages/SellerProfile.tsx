@@ -28,7 +28,7 @@ import { httpStatus } from "@/lib/errors";
 import { formatMonthYear } from "@/lib/format";
 import { mediaUrl } from "@/lib/media";
 import { sellerPath } from "@/lib/post";
-import { shareUrl } from "@/lib/share";
+import { serverSellerShareUrl, shareUrl } from "@/lib/share";
 
 const TYPES: Record<string, SellerContextType> = { user: "USER", provider: "PROVIDER", organization: "ORGANIZATION" };
 
@@ -140,7 +140,7 @@ const SellerProfile = () => {
                 </Button>
               )}
               <ShareMenu
-                url={url!}
+                url={serverSellerShareUrl(type!, id!, url!)}
                 title={t("seller.shareTitle", { name: seller.display_name })}
                 label={t("seller.share")}
                 className="h-10 w-10"

@@ -34,7 +34,7 @@ import { formatMonthYear } from "@/lib/format";
 import { mediaUrl } from "@/lib/media";
 import { canPostIn } from "@/lib/organization-page";
 import { sellerPath } from "@/lib/post";
-import { shareUrl } from "@/lib/share";
+import { serverSellerShareUrl, shareUrl } from "@/lib/share";
 
 function OffersTab({ orgId }: { orgId: string }) {
   const { t } = useTranslation();
@@ -153,7 +153,7 @@ const OrganizationPublicPage = () => {
               )}
               <FollowButton type="organization" id={org.context_id} name={org.display_name} />
               <ShareMenu
-                url={url}
+                url={serverSellerShareUrl("organization", id ?? "", url)}
                 title={t("seller.shareTitle", { name: org.display_name })}
                 label={t("seller.share")}
                 className="h-10 w-10"

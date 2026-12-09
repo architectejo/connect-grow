@@ -21,6 +21,7 @@ urlpatterns = [
     path('api/v1/campaigns/', include('apps.campaigns.urls')),
     path('api/v1/subscriptions/', include('apps.subscriptions.urls')),
     path('api/v1/social/', include('apps.social.urls')),
+    path('api/v1/share/', include('apps.social.urls_share')),  # aperçus Open Graph HTML (L1-12-OG)
     path('api/v1/support/', include('apps.support.urls')),
     # Plans et droits commerciaux, promotions « Sponsorisé » : servis par l'app `payments` (démo, voir ADR 0009).
     path('api/v1/entitlements/', include('apps.payments.urls_plans')),

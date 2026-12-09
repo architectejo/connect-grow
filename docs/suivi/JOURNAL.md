@@ -346,3 +346,10 @@ Développeurs seuls (relecture, audit, recette et design formel reportés après
 - **DEMO-6** (dev-backend) : `identity.set_requirement_validity` ; badges de démonstration avec échéances (base neuve requise pour les voir).
 - **F-DEMO-4** (dev-frontend) : partage sur événements, emplois, campagnes ; lien Aide dans la barre mobile ; Markdown sûr pour les articles d'aide.
 - **Vérifié** : backend 580 tests OK, `makemigrations --check` propre ; front 1881/1882 puis le test fautif corrigé (UUID invalide dans le test), lint 0 erreur, build OK.
+
+## 09/12/2026 (nuit) — Parcours navigateur et corrections
+
+- **Parcours dans Chrome** (agent polyvalent, base temporaire, aucun fichier du dépôt modifié) : fil principal de la démo OK ; anomalies relevées puis corrigées : nom masqué par le bandeau de couverture (empilement puis lisibilité en thème clair), pluriels, statuts finance en clés brutes, avertissement React, heure coupée de la messagerie, accents des images, notification redondante, compte `demo.admin` manquant pour `/admin/features`, contact depuis une fiche non gouverné par l'interrupteur « Messagerie ».
+- **Revérifié dans Chrome** : page organisation et prestataire (thèmes clair et sombre), messagerie, Facebook, statistiques, finance, `/admin/features` avec step-up.
+- **Non vérifié** : affichage mobile (viewport non redimensionnable par l'outil), « Près de moi » avec position autorisée, achat d'abonnement, don, scan d'un vrai billet, changement de nom avec nom verrouillé, messagerie en direct entre deux fenêtres.
+- **Vérifié** : front 1887 tests OK, lint 0 erreur, build OK ; backend lots verts.

@@ -149,6 +149,21 @@ class FeatureSwitchTests(BackofficeBase):
         other = client.post('/api/v1/events/manage/', {}, format='json')
         self.assertNotEqual(other.json().get('code'), 'feature_disabled')
 
+    def test_messaging_switch_also_governs_contact_from_offer(self):
+        contacts = '/api/v1/interactions/contacts/'
+        FeatureFlag.objects.create(key='messaging', enabled=False)
+        client = self.client_for(self.plain)
+        response = client.post(contacts, {}, format='json')
+        self.assertEqual((response.status_code, response.json()['code']), (403, 'feature_disabled'))
+        self.assertEqual(client.get(contacts).status_code, 200)  # lecture autorisée
+        # Obtenir un numéro n'ouvre pas de conversation : non gouverné par « Messagerie ».
+        reveal = client.post(contacts + 'reveal/', {}, format='json')
+        self.assertNotEqual(reveal.json().get('code'), 'feature_disabled')
+        FeatureFlag.objects.filter(key='messaging').update(enabled=True)
+        again = client.post(contacts, {}, format='json')
+        self.assertEqual(again.status_code, 400)  # validation, plus de refus de fonctionnalité
+        self.assertNotEqual(again.json().get('code'), 'feature_disabled')
+
     def test_switching_back_on_restores_writes(self):
         FeatureFlag.objects.create(key='events', enabled=False)
         client = self.client_for(self.plain)

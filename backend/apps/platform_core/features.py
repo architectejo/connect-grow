@@ -35,7 +35,7 @@ FEATURES = {spec.key: spec for spec in (
     FeatureSpec('campaigns', "Campagnes et dons", (_API + r'campaigns/(?!staff/)',)),
     FeatureSpec('subscriptions', "Abonnements", (_API + r'subscriptions/(?!staff/)',)),
     FeatureSpec('messaging', "Messagerie",
-                (_API + r'interactions/(conversations|messages)/',)),
+                (_API + r'interactions/(conversations|messages)/', _API + r'interactions/contacts/$')),
     FeatureSpec('geolocation', "Géolocalisation", (_API + r'geo/',), allow_delete=True),
     FeatureSpec('push', "Notifications push", (_API + r'interactions/push/',), allow_delete=True),
 )}

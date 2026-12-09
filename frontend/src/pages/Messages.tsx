@@ -175,7 +175,7 @@ const Messages = () => {
                             </div>
                         </div>
 
-                        <ScrollArea className="flex-1">
+                        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
                             <ul aria-label={t("messages.listLabel")} className="p-2 space-y-1">
                                 {visibleConversations.map((conv) => {
                                     const badge = conversationBadge(conv, active);
@@ -186,7 +186,7 @@ const Messages = () => {
                                                 type="button"
                                                 onClick={() => setActiveConv(conv)}
                                                 aria-current={activeConv?.id === conv.id ? "true" : undefined}
-                                                className={`w-full text-left p-4 rounded-2xl cursor-pointer transition-all flex gap-4 items-center group ${
+                                                className={`w-full min-w-0 text-left p-4 rounded-2xl cursor-pointer transition-all flex gap-4 items-center group ${
                                                     activeConv?.id === conv.id ? 'bg-primary/10' : 'hover:bg-muted/50'
                                                 }`}
                                             >
@@ -252,7 +252,7 @@ const Messages = () => {
                                     </li>
                                 )}
                             </ul>
-                        </ScrollArea>
+                        </div>
                     </div>
 
                     {/* ZONE DE CHAT */}

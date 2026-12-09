@@ -100,13 +100,15 @@ describe("Profil public d'un vendeur (E9)", () => {
     expect(container.textContent).not.toMatch(/\+243|@|score de confiance/i);
   });
 
-  it("le bloc nom + boutons est positionné au-dessus du bandeau de couverture (z-index)", async () => {
+  it("le nom n'est pas dans le bloc qui chevauche le bandeau et a un fond/texte explicites", async () => {
     renderAt(`/seller/organization/${ORG_ID}`);
     const title = await screen.findByRole("heading", { level: 1 });
-    const row = title.closest(".-mt-12") as HTMLElement;
-    expect(row).not.toBeNull();
-    expect(row.className).toMatch(/(^| )relative( |$)/);
-    expect(row.className).toMatch(/(^| )z-10( |$)/);
+    expect(title.closest(".-mt-12")).toBeNull();
+    expect(title.className).toMatch(/text-foreground/);
+    const header = title.closest('[data-testid="profile-header"]') as HTMLElement;
+    expect(header.className).toMatch(/bg-card/);
+    expect(header.className).not.toMatch(/-mt-/);
+    expect(screen.getByTestId("profile-avatar").className).toMatch(/-mt-12/);
   });
 
   it("aucune coordonnée, aucun bouton de contact, aucun score de confiance", async () => {

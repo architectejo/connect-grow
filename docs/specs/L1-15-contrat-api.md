@@ -24,6 +24,11 @@ Droit : `platform_core.change_featureflag` (groupe Administrateur).
 - `GET /api/v1/config/features/` (public) expose en plus `<clé>_enabled` pour chaque clé.
 - Effet : middleware central `FeatureSwitchMiddleware` ; une écriture (POST/PUT/PATCH/DELETE) sur une fonction coupée répond 403 `{detail, code: 'feature_disabled'}`. Lectures inchangées ; routes `staff/` jamais bloquées ; retrait d'un consentement de géolocalisation ou d'un appareil push (DELETE) toujours permis. Se cumule avec les interrupteurs propres aux modules (`ticketing_enabled`, `donations_enabled`, `subscriptions_enabled`, `promotions_enabled`, `exchange_enabled`).
 
+### Amendement QA-4 — chemins gouvernés par clé (écritures POST/PUT/PATCH/DELETE)
+- `events` : `events/` hors `events/staff/` ; `ticketing` : `events/<slug>/orders/`, `events/manage/<id>/ticket-types|check-in/` ; `jobs` : `jobs/` ; `tenders` : `tenders/` ; `campaigns` : `campaigns/` hors `staff/` ; `subscriptions` : `subscriptions/` hors `staff/`.
+- `messaging` : `interactions/conversations/…` (dont `read/`), `interactions/messages/…` et **`interactions/contacts/`** (POST « Envoyer un message » depuis une fiche d'offre : il ouvre une conversation). La révélation du numéro (`contacts/reveal/`) n'ouvre pas de conversation : non gouvernée. Lectures inchangées.
+- `geolocation` : `geo/` (DELETE permis) ; `push` : `interactions/push/` (DELETE permis).
+
 ## Finance (lecture seule)
 Droits : `payments.view_finance_dashboard` (tableau) et `payments.export_finance` (CSV, + step-up) ; groupe `Finance` (`setup_roles`). Aucune donnée personnelle (ni payeur, ni numéro, ni contexte).
 

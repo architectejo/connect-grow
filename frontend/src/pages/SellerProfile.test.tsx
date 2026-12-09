@@ -53,6 +53,7 @@ beforeEach(() => {
     if (url === "marketplace/posts/") return { data: [orgPost] };
     if (url === "interactions/reviews/") return { data: { count: 0, next: null, previous: null, results: [] } };
     if (url.startsWith("follows/")) return { data: { following: false, notify_posts: false, is_own_context: false } };
+    if (url === "marketplace/cities/") return { data: [{ id: "city1", name: "Kinshasa", communes: [{ id: "com1", name: "Gombe", city: "city1" }] }] };
     return { data: [] };
   }) as never);
 });
@@ -125,7 +126,8 @@ describe("Profil public d'un vendeur (E9)", () => {
   it("type inconnu dans l'adresse : même message, aucune requête", () => {
     renderAt(`/seller/inconnu/${ORG_ID}`);
     expect(screen.getByText("Ce vendeur n'existe pas ou n'est plus visible.")).toBeInTheDocument();
-    expect(get).not.toHaveBeenCalled();
+    // Seul le référentiel des villes est chargé ; aucune requête vendeur
+    expect(get.mock.calls.filter(([url]) => url !== "marketplace/cities/")).toHaveLength(0);
   });
 
   it("erreur serveur : « Réessayer »", async () => {
@@ -167,5 +169,46 @@ describe("Profil public d'un vendeur (E9)", () => {
     renderAt(`/seller/organization/${ORG_ID}`);
     await screen.findByRole("heading", { level: 1 });
     expect(screen.queryByRole("link", { name: "Modifier mon profil" })).not.toBeInTheDocument();
+  });
+
+  it("L1-04-B : localisation, catégorie, abonnés (pluriel) et ancienneté affichés", async () => {
+    profileData = {
+      ...orgProfile,
+      city_id: "city1",
+      commune_id: "com1",
+      category: { id: "cat1", name: "Mode", slug: "mode" },
+      followers_count: 3,
+      member_since_year: 2024,
+    };
+    renderAt(`/seller/organization/${ORG_ID}`);
+    expect(await screen.findByText("Gombe, Kinshasa")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Mode" })).toHaveAttribute("href", "/marketplace?category=cat1");
+    expect(screen.getByText("3 abonnés")).toBeInTheDocument();
+    expect(screen.getByText("Membre depuis 2024")).toBeInTheDocument();
+  });
+
+  it("L1-04-B : singulier et blocs masqués quand null", async () => {
+    profileData = { ...orgProfile, city_id: null, commune_id: null, category: null, followers_count: 1, member_since_year: null };
+    renderAt(`/seller/organization/${ORG_ID}`);
+    expect(await screen.findByText("1 abonné")).toBeInTheDocument();
+    expect(screen.queryByText(/Membre depuis/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Localisation/)).not.toBeInTheDocument();
+  });
+
+  it("L1-04-B : compte personnel, tout null sauf l'année : seule l'année est montrée", async () => {
+    profileData = {
+      ...orgProfile,
+      context_type: "USER",
+      org_type: null,
+      city_id: null,
+      commune_id: null,
+      category: null,
+      followers_count: null,
+      member_since_year: 2025,
+    };
+    renderAt(`/seller/user/${ORG_ID}`);
+    expect(await screen.findByText("Membre depuis 2025")).toBeInTheDocument();
+    expect(screen.queryByText(/abonné/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Localisation/)).not.toBeInTheDocument();
   });
 });

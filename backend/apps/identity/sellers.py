@@ -24,7 +24,7 @@ from apps.moderation.services import get_restricted_user_ids
 from apps.platform_core.services import publish_event
 
 from . import capabilities, verification
-from .models import Membership, Organization, ProviderProfile, User
+from .models import Membership, Organization, OrganizationCategory, ProviderProfile, ProviderProfileCategory, User
 from .organizations import (
     STATE_CAUSE_ACCOUNT, effective_owner_ids_by_organization, lock_organizations_led_by, refresh_primary_admin_state,
     reject_awaiting_invitations_of_account,
@@ -66,6 +66,20 @@ class SellerSummary:
     verified_claims: list
     verification_summary: dict
     member_since: object
+    # Champs publics optionnels (L1-04-B) : ville/commune (jamais d'adresse exacte, règle 10) et catégorie
+    # principale (la première liée), pour organisations et prestataires seulement.
+    city_id: Optional[uuid.UUID] = None
+    commune_id: Optional[uuid.UUID] = None
+    category_id: Optional[uuid.UUID] = None
+
+
+def _first_category_ids(link_model, fk_name, ids) -> dict:
+    """`{id du porteur: catégorie principale}` : la plus anciennement liée (ordre stable). Une requête."""
+    result = {}
+    rows = link_model.objects.filter(**{f'{fk_name}__in': list(ids)}).order_by('created_at', 'id')
+    for link in rows:
+        result.setdefault(getattr(link, f'{fk_name}_id'), link.category_id)
+    return result
 
 
 def get_seller_summaries(contexts: Iterable) -> dict:
@@ -83,6 +97,7 @@ def get_seller_summaries(contexts: Iterable) -> dict:
             )
 
     if grouped[CONTEXT_PROVIDER]:
+        provider_categories = _first_category_ids(ProviderProfileCategory, 'provider', grouped[CONTEXT_PROVIDER])
         for profile in ProviderProfile.objects.filter(pk__in=grouped[CONTEXT_PROVIDER]).select_related('user'):
             # Le profil prestataire n'a pas de photo propre : la photo personnelle du compte n'est pas exposée
             # (règle 10). Dette : photo propre du profil prestataire (ADR 0006, 19.4).
@@ -90,18 +105,21 @@ def get_seller_summaries(contexts: Iterable) -> dict:
                 context_type=CONTEXT_PROVIDER, context_id=profile.pk, display_name=profile.display_name,
                 photo=None, org_type=None, description=profile.bio,
                 verified_claims=[], verification_summary=dict(NO_CLAIMS_SUMMARY), member_since=profile.created_at,
+                category_id=provider_categories.get(profile.pk),
             )
 
     if grouped[CONTEXT_ORGANIZATION]:
         organizations = list(Organization.objects.filter(pk__in=grouped[CONTEXT_ORGANIZATION]))
         proofs = verification.get_verification_summaries([org.pk for org in organizations])
+        org_categories = _first_category_ids(OrganizationCategory, 'organization', [org.pk for org in organizations])
         for org in organizations:
             proof = proofs.get(org.pk) or {'verified_claims': [], 'summary': dict(NO_CLAIMS_SUMMARY)}
             summaries[(CONTEXT_ORGANIZATION, org.pk)] = SellerSummary(
                 context_type=CONTEXT_ORGANIZATION, context_id=org.pk, display_name=org.name,
                 photo=org.logo.url if org.logo else None, org_type=org.org_type, description=org.description,
                 verified_claims=proof['verified_claims'], verification_summary=proof['summary'],
-                member_since=org.created_at,
+                member_since=org.created_at, city_id=org.city_id, commune_id=org.commune_id,
+                category_id=org_categories.get(org.pk),
             )
     return summaries
 

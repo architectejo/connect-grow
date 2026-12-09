@@ -57,6 +57,12 @@ class PublicSellerProfileSerializer(serializers.Serializer):
             'member_since': serializers.DateTimeField().to_representation(summary.member_since),
             'seller_rating': {'average': rating.average, 'count': rating.count},
             'active_offers_count': obj['active_offers_count'],
+            # Champs optionnels (L1-04-B), nuls si non applicables (compte personnel) : ni adresse, ni GPS.
+            'city_id': str(summary.city_id) if summary.city_id else None,
+            'commune_id': str(summary.commune_id) if summary.commune_id else None,
+            'category': obj.get('category'),
+            'followers_count': obj.get('followers_count'),
+            'member_since_year': summary.member_since.year if summary.member_since else None,
         }
 
 

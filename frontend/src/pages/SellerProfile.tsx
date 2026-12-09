@@ -1,6 +1,6 @@
 import { Link, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Layers, MessageCircle, Package, SearchX } from "lucide-react";
+import { CalendarDays, Layers, MapPin, MessageCircle, Package, SearchX, Users } from "lucide-react";
 import { FollowButton } from "@/components/organization-page/FollowButton";
 import { ReviewsTab } from "@/components/organization-page/ReviewsTab";
 import { ownerPlansPath } from "@/lib/giving";
@@ -22,7 +22,7 @@ import {
 } from "@/components/common";
 import { useActiveContext } from "@/contexts/ActiveContextContext";
 import { useAuth } from "@/contexts/AuthContext";
-import { usePosts, useSellerProfile, useShareMeta, useToggleFavorite } from "@/hooks/use-marketplace";
+import { useCities, usePosts, useSellerProfile, useShareMeta, useToggleFavorite } from "@/hooks/use-marketplace";
 import { usePageMeta } from "@/hooks/use-page-meta";
 import { httpStatus } from "@/lib/errors";
 import { formatMonthYear } from "@/lib/format";
@@ -48,6 +48,7 @@ const SellerProfile = () => {
     undefined,
     { enabled: !!type && !!id && profile.isSuccess },
   );
+  const { data: cities = [] } = useCities();
   const toggleFavorite = useToggleFavorite();
   const { data: shareMeta } = useShareMeta(`sellers/${type?.toLowerCase()}/${id}`, !!type && !!id && profile.isSuccess);
   const url = type && id ? shareUrl(shareMeta?.url, sellerPath(type, id)) : undefined;
@@ -89,6 +90,9 @@ const SellerProfile = () => {
   const seller = profile.data;
   const shape = seller.context_type === "ORGANIZATION" ? "square" : "circle";
   const since = seller.member_since ? t("rating.memberSince", { date: formatMonthYear(seller.member_since) }) : undefined;
+  const city = cities.find((c) => c.id === seller.city_id);
+  const commune = city?.communes.find((c) => c.id === seller.commune_id);
+  const location = [commune?.name, city?.name].filter(Boolean).join(", ");
   // Mon propre profil : lien de modification vers l'écran qui le gère
   const mine =
     seller.context_type === "USER"
@@ -150,6 +154,41 @@ const SellerProfile = () => {
 
           {seller.description && (
             <p className="mt-4 max-w-2xl whitespace-pre-line text-sm leading-relaxed text-muted-foreground">{seller.description}</p>
+          )}
+
+          {(location || seller.category || seller.followers_count != null || seller.member_since_year != null) && (
+            <ul className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-muted-foreground" data-testid="seller-facts">
+              {location && (
+                <li className="flex items-center gap-1.5">
+                  <MapPin className="h-4 w-4" aria-hidden />
+                  <span className="sr-only">{t("seller.location")} : </span>
+                  {location}
+                </li>
+              )}
+              {seller.category && (
+                <li>
+                  <Link
+                    to={`/marketplace?category=${seller.category.id}`}
+                    title={t("seller.categoryLink", { name: seller.category.name })}
+                    className="inline-flex rounded-full border bg-muted px-2.5 py-0.5 text-xs font-semibold text-foreground hover:bg-accent"
+                  >
+                    {seller.category.name}
+                  </Link>
+                </li>
+              )}
+              {seller.followers_count != null && (
+                <li className="flex items-center gap-1.5">
+                  <Users className="h-4 w-4" aria-hidden />
+                  {t("seller.followersCount", { count: seller.followers_count })}
+                </li>
+              )}
+              {seller.member_since_year != null && (
+                <li className="flex items-center gap-1.5">
+                  <CalendarDays className="h-4 w-4" aria-hidden />
+                  {t("seller.memberSinceYear", { year: seller.member_since_year })}
+                </li>
+              )}
+            </ul>
           )}
 
           <p className="mt-5 flex items-center gap-2 text-sm font-medium">

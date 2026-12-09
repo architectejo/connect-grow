@@ -30,6 +30,7 @@ from apps.identity.testing import new_org, set_org_status
 PROFILE_KEYS = {
     'context_type', 'context_id', 'display_name', 'photo', 'description', 'org_type', 'verified_claims',
     'verification_summary', 'member_since', 'seller_rating', 'active_offers_count',
+    'city_id', 'commune_id', 'category', 'followers_count', 'member_since_year',
 }
 SENTINEL_NAME_PART = 'Zorglub'
 SENTINEL_PHONE = '+243899887766'
@@ -78,6 +79,51 @@ class ProfileBase(ContextBase):
 
     def get(self, kind, context_id, **extra):
         return self.client.get(profile_url(kind, context_id), **extra)
+
+
+class PublicProfileExtraFieldsTests(ProfileBase):
+    """L1-04-B : ville, commune, catégorie principale, abonnés, année d'inscription ; rien de privé."""
+
+    def test_organization_exposes_location_category_followers(self):
+        from apps.catalog.models import Category, City, Commune
+        from apps.follows.models import Follow
+        from apps.identity.models import OrganizationCategory
+
+        city = City.objects.create(name='Ville test', name_key='ville-test', slug='ville-test')
+        commune = Commune.objects.create(city=city, name='Commune test', name_key='commune-test')
+        category = Category.objects.create(name='Menuiserie', name_key='menuiserie', slug='menuiserie')
+        Organization.objects.filter(pk=self.org.pk).update(city_id=city.pk, commune_id=commune.pk)
+        OrganizationCategory.objects.create(organization=self.org, category_id=category.pk)
+        for _ in range(2):
+            Follow.objects.create(user_id=uuid.uuid4(), context_type='ORGANIZATION', context_id=self.org.pk)
+        data = self.get('organization', self.org.pk).json()
+        self.assertEqual(set(data), PROFILE_KEYS)
+        self.assertEqual(data['city_id'], str(city.pk))
+        self.assertEqual(data['commune_id'], str(commune.pk))
+        self.assertEqual(data['category'], {'id': str(category.pk), 'name': 'Menuiserie', 'slug': 'menuiserie'})
+        self.assertEqual(data['followers_count'], 2)
+        self.assertEqual(data['member_since_year'], self.org.created_at.year)
+
+    def test_personal_account_has_no_optional_fields(self):
+        data = self.get('user', self.seller.pk).json()
+        for key in ('city_id', 'commune_id', 'category', 'followers_count'):
+            self.assertIsNone(data[key], key)
+        self.assertTrue(data['member_since_year'])
+
+    def test_provider_has_followers_count_but_no_location(self):
+        data = self.get('provider', self.profile.pk).json()
+        self.assertEqual(data['followers_count'], 0)
+        self.assertIsNone(data['city_id'])
+
+    def test_no_private_data_leaks(self):
+        for kind, pk in (('user', self.seller.pk), ('provider', self.profile.pk), ('organization', self.org.pk)):
+            body = self.get(kind, pk).content.decode()
+            for secret in (SENTINEL_PHONE, SENTINEL_EMAIL, SENTINEL_NIF, SENTINEL_NAME_PART):
+                self.assertNotIn(secret, body)
+
+    def test_non_public_context_is_still_404(self):
+        suspended = new_org(status='SUSPENDED', name='Orga suspendue', org_type='ONG')
+        self.assertEqual(self.get('organization', suspended.pk).status_code, 404)
 
 
 class PublicProfileTests(ProfileBase):

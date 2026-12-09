@@ -959,6 +959,12 @@ export interface SellerProfileData {
     member_since: string | null;
     seller_rating: RatingSummary;
     active_offers_count: number;
+    /** L1-04-B : `null` quand non applicable (prestataire, compte personnel). */
+    city_id?: Uuid | null;
+    commune_id?: Uuid | null;
+    category?: { id: Uuid; name: string; slug: string } | null;
+    followers_count?: number | null;
+    member_since_year?: number | null;
 }
 
 // --- Page publique d'organisation et suivi (DEMO-A, `docs/specs/DEMO-A-contrat-api.md`) ---

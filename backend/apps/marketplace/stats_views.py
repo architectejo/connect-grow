@@ -3,7 +3,9 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.catalog import services as catalog_services
 from apps.common.throttles import PublicIpThrottle
+from apps.follows import services as follows_services
 from apps.identity import services as identity_services
 from apps.reviews import services as reviews_services
 from apps.visibility import services as visibility_services
@@ -97,8 +99,17 @@ class PublicSellerProfileView(APIView):
         if rating.average is None:
             # Sous le seuil d'affichage, le nombre d'avis n'est pas public non plus (il révélerait « 1 avis »).
             rating = reviews_services.RatingSummary(None, 0)
+        category = None
+        if summary.category_id:
+            info = catalog_services.get_categories_by_ids([summary.category_id]).get(summary.category_id)
+            if info is not None:
+                category = {'id': str(info.id), 'name': info.name, 'slug': info.slug}
+        followers = None
+        if summary.context_type != 'USER':
+            followers = follows_services.followers_count(summary.context_type, summary.context_id)
         data = PublicSellerProfileSerializer(
-            {'summary': summary, 'rating': rating, 'active_offers_count': profile.active_offers_count},
+            {'summary': summary, 'rating': rating, 'active_offers_count': profile.active_offers_count,
+             'category': category, 'followers_count': followers},
             context={'request': request},
         ).data
         response = Response(data)

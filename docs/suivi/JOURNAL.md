@@ -332,3 +332,9 @@ Développeurs seuls (relecture, audit, recette et design formel reportés après
 - **F3** : section « Fermer mon compte » (blocages) ; la fermeture elle-même passe par le support, aucun endpoint de fermeture en V1 à ce stade.
 - **L1-12-OG** : pages `GET /api/v1/share/<kind>/<id>/` avec balises Open Graph ; le bouton « Partager » copie cette URL (offres, vendeurs, organisations ; événements/emplois/campagnes sans bouton). HTTPS et réglage Nginx requis en production.
 - **À trancher avec le client** : horaires et zone de service (aucun champ), ville du prestataire, TROC-01, fermeture de compte en libre-service.
+
+## 09/12/2026 (fin) — Passage de démonstration sur serveur réel
+
+- Base temporaire (migrate, `setup_roles`, `seed_demo`) et `runserver` réel : 33 appels publics, connectés et d'organisation. Tous répondent comme attendu : 200 sur les listes, pages publiques, badges, notifications, push, consentement géo, blocages de suppression, connexion Facebook, historique KYB et support ; 403 pour le personnel sur le back-office (compte non habilité) ; 404 neutre sur un aperçu de partage inconnu ; 403 `geo_consent_required` sans consentement.
+- Suites complètes : backend 3149 tests (1 échec de `Retry-After` corrigé, fichier relancé OK), front 1849/1851 puis les 2 échecs i18n corrigés (46 tests ciblés OK).
+- Non fait : parcours dans un navigateur réel (interface), à faire par un humain avant la démo ; relectures, audits et recettes après la démo.

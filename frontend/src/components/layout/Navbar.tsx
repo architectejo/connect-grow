@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Briefcase, Building2, CalendarDays, ChevronDown, FileText, HeartHandshake, Heart, Layers, LayoutDashboard, LogOut, Menu, MessageSquare, Plus, Settings, ShoppingBag, Trash2, Users } from "lucide-react";
+import { Briefcase, Building2, CalendarDays, ChevronDown, FileText, HeartHandshake, Heart, Layers, LayoutDashboard, LifeBuoy, LogOut, Menu, MessageSquare, Plus, Settings, ShoppingBag, Trash2, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -179,6 +179,11 @@ const Navbar = () => {
                   <DropdownMenuItem asChild className="gap-2 rounded-lg py-2">
                     <Link to="/settings">
                       <Settings className="h-4 w-4" /> {t("nav.settings")}
+                    </Link>
+                  </DropdownMenuItem>
+                  <DropdownMenuItem asChild className="gap-2 rounded-lg py-2">
+                    <Link to="/aide">
+                      <LifeBuoy className="h-4 w-4" /> {t("nav.help")}
                     </Link>
                   </DropdownMenuItem>
                   <DropdownMenuItem asChild className="gap-2 rounded-lg py-2">

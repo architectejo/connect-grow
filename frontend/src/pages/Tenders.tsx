@@ -1,10 +1,11 @@
 import { useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { FileText, ListChecks, Loader2 } from "lucide-react";
 import type { TenderFilters } from "@/api/types";
 import { EmptyState, ErrorState, PageHeader } from "@/components/common";
 import { AppShell } from "@/components/layout/AppShell";
+import { OrganizationFilterBanner } from "@/components/organization-page/OrganizationFilterBanner";
 import { TenderCardItem } from "@/components/tenders/TenderCardItem";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -13,6 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCategories, useCities } from "@/hooks/use-marketplace";
 import { useTenders } from "@/hooks/use-tenders";
+import { organizationFromSearch } from "@/lib/organization-filter";
 import { cn } from "@/lib/utils";
 
 const ALL = "all";
@@ -23,10 +25,12 @@ const Tenders = () => {
   const { isAuthenticated } = useAuth();
   const { data: cities = [] } = useCities();
   const { data: categories = [] } = useCategories();
+  const [searchParams] = useSearchParams();
+  const organization = organizationFromSearch(searchParams);
   const [city, setCity] = useState("");
   const [category, setCategory] = useState("");
   const [includeClosed, setIncludeClosed] = useState(false);
-  const filters: TenderFilters = { city_id: city, category_id: category, include_closed: includeClosed ? "true" : "" };
+  const filters: TenderFilters = { city_id: city, category_id: category, include_closed: includeClosed ? "true" : "", organization };
   const list = useTenders(filters);
   const hasFilter = !!city || !!category;
 
@@ -47,6 +51,7 @@ const Tenders = () => {
         }
       />
 
+      <OrganizationFilterBanner organization={organization} />
       <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end">
         <div className="space-y-1.5 sm:w-56">
           <Label htmlFor="tenders-city" className="text-sm font-semibold">

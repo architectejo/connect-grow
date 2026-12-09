@@ -18,6 +18,7 @@ import {
 import { AboutTab } from "@/components/organization-page/AboutTab";
 import { DiscoverLinks } from "@/components/organization-page/DiscoverLinks";
 import { FollowButton } from "@/components/organization-page/FollowButton";
+import { OrganizationCampaigns, OrganizationEvents, OrganizationJobs, OrganizationTenders } from "@/components/organization-page/OrganizationPublications";
 import { PostsTab } from "@/components/organization-page/PostsTab";
 import { ReviewsTab } from "@/components/organization-page/ReviewsTab";
 import { Button } from "@/components/ui/button";
@@ -183,6 +184,10 @@ const OrganizationPublicPage = () => {
         <TabsList aria-label={t("orgPage.tabsLabel")} className="w-full justify-start overflow-x-auto sm:w-auto">
           <TabsTrigger value="posts">{t("orgPage.tabs.posts")}</TabsTrigger>
           <TabsTrigger value="offers">{t("orgPage.tabs.offers")}</TabsTrigger>
+          <TabsTrigger value="events">{t("orgPage.tabs.events")}</TabsTrigger>
+          <TabsTrigger value="campaigns">{t("orgPage.tabs.campaigns")}</TabsTrigger>
+          <TabsTrigger value="jobs">{t("orgPage.tabs.jobs")}</TabsTrigger>
+          <TabsTrigger value="tenders">{t("orgPage.tabs.tenders")}</TabsTrigger>
           <TabsTrigger value="reviews">{t("orgPage.tabs.reviews")}</TabsTrigger>
           <TabsTrigger value="about">{t("orgPage.tabs.about")}</TabsTrigger>
         </TabsList>
@@ -191,6 +196,18 @@ const OrganizationPublicPage = () => {
         </TabsContent>
         <TabsContent value="offers" className="mt-4">
           <OffersTab orgId={org.context_id} />
+        </TabsContent>
+        <TabsContent value="events" className="mt-4">
+          {tab === "events" && <OrganizationEvents orgId={org.context_id} />}
+        </TabsContent>
+        <TabsContent value="campaigns" className="mt-4">
+          {tab === "campaigns" && <OrganizationCampaigns orgId={org.context_id} />}
+        </TabsContent>
+        <TabsContent value="jobs" className="mt-4">
+          {tab === "jobs" && <OrganizationJobs orgId={org.context_id} />}
+        </TabsContent>
+        <TabsContent value="tenders" className="mt-4">
+          {tab === "tenders" && <OrganizationTenders orgId={org.context_id} />}
         </TabsContent>
         <TabsContent value="reviews" className="mt-4">
           <ReviewsTab orgId={org.context_id} />

@@ -91,6 +91,13 @@ const MySubscriptions = lazy(() => import("./pages/MySubscriptions.tsx"));
 const SubscriptionDetail = lazy(() => import("./pages/SubscriptionDetail.tsx"));
 const SubscriptionsManage = lazy(() => import("./pages/SubscriptionsManage.tsx"));
 const ServicePlanEditor = lazy(() => import("./pages/ServicePlanEditor.tsx"));
+// Aide et support (L1-21)
+const Help = lazy(() => import("./pages/Help.tsx"));
+const HelpArticle = lazy(() => import("./pages/HelpArticle.tsx"));
+const SupportContact = lazy(() => import("./pages/SupportContact.tsx"));
+const SupportTickets = lazy(() => import("./pages/SupportTickets.tsx"));
+const SupportTicketDetail = lazy(() => import("./pages/SupportTicketDetail.tsx"));
+const SupportGuestTicket = lazy(() => import("./pages/SupportGuestTicket.tsx"));
 // Galerie des composants, disponible uniquement en développement
 const DesignSystem = import.meta.env.DEV ? lazy(() => import("./pages/DesignSystem.tsx")) : null;
 
@@ -258,6 +265,12 @@ const App = () => {
                   {/* Publique, hors RequireAuth : le jeton est dans le fragment (#token=), jamais dans le chemin */}
                   <Route path="/organization-invitation" element={<OrganizationInvitation />} />
                   <Route path="/profile" element={<Navigate to="/settings" replace />} />
+                  <Route path="/aide" element={<Help />} />
+                  <Route path="/aide/contact" element={<SupportContact />} />
+                  <Route path="/aide/demandes" element={<SupportTickets />} />
+                  <Route path="/aide/demandes/:id" element={<SupportTicketDetail />} />
+                  <Route path="/aide/suivi/:id" element={<SupportGuestTicket />} />
+                  <Route path="/aide/:slug" element={<HelpArticle />} />
                   <Route path="/messages" element={<Messages />} />
                   {DesignSystem && <Route path="/design" element={<DesignSystem />} />}
                   <Route path="*" element={<NotFound />} />

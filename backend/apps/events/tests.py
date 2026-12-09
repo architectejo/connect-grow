@@ -476,3 +476,14 @@ class QrPayloadSerialisationTests(EventsBase):
         output = io.StringIO()
         call_command('expire_ticket_orders', stdout=output)
         self.assertIn('Commandes expirées : 0', output.getvalue())
+
+
+class OrganizationFilterTests(EventsBase):
+    def test_organization_filter_scopes_and_validates(self):
+        event = self.create_event()
+        self.create_event(published=False, title='Brouillon')
+        url = reverse('events-list')
+        rows = self.anon.get(url, {'organization': str(self.org.pk)}).json()['results']
+        self.assertEqual([r['id'] for r in rows], [str(event.pk)])
+        self.assertEqual(self.anon.get(url, {'organization': str(self.fan.pk)}).json()['count'], 0)
+        self.assertEqual(self.anon.get(url, {'organization': 'oups'}).status_code, 400)

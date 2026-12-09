@@ -50,6 +50,9 @@ def exception_handler(exc, context):
     data = response.data
     if isinstance(exc, Throttled) and isinstance(data, dict):
         data['detail'] = throttled_message(exc.wait)
+        if exc.wait:
+            # C0-429 : la durée exacte de la fenêtre n'est pas divulguée (arrondie à la minute supérieure).
+            response['Retry-After'] = str(throttled_retry_after(exc.wait))
     if isinstance(data, dict) and 'detail' in data and 'code' not in data:
         code = _code_of(exc)
         if code:
@@ -60,12 +63,18 @@ def exception_handler(exc, context):
     return response
 
 
-def throttled_message(wait):
-    """Message français d'une requête ralentie ; le délai « N seconde(s) » reste lisible par le front."""
-    if not wait:
-        return "Requête ralentie. Réessayez dans quelques instants."
+RETRY_AFTER_STEP_SECONDS = 60
+
+
+def throttled_retry_after(wait):
+    """Délai annoncé en en-tête `Retry-After` : arrondi à la minute supérieure, jamais la durée exacte."""
     seconds = int(math.ceil(wait))
-    return f"Requête ralentie. Réessayez dans {seconds} seconde{'s' if seconds > 1 else ''}."
+    return max(1, -(-seconds // RETRY_AFTER_STEP_SECONDS)) * RETRY_AFTER_STEP_SECONDS
+
+
+def throttled_message(wait=None):
+    """Message français générique d'une requête ralentie : aucune durée n'est citée (C0-429, contrat §7.5)."""
+    return "Requête ralentie. Réessayez dans quelques instants."
 
 
 def _code_of(exc):

@@ -317,3 +317,11 @@ Développeurs seuls (relecture, audit, recette et design formel reportés après
 - **L1-15** (dev-backend, dev-frontend) : interrupteurs de fonctionnalités (middleware central, 403 `feature_disabled`), tableau finance et exports CSV, step-up OTP du personnel ; pages `/admin/features` et `/admin/finance`.
 - **Vérifié** : lots backend verts (504 puis 898 tests), `makemigrations --check` propre, lint 0 erreur, build OK.
 - **Points ouverts** : SMS réel pour le step-up, droits du personnel non exposés au front, pas de relecture ni audit (géolocalisation, push, KYB, Facebook, step-up, middleware d'interrupteurs) avant la démo, durées et textes de portée à valider par le client.
+
+## 09/12/2026 — Aide et Support, filtre par organisation, correctif 429
+
+- **L1-21** (dev-backend, dev-frontend) : app `support` (centre d'aide modifiable en admin, demandes de support connecté ou visiteur avec jeton, groupe « Support », notifications), pages `/aide`.
+- **DEMO-3** (dev-backend, dev-frontend) : `?organization=` sur événements, campagnes, emplois, appels d'offres ; onglets sur la page publique d'une organisation.
+- **C0-429** : plus aucune durée dans le corps des 429, `Retry-After` arrondi à la minute.
+- **Vérifié** : lot backend 582 tests OK, `makemigrations --check` propre, lint 0 erreur, build OK.
+- **Points ouverts** : aucun e-mail de support (jeton visiteur à conserver), corps d'article en texte brut, relecture/audit après la démo.

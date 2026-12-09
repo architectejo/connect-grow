@@ -123,7 +123,7 @@ class PublicOfferListView(PublicView):
         params = request.query_params
         queryset = services.public_offers(
             search=params.get('search'), contract_type=params.get('contract_type'), city_id=params.get('city_id'),
-            organization_id=params.get('organization_id'),
+            organization_id=params.get('organization') or params.get('organization_id'),
         )
         return _paginated(self, request, queryset, lambda page: serialize_offers(request, page))
 

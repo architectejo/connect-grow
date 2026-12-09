@@ -66,6 +66,15 @@ EXPECTED_PUBLIC = {
     ('get', 'api/v1/campaigns/<pk>/'),
     ('get', 'api/v1/subscriptions/plans/'),
     ('get', 'api/v1/subscriptions/plans/<pk>/'),
+    # Aide et support (L1-21) : centre d'aide en lecture, ouverture d'une demande (visiteur avec e-mail, anti-abus) et suivi
+    # d'une demande de visiteur par jeton secret.
+    ('get', 'api/v1/support/config/'),
+    ('get', 'api/v1/support/help/categories/'),
+    ('get', 'api/v1/support/help/articles/'),
+    ('get', 'api/v1/support/help/articles/<slug>/'),
+    ('post', 'api/v1/support/tickets/'),
+    ('get', 'api/v1/support/tickets/guest/<ticket_id>/'),
+    ('post', 'api/v1/support/tickets/guest/<ticket_id>/messages/'),
     # Notifications (L1-08) : clé publique VAPID ; désabonnement du résumé par jeton signé (GET lien du courriel, POST one-click).
     ('get', 'api/v1/interactions/push/vapid-key/'),
     ('get', 'api/v1/interactions/digest/unsubscribe/'),
@@ -180,7 +189,7 @@ class PermissionDefaultsTests(TestCase):
 # doit être ajouté ici ; `test_every_installed_domain_is_covered` le rappelle.
 ALL_DOMAINS = {'catalog', 'identity', 'marketplace', 'visibility', 'reviews', 'messaging', 'notifications',
                'moderation', 'payments', 'platform_core', 'follows', 'events',
-               'jobs', 'tenders', 'campaigns', 'subscriptions', 'geo', 'social'}
+               'jobs', 'tenders', 'campaigns', 'subscriptions', 'geo', 'social', 'support'}
 DECOUPLED_APPS = tuple(sorted(ALL_DOMAINS))
 APPS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 

@@ -1,12 +1,15 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { HeartHandshake, Loader2 } from "lucide-react";
 import { EmptyState, ErrorState, PageHeader } from "@/components/common";
 import { CampaignCardItem } from "@/components/giving/CampaignCardItem";
 import { AppShell } from "@/components/layout/AppShell";
+import { OrganizationFilterBanner } from "@/components/organization-page/OrganizationFilterBanner";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useCampaigns } from "@/hooks/use-campaigns";
+import { organizationFromSearch } from "@/lib/organization-filter";
 import { cn } from "@/lib/utils";
 
 const FILTERS = ["active", "closed"] as const;
@@ -14,13 +17,16 @@ const FILTERS = ["active", "closed"] as const;
 /** Liste publique des campagnes ONG : titre, ONG, jauge de collecte, jours restants. Aucun donateur n'y figure. */
 const Campaigns = () => {
   const { t } = useTranslation();
+  const [searchParams] = useSearchParams();
+  const organization = organizationFromSearch(searchParams);
   const [status, setStatus] = useState<(typeof FILTERS)[number]>("active");
-  const { data, isLoading, isError, isFetching, refetch, hasNextPage, fetchNextPage, isFetchingNextPage } = useCampaigns(status);
+  const { data, isLoading, isError, isFetching, refetch, hasNextPage, fetchNextPage, isFetchingNextPage } = useCampaigns(status, organization);
   const campaigns = data?.campaigns ?? [];
 
   return (
     <AppShell>
       <PageHeader eyebrow={t("campaigns.eyebrow")} title={t("campaigns.title")} description={t("campaigns.description")} />
+      <OrganizationFilterBanner organization={organization} />
       <div role="group" aria-label={t("campaigns.filter.label")} className="mb-6 flex flex-wrap gap-2">
         {FILTERS.map((value) => (
           <button

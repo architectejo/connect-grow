@@ -133,6 +133,9 @@ _TYPES = (
     EventType('campaigns.donation_confirmed', no_subscriber=True),
     EventType('subscriptions.subscription_activated', no_subscriber=True),
     EventType('subscriptions.renewal_reminder_due'),
+    # L1-21 : réponse du support ou changement de statut d'une demande ; UUID et codes seulement (jamais le texte).
+    # Abonné : `support.notify_requester`.
+    EventType('support.ticket_updated'),
 )
 
 EVENT_TYPES = {t.name: t for t in _TYPES}

@@ -495,3 +495,14 @@ class RefundAndCronTests(CampaignsBase):
         Donation.objects.filter(pk=response.json()['id']).update(status=Donation.CANCELLED, status_reason='payment_closed')
         self.deliver_all()
         self.assertEqual(Donation.objects.get().status, Donation.CONFIRMED)
+
+
+class OrganizationFilterTests(CampaignsBase):
+    def test_organization_filter_scopes_and_validates(self):
+        campaign = self.create_campaign()
+        self.create_campaign(published=False, title='Brouillon')
+        url = reverse('campaigns-list')
+        rows = self.anon.get(url, {'organization': str(self.ngo.pk)}).json()['results']
+        self.assertEqual([r['id'] for r in rows], [str(campaign.pk)])
+        self.assertEqual(self.anon.get(url, {'organization': str(self.donor.pk)}).json()['count'], 0)
+        self.assertEqual(self.anon.get(url, {'organization': 'oups'}).status_code, 400)

@@ -604,8 +604,8 @@ class BurstThrottleTests(Base):
         refused = codes[2]
         self.assertTrue(refused.has_header('Retry-After'))
         self.assertEqual(refused.json()['code'], 'throttled')
-        # Le quota n'est jamais cité : hors du délai d'attente (« N seconde(s) »), aucun chiffre.
-        self.assertIsNone(re.search(r'\d', re.sub(r'\d+ secondes?', '', refused.json()['detail'])))
+        # Ni le quota ni la durée de la fenêtre ne sont cités (C0-429) : aucun chiffre.
+        self.assertIsNone(re.search(r'\d', refused.json()['detail']))
         # Les lectures ne sont pas comptées.
         self.assertEqual(self.client.get(ORGS).status_code, 200)
 

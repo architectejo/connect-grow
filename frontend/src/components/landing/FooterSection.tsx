@@ -19,6 +19,7 @@ const columns: { titleKey: string; links: FooterLink[] }[] = [
     links: [
       { labelKey: "landing.footer.howItWorks", to: "/#comment-ca-marche" },
       { labelKey: "landing.footer.whyTrust", to: "/#confiance" },
+      { labelKey: "help.footerLink", to: "/aide" },
     ],
   },
 ];

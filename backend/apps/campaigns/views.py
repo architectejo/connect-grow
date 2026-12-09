@@ -81,7 +81,9 @@ class CampaignListView(_PublicView):
             queryset = queryset.filter(status=Campaign.CLOSED).order_by('-closed_at', 'id')
         if params.get('organization'):
             organization = parse_uuid(params['organization'])
-            queryset = queryset.filter(organization_id=organization) if organization else queryset.none()
+            if organization is None:
+                raise CodedAPIException({'organization': ["Identifiant invalide."]}, 'invalid', 400)
+            queryset = queryset.filter(organization_id=organization)
         return _page(self, queryset, _cards(request))
 
 

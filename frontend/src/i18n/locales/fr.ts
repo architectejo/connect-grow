@@ -7,6 +7,7 @@ import { nameChange } from "./fr-name-change";
 import { pushSettings } from "./fr-push";
 import { backoffice } from "./fr-backoffice";
 import { social } from "./fr-social";
+import { help, support } from "./fr-support";
 
 import { jobs, recruitment, tenders } from "./fr-recruitment";
 
@@ -37,6 +38,7 @@ const fr = {
     myProfile: "Mon profil",
     favorites: "Favoris",
     settings: "Paramètres",
+    help: "Aide",
     trash: "Corbeille",
     login: "Se connecter",
     register: "Créer un compte",
@@ -1663,6 +1665,12 @@ const fr = {
     moreAria_one: "et {{count}} autre mention de vérification",
     moreAria_other: "et {{count}} autres mentions de vérification",
   },
+  orgFilter: {
+    label: "Filtré sur : {{name}}",
+    labelUnknown: "Filtré sur une organisation",
+    remove: "Retirer le filtre",
+    invalid: "Ce filtre d'organisation n'est pas valide.",
+  },
   orgPage: {
     notFound: "Cette page n'existe pas ou n'est plus visible.",
     seeDirectory: "Voir les organisations",
@@ -1696,6 +1704,18 @@ const fr = {
       offers: "Offres",
       reviews: "Avis",
       about: "À propos",
+      events: "Événements",
+      campaigns: "Campagnes",
+      jobs: "Emplois",
+      tenders: "Appels d'offres",
+    },
+    publications: {
+      eventsEmpty: "Aucun événement à venir pour cette organisation.",
+      campaignsEmpty: "Aucune campagne en cours pour cette organisation.",
+      jobsEmpty: "Aucune offre d'emploi ouverte pour cette organisation.",
+      tendersEmpty: "Aucun appel d'offres ouvert pour cette organisation.",
+      invalidFilter: "Cette organisation n'est pas valide.",
+      loadMore: "Voir plus",
     },
     posts: {
       title: "Publications",
@@ -2720,6 +2740,8 @@ const fr = {
   pushSettings,
   social,
   backoffice,
+  help,
+  support,
 };
 
 export default fr;

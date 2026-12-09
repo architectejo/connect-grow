@@ -133,7 +133,7 @@ class PublicTenderListView(PublicView):
         params = request.query_params
         queryset = services.public_tenders(
             search=params.get('search'), category_id=params.get('category_id'), city_id=params.get('city_id'),
-            organization_id=params.get('organization_id'),
+            organization_id=params.get('organization') or params.get('organization_id'),
             include_closed=params.get('include_closed', '').lower() == 'true',
         )
         return _paginated(self, request, queryset, lambda page: serialize_tenders(request, page))

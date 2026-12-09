@@ -278,3 +278,22 @@ class DemoSeedTests(APITestCase):
         run()
         self.assertEqual(counts, (JobOffer.objects.count(), JobApplication.objects.count(), Tender.objects.count(),
                                   TenderSubmission.objects.count()))
+
+
+class OrganizationFilterTests(Base):
+    def test_organization_filter_scopes_and_validates(self):
+        draft_like = Tender.objects.create(
+            organization_id=self.org.pk, reference='AO-ANN', title='Annulé', description='x',
+            closes_at=timezone.now() + timedelta(days=3), status=Tender.STATUS_CANCELLED,
+        )
+        other = Tender.objects.create(
+            organization_id=self.bidder_org.pk, reference='AO-2', title='Autre', description='x',
+            closes_at=timezone.now() + timedelta(days=3),
+        )
+        url = reverse('tender_list')
+        ids = [r['id'] for r in self.anon.get(url, {'organization': str(self.org.pk)}).json()['results']]
+        self.assertEqual(ids, [str(self.tender.pk)])
+        self.assertNotIn(str(draft_like.pk), ids)
+        ids = [r['id'] for r in self.anon.get(url, {'organization': str(self.bidder_org.pk)}).json()['results']]
+        self.assertEqual(ids, [str(other.pk)])
+        self.assertEqual(self.anon.get(url, {'organization': 'oups'}).status_code, 400)

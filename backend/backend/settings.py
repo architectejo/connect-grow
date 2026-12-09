@@ -89,6 +89,7 @@ INSTALLED_APPS = [
     'apps.campaigns',
     'apps.subscriptions',
     'apps.social',
+    'apps.support',
 ]
 
 MIDDLEWARE = [

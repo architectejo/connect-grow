@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Briefcase, ListChecks, Loader2 } from "lucide-react";
 import type { ContractType, JobFilters } from "@/api/types";
 import { EmptyState, ErrorState, PageHeader } from "@/components/common";
+import { OrganizationFilterBanner } from "@/components/organization-page/OrganizationFilterBanner";
 import { JobCard } from "@/components/jobs/JobCard";
 import { AppShell } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
@@ -13,6 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/contexts/AuthContext";
 import { useJobOffers } from "@/hooks/use-jobs";
 import { useCities } from "@/hooks/use-marketplace";
+import { organizationFromSearch } from "@/lib/organization-filter";
 import { CONTRACT_TYPES } from "@/lib/recruitment";
 
 const ALL = "all";
@@ -26,7 +28,7 @@ const Jobs = () => {
   const [contract, setContract] = useState<ContractType | "">("");
   // Filtre par organisation, posé par les liens de la page publique d'une organisation
   const [searchParams] = useSearchParams();
-  const filters: JobFilters = { city_id: city, contract_type: contract, organization_id: searchParams.get("organization_id") ?? "" };
+  const filters: JobFilters = { city_id: city, contract_type: contract, organization: organizationFromSearch(searchParams) };
   const list = useJobOffers(filters);
   const hasFilter = !!city || !!contract;
 
@@ -47,6 +49,7 @@ const Jobs = () => {
         }
       />
 
+      <OrganizationFilterBanner organization={filters.organization ?? ""} />
       <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end">
         <div className="space-y-1.5 sm:w-56">
           <Label htmlFor="jobs-city" className="text-sm font-semibold">

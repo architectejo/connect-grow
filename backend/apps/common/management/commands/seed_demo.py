@@ -140,9 +140,38 @@ class Command(BaseCommand):
             demo_recruitment.seed(users, organizations, {s['key']: users[s['owner']] for s in data.ORGANIZATIONS}, self.warnings.append)
             from apps.common import demo_giving  # DEMO-H : campagnes ONG, dons et abonnements
             self.giving = demo_giving.seed(users, organizations, sellers, _picture, _drain_outbox, self.warnings.append)
+        self._help_center()
         _drain_outbox()
         marketplace_services.refresh_all_scores()
         self._report(users, organizations, offers, password)
+
+    def _help_center(self):
+        """L1-21 : quelques articles d'aide (modifiables en back-office). Idempotent."""
+        from apps.support.models import HelpArticle, HelpCategory
+
+        content = {
+            ('demarrer', "Démarrer", 1): [
+                ('creer-un-compte', "Comment créer un compte ?", "Un seul compte, plusieurs contextes.",
+                 "Inscrivez-vous avec votre téléphone ou votre e-mail, puis confirmez le code reçu. Vous pourrez ensuite "
+                 "ajouter un profil prestataire ou créer une organisation depuis les paramètres.", True),
+                ('mot-de-passe-oublie', "J'ai oublié mon mot de passe", "Réinitialisez-le avec un code.",
+                 "Utilisez « Mot de passe oublié » sur la page de connexion. Le support ne vous demandera jamais votre mot de passe.", True),
+            ],
+            ('verification', "Vérification et badges", 2): [
+                ('verification-badge', "Que signifie un badge de vérification ?", "Un badge dit ce qui a été vérifié.",
+                 "Chaque badge indique précisément l'élément contrôlé. La vérification ne s'achète pas et n'est pas une garantie de qualité.", True),
+            ],
+            ('promotion', "Promotion et paiements", 3): [
+                ('contenu-sponsorise', "Pourquoi « Sponsorisé » ?", "Les contenus promus sont toujours signalés.",
+                 "Une promotion est payante, libellée « Sponsorisé » et séparée du classement organique.", False),
+            ],
+        }
+        for (slug, name, position), articles in content.items():
+            category, _ = HelpCategory.objects.get_or_create(slug=slug, defaults={'name': name, 'position': position})
+            for index, (a_slug, title, summary, body, faq) in enumerate(articles):
+                HelpArticle.objects.get_or_create(slug=a_slug, defaults={
+                    'category': category, 'title': title, 'summary': summary, 'body': body, 'is_faq': faq,
+                    'is_published': True, 'position': index})
 
     # --- Référentiels -------------------------------------------------------------------------------
 

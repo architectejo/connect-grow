@@ -1312,6 +1312,8 @@ export interface EventFilters {
     month?: string;
     when?: "upcoming" | "past";
     free?: "true" | "false" | "";
+    /** Organisation organisatrice (DEMO-3) : 400 si ce n'est pas un UUID. */
+    organization?: Uuid | "";
 }
 
 export interface EventFormValues {
@@ -1412,6 +1414,8 @@ export interface JobFilters {
   contract_type?: ContractType | "";
   city_id?: Uuid | "";
   organization_id?: Uuid | "";
+  /** Filtre par organisation émettrice (DEMO-3) ; `organization_id` reste accepté. */
+  organization?: Uuid | "";
 }
 /** Ma candidature (jamais de téléphone ni d'e-mail). */
 export interface MyJobApplication {
@@ -1480,6 +1484,8 @@ export interface TenderFilters {
   category_id?: Uuid | "";
   city_id?: Uuid | "";
   include_closed?: "true" | "";
+  /** Filtre par organisation émettrice (DEMO-3). */
+  organization?: Uuid | "";
 }
 /** Accusé de réception d'une soumission (au nom du soumissionnaire). */
 export interface TenderSubmission {
@@ -1923,4 +1929,67 @@ export interface FinanceDashboard {
     webhook_outcomes?: Record<string, number>;
     last_runs?: unknown;
   };
+}
+
+// Aide et support (L1-21, contrat docs/specs/L1-21-contrat-api.md)
+export type SupportTicketCategory = "ACCOUNT" | "ORGANIZATION" | "VERIFICATION" | "PAYMENT" | "TECHNICAL" | "OTHER";
+export type SupportTicketStatus = "OPEN" | "IN_PROGRESS" | "RESOLVED" | "CLOSED";
+
+export interface SupportConfig {
+    ticket_categories: { code: SupportTicketCategory; label: string }[];
+    safety_notice: string;
+    message_max_length: number;
+}
+
+export interface HelpCategory {
+    slug: string;
+    name: string;
+    article_count: number;
+}
+
+export interface HelpArticleSummary {
+    slug: string;
+    title: string;
+    summary: string;
+    is_faq: boolean;
+    category: { slug: string; name: string };
+}
+
+export interface HelpArticleDetail extends HelpArticleSummary {
+    body: string;
+    updated_at: string;
+}
+
+export interface SupportMessage {
+    id: Uuid;
+    from_staff: boolean;
+    body: string;
+    created_at: string;
+}
+
+export interface SupportTicketSummary {
+    id: Uuid;
+    reference: string;
+    subject: string;
+    category: SupportTicketCategory;
+    status: SupportTicketStatus;
+    last_activity_at: string;
+    created_at: string;
+}
+
+export interface SupportTicket extends SupportTicketSummary {
+    context?: string;
+    error_reference?: string;
+    messages: SupportMessage[];
+    /** Visiteur seulement, à la création : affiché une seule fois. */
+    access_token?: string;
+}
+
+export interface SupportTicketInput {
+    subject: string;
+    category: SupportTicketCategory;
+    body: string;
+    context?: string;
+    error_reference?: string;
+    email?: string;
 }

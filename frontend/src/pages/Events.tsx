@@ -1,10 +1,11 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { CalendarDays, List, Loader2, Ticket } from "lucide-react";
 import type { City, EventFilters } from "@/api/types";
 import { EmptyState, ErrorState, PageHeader } from "@/components/common";
 import { EventCardItem } from "@/components/events/EventCardItem";
+import { OrganizationFilterBanner } from "@/components/organization-page/OrganizationFilterBanner";
 import { MonthCalendar } from "@/components/events/MonthCalendar";
 import { AppShell } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useEventCalendar, useEvents } from "@/hooks/use-events";
 import { useCities } from "@/hooks/use-marketplace";
 import { currentMonth, formatDayLabel, groupByDay } from "@/lib/events";
+import { isUuid, organizationFromSearch } from "@/lib/organization-filter";
 import { cn } from "@/lib/utils";
 
 const ALL = "all";
@@ -53,7 +55,11 @@ const Events = () => {
   const { t } = useTranslation();
   const { isAuthenticated } = useAuth();
   const { data: cities = [] } = useCities();
-  const [view, setView] = useState<View>("list");
+  const [searchParams] = useSearchParams();
+  // Filtre posé par la page publique d'une organisation ; le calendrier n'est pas filtrable : on reste en liste
+  const organization = organizationFromSearch(searchParams);
+  const [chosenView, setView] = useState<View>("list");
+  const view: View = organization ? "list" : chosenView;
   const [city, setCity] = useState("");
   const [commune, setCommune] = useState("");
   const [freeOnly, setFreeOnly] = useState(false);
@@ -67,10 +73,10 @@ const Events = () => {
   const free = freeOnly ? "true" : "";
 
   const filters = useMemo<EventFilters>(
-    () => ({ city: activeCity, commune, free, when: past ? "past" : "upcoming" }),
-    [activeCity, commune, free, past],
+    () => ({ city: activeCity, commune, free, when: past ? "past" : "upcoming", organization }),
+    [activeCity, commune, free, past, organization],
   );
-  const list = useEvents(filters, view === "list");
+  const list = useEvents(filters, view === "list" && (!organization || isUuid(organization)));
   const calendar = useEventCalendar({ city: view === "calendar" ? activeCity : "", month, commune, free });
 
   const counts = useMemo(
@@ -102,7 +108,9 @@ const Events = () => {
         }
       />
 
+      <OrganizationFilterBanner organization={organization} />
       <div className="mb-6 space-y-4">
+        {!organization && (
         <div role="group" aria-label={t("events.view.label")} className="flex flex-wrap gap-2">
           <Chip selected={view === "list"} onClick={() => setView("list")}>
             {t("events.view.list")}
@@ -111,6 +119,7 @@ const Events = () => {
             {t("events.view.calendar")}
           </Chip>
         </div>
+        )}
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
           <div className="space-y-1.5 sm:w-56">

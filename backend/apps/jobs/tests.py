@@ -212,3 +212,16 @@ class ApplicationTests(Base):
             services.purge_account(self.candidate.pk)
         self.assertFalse(JobApplication.objects.exists())
         self.assertFalse(os.path.exists(path))
+
+
+class OrganizationFilterTests(Base):
+    def test_organization_filter_scopes_and_validates(self):
+        mine = self.offer()
+        self.offer(title='Brouillon', status='DRAFT')
+        other = self.offer(organization_id=self.other_org.pk, title='Autre offre')
+        url = reverse('job_offer_list')
+        rows = self.anon.get(url, {'organization': str(self.org.pk)}).json()['results']
+        self.assertEqual([r['id'] for r in rows], [str(mine.pk)])
+        rows = self.anon.get(url, {'organization': str(self.other_org.pk)}).json()['results']
+        self.assertEqual([r['id'] for r in rows], [str(other.pk)])
+        self.assertEqual(self.anon.get(url, {'organization': 'pas-un-uuid'}).status_code, 400)

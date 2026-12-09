@@ -7,6 +7,7 @@ from rest_framework.parsers import JSONParser
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.common.contexts import CONTEXT_ORGANIZATION
 from apps.common.exception_handler import CodedAPIException
 from apps.common.pagination import StandardPagination
 from apps.common.utils import parse_uuid
@@ -76,6 +77,11 @@ class EventListView(_PublicView):
             queryset = queryset.filter(ends_at__lte=timezone.now()).order_by('-starts_at', 'id')
         else:
             queryset = queryset.filter(ends_at__gt=timezone.now()).order_by('starts_at', 'id')
+        if params.get('organization'):
+            organization = parse_uuid(params['organization'])
+            if organization is None:
+                raise CodedAPIException({'organization': ["Identifiant invalide."]}, 'invalid', 400)
+            queryset = queryset.filter(organizer_context_type=CONTEXT_ORGANIZATION, organizer_context_id=organization)
         organizer_type, organizer_id = params.get('organizer_type'), params.get('organizer_id')
         if organizer_type or organizer_id:
             parsed = parse_uuid(organizer_id)

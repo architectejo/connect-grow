@@ -80,6 +80,15 @@ VERIFICATION_PERMISSIONS = {
     'identity.identitysettings': ['view', '=change_creation_review_settings'],
 }
 
+# Personnel du support (L1-21) : répond aux demandes, change leur statut et édite le centre d'aide. Aucun accès aux
+# comptes, pièces d'identité ni messages privés.
+SUPPORT_PERMISSIONS = {
+    'support.supportticket': ['view', 'change'],
+    'support.supportmessage': ['view', 'add'],
+    'support.helparticle': ['view', 'add', 'change', 'delete'],
+    'support.helpcategory': ['view', 'add', 'change', 'delete'],
+}
+
 
 def _permissions_for(spec):
     permissions = []
@@ -114,6 +123,9 @@ class Command(BaseCommand):
         finance_perms = _permissions_for(FINANCE_PERMISSIONS)
         finance_group, _ = Group.objects.get_or_create(name='Finance')
         finance_group.permissions.set(finance_perms)
+
+        support_group, _ = Group.objects.get_or_create(name='Support')
+        support_group.permissions.set(_permissions_for(SUPPORT_PERMISSIONS))
 
         if options['verbosity'] > 0:
             self.stdout.write(self.style.SUCCESS(

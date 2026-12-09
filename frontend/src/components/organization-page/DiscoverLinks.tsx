@@ -17,16 +17,16 @@ interface DiscoverLinksProps {
 export function DiscoverLinks({ orgId, orgType }: DiscoverLinksProps) {
   const { t } = useTranslation();
   const isNgo = orgType === "ONG";
-  const jobs = useJobOffers({ organization_id: orgId });
+  const jobs = useJobOffers({ organization: orgId });
   const campaigns = useCampaigns("active", isNgo ? orgId : "");
   const hasJobs = (jobs.data?.count ?? 0) > 0;
   const hasCampaigns = isNgo && (campaigns.data?.count ?? 0) > 0;
 
   const links: { to: string; label: string; icon: LucideIcon }[] = [
-    { to: "/events", label: t("orgPage.discover.events"), icon: CalendarDays },
-    ...(hasJobs ? [{ to: `/jobs?organization_id=${orgId}`, label: t("orgPage.discover.jobs"), icon: Briefcase }] : []),
-    { to: "/tenders", label: t("orgPage.discover.tenders"), icon: FileText },
-    ...(hasCampaigns ? [{ to: "/campaigns", label: t("orgPage.discover.campaigns"), icon: HeartHandshake }] : []),
+    { to: `/events?organization=${orgId}`, label: t("orgPage.discover.events"), icon: CalendarDays },
+    ...(hasJobs ? [{ to: `/jobs?organization=${orgId}`, label: t("orgPage.discover.jobs"), icon: Briefcase }] : []),
+    { to: `/tenders?organization=${orgId}`, label: t("orgPage.discover.tenders"), icon: FileText },
+    ...(hasCampaigns ? [{ to: `/campaigns?organization=${orgId}`, label: t("orgPage.discover.campaigns"), icon: HeartHandshake }] : []),
     { to: ownerPlansPath("ORGANIZATION", orgId), label: t("orgPage.discover.plans"), icon: Layers },
   ];
 

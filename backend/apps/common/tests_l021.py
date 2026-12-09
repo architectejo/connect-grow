@@ -196,17 +196,20 @@ class SuspendedSellerVisibilityTests(RecetteBase):
 
 
 class ThrottleMessageTests(SimpleTestCase):
-    def test_message_is_in_french_and_keeps_a_parsable_delay(self):
-        self.assertEqual(throttled_message(42), "Requête ralentie. Réessayez dans 42 secondes.")
-        self.assertEqual(throttled_message(1), "Requête ralentie. Réessayez dans 1 seconde.")
-        self.assertIn('quelques instants', throttled_message(None))
+    def test_message_is_in_french_and_never_cites_a_duration(self):
+        for wait in (42, 1, None, 3600):
+            message = throttled_message(wait)
+            self.assertEqual(message, "Requête ralentie. Réessayez dans quelques instants.")
+            self.assertNotRegex(message, r'\d')
 
-    def test_handler_translates_throttled_and_keeps_retry_after(self):
+    def test_handler_hides_exact_window_in_body_and_rounds_retry_after(self):
         response = exception_handler(Throttled(wait=17), {})
         self.assertEqual(response.status_code, 429)
-        self.assertEqual(response.data['detail'], "Requête ralentie. Réessayez dans 17 secondes.")
+        self.assertEqual(response.data['detail'], "Requête ralentie. Réessayez dans quelques instants.")
         self.assertEqual(response.data['code'], 'throttled')
-        self.assertEqual(response['Retry-After'], '17')
+        self.assertEqual(response['Retry-After'], '60')
+        self.assertEqual(exception_handler(Throttled(wait=61.2), {})['Retry-After'], '120')
+        self.assertEqual(exception_handler(Throttled(wait=3600), {})['Retry-After'], '3600')
 
     def test_coded_exception_with_wait_sets_retry_after(self):
         response = exception_handler(CodedAPIException("Limite atteinte.", 'daily_limit', 429, wait=3600), {})

@@ -59,10 +59,11 @@ class LoginFailureLimiterTests(TestCase):
                 self.assertEqual(self.login().status_code, 429)
                 clock['now'] += 15 * 60 + 1
             # 10 échecs au total : palier suivant. Le délai de 30 min court depuis le dernier échec ;
-            # 15 min + 1 s se sont écoulées, il reste donc 15 min - 1 s.
+            # 15 min + 1 s se sont écoulées, il reste donc 15 min - 1 s, arrondi à la minute
+            # supérieure dans l'en-tête (C0-429 : la durée exacte de la fenêtre n'est pas divulguée).
             still_locked = self.login()
             self.assertEqual(still_locked.status_code, 429)
-            self.assertEqual(int(still_locked['Retry-After']), 30 * 60 - (15 * 60 + 1))
+            self.assertEqual(int(still_locked['Retry-After']), 15 * 60)
             clock['now'] += 15 * 60
             self.assertEqual(self.login().status_code, 401)
 

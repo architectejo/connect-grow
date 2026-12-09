@@ -97,6 +97,11 @@ class CalendarView(_PublicView):
         month = services.parse_month(params.get('month'))
         start, end = services.month_bounds(month)
         queryset = services.public_queryset().filter(city_id=city_id, starts_at__lt=end, ends_at__gt=start)
+        if params.get('organization'):
+            organization = parse_uuid(params['organization'])
+            if organization is None:
+                raise CodedAPIException({'organization': ["Identifiant invalide."]}, 'invalid', 400)
+            queryset = queryset.filter(organizer_context_type=CONTEXT_ORGANIZATION, organizer_context_id=organization)
         events = list(_apply_filters(queryset, params).order_by('starts_at', 'id')[:services.CALENDAR_LIMIT])
         presenter = EventPresenter(request, events)
         cards = {event.pk: presenter.card(event) for event in events}

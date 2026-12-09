@@ -12,3 +12,7 @@ Listes publiques concernées : `GET /api/v1/events/`, `/campaigns/`, `/tenders/`
 
 - Corps : `{"detail": "Requête ralentie. Réessayez dans quelques instants.", "code": "throttled"}` (plus de durée).
 - `Retry-After` des throttles DRF : arrondi à la minute supérieure (multiple de 60 s).
+
+## DEMO-5 — Amendements
+
+- `GET /api/v1/events/calendar/` accepte `?organization=<uuid>` (mêmes règles que `GET /events/`, se cumule avec `city`, `month` et les autres filtres) ; valeur non UUID : `400`.

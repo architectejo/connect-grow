@@ -88,7 +88,7 @@ from .restrictions import (  # noqa: F401
 # Vérification des organisations (ADR 0006, A6, 9.4) : façade publique.
 from .verification import (  # noqa: F401
     delete_kyb_document, get_organization_verification, get_public_badges, list_kyb_decisions, get_verification_summaries, get_verified_claims,
-    list_kyb_documents, submit_kyb_document,
+    list_kyb_documents, set_requirement_validity, submit_kyb_document,
 )
 
 from .capabilities import CAP_ORG_LEAVE  # noqa: F401

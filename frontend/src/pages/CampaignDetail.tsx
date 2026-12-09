@@ -1,7 +1,7 @@
 import { Link, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, HeartHandshake } from "lucide-react";
-import { ErrorState, ImageWithFallback, UserAvatar } from "@/components/common";
+import { ErrorState, ImageWithFallback, ShareMenu, UserAvatar } from "@/components/common";
 import { CampaignGauge } from "@/components/giving/CampaignCardItem";
 import { CampaignStatusBadge } from "@/components/giving/badges";
 import { DonationForm } from "@/components/giving/DonationForm";
@@ -12,6 +12,7 @@ import { useCampaign } from "@/hooks/use-campaigns";
 import { formatLongDate, formatPrice } from "@/lib/format";
 import { httpStatus } from "@/lib/errors";
 import { sellerPath } from "@/lib/post";
+import { serverShareUrl, shareUrl } from "@/lib/share";
 import NotFound from "./NotFound";
 
 /** Fiche publique d'une campagne : description, usage des fonds, jauge (total seulement) et formulaire de don. */
@@ -44,7 +45,16 @@ const CampaignDetailPage = () => {
             <ImageWithFallback src={campaign.image} alt={campaign.title} wrapperClassName="aspect-[21/9] rounded-2xl" className="h-full w-full object-cover" fallbackIcon={HeartHandshake} />
             <header className="space-y-2">
               {campaign.status !== "ACTIVE" && <CampaignStatusBadge status={campaign.status} />}
-              <h1 className="text-balance text-2xl font-extrabold md:text-3xl">{campaign.title}</h1>
+              <div className="flex items-start justify-between gap-3">
+                <h1 className="text-balance text-2xl font-extrabold md:text-3xl">{campaign.title}</h1>
+                <ShareMenu
+                  url={serverShareUrl("campaign", campaign.id, shareUrl(null, `/campaigns/${campaign.id}`))}
+                  title={campaign.title}
+                  text={t("share.text", { title: campaign.title })}
+                  label={t("share.campaignLabel")}
+                  className="shrink-0"
+                />
+              </div>
               <div className="flex items-center gap-3">
                 <UserAvatar src={campaign.organization.photo} name={campaign.organization.display_name} size="sm" shape="square" />
                 <p className="text-sm">

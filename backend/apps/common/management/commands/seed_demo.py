@@ -118,12 +118,16 @@ class Command(BaseCommand):
         self.warnings = []
 
         call_command('seed_catalog', verbosity=0)
+        call_command('setup_roles', verbosity=0)
         self._load_catalog()
         users, password = self._accounts(options['password'])
+        from apps.common import demo_modules  # DEMO-4 : modules récents
+        demo_modules.staff_groups(users)
         organizations = self._organizations(users, password)
         sellers = self._sellers(users, organizations)
         offers = self._offers(sellers)
         _drain_outbox()
+        demo_modules.connect_social(users, organizations, data.ORGANIZATIONS)  # avant les contenus qu'elle relaie
         self._follows_and_posts(users, organizations, sellers)
         self._favorites(users, offers)
         self._contacts_and_reviews(users, sellers, offers)
@@ -141,6 +145,13 @@ class Command(BaseCommand):
             from apps.common import demo_giving  # DEMO-H : campagnes ONG, dons et abonnements
             self.giving = demo_giving.seed(users, organizations, sellers, _picture, _drain_outbox, self.warnings.append)
         self._help_center()
+        _drain_outbox()
+        demo_modules.publish_social(users, organizations, data.ORGANIZATIONS, self.warnings)
+        demo_modules.geo(users, sellers, offers, data.OFFERS, data.ORGANIZATIONS, organizations, self.warnings)
+        demo_modules.support(users, self.warnings)
+        demo_modules.push_and_preferences(users)
+        demo_modules.kyb(users, organizations, data.ORGANIZATIONS, _days_ago, self.warnings)
+        demo_modules.feature_switches()
         _drain_outbox()
         marketplace_services.refresh_all_scores()
         self._report(users, organizations, offers, password)

@@ -338,3 +338,11 @@ Développeurs seuls (relecture, audit, recette et design formel reportés après
 - Base temporaire (migrate, `setup_roles`, `seed_demo`) et `runserver` réel : 33 appels publics, connectés et d'organisation. Tous répondent comme attendu : 200 sur les listes, pages publiques, badges, notifications, push, consentement géo, blocages de suppression, connexion Facebook, historique KYB et support ; 403 pour le personnel sur le back-office (compte non habilité) ; 404 neutre sur un aperçu de partage inconnu ; 403 `geo_consent_required` sans consentement.
 - Suites complètes : backend 3149 tests (1 échec de `Retry-After` corrigé, fichier relancé OK), front 1849/1851 puis les 2 échecs i18n corrigés (46 tests ciblés OK).
 - Non fait : parcours dans un navigateur réel (interface), à faire par un humain avant la démo ; relectures, audits et recettes après la démo.
+
+## 09/12/2026 (soir) — Données de démonstration, droits du personnel, finitions
+
+- **DEMO-4** (dev-backend) : `seed_demo` crée aussi positions géo, page Facebook fictive et publications, demandes de support, abonnement push, pièces KYB validées, interrupteurs allumés et comptes `support`, `finance`, `verif` ; `docs/DEMO.md` avec un scénario par module.
+- **DEMO-5** (dev-backend, dev-frontend) : bloc `staff` sur `GET accounts/me/` ; `/admin/*` protégé côté front, lien « Administration » pour le personnel habilité ; calendrier filtrable par organisation ; garde UUID sur campagnes, emplois et appels d'offres.
+- **DEMO-6** (dev-backend) : `identity.set_requirement_validity` ; badges de démonstration avec échéances (base neuve requise pour les voir).
+- **F-DEMO-4** (dev-frontend) : partage sur événements, emplois, campagnes ; lien Aide dans la barre mobile ; Markdown sûr pour les articles d'aide.
+- **Vérifié** : backend 580 tests OK, `makemigrations --check` propre ; front 1881/1882 puis le test fautif corrigé (UUID invalide dans le test), lint 0 erreur, build OK.

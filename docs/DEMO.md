@@ -61,6 +61,11 @@ Connexion par e-mail, mot de passe commun.
 | `demo.membre.ong` | Membre de l'ONG |
 | `demo.gerant.auto` | Administrateur principal, « Garage Fictif Tembo » |
 | `demo.gerant.events` | Administrateur principal, « Démo Scène Events » |
+| `demo.support` | Personnel, groupe **Support** (demandes d'aide) : back-office `/admin/` |
+| `demo.finance` | Personnel, groupe **Finance** (paiements, remboursements) |
+| `demo.verif` | Personnel, groupe **Vérification** (pièces KYB ; a validé les pièces semées) |
+
+Les comptes du personnel ont le mot de passe commun (`--password`) et l'accès au back-office ; leurs droits viennent des groupes de `setup_roles` (lancé aussi par `seed_demo`).
 
 ## 5. Parcours à montrer
 
@@ -72,6 +77,44 @@ Connexion par e-mail, mot de passe commun.
 6. **Droits par rôle** : se connecter en `demo.analyste.tech` (statistiques sans publication) puis `demo.membre.ong` (espace interne seulement).
 7. **Achat d'une promotion en direct** (`demo.gerant.auto`) : « Promouvoir » depuis une offre, numéro de test terminé par `0001` (succès) ou `0002` (échec), par exemple `+243000000001` ; suivre le paiement jusqu'à la confirmation.
 8. **Plans** (`/plans`) : prix et quotas **de démonstration**, non validés par le client.
+
+## Modules récents : scénarios pas à pas
+
+`seed_demo` les prépare tous, pour que la démonstration ne parte d'aucun écran vide. Tous les interrupteurs de fonctionnalités (back-office, « Interrupteurs ») sont allumés.
+
+**Près de moi (localisation).** Les offres et les organisations de Kinshasa ont une position approximative (communes variées, arrondie à la grille du réglage « géolocalisation » ; la position exacte n'est jamais enregistrée ni publique) et `demo.alice` a donné son consentement.
+1. Se connecter en `demo.alice`, ouvrir la marketplace, choisir « Près de moi ». Les résultats sont triés par distance, arrondie.
+2. Retirer le consentement dans les paramètres : « Près de moi » se désactive (et les empreintes de provenance du compte sont supprimées). Le redonner pour rejouer.
+
+**Diffusion sur Facebook (page fictive).** « Démo Fleuve Informatique » est reliée à une page fictive (fournisseur `fake`, jeton fictif : rien n'est publié chez Meta).
+1. `demo.gerant.tech`, contexte de l'organisation, écran de diffusion sociale : la page connectée et ses options (événements, campagnes, emplois).
+2. Trois publications sont en file : deux envoyées, **une en échec** avec son motif. Cliquer « Relancer » : elle repasse en attente.
+3. Lancer `python manage.py publish_social_posts` (voir plus bas) : elle part. Publier un emploi ou un événement crée une nouvelle publication.
+
+**Support.** `demo.alice` a deux demandes : une ouverte, une résolue avec la réponse du personnel.
+1. `demo.alice` : Aide, « Mes demandes » ; lire la réponse, ouvrir une nouvelle demande.
+2. `demo.support` : back-office (ou écran du personnel), liste des demandes, répondre à la demande ouverte, changer son statut. Alice reçoit une notification (après `dispatch_outbox`).
+
+**Notifications push et préférences.** `demo.alice` a un abonnement push **fictif** (endpoint HTTPS inventé : rien n'est envoyé à un vrai navigateur ; `WEBPUSH_PROVIDER=fake`) et des préférences : push coupé pour « Annonce bientôt expirée », e-mail coupé pour « Nouveau commentaire », résumé quotidien actif.
+1. `demo.alice` : Paramètres, notifications : constater les réglages ; les modifier.
+2. Résumé quotidien : `python manage.py send_daily_digest` (e-mail affiché dans la console du serveur en développement).
+
+**Pièces de vérification (KYB) et badges précis.** « Démo Fleuve Informatique », « Boutique Exemple Mabele » et « ONG Exemple Avenir » ont leurs pièces exigées validées par `demo.verif`, à des dates de décision variées.
+1. Page publique d'une de ces organisations : les badges disent précisément ce qui a été vérifié (par exemple « Existence juridique vérifiée (RCCM) »), jamais « sûr » ni « recommandé ».
+2. `demo.gerant.tech`, écran de vérification : état de chaque pièce.
+3. **Expiration** : `seed_demo` règle lui-même la durée de validité des pièces exigées (12 mois, via le service d'identité, journalisée dans l'AuditLog) avant de valider les pièces. Les décisions semées ayant 10, 60, 150 et 340 jours, les badges ont des échéances variées dont une dans environ 20 jours. Hors démonstration, la durée se règle dans le back-office (« Pièces exigées par type d'organisation », champ « Validité en mois ») ; sans durée, aucun badge n'expire.
+
+**Personnel.** Se connecter à `/admin/` en `demo.support` (demandes d'aide uniquement) puis en `demo.finance` (paiements) : chaque compte ne voit que les écrans de son groupe.
+
+### Commandes planifiées à lancer à la main
+
+En production elles sont lancées par cron ; pendant la démonstration, depuis `backend/` :
+
+```bash
+python manage.py dispatch_outbox        # diffuse les événements en attente (notifications, publications en file, etc.)
+python manage.py publish_social_posts   # envoie (ou reprend) les publications sociales en file
+python manage.py send_daily_digest      # résumé quotidien par e-mail (un par compte et par jour)
+```
 
 ## Messagerie et notifications en direct
 
@@ -88,7 +131,8 @@ Limites : **une seule instance** de serveur (couche de diffusion en mémoire) ; 
 
 ## 6. Limites à connaître
 
-- Aucun badge de vérification n'est semé (il faudrait des pièces et une décision du personnel). Ne pas le promettre à partir de ces données.
+- Les badges de vérification viennent de pièces fictives validées par le compte `demo.verif` : ils illustrent le fonctionnement, pas une vérification réelle. Leur date d'expiration dépend de la durée de validité réglée en back-office (voir plus haut).
+- La page Facebook, l'abonnement push et les publications sociales sont fictifs ; le fournisseur `meta` n'a jamais été utilisé.
 - Les vues, partages et contacts journaliers des graphiques sont **simulés** ; ils ne correspondent pas un à un aux demandes de contact visibles.
 - Pour la démonstration, les comptes, contacts et avis sont antidatés afin de respecter les délais du droit d'avis.
 - Aucun paiement réel : le faux fournisseur ne débite rien.

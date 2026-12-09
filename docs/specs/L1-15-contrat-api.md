@@ -30,3 +30,8 @@ Droits : `payments.view_finance_dashboard` (tableau) et `payments.export_finance
 - `GET finance/dashboard/?from=AAAA-MM-JJ&to=AAAA-MM-JJ&group_by=day|month` (défaut : 30 jours, max 366) :
   `period`, `receipts_by_purpose[{purpose_type, currency, count, item_amount, provider_fee, total_amount}]` (paiements `SUCCESSFUL` par date de confirmation ; tous les types dont ticket, subscription, donation, même à zéro), `receipts_series[{period, currency, count, total_amount}]`, `payment_statuses{statut: n}`, `refund_statuses{statut: {count, by_currency}}` (statuts indépendants, règle 8), `reconciliation{payments_to_reconcile, open_cases_by_type, open_cases_total, webhook_outcomes, last_runs}`. 400 `invalid` sur période ou regroupement invalide.
 - `GET finance/export/?kind=payments|refunds|cases&from=&to=` : CSV (UTF-8, plafonné à 50 000 lignes) ; droit + step-up ; journal `FINANCE_EXPORT` (type, période, nombre de lignes).
+
+## Amendement DEMO-5 — droits du personnel exposés au front
+`GET /api/v1/accounts/me/` (et les réponses du même sérialiseur) contient en lecture seule :
+`staff: {is_staff: bool, backoffice: {features: bool, finance: bool, finance_export: bool}}`.
+Calcul côté serveur à partir des droits Django réels : `features` = `platform_core.change_featureflag`, `finance` = `payments.view_finance_dashboard`, `finance_export` = `payments.export_finance`. Tout est `false` pour un compte non staff ou inactif, même s'il détient le droit. Aucun nom de rôle ni de groupe. Sert uniquement à afficher ou masquer des liens ; l'autorisation (droit + step-up) reste vérifiée par chaque endpoint. Anonyme : 401.

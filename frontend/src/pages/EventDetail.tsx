@@ -1,7 +1,7 @@
 import { Link, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, CalendarDays, CalendarPlus, MapPin } from "lucide-react";
-import { ErrorState, ImageWithFallback, UserAvatar } from "@/components/common";
+import { ErrorState, ImageWithFallback, ShareMenu, UserAvatar } from "@/components/common";
 import { EventStatusBadge } from "@/components/events/EventStatusBadge";
 import { TicketPurchase } from "@/components/events/TicketPurchase";
 import { AppShell } from "@/components/layout/AppShell";
@@ -14,6 +14,7 @@ import { eventIcsUrl } from "@/lib/events";
 import { formatDateTime } from "@/lib/format";
 import { httpStatus } from "@/lib/errors";
 import { sellerPath } from "@/lib/post";
+import { serverShareUrl, shareUrl } from "@/lib/share";
 import NotFound from "./NotFound";
 
 /** Fiche publique d'un événement : infos, lieu public (jamais de position précise), types de billets et achat. */
@@ -50,7 +51,16 @@ const EventDetailPage = () => {
                 {event.is_free && <Badge variant="secondary">{t("events.free")}</Badge>}
                 {event.sold_out && <Badge variant="outline">{t("events.soldOut")}</Badge>}
               </div>
-              <h1 className="text-balance text-2xl font-extrabold md:text-3xl">{event.title}</h1>
+              <div className="flex items-start justify-between gap-3">
+                <h1 className="text-balance text-2xl font-extrabold md:text-3xl">{event.title}</h1>
+                <ShareMenu
+                  url={serverShareUrl("event", event.id, shareUrl(null, `/events/${event.id}`))}
+                  title={event.title}
+                  text={t("share.text", { title: event.title })}
+                  label={t("share.eventLabel")}
+                  className="shrink-0"
+                />
+              </div>
             </header>
 
             {event.status === "CANCELLED" && (

@@ -1,6 +1,6 @@
 import { NavLink, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Home, MessageSquare, Plus, Search, UserRound } from "lucide-react";
+import { CircleHelp, Home, MessageSquare, Plus, Search, UserRound } from "lucide-react";
 import { UnreadMessagesBadge } from "@/components/messages/UnreadMessagesBadge";
 import { useActiveContext } from "@/contexts/ActiveContextContext";
 import { useAuth } from "@/contexts/AuthContext";
@@ -13,7 +13,7 @@ const HIDDEN_ON = ["/login", "/register", "/forgot-password"];
 const OWN_ACTION_BAR = ["/post/", "/create-post", "/edit-post/"];
 
 /**
- * Barre de navigation basse, mobile uniquement : les 5 destinations clés à portée de pouce.
+ * Barre de navigation basse, mobile uniquement : les destinations clés à portée de pouce.
  * Rend aussi un espace réservé en fin de page pour que le contenu ne passe pas dessous.
  */
 export function BottomNav() {
@@ -38,6 +38,7 @@ export function BottomNav() {
     can("offer.publish") && { to: requireAuth("/create-post"), label: t("nav.publish"), icon: Plus, primary: true },
     can("message.reply") && { to: requireAuth("/messages"), label: t("nav.messages"), icon: MessageSquare, messages: true },
     { to: requireAuth("/dashboard"), label: t("nav.profile"), icon: UserRound },
+    { to: "/aide", label: t("nav.help"), icon: CircleHelp },
   ].filter((item): item is NonNullable<typeof item> => !!item);
 
   return (
@@ -47,7 +48,7 @@ export function BottomNav() {
         aria-label={t("nav.mainNavigation")}
         className="fixed inset-x-0 bottom-0 z-50 border-t bg-background/95 pb-safe backdrop-blur-lg md:hidden"
       >
-        <ul className={cn("mx-auto grid h-16 max-w-md", items.length === 5 ? "grid-cols-5" : items.length === 4 ? "grid-cols-4" : "grid-cols-3")}>
+        <ul className={cn("mx-auto grid h-16 max-w-md", items.length === 6 ? "grid-cols-6" : items.length === 5 ? "grid-cols-5" : items.length === 4 ? "grid-cols-4" : "grid-cols-3")}>
           {items.map(({ to, label, icon: Icon, end, primary, messages }) => (
             <li key={label}>
               <NavLink

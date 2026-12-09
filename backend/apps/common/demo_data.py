@@ -23,6 +23,9 @@ ACCOUNTS = {
     'editeur.tech': ("Sarah Éditrice Démo", '+243000000402', 'Lingwala'),
     'analyste.tech': ("Junior Analyste Démo", '+243000000403', 'Matete'),
     'membre.ong': ("Naomie Membre Démo", '+243000000404', 'Ngaba'),
+    'support': ("Samuel Support Démo", '+243000000501', 'Gombe'),
+    'finance': ("Fanny Finance Démo", '+243000000502', 'Gombe'),
+    'verif': ("Vincent Vérificateur Démo", '+243000000503', 'Gombe'),
 }
 
 ROLE_LABELS = {
@@ -41,6 +44,9 @@ ROLE_LABELS = {
     'editeur.tech': "Éditeur, Démo Fleuve Informatique",
     'analyste.tech': "Analyste, Démo Fleuve Informatique",
     'membre.ong': "Membre, ONG Exemple Avenir",
+    'support': "Personnel : groupe Support (demandes d'aide)",
+    'finance': "Personnel : groupe Finance (paiements, remboursements)",
+    'verif': "Personnel : groupe Vérification (pièces KYB)",
 }
 
 ORGANIZATIONS = (

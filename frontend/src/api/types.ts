@@ -37,6 +37,13 @@ export interface User {
     date_joined?: string;
     /** Le numéro de connexion a été vérifié par SMS (lecture seule ; ADR 0006 §17.1). */
     phone_verified?: boolean;
+    /** Droits du personnel (DEMO-5) : sert uniquement à afficher ou masquer des liens ; le serveur autorise. */
+    staff?: StaffRights;
+}
+
+export interface StaffRights {
+    is_staff: boolean;
+    backoffice: { features: boolean; finance: boolean; finance_export: boolean };
 }
 
 /** Mention de vérification précise (« RCCM vérifié ») ; le libellé du serveur ne sert que de repli (ADR 0006 §9.2). */

@@ -8,6 +8,9 @@ import apiClient from "@/api/client";
 import BackofficeFeatures from "./BackofficeFeatures";
 
 vi.mock("@/components/layout/AccountShell", () => ({ AccountShell: ({ children }: { children: ReactNode }) => <main>{children}</main> }));
+vi.mock("@/contexts/AuthContext", () => ({
+  useAuth: () => ({ user: { staff: { is_staff: true, backoffice: { features: true, finance: true, finance_export: true } } } }),
+}));
 afterEach(() => vi.restoreAllMocks());
 
 const renderPage = () => {

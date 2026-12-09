@@ -84,6 +84,35 @@ def validity_months_for(org_type, document_type):
     ).values_list('validity_months', flat=True).first()
 
 
+MAX_VALIDITY_MONTHS = 120
+
+
+def set_requirement_validity(organization_type, document_type, months, *, actor=None):
+    """Règle la durée de validité (mois) d'une pièce exigée ; `None` = sans expiration. Ne touche jamais au caractère
+    exigé : l'exigence doit déjà exister. Idempotente (aucune écriture ni audit si la valeur est inchangée). Renvoie
+    `True` si la valeur a changé. N'affecte que les décisions futures (les échéances déjà posées restent)."""
+    if months is not None and (isinstance(months, bool) or not isinstance(months, int) or not 1 <= months <= MAX_VALIDITY_MONTHS):
+        raise _field_error(
+            'months', f"La durée doit être un nombre entier de mois entre 1 et {MAX_VALIDITY_MONTHS}, ou vide.", 'invalid',
+        )
+    with transaction.atomic():
+        requirement = OrganizationDocumentRequirement.objects.select_for_update().filter(
+            org_type=organization_type, document_type=document_type,
+        ).first()
+        if requirement is None:
+            raise _field_error('document_type', "Cette pièce n'est pas exigée pour ce type d'organisation.", 'invalid_choice')
+        if requirement.validity_months == months:
+            return False
+        previous = requirement.validity_months
+        requirement.validity_months = months
+        requirement.save(update_fields=['validity_months', 'updated_at'])
+        record_audit(
+            actor, 'KYC_VALIDITY_CHANGED', target=requirement,
+            details=f"org_type={organization_type}; document_type={document_type}; old={previous}; new={months}",
+        )
+    return True
+
+
 def _required_types_by_org_type(org_types) -> dict:
     required = defaultdict(list)
     rows = OrganizationDocumentRequirement.objects.filter(org_type__in=set(org_types)).order_by(

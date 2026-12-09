@@ -252,3 +252,33 @@ class FinanceDashboardTests(BackofficeBase):
         self.open_step_up(self.finance)
         done = client.post('/api/v1/payments/staff/refunds/', body, format='json', HTTP_IDEMPOTENCY_KEY='refund-test-0001')
         self.assertEqual(done.status_code, 201)
+
+
+class MeStaffBlockTests(BackofficeBase):
+    """DEMO-5 : `GET accounts/me/` expose les droits du personnel (calculés côté serveur, sans détail de rôle)."""
+
+    def staff_block(self, user):
+        response = self.client_for(user).get('/api/v1/accounts/me/')
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('groups', response.json())
+        return response.json()['staff']
+
+    def test_finance_staff(self):
+        User.objects.filter(pk=self.finance.pk).update(is_staff=True)
+        block = self.staff_block(self.finance)
+        self.assertEqual(block, {'is_staff': True, 'backoffice': {'features': False, 'finance': True, 'finance_export': True}})
+
+    def test_administrator(self):
+        User.objects.filter(pk=self.admin.pk).update(is_staff=True)
+        block = self.staff_block(self.admin)
+        self.assertTrue(block['is_staff'])
+        self.assertTrue(block['backoffice']['features'])
+
+    def test_non_staff_never_exposed_even_with_permission(self):
+        User.objects.filter(pk=self.finance.pk).update(is_staff=False)
+        self.assertEqual(self.staff_block(self.finance),
+                         {'is_staff': False, 'backoffice': {'features': False, 'finance': False, 'finance_export': False}})
+        self.assertEqual(self.staff_block(self.plain)['backoffice'], {'features': False, 'finance': False, 'finance_export': False})
+
+    def test_anonymous_refused(self):
+        self.assertEqual(APIClient().get('/api/v1/accounts/me/').status_code, 401)

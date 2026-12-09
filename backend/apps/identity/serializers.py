@@ -61,11 +61,25 @@ class UserSerializer(CityCommuneNamesMixin, serializers.ModelSerializer):
     # Fourni uniquement lors d'une inscription/modification par téléphone (CDC 3.1) ;
     # ce n'est pas un champ du modèle, il est retiré dans validate().
     otp_code = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    staff = serializers.SerializerMethodField()
+
+    def get_staff(self, obj):
+        """Droits du personnel pour le front (masquer des liens) ; l'autorisation reste côté serveur."""
+        is_staff = bool(obj.is_staff and obj.is_active)
+
+        def allowed(perm):
+            return is_staff and obj.has_perm(perm)
+        return {'is_staff': is_staff, 'backoffice': {
+            'features': allowed('platform_core.change_featureflag'),
+            'finance': allowed('payments.view_finance_dashboard'),
+            'finance_export': allowed('payments.export_finance'),
+        }}
 
     class Meta:
         model = User
         fields = [
             'id',
+            'staff',
             'email',
             'photo',
             'full_name',

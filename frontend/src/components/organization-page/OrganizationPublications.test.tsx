@@ -38,7 +38,7 @@ describe("publications d'une organisation", () => {
 
   it("propose Réessayer en cas d'erreur (400)", async () => {
     vi.spyOn(apiClient, "get").mockRejectedValue({ isAxiosError: true, response: { status: 400, data: { organization: ["Identifiant invalide."] }, headers: {} } });
-    render(wrap(<OrganizationTenders orgId="nope" />));
+    render(wrap(<OrganizationTenders orgId={ORG} />));
     expect(await screen.findByRole("button", { name: /réessayer/i })).toBeInTheDocument();
   });
 });

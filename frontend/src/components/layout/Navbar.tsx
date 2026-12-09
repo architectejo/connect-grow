@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Briefcase, Building2, CalendarDays, ChevronDown, FileText, HeartHandshake, Heart, Layers, LayoutDashboard, LifeBuoy, LogOut, Menu, MessageSquare, Plus, Settings, ShoppingBag, Trash2, Users } from "lucide-react";
+import { Briefcase, Building2, CalendarDays, ChevronDown, FileText, HeartHandshake, Heart, Layers, LayoutDashboard, LifeBuoy, LogOut, Menu, ShieldCheck, MessageSquare, Plus, Settings, ShoppingBag, Trash2, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -20,6 +20,7 @@ import { ActiveContextBanner, MANAGEMENT_LINKS_READY } from "./ActiveContextBann
 import { ContextSwitcher } from "./ContextSwitcher";
 import { useActiveContext } from "@/contexts/ActiveContextContext";
 import { useAuth } from "@/contexts/AuthContext";
+import { backofficeHome, canUseBackoffice } from "@/lib/staff";
 import { cn } from "@/lib/utils";
 import { userContactLine } from "@/lib/user-contact";
 import { Logo } from "./Logo";
@@ -191,6 +192,13 @@ const Navbar = () => {
                       <Trash2 className="h-4 w-4" /> {t("nav.trash")}
                     </Link>
                   </DropdownMenuItem>
+                  {user?.staff?.is_staff && canUseBackoffice(user) && (
+                    <DropdownMenuItem asChild className="gap-2 rounded-lg py-2">
+                      <Link to={backofficeHome(user) ?? "/admin"}>
+                        <ShieldCheck className="h-4 w-4" /> {t("nav.administration")}
+                      </Link>
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuSeparator />
                   <DropdownMenuItem
                     onSelect={handleLogout}

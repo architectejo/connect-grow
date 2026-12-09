@@ -73,6 +73,29 @@ class KybBadgesTests(VerificationBase):
         doc = self.decide(self.make_doc(RCCM), reviewer())
         self.assertIsNone(doc.expires_at)
 
+    def test_set_requirement_validity_service(self):
+        from rest_framework.exceptions import ValidationError
+        org_type = self.org.org_type
+        actor = reviewer()
+        for bad in (0, -1, 121, 1.5, '12', True):
+            with self.assertRaises(ValidationError):
+                services.set_requirement_validity(org_type, RCCM, bad)
+        with self.assertRaises(ValidationError):
+            services.set_requirement_validity(org_type, 'INCONNUE', 12)
+        with self.assertRaises(ValidationError):  # jamais de création d'exigence
+            services.set_requirement_validity(org_type, NIF, 12)
+        self.assertFalse(OrganizationDocumentRequirement.objects.filter(org_type=org_type, document_type=NIF).exists())
+        self.assertFalse(AuditLog.objects.filter(action='KYC_VALIDITY_CHANGED').exists())
+
+        before = OrganizationDocumentRequirement.objects.filter(org_type=org_type).count()
+        self.assertTrue(services.set_requirement_validity(org_type, RCCM, 12, actor=actor))
+        self.assertFalse(services.set_requirement_validity(org_type, RCCM, 12, actor=actor))  # idempotent
+        self.assertEqual(OrganizationDocumentRequirement.objects.filter(org_type=org_type).count(), before)
+        self.assertEqual(AuditLog.objects.filter(action='KYC_VALIDITY_CHANGED').count(), 1)
+        self.assertIn('old=None; new=12', AuditLog.objects.get(action='KYC_VALIDITY_CHANGED').details)
+        self.assertTrue(services.set_requirement_validity(org_type, RCCM, None))
+        self.assertIsNone(OrganizationDocumentRequirement.objects.get(org_type=org_type, document_type=RCCM).validity_months)
+
     def test_nif_type_accepted_only_when_required(self):
         response = self.post_doc(self.owner, NIF)
         self.assertEqual(response.status_code, 400)

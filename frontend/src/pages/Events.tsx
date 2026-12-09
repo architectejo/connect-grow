@@ -56,10 +56,10 @@ const Events = () => {
   const { isAuthenticated } = useAuth();
   const { data: cities = [] } = useCities();
   const [searchParams] = useSearchParams();
-  // Filtre posé par la page publique d'une organisation ; le calendrier n'est pas filtrable : on reste en liste
+  // Filtre posé par la page publique d'une organisation (liste et calendrier)
   const organization = organizationFromSearch(searchParams);
   const [chosenView, setView] = useState<View>("list");
-  const view: View = organization ? "list" : chosenView;
+  const view: View = chosenView;
   const [city, setCity] = useState("");
   const [commune, setCommune] = useState("");
   const [freeOnly, setFreeOnly] = useState(false);
@@ -77,7 +77,7 @@ const Events = () => {
     [activeCity, commune, free, past, organization],
   );
   const list = useEvents(filters, view === "list" && (!organization || isUuid(organization)));
-  const calendar = useEventCalendar({ city: view === "calendar" ? activeCity : "", month, commune, free });
+  const calendar = useEventCalendar({ city: view === "calendar" ? activeCity : "", month, commune, free, organization });
 
   const counts = useMemo(
     () => Object.fromEntries((calendar.data?.days ?? []).map((d) => [d.date, d.events.length])),
@@ -110,7 +110,6 @@ const Events = () => {
 
       <OrganizationFilterBanner organization={organization} />
       <div className="mb-6 space-y-4">
-        {!organization && (
         <div role="group" aria-label={t("events.view.label")} className="flex flex-wrap gap-2">
           <Chip selected={view === "list"} onClick={() => setView("list")}>
             {t("events.view.list")}
@@ -119,7 +118,6 @@ const Events = () => {
             {t("events.view.calendar")}
           </Chip>
         </div>
-        )}
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
           <div className="space-y-1.5 sm:w-56">

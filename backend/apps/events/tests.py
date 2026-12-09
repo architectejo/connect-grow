@@ -487,3 +487,12 @@ class OrganizationFilterTests(EventsBase):
         self.assertEqual([r['id'] for r in rows], [str(event.pk)])
         self.assertEqual(self.anon.get(url, {'organization': str(self.fan.pk)}).json()['count'], 0)
         self.assertEqual(self.anon.get(url, {'organization': 'oups'}).status_code, 400)
+
+    def test_calendar_organization_filter(self):
+        start = (timezone.localtime() + timedelta(days=40)).replace(day=10, hour=18, minute=0, second=0, microsecond=0)
+        self.create_event(starts_at=start.isoformat(), ends_at=(start + timedelta(hours=3)).isoformat())
+        url = reverse('events-calendar')
+        params = {'city': self.city.slug, 'month': f'{start:%Y-%m}'}
+        self.assertEqual(self.anon.get(url, {**params, 'organization': str(self.org.pk)}).json()['count'], 1)
+        self.assertEqual(self.anon.get(url, {**params, 'organization': str(self.fan.pk)}).json()['count'], 0)
+        self.assertEqual(self.anon.get(url, {**params, 'organization': 'oups'}).status_code, 400)

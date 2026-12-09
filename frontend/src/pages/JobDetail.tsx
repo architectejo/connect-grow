@@ -1,7 +1,7 @@
 import { Link, useLocation, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, CalendarClock, MapPin, Wallet } from "lucide-react";
-import { ErrorState } from "@/components/common";
+import { ErrorState, ShareMenu } from "@/components/common";
 import { ApplicationCard } from "@/components/jobs/ApplicationCard";
 import { ApplyForm } from "@/components/jobs/ApplyForm";
 import { AppShell } from "@/components/layout/AppShell";
@@ -16,6 +16,7 @@ import { useOnlineStatus } from "@/hooks/use-online-status";
 import { loginPath } from "@/lib/auth-paths";
 import { httpStatus } from "@/lib/errors";
 import { formatDeadline } from "@/lib/recruitment";
+import { serverShareUrl, shareUrl } from "@/lib/share";
 
 function Block({ title, text }: { title: string; text: string }) {
   if (!text.trim()) return null;
@@ -101,7 +102,16 @@ const JobDetail = () => {
             <Pill tone="bg-primary/10 text-primary">{data.contract_type_label}</Pill>
             {!data.is_open && <Pill tone="bg-muted text-muted-foreground">{t("jobs.closed")}</Pill>}
           </div>
-          <h1 className="text-balance text-2xl font-extrabold md:text-3xl">{data.title}</h1>
+          <div className="flex items-start justify-between gap-3">
+            <h1 className="text-balance text-2xl font-extrabold md:text-3xl">{data.title}</h1>
+            <ShareMenu
+              url={serverShareUrl("job", data.id, shareUrl(null, `/jobs/${data.id}`))}
+              title={data.title}
+              text={t("share.text", { title: data.title })}
+              label={t("share.jobLabel")}
+              className="shrink-0"
+            />
+          </div>
           <OrganizationLine organization={data.organization} />
           <dl className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-muted-foreground">
             {data.city && (

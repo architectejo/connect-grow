@@ -876,7 +876,7 @@ class RegistrationAndMeTests(TestCase):
     def test_me_contract_exposes_phone_verified_read_only(self):
         expected = {
             'id', 'email', 'photo', 'full_name', 'ville', 'ville_name', 'commune', 'commune_name', 'phone',
-            'phone_verified', 'date_joined',
+            'phone_verified', 'date_joined', 'staff',
         }
         user = make_user('moi', phone_verified=False)
         client = ApiBase.login(user)

@@ -92,3 +92,26 @@ def mark_all_read(user_id) -> int:
     if updated:
         notifications_changed.send(sender=Notification, user_id=user_id)
     return updated
+
+
+# --- Abonnements push et préférences (utilisés aussi par les données de démonstration) -------------------------
+
+def register_push_subscription(user, endpoint, p256dh, auth, user_agent=''):
+    """Enregistre (ou met à jour) un abonnement Web Push du navigateur ; idempotent sur `endpoint`."""
+    from .models import PushSubscription
+    row, _ = PushSubscription.objects.update_or_create(
+        endpoint=endpoint,
+        defaults={'user': user, 'p256dh': p256dh, 'auth': auth, 'user_agent': (user_agent or '')[:255]},
+    )
+    return row
+
+
+def set_channel_preferences(user, preferences, digest_enabled=None):
+    """`preferences` : liste de `{'notification_type', 'push_enabled'?, 'email_enabled'?}` ; résumé quotidien facultatif."""
+    from .models import DigestSetting, NotificationPreference
+    for item in preferences:
+        values = {k: item[k] for k in ('push_enabled', 'email_enabled') if k in item}
+        NotificationPreference.objects.update_or_create(
+            user=user, notification_type=item['notification_type'], defaults=values)
+    if digest_enabled is not None:
+        DigestSetting.objects.update_or_create(user=user, defaults={'digest_enabled': bool(digest_enabled)})

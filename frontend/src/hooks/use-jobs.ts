@@ -1,4 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { isUuid } from "@/lib/organization-filter";
 import apiClient from "@/api/client";
 import type {
   ApplicationStatus,
@@ -42,12 +43,14 @@ function dedupe<T extends { id: Uuid }>(pages: Paginated<T>[]): T[] {
 // --- Lectures publiques ---
 
 export function useJobOffers(filters: JobFilters) {
+  const organization = filters.organization ?? "";
   return useInfiniteQuery({
     queryKey: jobKeys.list(filters),
     queryFn: async ({ pageParam }) =>
       (await apiClient.get<Paginated<JobOfferCard>>("jobs/offers/", { params: { ...cleanParams(filters), ...(pageParam > 1 ? { page: pageParam } : {}) } })).data,
     initialPageParam: 1,
     getNextPageParam: nextPage,
+    enabled: !organization || isUuid(organization),
     staleTime: PUBLIC_STALE_TIME,
     retry: shouldRetryQuery,
     select: (data) => ({ offers: dedupe(data.pages), count: data.pages[0]?.count ?? 0 }),

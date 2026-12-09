@@ -8,6 +8,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import Index from "./pages/Index.tsx";
 import { ThemeProvider } from "./components/theme-provider";
 import { AuthProvider } from "./contexts/AuthContext";
+import { RequireBackoffice, allowFeatures, allowFinance, BackofficeIndex } from "./components/backoffice/RequireBackoffice";
 import { ActiveContextProvider, useActiveContext } from "./contexts/ActiveContextContext";
 import { BottomNav } from "./components/layout/BottomNav";
 import { OfflineBanner } from "./components/common/OfflineBanner";
@@ -239,9 +240,9 @@ const App = () => {
                   <Route path="/tenders" element={<Tenders />} />
                   <Route path="/tenders/submissions" element={<MySubmissions />} />
                   <Route path="/tenders/:id" element={<TenderDetail />} />
-                  <Route path="/admin" element={<Navigate to="/admin/features" replace />} />
-                  <Route path="/admin/features" element={<BackofficeFeatures />} />
-                  <Route path="/admin/finance" element={<BackofficeFinance />} />
+                  <Route path="/admin" element={<RequireBackoffice><BackofficeIndex /></RequireBackoffice>} />
+                  <Route path="/admin/features" element={<RequireBackoffice allow={allowFeatures}><BackofficeFeatures /></RequireBackoffice>} />
+                  <Route path="/admin/finance" element={<RequireBackoffice allow={allowFinance}><BackofficeFinance /></RequireBackoffice>} />
                   <Route path="/organizations/:id/social" element={<OrganizationSocial />} />
                   <Route path="/organizations/:id/jobs" element={<OrganizationJobs />} />
                   <Route path="/organizations/:id/jobs/:offerId/applications" element={<OrganizationJobApplications />} />

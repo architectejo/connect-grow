@@ -40,6 +40,7 @@ const fr = {
     settings: "Paramètres",
     help: "Aide",
     trash: "Corbeille",
+    administration: "Administration",
     login: "Se connecter",
     register: "Créer un compte",
     logout: "Déconnexion",
@@ -118,6 +119,10 @@ const fr = {
     x: "X",
     newTab: "{{network}} (nouvel onglet)",
     pageTitle: "{{title}} | Connecte+",
+    text: "{{title}} sur Connecte+",
+    eventLabel: "Partager l'événement",
+    jobLabel: "Partager l'offre d'emploi",
+    campaignLabel: "Partager la campagne",
   },
   rating: {
     offer: "Note de l'offre",

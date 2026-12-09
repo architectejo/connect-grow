@@ -14,6 +14,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useFinanceDashboard } from "@/hooks/use-backoffice";
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { STEP_UP_CANCELLED, useStepUp } from "@/hooks/use-step-up";
+import { useAuth } from "@/contexts/AuthContext";
+import { canExportFinance } from "@/lib/staff";
 import { describeApiError } from "@/lib/api-errors";
 import { defaultFinanceRange, downloadFinanceCsv, validateFinanceRange } from "@/lib/backoffice";
 import { httpStatus } from "@/lib/errors";
@@ -33,6 +35,8 @@ const Card = ({ title, children }: { title: string; children: React.ReactNode })
 const BackofficeFinance = () => {
   const { t } = useTranslation();
   const online = useOnlineStatus();
+  const { user } = useAuth();
+  const mayExport = canExportFinance(user);
   const initial = defaultFinanceRange();
   const [from, setFrom] = useState(initial.from);
   const [to, setTo] = useState(initial.to);
@@ -150,6 +154,7 @@ const BackofficeFinance = () => {
                 ))}
               </ul>
             </Card>
+            {mayExport && (
             <Card title={t("backoffice.finance.export")}>
               <p className="text-sm text-muted-foreground">{t("backoffice.finance.exportHint")}</p>
               <div className="flex flex-wrap gap-2">
@@ -161,6 +166,7 @@ const BackofficeFinance = () => {
                 ))}
               </div>
             </Card>
+            )}
           </>
         )
       )}

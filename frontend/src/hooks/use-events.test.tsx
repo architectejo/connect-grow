@@ -101,4 +101,13 @@ describe("lectures publiques", () => {
     rerender({ city: "c1" });
     await vi.waitFor(() => expect(get).toHaveBeenCalledWith("events/calendar/", { params: { city: "c1", month: "2026-12" } }));
   });
+
+  it("le calendrier transmet l'organisation valide et ignore une valeur invalide", async () => {
+    const ORG = "11111111-2222-4333-8444-555555555555";
+    const get = vi.spyOn(apiClient, "get").mockResolvedValue({ data: { days: [] } });
+    renderHook(() => useEventCalendar({ city: "c1", month: "2026-12", organization: "pas-un-uuid" }), { wrapper });
+    renderHook(() => useEventCalendar({ city: "c1", month: "2026-12", organization: ORG }), { wrapper });
+    await vi.waitFor(() => expect(get).toHaveBeenCalledWith("events/calendar/", { params: { city: "c1", month: "2026-12", organization: ORG } }));
+    expect(get).toHaveBeenCalledTimes(1);
+  });
 });

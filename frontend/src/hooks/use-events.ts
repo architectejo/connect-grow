@@ -1,4 +1,5 @@
 import { useRef } from "react";
+import { isUuid } from "@/lib/organization-filter";
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import apiClient from "@/api/client";
 import type {
@@ -32,7 +33,8 @@ import { shouldRetryQuery } from "@/lib/errors";
 export const eventKeys = {
   all: ["events"] as const,
   list: (filters: EventFilters) => ["events", "list", filters] as const,
-  calendar: (city: string, month: string, commune: string, free: string) => ["events", "calendar", city, month, commune, free] as const,
+  calendar: (city: string, month: string, commune: string, free: string, organization = "") =>
+    ["events", "calendar", city, month, commune, free, organization] as const,
   detail: (id: Uuid) => ["events", "detail", id] as const,
   order: (id: Uuid) => ["events", "order", id] as const,
   tickets: (status: string) => ["events", "tickets", status] as const,
@@ -72,12 +74,12 @@ export function useEvents(filters: EventFilters, enabled = true) {
 }
 
 /** Calendrier mensuel d'une ville (la ville est obligatoire côté serveur). */
-export function useEventCalendar(params: { city: string; month: string; commune?: string; free?: string }) {
-  const { city, month, commune = "", free = "" } = params;
+export function useEventCalendar(params: { city: string; month: string; commune?: string; free?: string; organization?: string }) {
+  const { city, month, commune = "", free = "", organization = "" } = params;
   return useQuery({
-    queryKey: eventKeys.calendar(city, month, commune, free),
-    queryFn: async () => (await apiClient.get<EventCalendar>("events/calendar/", { params: cleanParams({ city, month, commune, free }) })).data,
-    enabled: !!city,
+    queryKey: eventKeys.calendar(city, month, commune, free, organization),
+    queryFn: async () => (await apiClient.get<EventCalendar>("events/calendar/", { params: cleanParams({ city, month, commune, free, organization }) })).data,
+    enabled: !!city && (!organization || isUuid(organization)),
     staleTime: PUBLIC_STALE_TIME,
     placeholderData: keepPreviousData,
     retry: shouldRetryQuery,

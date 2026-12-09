@@ -5,15 +5,22 @@ from django.contrib.auth import get_user_model
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
+from django.utils import timezone
+from datetime import timedelta
 
 from apps.campaigns.models import Campaign, Donation
 from apps.events.models import Event, Ticket, TicketOrder
 from apps.follows.models import Follow, Post
-from apps.identity.models import Membership, Organization
+from apps.geo.models import GeoConsent, GeoPoint
+from apps.identity.models import KycDocument, Membership, Organization
 from apps.marketplace.models import ContactEvent, Offer, OfferImage
 from apps.messaging.models import Message
 from apps.payments.models import Payment, Promotion, ProviderEvent
+from apps.notifications.models import PushSubscription
+from apps.platform_core.features import get_all
 from apps.reviews.models import Review
+from apps.social.models import SocialConnection, SocialPost
+from apps.support.models import SupportTicket
 from apps.subscriptions.models import Subscription, SubscriptionCharge, SubscriptionPlan
 from apps.visibility.models import DailySponsoredCounter, DailyVisibilityCounter
 
@@ -27,6 +34,7 @@ COUNTED = (
     get_user_model(), Organization, Membership, Offer, OfferImage, Post, Follow, ContactEvent, Message, Review,
     DailyVisibilityCounter, DailySponsoredCounter, Payment, ProviderEvent, Promotion,
     Event, Ticket, TicketOrder, Campaign, Donation, SubscriptionPlan, Subscription, SubscriptionCharge,
+    GeoPoint, GeoConsent, SocialConnection, SocialPost, SupportTicket, PushSubscription, KycDocument,
 )
 
 
@@ -102,6 +110,27 @@ class SeedDemoTests(TestCase):
         self.assertEqual(set(Subscription.objects.values_list('status', flat=True)), {'ACTIVE'})
         self.assertEqual(ProviderEvent.objects.filter(payment__purpose_type='subscription').count(), 4)
         self.assertEqual(set(Payment.objects.values_list('status', flat=True)), {'SUCCESSFUL'})
+
+        # Modules récents (DEMO-4).
+        self.assertGreaterEqual(first['GeoPoint'], 20)
+        self.assertTrue(GeoConsent.objects.get(user_id=get_user_model().objects.get(email='demo.alice@example.com').pk).granted)
+        self.assertEqual(first['SocialConnection'], 1)
+        self.assertEqual(SocialPost.objects.filter(status='FAILED').count(), 1)
+        self.assertTrue(SocialPost.objects.filter(status='SENT').exists())
+        self.assertEqual(sorted(SupportTicket.objects.values_list('status', flat=True)), ['OPEN', 'RESOLVED'])
+        self.assertEqual(first['PushSubscription'], 1)
+        self.assertTrue(first['KycDocument'] >= 3)
+        self.assertEqual(set(KycDocument.objects.values_list('status', flat=True)), {'VALIDE'})
+        # Échéances variées dont une proche (DEMO-6).
+        soon = timezone.now() + timedelta(days=30)
+        expiries = list(KycDocument.objects.exclude(expires_at=None).values_list('expires_at', flat=True))
+        self.assertEqual(len(expiries), first['KycDocument'])
+        self.assertTrue(any(timezone.now() < e < soon for e in expiries))
+        self.assertGreater(len(set(expiries)), 2)
+        self.assertTrue(all(item['enabled'] for item in get_all()))
+        staff = get_user_model().objects.get(email='demo.support@example.com')
+        self.assertTrue(staff.has_perm('support.add_supportmessage'))
+        self.assertTrue(get_user_model().objects.get(email='demo.finance@example.com').groups.filter(name='Finance').exists())
 
         second = _run(password=PASSWORD)
         self.assertEqual(_counts(), first)

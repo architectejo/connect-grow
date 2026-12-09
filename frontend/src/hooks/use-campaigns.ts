@@ -1,4 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { isUuid } from "@/lib/organization-filter";
 import apiClient from "@/api/client";
 import type {
   CampaignCard,
@@ -51,6 +52,7 @@ export function useCampaigns(status: "active" | "closed" = "active", organizatio
     queryFn: async ({ pageParam }) => (await apiClient.get<Paginated<CampaignCard>>("campaigns/", { params: params(pageParam, { status, organization }) })).data,
     initialPageParam: 1,
     getNextPageParam: nextPage,
+    enabled: !organization || isUuid(organization),
     staleTime: PUBLIC_STALE_TIME,
     retry: shouldRetryQuery,
     select: (data) => ({ campaigns: dedupe(data.pages), count: data.pages[0]?.count ?? 0 }),

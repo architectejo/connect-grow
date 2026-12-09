@@ -8,6 +8,12 @@ import type { AccountDeletionBlockers } from "@/api/types";
 
 type Blocker = AccountDeletionBlockers["organizations"][number];
 
+/** Libellé de chaque statut d'organisation (clés complètes, vues par le garde-fou i18n). */
+const STATUS_LABEL_KEYS: Record<string, string> = {
+  SUSPENDED: "settings.closeAccount.status_SUSPENDED",
+  ACTIVE: "settings.closeAccount.status_ACTIVE",
+};
+
 /** Cible de l'action suggérée par le serveur pour lever le blocage. */
 export function blockerActionPath(blocker: Blocker): string {
   const base = `/organizations/${blocker.organization_id}`;
@@ -48,7 +54,9 @@ export function CloseAccountSection() {
               <li key={org.organization_id} className="text-sm">
                 <p>
                   {t("settings.closeAccount.orgBlocker", { name: org.name, count: org.other_members_count })}{" "}
-                  <span className="text-muted-foreground">({t(`settings.closeAccount.status_${org.status}`)})</span>
+                  {STATUS_LABEL_KEYS[org.status] && (
+                    <span className="text-muted-foreground">({t(STATUS_LABEL_KEYS[org.status])})</span>
+                  )}
                 </p>
                 <Link to={blockerActionPath(org)} className="font-semibold text-primary underline-offset-2 hover:underline">
                   {t(`settings.closeAccount.${org.suggested_action}`)}

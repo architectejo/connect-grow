@@ -1,6 +1,8 @@
 import { Link, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Layers, Package, SearchX } from "lucide-react";
+import { Layers, MessageCircle, Package, SearchX } from "lucide-react";
+import { FollowButton } from "@/components/organization-page/FollowButton";
+import { ReviewsTab } from "@/components/organization-page/ReviewsTab";
 import { ownerPlansPath } from "@/lib/giving";
 import type { SellerContextType } from "@/api/types";
 import { Button } from "@/components/ui/button";
@@ -113,7 +115,21 @@ const SellerProfile = () => {
               </div>
             </div>
 
-            <div className="flex gap-2">
+            <div className="flex flex-wrap items-start gap-2">
+              {seller.context_type !== "USER" && !mine && (
+                <FollowButton
+                  type={seller.context_type === "ORGANIZATION" ? "organization" : "provider"}
+                  id={seller.context_id}
+                  name={seller.display_name}
+                />
+              )}
+              {!mine && seller.active_offers_count > 0 && (
+                <Button asChild variant="outline">
+                  <a href="#annonces-titre" title={t("seller.contactHint")}>
+                    <MessageCircle aria-hidden /> {t("seller.contactViaOffer")}
+                  </a>
+                </Button>
+              )}
               {mine && (
                 <Button asChild variant="outline">
                   <Link to={editPath}>{t("seller.editMine")}</Link>
@@ -170,6 +186,13 @@ const SellerProfile = () => {
             ))}
           </PostGrid>
         )}
+      </section>
+
+      <section aria-labelledby="avis-titre" className="mt-10">
+        <h2 id="avis-titre" className="mb-5 text-xl font-extrabold md:text-2xl">
+          {t("seller.reviewsTitle")}
+        </h2>
+        <ReviewsTab orgId={seller.context_id} />
       </section>
     </AppShell>
   );

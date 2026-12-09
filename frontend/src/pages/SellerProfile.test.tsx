@@ -51,6 +51,8 @@ beforeEach(() => {
       return { data: profileData };
     }
     if (url === "marketplace/posts/") return { data: [orgPost] };
+    if (url === "interactions/reviews/") return { data: { count: 0, next: null, previous: null, results: [] } };
+    if (url.startsWith("follows/")) return { data: { following: false, notify_posts: false, is_own_context: false } };
     return { data: [] };
   }) as never);
 });
@@ -136,6 +138,29 @@ describe("Profil public d'un vendeur (E9)", () => {
     ctx.contexts = [{ type: "ORGANIZATION", id: ORG_ID }];
     renderAt(`/seller/organization/${ORG_ID}`);
     expect(await screen.findByRole("link", { name: "Modifier mon profil" })).toHaveAttribute("href", `/organizations/${ORG_ID}/edit`);
+  });
+
+  it("visiteur connecté : bouton Suivre, lien de contact via une offre et section Avis", async () => {
+    renderAt(`/seller/organization/${ORG_ID}`);
+    expect(await screen.findByRole("button", { name: /Suivre/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Contacter via une offre" })).toHaveAttribute("href", "#annonces-titre");
+    expect(screen.getByRole("heading", { level: 2, name: "Avis sur ce vendeur" })).toBeInTheDocument();
+    expect(await screen.findByText("Aucun avis pour le moment.")).toBeInTheDocument();
+  });
+
+  it("compte personnel : pas de bouton Suivre (le suivi ne vise que organisations et prestataires)", async () => {
+    profileData = { ...orgProfile, context_type: "USER", org_type: null };
+    renderAt(`/seller/user/${ORG_ID}`);
+    await screen.findByRole("heading", { level: 1 });
+    expect(screen.queryByRole("button", { name: /Suivre/ })).not.toBeInTheDocument();
+  });
+
+  it("mon propre profil : ni Suivre ni lien de contact", async () => {
+    ctx.contexts = [{ type: "ORGANIZATION", id: ORG_ID }];
+    renderAt(`/seller/organization/${ORG_ID}`);
+    await screen.findByRole("link", { name: "Modifier mon profil" });
+    expect(screen.queryByRole("button", { name: /Suivre/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Contacter via une offre" })).not.toBeInTheDocument();
   });
 
   it("visiteur : pas de lien de modification", async () => {

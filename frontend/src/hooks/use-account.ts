@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import i18n from "@/i18n";
 import apiClient, { unwrapList } from "@/api/client";
-import type { AppNotification, DashboardStats, Favorite, Post, Uuid, User } from "@/api/types";
+import type { AccountDeletionBlockers, AppNotification, DashboardStats, Favorite, Post, Uuid, User } from "@/api/types";
 import { ME_QUERY_KEY, useAuth } from "@/contexts/AuthContext";
 import { marketplaceKeys } from "./use-marketplace";
 import { apiErrorMessage } from "@/lib/errors";
@@ -147,5 +147,16 @@ export function useUpdateProfile() {
 export function useChangePassword() {
   return useMutation({
     mutationFn: (input: { old_password: string; new_password: string }) => apiClient.post("accounts/change-password/", input),
+  });
+}
+
+/** Blocages à la fermeture du compte (lecture seule, jamais mis en cache durablement). */
+export function useAccountDeletionBlockers() {
+  const { isAuthenticated } = useAuth();
+  return useQuery({
+    queryKey: ["account", "deletion-blockers"] as const,
+    queryFn: async () => (await apiClient.get<AccountDeletionBlockers>("accounts/me/account-deletion-blockers/")).data,
+    enabled: isAuthenticated,
+    gcTime: 0,
   });
 }

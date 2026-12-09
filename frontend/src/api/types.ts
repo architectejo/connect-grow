@@ -1993,3 +1993,15 @@ export interface SupportTicketInput {
     error_reference?: string;
     email?: string;
 }
+
+/** `GET accounts/me/account-deletion-blockers/` (L1-01k, ADR 0008). */
+export interface AccountDeletionBlockers {
+  organizations: {
+    organization_id: Uuid;
+    name: string;
+    status: "ACTIVE" | "SUSPENDED";
+    other_members_count: number;
+    suggested_action: "transfer_ownership" | "archive" | "wait_for_unsuspension";
+  }[];
+  has_other_blocker: boolean;
+}

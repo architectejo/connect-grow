@@ -58,6 +58,13 @@ class AdminAccessMiddleware:
         return self.get_response(request)
 
 
+# Référentiels publics, identiques pour tous les visiteurs (PERF-1) : villes, communes, catégories. Cache court partagé.
+PUBLIC_REFERENCE_PREFIXES = (
+    '/api/v1/marketplace/cities/', '/api/v1/marketplace/communes/', '/api/v1/marketplace/categories/',
+)
+PUBLIC_REFERENCE_MAX_AGE = 60
+
+
 class ApiCacheHeadersMiddleware:
     """En-têtes de cache de l'API (L0-10a-a, règle 10) : une réponse d'`/api/v1/` dépend de
     l'utilisateur (favori, masquage, droits). Aucun cache partagé ne doit la resservir à un tiers.
@@ -65,7 +72,9 @@ class ApiCacheHeadersMiddleware:
     - `Vary: Authorization, X-Context` sur toute réponse de l'API (fusionné avec le `Vary` existant, CORS
       compris) : le contexte actif (ADR 0006) change la réponse ;
     - `Cache-Control: no-store` si la requête porte `X-Context` (réponse dépendant du contexte) ;
-    - `Cache-Control: private` si la requête porte un jeton ou si la réponse pose un cookie.
+    - `Cache-Control: private` si la requête porte un jeton ou si la réponse pose un cookie ;
+    - référentiels publics (villes, communes, catégories) servis à un visiteur anonyme : `public, max-age=60`
+      (PERF-1) ; jamais avec jeton, contexte ou cookie.
     """
 
     def __init__(self, get_response):
@@ -79,4 +88,7 @@ class ApiCacheHeadersMiddleware:
                 patch_cache_control(response, private=True, no_store=True)
             if request.META.get('HTTP_AUTHORIZATION') or response.cookies:
                 patch_cache_control(response, private=True)
+            elif (request.method in ('GET', 'HEAD') and response.status_code == 200
+                    and request.path.startswith(PUBLIC_REFERENCE_PREFIXES) and not response.has_header('Cache-Control')):
+                patch_cache_control(response, public=True, max_age=PUBLIC_REFERENCE_MAX_AGE)
         return response

@@ -114,6 +114,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware', # Doit être avant CommonMiddleware
     'django.middleware.security.SecurityMiddleware',
+    'django.middleware.http.ConditionalGetMiddleware',  # ETag + 304 sur les GET (PERF-1)
     'apps.common.middleware.RequestScopedCacheMiddleware',  # mémo des réglages par requête (PERF-1)
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',

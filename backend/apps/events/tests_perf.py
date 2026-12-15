@@ -81,3 +81,28 @@ class RequestSettingsMemoTests(EventsBase):
             ReviewSettings.get_solo()
             ReviewSettings.get_solo()
         self.assertEqual(len(ctx), 2)
+
+
+class HttpCachingTests(EventsBase):
+    URL = '/api/v1/marketplace/categories/'
+
+    def test_reference_data_is_publicly_cacheable_for_anonymous_visitors(self):
+        response = self.anon.get(self.URL)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('max-age=60', response['Cache-Control'])
+        self.assertIn('public', response['Cache-Control'])
+
+    def test_reference_data_is_never_public_with_token_or_context(self):
+        response = self.anon.get(self.URL, HTTP_AUTHORIZATION='Bearer invalide')
+        self.assertNotIn('public', response.get('Cache-Control', ''))
+        response = self.anon.get(self.URL, HTTP_X_CONTEXT='USER:x')
+        self.assertIn('no-store', response['Cache-Control'])
+
+    def test_etag_gives_304_when_unchanged(self):
+        first = self.anon.get(self.URL)
+        etag = first['ETag']
+        second = self.anon.get(self.URL, HTTP_IF_NONE_MATCH=etag)
+        self.assertEqual(second.status_code, 304)
+
+    def test_public_event_list_is_not_publicly_cacheable(self):
+        self.assertNotIn('public', self.anon.get('/api/v1/events/').get('Cache-Control', ''))

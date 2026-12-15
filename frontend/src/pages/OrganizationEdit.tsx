@@ -45,7 +45,7 @@ import {
   toOrganizationInput,
   type OrganizationFormValues,
 } from "@/lib/organization-form";
-import { parseApiErrors } from "@/lib/validation";
+import { parseApiErrors } from "@/lib/validation-core";
 
 const valuesOf = (org: OrganizationInternal): OrganizationFormValues => ({
   org_type: org.org_type,

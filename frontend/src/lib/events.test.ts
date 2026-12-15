@@ -5,6 +5,7 @@ import type { EventCard, EventTicketType } from "@/api/types";
 import { isContextDependentQuery } from "./active-context";
 import { isTicketingPrivateRequest } from "./cache-rules";
 import { isContextScopedRequest } from "./context-header";
+import { safeNext } from "./auth-paths";
 import {
   buildMonthGrid,
   canOrganize,
@@ -18,8 +19,10 @@ import {
   isBuyable,
   normalizePrice,
   orderNeedsPolling,
+  readTicketSelection,
   shiftMonth,
   showsQr,
+  ticketSelectionPath,
   toApiDateTime,
   toLocalInput,
   toRequestBody,
@@ -226,5 +229,28 @@ describe("règles de cache et de profil", () => {
     expect(isContextDependentQuery(["events", "manage", "list", ""])).toBe(true);
     expect(isContextDependentQuery(["events", "tickets", "VALID"])).toBe(false);
     expect(isContextDependentQuery(["events", "list", {}])).toBe(false);
+  });
+});
+
+describe("choix de billets conservé (inscription ou connexion)", () => {
+  const type = (over: Partial<EventTicketType> = {}) =>
+    ({ id: "t1", max_per_order: 5, remaining: 3, on_sale: true, sold_out: false, ...over }) as EventTicketType;
+  const read = (query: string, types = [type()]) => readTicketSelection(new URLSearchParams(query), types);
+
+  it("chemin de retour sûr", () => {
+    const path = ticketSelectionPath("e1", "t1", 2);
+    expect(path).toBe("/events/e1?type=t1&qty=2");
+    expect(safeNext(path)).toBe(path);
+  });
+  it("reprend le type et borne la quantité", () => {
+    expect(read("type=t1&qty=2")).toEqual({ typeId: "t1", quantity: 2 });
+    expect(read("type=t1&qty=99")).toEqual({ typeId: "t1", quantity: 3 });
+    expect(read("type=t1&qty=0")).toEqual({ typeId: "t1", quantity: 1 });
+  });
+  it("ignore les paramètres invalides ou un type non achetable", () => {
+    for (const qty of ["-2", "2.5", "1e2", "abc", ""]) expect(read(`type=t1&qty=${qty}`).quantity).toBe(1);
+    expect(read("type=autre&qty=2")).toEqual({ typeId: "", quantity: 1 });
+    expect(read("qty=2")).toEqual({ typeId: "", quantity: 1 });
+    expect(read("type=t1&qty=2", [type({ sold_out: true })])).toEqual({ typeId: "", quantity: 1 });
   });
 });

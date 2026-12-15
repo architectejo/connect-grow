@@ -37,7 +37,7 @@ import { describeApiError, getApiErrorCode, isRestrictionDenial, restrictionMeas
 import { RestrictionNotice } from "@/components/common/RestrictionNotice";
 import { apiErrorMessage } from "@/lib/errors";
 import { contextTypeLabel } from "@/components/layout/ContextSwitcher";
-import { parseApiErrors } from "@/lib/validation";
+import { parseApiErrors } from "@/lib/validation-core";
 import { cn } from "@/lib/utils";
 
 // CDC 3.2 : règles de publication

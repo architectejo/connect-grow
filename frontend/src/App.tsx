@@ -18,6 +18,7 @@ import { RouteFallback } from "./components/layout/RouteFallback";
 import { ScrollManager } from "./components/layout/ScrollManager";
 import { shouldRetryQuery } from "./lib/errors";
 import { sellerPath } from "./lib/post";
+import { installLinkPrefetch } from "./lib/route-prefetch";
 
 // Chaque page est un fichier JavaScript séparé, téléchargé à la première visite (réseau 3G, CDC 4.1).
 // Seule l'accueil, première page vue, reste dans le paquet initial.
@@ -161,6 +162,7 @@ const RouteBoundary = ({ children }: { children: ReactNode }) => {
 const App = () => {
   const { t } = useTranslation();
   usePrefetchLikelyRoutes();
+  useEffect(() => installLinkPrefetch(), []);
 
   return (
     <ErrorBoundary>

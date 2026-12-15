@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { AuthLayout } from "@/components/auth/AuthLayout";
 import { errorProps, Field, fieldInputClass, FormAlert, MethodToggle, PasswordInput, PhoneInput } from "@/components/auth/FormFields";
 import { useAuth } from "@/contexts/AuthContext";
-import { safeNext } from "@/lib/auth-paths";
+import { registerPath, safeNext } from "@/lib/auth-paths";
 import { emailSchema, localPhoneSchema, parseApiErrors, toE164 } from "@/lib/validation";
 
 type Method = "phone" | "email";
@@ -89,7 +89,7 @@ const Login = () => {
       footer={
         <>
           {t("authForm.login.noAccount")}{" "}
-          <Link to={`/register${next !== "/dashboard" ? `?next=${encodeURIComponent(next)}` : ""}`} className="font-semibold text-primary hover:underline">
+          <Link to={next !== "/dashboard" ? registerPath(next) : "/register"} className="font-semibold text-primary hover:underline">
             {t("authForm.login.createAccount")}
           </Link>
         </>

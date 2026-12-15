@@ -8,6 +8,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useNotifications } from "@/hooks/use-account";
 import { loginPath } from "@/lib/auth-paths";
 import { billingAccess } from "@/lib/billing";
+import { centerWhenActive } from "@/lib/scroll";
 import { cn } from "@/lib/utils";
 import { AppShell } from "./AppShell";
 
@@ -29,12 +30,12 @@ interface NavItem {
 const items: NavItem[] = [
   { to: "/dashboard", labelKey: "nav.dashboard", icon: LayoutDashboard, capability: "stats.view" },
   { to: "/stats", labelKey: "accountNav.stats", icon: BarChart3, capability: "stats.view" },
+  { to: "/events/tickets", labelKey: "nav.myTickets", icon: Ticket },
   { to: "/favorites", labelKey: "nav.favorites", icon: Heart },
   { to: "/notifications", labelKey: "notifications.title", icon: Bell, badge: "notifications" },
   { to: "/messages", labelKey: "nav.messages", icon: MessageSquare, capability: "message.reply" },
   { to: "/trash", labelKey: "nav.trash", icon: Trash2, capability: "offer.view_internal" },
   { to: "/verification", labelKey: "accountNav.verification", icon: BadgeCheck, organizationOnly: true },
-  { to: "/events/tickets", labelKey: "nav.myTickets", icon: Ticket },
   { to: "/events/manage", labelKey: "nav.myEvents", icon: CalendarDays, organizerOnly: true },
   { to: "/campaigns/donations", labelKey: "campaigns.navMine", icon: HeartHandshake },
   { to: "/campaigns/manage", labelKey: "campaigns.navManage", icon: HeartHandshake, ngoOnly: true },
@@ -58,10 +59,12 @@ export function RequireAuth({ children }: { children: ReactNode }) {
 interface AccountShellProps {
   children: ReactNode;
   className?: string;
+  /** Masque la rangée d'onglets mobile du compte (pages qui portent déjà leur propre sous-menu). */
+  hideMobileNav?: boolean;
 }
 
 /** Gabarit de l'espace personnel : menu latéral (desktop) ou onglets défilants (mobile). */
-export function AccountShell({ children, className }: AccountShellProps) {
+export function AccountShell({ children, className, hideMobileNav }: AccountShellProps) {
   const { t } = useTranslation();
   const { user, isLoading } = useAuth();
   const { active } = useActiveContext();
@@ -123,11 +126,13 @@ export function AccountShell({ children, className }: AccountShellProps) {
           </aside>
 
           <div className="min-w-0">
+            {!hideMobileNav && (
             <nav aria-label={t("accountNav.label")} className="-mx-4 mb-6 flex gap-2 overflow-x-auto px-4 pb-1 scrollbar-none lg:hidden">
               {visibleItems.map((item) => (
                 <NavLink
                   key={item.to}
                   to={item.to}
+                  ref={centerWhenActive}
                   className={({ isActive }) =>
                     cn(
                       "flex shrink-0 items-center gap-2 rounded-full border px-3.5 py-2 text-sm font-semibold transition-colors",
@@ -145,6 +150,7 @@ export function AccountShell({ children, className }: AccountShellProps) {
                 </NavLink>
               ))}
             </nav>
+            )}
             <div className={className}>
               {isLoading ? (
                 <div className="flex justify-center py-20">

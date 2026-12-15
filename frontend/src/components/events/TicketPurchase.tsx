@@ -1,18 +1,26 @@
 import { useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Loader2 } from "lucide-react";
+import { Loader2, Minus, Plus } from "lucide-react";
 import type { EventDetail, EventTicketType, Currency, PaymentInput } from "@/api/types";
 import { PaymentForm } from "@/components/billing/PaymentForm";
+import { ResponsiveDialog } from "@/components/common/ResponsiveDialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { useAuth } from "@/contexts/AuthContext";
 import { useCreateOrder } from "@/hooks/use-events";
 import { useOnlineStatus } from "@/hooks/use-online-status";
-import { loginPath } from "@/lib/auth-paths";
-import { clampQuantity, describeEventError, displayTotal, isBuyable, isEventOnSale, maxQuantity } from "@/lib/events";
+import { loginPath, registerPath } from "@/lib/auth-paths";
+import {
+  clampQuantity,
+  describeEventError,
+  displayTotal,
+  isBuyable,
+  isEventOnSale,
+  maxQuantity,
+  readTicketSelection,
+  ticketSelectionPath,
+} from "@/lib/events";
 import { formatPrice } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -24,8 +32,12 @@ export function TicketPurchase({ event }: { event: EventDetail }) {
   const online = useOnlineStatus();
   const order = useCreateOrder(event.id);
   const buyable = event.ticket_types.filter(isBuyable);
-  const [typeId, setTypeId] = useState("");
-  const [quantity, setQuantity] = useState(1);
+  // Retour d'inscription ou de connexion : le choix fait avant est repris depuis l'URL (validé et borné)
+  const [searchParams] = useSearchParams();
+  const [restored] = useState(() => readTicketSelection(searchParams, event.ticket_types));
+  const [typeId, setTypeId] = useState(restored.typeId);
+  const [quantity, setQuantity] = useState(restored.quantity);
+  const [askAccount, setAskAccount] = useState(false);
   const selected: EventTicketType | undefined = buyable.find((type) => type.id === typeId) ?? buyable[0];
 
   // La fiche est relue (places restantes) : une sélection devenue invalide revient au premier type disponible
@@ -55,7 +67,7 @@ export function TicketPurchase({ event }: { event: EventDetail }) {
   };
 
   return (
-    <section aria-labelledby="tickets-title" className="space-y-5 rounded-2xl border bg-card p-5 shadow-soft">
+    <section id="billets" aria-labelledby="tickets-title" className="scroll-mt-24 space-y-5 rounded-2xl border bg-card p-5 shadow-soft">
       <h2 id="tickets-title" className="font-display text-lg font-bold">{t("events.tickets.title")}</h2>
 
       <ul className="space-y-2">
@@ -113,32 +125,74 @@ export function TicketPurchase({ event }: { event: EventDetail }) {
         <Alert>
           <AlertDescription>{t("events.tickets.allSoldOut")}</AlertDescription>
         </Alert>
-      ) : !isAuthenticated ? (
-        <Button asChild className="min-h-12 w-full">
-          <Link to={loginPath(`/events/${event.id}`)}>{t("events.tickets.loginToBuy")}</Link>
-        </Button>
       ) : (
         <div className="space-y-5">
           <div className="space-y-1.5">
-            <Label htmlFor="ticket-quantity">{t("events.tickets.quantity")}</Label>
-            <Input
-              id="ticket-quantity"
-              type="number"
-              inputMode="numeric"
-              min={1}
-              max={maxQuantity(selected)}
-              value={quantity}
-              disabled={order.isPending}
-              aria-describedby="ticket-quantity-help"
-              className="h-12 w-28"
-              onChange={(e) => setQuantity(clampQuantity(Number(e.target.value), selected))}
-            />
+            <span id="ticket-quantity-label" className="text-sm font-medium">
+              {t("events.tickets.quantity")}
+            </span>
+            <div role="group" aria-labelledby="ticket-quantity-label" aria-describedby="ticket-quantity-help" className="flex items-center gap-3">
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                className="h-12 w-12"
+                aria-label={t("events.tickets.remove")}
+                disabled={order.isPending || quantity <= 1}
+                onClick={() => setQuantity(clampQuantity(quantity - 1, selected))}
+              >
+                <Minus aria-hidden />
+              </Button>
+              <output id="ticket-quantity" aria-live="polite" className="min-w-10 text-center font-display text-xl font-bold tabular-nums">
+                {quantity}
+              </output>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                className="h-12 w-12"
+                aria-label={t("events.tickets.add")}
+                disabled={order.isPending || quantity >= maxQuantity(selected)}
+                onClick={() => setQuantity(clampQuantity(quantity + 1, selected))}
+              >
+                <Plus aria-hidden />
+              </Button>
+            </div>
             <p id="ticket-quantity-help" className="text-xs text-muted-foreground">
               {t("events.tickets.quantityHelp", { max: maxQuantity(selected) })}
+              {selected.is_free && <> {t("events.tickets.freeLimit", { max: selected.max_per_order })}</>}
             </p>
           </div>
 
-          {selected.is_free ? (
+          {!isAuthenticated ? (
+            <div className="space-y-3">
+              <p className="flex items-baseline justify-between gap-3 rounded-xl bg-muted/60 p-4">
+                <span className="text-sm font-medium">{t("pay.form.total")}</span>
+                <span className="font-display text-xl font-extrabold tabular-nums">
+                  {selected.is_free ? t("events.free") : formatPrice(displayTotal(selected, quantity), selected.currency)}
+                </span>
+              </p>
+              <Button type="button" className="min-h-12 w-full" onClick={() => setAskAccount(true)}>
+                {selected.is_free ? t("events.tickets.getFree") : t("events.tickets.buy")}
+              </Button>
+              <p className="text-xs text-muted-foreground">{t("events.tickets.accountRequired")}</p>
+              <ResponsiveDialog
+                open={askAccount}
+                onOpenChange={setAskAccount}
+                title={t("events.tickets.account.title")}
+                description={t("events.tickets.account.description", { count: quantity, name: selected.name })}
+              >
+                <div className="grid gap-2">
+                  <Button asChild className="min-h-12">
+                    <Link to={registerPath(ticketSelectionPath(event.id, selected.id, quantity))}>{t("events.tickets.account.register")}</Link>
+                  </Button>
+                  <Button asChild variant="outline" className="min-h-12">
+                    <Link to={loginPath(ticketSelectionPath(event.id, selected.id, quantity))}>{t("events.tickets.account.login")}</Link>
+                  </Button>
+                </div>
+              </ResponsiveDialog>
+            </div>
+          ) : selected.is_free ? (
             <div className="space-y-3">
               {order.isError && (
                 <Alert variant="destructive" role="alert">

@@ -217,6 +217,25 @@ export function canOrganize(active: Pick<ActiveContext, "type" | "capabilities" 
 
 export const eventPath = (id: string) => `/events/${id}`;
 
+// --- Choix de billets conservé pendant l'inscription ou la connexion ---
+
+/** Fiche avec le type et la quantité choisis, à passer à `next` pour y revenir après inscription ou connexion. */
+export const ticketSelectionPath = (eventId: string, typeId: string, quantity: number): string =>
+  `${eventPath(eventId)}?${new URLSearchParams({ type: typeId, qty: String(quantity) })}`;
+
+const QUANTITY = /^\d{1,3}$/;
+
+/**
+ * Relit `?type=&qty=` : le type doit exister sur la fiche et être achetable, sinon tout est ignoré ; une quantité
+ * illisible vaut 1, une quantité trop grande est ramenée au maximum. Ne sert qu'à préremplir : rien n'est acheté.
+ */
+export function readTicketSelection(params: URLSearchParams, types: EventTicketType[]): { typeId: string; quantity: number } {
+  const type = types.find((t) => t.id === params.get("type") && isBuyable(t));
+  if (!type) return { typeId: "", quantity: 1 };
+  const raw = params.get("qty") ?? "";
+  return { typeId: type.id, quantity: QUANTITY.test(raw) ? clampQuantity(Number(raw), type) : 1 };
+}
+
 /** Export « Ajouter à mon agenda » : fichier public servi par l'API. */
 export const eventIcsUrl = (id: string): string => `${API_URL}events/${id}/ics/`;
 

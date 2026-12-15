@@ -2,7 +2,7 @@ import type { TFunction } from "i18next";
 import type { OrganizationKycDocument } from "@/api/types";
 import { describeApiError, getApiErrorCode, isNetworkError } from "@/lib/api-errors";
 import { httpStatus } from "@/lib/errors";
-import { parseApiErrors } from "@/lib/validation";
+import { parseApiErrors } from "@/lib/validation-core";
 
 /** Contrôles locaux d'une pièce de vérification avant envoi (le serveur contrôle à nouveau le contenu réel). */
 export const KYC_ACCEPTED_TYPES = ["application/pdf", "image/jpeg", "image/png"];

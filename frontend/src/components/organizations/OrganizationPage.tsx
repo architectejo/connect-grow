@@ -13,6 +13,7 @@ import { useOptionalActiveContext } from "@/contexts/ActiveContextContext";
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { useOrganization } from "@/hooks/use-organizations";
 import { organizationDeniedKey } from "@/lib/api-errors";
+import { centerWhenActive } from "@/lib/scroll";
 import { cn } from "@/lib/utils";
 
 export type OrganizationSection = "overview" | "profile" | "verification" | "team" | "jobs" | "tenders" | "social";
@@ -43,6 +44,7 @@ function OrganizationTabs({ org, section }: { org: OrganizationInternal; section
           key={tab.key}
           to={tab.to}
           end={tab.end}
+          ref={centerWhenActive}
           aria-current={tab.key === section ? "page" : undefined}
           className={cn(
             "shrink-0 rounded-full border px-4 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -126,7 +128,7 @@ export function OrganizationPage({ section, children, hideTabs }: OrganizationPa
   }
 
   return (
-    <AccountShell>
+    <AccountShell hideMobileNav>
       <OrganizationAnnouncerProvider>{body}</OrganizationAnnouncerProvider>
     </AccountShell>
   );

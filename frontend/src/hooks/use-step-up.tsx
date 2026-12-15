@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { StepUpDialog } from "@/components/backoffice/StepUpDialog";
 import { isStepUpRequired } from "@/lib/backoffice";
 
@@ -17,6 +17,16 @@ export const STEP_UP_CANCELLED = Symbol("step-up-cancelled");
 export function useStepUp(): { run: <T>(action: () => Promise<T>) => Promise<T>; dialog: ReactNode } {
   const [open, setOpen] = useState(false);
   const pending = useRef<Pending | null>(null);
+
+  // Démontage avec un dialogue ouvert : la promesse en attente est rejetée (jamais laissée pendante).
+  useEffect(
+    () => () => {
+      const current = pending.current;
+      pending.current = null;
+      current?.reject(STEP_UP_CANCELLED);
+    },
+    [],
+  );
 
   const ask = useCallback(
     () =>

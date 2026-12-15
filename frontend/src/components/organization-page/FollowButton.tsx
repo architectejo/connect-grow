@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { BellRing, UserCheck, UserPlus } from "lucide-react";
 import { toast } from "sonner";
@@ -10,6 +10,7 @@ import { Switch } from "@/components/ui/switch";
 import { useAuth } from "@/contexts/AuthContext";
 import { useFollowState, useFollowToggle, useNotifyPreference } from "@/hooks/use-follows";
 import { describeApiError } from "@/lib/api-errors";
+import { loginPath } from "@/lib/auth-paths";
 
 interface FollowButtonProps {
   type: FollowTargetType;
@@ -24,6 +25,7 @@ interface FollowButtonProps {
 export function FollowButton({ type, id, name }: FollowButtonProps) {
   const { t } = useTranslation();
   const { isAuthenticated } = useAuth();
+  const location = useLocation();
   const state = useFollowState(type, id);
   const { follow, unfollow } = useFollowToggle(type, id);
   const notify = useNotifyPreference(type, id);
@@ -31,7 +33,7 @@ export function FollowButton({ type, id, name }: FollowButtonProps) {
   if (!isAuthenticated) {
     return (
       <Button asChild>
-        <Link to="/login">
+        <Link to={loginPath(location.pathname + location.search)}>
           <UserPlus aria-hidden /> {t("orgPage.loginToFollow")}
         </Link>
       </Button>

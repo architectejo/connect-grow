@@ -33,7 +33,7 @@ import {
   type OrganizationFormValues,
 } from "@/lib/organization-form";
 import { cn } from "@/lib/utils";
-import { parseApiErrors } from "@/lib/validation";
+import { parseApiErrors } from "@/lib/validation-core";
 
 /** Choix du type d'organisation : groupe radio avec navigation aux flèches (une seule tabulation pour le groupe). */
 function TypeChoice({ value, onChange, error }: { value: OrganizationType | ""; onChange: (value: OrganizationType) => void; error?: string }) {

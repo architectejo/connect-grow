@@ -4,7 +4,7 @@ import { Trans, useTranslation } from "react-i18next";
 import { Loader2, MessageSquareText, RotateCcw } from "lucide-react";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import { Button } from "@/components/ui/button";
-import { formatLocalPhone, PHONE_PREFIX } from "@/lib/validation";
+import { formatLocalPhone, PHONE_PREFIX } from "@/lib/validation-core";
 import { FormAlert } from "./FormFields";
 
 // CDC 3.1 : code à 6 chiffres, valable 10 minutes, 3 tentatives

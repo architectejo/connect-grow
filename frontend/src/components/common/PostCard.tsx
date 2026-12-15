@@ -70,9 +70,11 @@ export function PostCard({ post, isFavorite, onToggleFavorite, hideSeller, class
             onClick={() => onToggleFavorite(post)}
             aria-pressed={!!isFavorite}
             aria-label={isFavorite ? t("post.removeFavorite") : t("post.addFavorite")}
-            className="absolute right-2.5 top-2.5 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-background/90 shadow-soft backdrop-blur-sm transition-transform hover:scale-110 active:scale-95"
+            className="group absolute right-1.5 top-1.5 z-10 flex h-11 w-11 items-center justify-center"
           >
-            <Heart className={cn("h-[18px] w-[18px]", isFavorite ? "fill-destructive text-destructive" : "text-foreground")} />
+            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-background/90 shadow-soft backdrop-blur-sm transition-transform group-hover:scale-110 group-active:scale-95">
+              <Heart className={cn("h-[18px] w-[18px]", isFavorite ? "fill-destructive text-destructive" : "text-foreground")} />
+            </span>
           </button>
         )}
 

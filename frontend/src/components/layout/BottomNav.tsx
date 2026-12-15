@@ -1,6 +1,6 @@
 import { NavLink, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { CircleHelp, Home, MessageSquare, Plus, Search, UserRound } from "lucide-react";
+import { CalendarDays, CircleHelp, Home, MessageSquare, Plus, Search, UserRound } from "lucide-react";
 import { UnreadMessagesBadge } from "@/components/messages/UnreadMessagesBadge";
 import { useActiveContext } from "@/contexts/ActiveContextContext";
 import { useAuth } from "@/contexts/AuthContext";
@@ -35,8 +35,10 @@ export function BottomNav() {
   const items = [
     { to: "/", label: t("nav.home"), icon: Home, end: true },
     { to: "/marketplace", label: t("nav.explore"), icon: Search },
+    // Visiteur : « Événements » prend la place des messages (qui exigent un compte)
+    !isAuthenticated && { to: "/events", label: t("nav.events"), icon: CalendarDays },
     can("offer.publish") && { to: requireAuth("/create-post"), label: t("nav.publish"), icon: Plus, primary: true },
-    can("message.reply") && { to: requireAuth("/messages"), label: t("nav.messages"), icon: MessageSquare, messages: true },
+    isAuthenticated && can("message.reply") && { to: requireAuth("/messages"), label: t("nav.messages"), icon: MessageSquare, messages: true },
     { to: requireAuth("/dashboard"), label: t("nav.profile"), icon: UserRound },
     { to: "/aide", label: t("nav.help"), icon: CircleHelp },
   ].filter((item): item is NonNullable<typeof item> => !!item);
@@ -48,7 +50,13 @@ export function BottomNav() {
         aria-label={t("nav.mainNavigation")}
         className="fixed inset-x-0 bottom-0 z-50 border-t bg-background/95 pb-safe backdrop-blur-lg md:hidden"
       >
-        <ul className={cn("mx-auto grid h-16 max-w-md", items.length === 6 ? "grid-cols-6" : items.length === 5 ? "grid-cols-5" : items.length === 4 ? "grid-cols-4" : "grid-cols-3")}>
+        <ul
+          className={cn(
+            "mx-auto grid h-16 max-w-md",
+            // Colonnes à la largeur du libellé pour le visiteur : « Événements » tient sur un petit écran
+            !isAuthenticated ? "grid-cols-[repeat(6,auto)] justify-around px-1" : items.length === 6 ? "grid-cols-6" : items.length === 5 ? "grid-cols-5" : items.length === 4 ? "grid-cols-4" : "grid-cols-3",
+          )}
+        >
           {items.map(({ to, label, icon: Icon, end, primary, messages }) => (
             <li key={label}>
               <NavLink

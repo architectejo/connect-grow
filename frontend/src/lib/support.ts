@@ -19,6 +19,13 @@ const GUEST_PREFIX = "support-guest-token:";
 export const guestToken = {
   get: (id: string) => (typeof sessionStorage === "undefined" ? null : sessionStorage.getItem(GUEST_PREFIX + id)),
   set: (id: string, token: string) => typeof sessionStorage !== "undefined" && sessionStorage.setItem(GUEST_PREFIX + id, token),
+  /** Purge tous les codes de suivi invité de l'onglet (fin de session : poste partagé). */
+  clearAll: () => {
+    if (typeof sessionStorage === "undefined") return;
+    Object.keys(sessionStorage)
+      .filter((key) => key.startsWith(GUEST_PREFIX))
+      .forEach((key) => sessionStorage.removeItem(key));
+  },
 };
 
 /** Validation du formulaire de contact (clés i18n d'erreur par champ). */

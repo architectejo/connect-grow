@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { describeApiError, getApiErrorCode } from "@/lib/api-errors";
-import { parseApiErrors } from "@/lib/validation";
+import { parseApiErrors } from "@/lib/validation-core";
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { useOrganizationLimits } from "@/hooks/use-organizations";
 import { useActivateProvider, useUpdateProvider } from "@/hooks/use-provider";

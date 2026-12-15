@@ -67,6 +67,8 @@ function Lightbox({ photos, title, startIndex, onClose }: { photos: string[]; ti
                   <img
                     src={mediaUrl(src)}
                     alt={t("post.gallery.photoAlt", { title, n: i + 1 })}
+                    loading={i === startIndex ? "eager" : "lazy"}
+                    decoding="async"
                     className="mx-auto h-[80vh] w-full object-contain"
                   />
                 </div>

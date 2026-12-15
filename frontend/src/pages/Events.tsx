@@ -54,7 +54,8 @@ const SkeletonGrid = () => (
 const Events = () => {
   const { t } = useTranslation();
   const { isAuthenticated } = useAuth();
-  const { data: cities = [] } = useCities();
+  const citiesQuery = useCities();
+  const cities = citiesQuery.data ?? [];
   const [searchParams] = useSearchParams();
   // Filtre posé par la page publique d'une organisation (liste et calendrier)
   const organization = organizationFromSearch(searchParams);
@@ -201,6 +202,8 @@ const Events = () => {
             )}
           </>
         )
+      ) : !activeCity && citiesQuery.isError ? (
+        <ErrorState onRetry={() => citiesQuery.refetch()} isRetrying={citiesQuery.isFetching} />
       ) : !activeCity ? (
         <Skeleton className="h-96 rounded-2xl" />
       ) : (

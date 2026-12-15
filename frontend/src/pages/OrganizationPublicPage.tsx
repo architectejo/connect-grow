@@ -183,7 +183,7 @@ const OrganizationPublicPage = () => {
       </section>
 
       <Tabs value={tab} onValueChange={setTab} className="mt-6">
-        <TabsList aria-label={t("orgPage.tabsLabel")} className="w-full justify-start overflow-x-auto sm:w-auto">
+        <TabsList aria-label={t("orgPage.tabsLabel")} className="h-auto w-full flex-wrap justify-start gap-1 sm:w-auto [&>*]:min-h-11">
           <TabsTrigger value="posts">{t("orgPage.tabs.posts")}</TabsTrigger>
           <TabsTrigger value="offers">{t("orgPage.tabs.offers")}</TabsTrigger>
           <TabsTrigger value="events">{t("orgPage.tabs.events")}</TabsTrigger>
@@ -218,7 +218,7 @@ const OrganizationPublicPage = () => {
           <AboutTab page={org} />
         </TabsContent>
       </Tabs>
-      <DiscoverLinks orgId={org.context_id} orgType={org.org_type} />
+      <DiscoverLinks orgId={org.context_id} />
     </AppShell>
   );
 };

@@ -146,7 +146,7 @@ const PostDetail = () => {
   };
 
   return (
-    <AppShell className="pt-16 md:pt-24">
+    <AppShell>
       {/* Fil d'Ariane (desktop) et retour (mobile) */}
       <nav aria-label={t("postDetail.breadcrumb")} className="mb-4 hidden items-center gap-1.5 text-sm text-muted-foreground md:flex">
         <Link to="/marketplace" className="hover:text-foreground">

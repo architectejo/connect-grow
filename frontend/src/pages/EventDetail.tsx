@@ -10,8 +10,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useEvent } from "@/hooks/use-events";
-import { eventIcsUrl } from "@/lib/events";
-import { formatDateTime } from "@/lib/format";
+import { eventIcsUrl, priceFromLabels } from "@/lib/events";
+import { formatDateTime, formatPrice } from "@/lib/format";
 import { httpStatus } from "@/lib/errors";
 import { sellerPath } from "@/lib/post";
 import { serverShareUrl, shareUrl } from "@/lib/share";
@@ -24,6 +24,7 @@ const EventDetailPage = () => {
   const { data: event, isLoading, isError, error, refetch, isFetching } = useEvent(id);
 
   if (isError && httpStatus(error) === 404) return <NotFound />;
+  const priceLabels = event ? priceFromLabels(event, formatPrice) : [];
 
   return (
     <AppShell>
@@ -42,8 +43,9 @@ const EventDetailPage = () => {
       ) : isError || !event ? (
         <ErrorState onRetry={() => refetch()} isRetrying={isFetching} />
       ) : (
-        <div className="grid gap-8 lg:grid-cols-[1fr_400px]">
-          <article className="space-y-5">
+        <div className="flex flex-col gap-5 lg:grid lg:grid-cols-[1fr_400px] lg:gap-8">
+          {/* Mobile : les billets passent avant la description (order) ; `contents` rend les blocs de l'article à la colonne */}
+          <article className="contents lg:block lg:space-y-5">
             <ImageWithFallback src={event.image} alt={event.title} wrapperClassName="aspect-[21/9] rounded-2xl" className="h-full w-full object-cover" fallbackIcon={CalendarDays} />
             <header className="space-y-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -51,6 +53,14 @@ const EventDetailPage = () => {
                 {event.is_free && <Badge variant="secondary">{t("events.free")}</Badge>}
                 {event.sold_out && <Badge variant="outline">{t("events.soldOut")}</Badge>}
               </div>
+              {priceLabels.length > 0 && event.status !== "CANCELLED" && (
+                <p className="flex flex-wrap items-center gap-x-3 text-sm font-semibold lg:hidden">
+                  <span>{t("events.priceFrom", { price: priceLabels.join(" · ") })}</span>
+                  <a href="#billets" className="text-primary underline-offset-2 hover:underline">
+                    {t("events.tickets.reserve")}
+                  </a>
+                </p>
+              )}
               <div className="flex items-start justify-between gap-3">
                 <h1 className="text-balance text-2xl font-extrabold md:text-3xl">{event.title}</h1>
                 <ShareMenu
@@ -119,7 +129,7 @@ const EventDetailPage = () => {
               </div>
             </dl>
 
-            <section aria-labelledby="about-title">
+            <section aria-labelledby="about-title" className="order-2 lg:order-none">
               <h2 id="about-title" className="mb-2 font-display text-lg font-bold">
                 {t("events.about")}
               </h2>
@@ -128,7 +138,7 @@ const EventDetailPage = () => {
           </article>
 
           {event.status !== "CANCELLED" && (
-            <aside className="lg:sticky lg:top-28 lg:self-start">
+            <aside className="order-1 lg:sticky lg:top-28 lg:order-none lg:self-start">
               <TicketPurchase event={event} />
             </aside>
           )}

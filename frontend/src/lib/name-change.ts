@@ -1,6 +1,6 @@
 import type { KycDocumentType, NameChangeBody, NameChangeReason, NameChangeRequest, NameChangeStatus, NameChangeType, OrganizationInternal, OrganizationLimits, OrganizationType } from "@/api/types";
 import { apiErrorCode, httpStatus } from "@/lib/errors";
-import { parseApiErrors } from "@/lib/validation";
+import { parseApiErrors } from "@/lib/validation-core";
 
 /** Demande de modification du nom (contrat L1-17 §4, ADR 0011 §4.7). Aucune règle de décision ici : le serveur reste le juge. */
 

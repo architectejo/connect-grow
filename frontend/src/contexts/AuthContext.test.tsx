@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import apiClient, { resetRefreshState } from "@/api/client";
 import { POST_DRAFT_KEY } from "@/lib/tokens";
 import { AUTH_EXPIRED_EVENT, tokenStorage } from "@/lib/tokens";
+import { guestToken } from "@/lib/support";
 import { readInvitationToken, storeInvitationToken } from "@/lib/invitation-token";
 import { AuthProvider, useAuth } from "./AuthContext";
 
@@ -130,6 +131,116 @@ describe("déconnexion", () => {
 
     await waitFor(() => expect(result.current.isAuthenticated).toBe(false));
     expect(tokenStorage.getRefresh()).toBeNull();
+  });
+
+  describe("appareil push à la déconnexion", () => {
+    const install = (subscription: unknown) => {
+      Object.defineProperty(window, "PushManager", { value: class {}, configurable: true });
+      Object.defineProperty(window, "Notification", { value: class {}, configurable: true });
+      Object.defineProperty(navigator, "serviceWorker", {
+        configurable: true,
+        value: { getRegistration: vi.fn().mockResolvedValue({ pushManager: { getSubscription: vi.fn().mockResolvedValue(subscription) } }) },
+      });
+    };
+    afterEach(() => {
+      Reflect.deleteProperty(navigator, "serviceWorker");
+      Reflect.deleteProperty(window, "PushManager");
+      Reflect.deleteProperty(window, "Notification");
+    });
+
+    it("supprime l'appareil côté serveur puis désabonne le navigateur, avant la purge du jeton", async () => {
+      const unsubscribe = vi.fn().mockResolvedValue(true);
+      install({ endpoint: "https://push.example/a", unsubscribe });
+      vi.spyOn(apiClient, "post").mockResolvedValue({ data: {} });
+      const del = vi.spyOn(apiClient, "delete").mockImplementation(async () => {
+        expect(tokenStorage.getAccess()).toBe("acces-1"); // jeton encore présent
+        return { data: {} };
+      });
+      const { result } = renderHook(() => useAuth(), { wrapper });
+      await waitFor(() => expect(result.current.user).not.toBeNull());
+
+      await act(async () => result.current.logout());
+
+      expect(del).toHaveBeenCalledWith("interactions/push/devices/", {
+        data: { endpoint: "https://push.example/a" },
+        headers: { Authorization: "Bearer acces-1" },
+      });
+      expect(unsubscribe).toHaveBeenCalled();
+      expect(tokenStorage.getAccess()).toBeNull();
+    });
+
+    it("« Tout déconnecter » nettoie aussi l'appareil", async () => {
+      const unsubscribe = vi.fn().mockResolvedValue(true);
+      install({ endpoint: "e", unsubscribe });
+      vi.spyOn(apiClient, "post").mockResolvedValue({ data: {} });
+      const del = vi.spyOn(apiClient, "delete").mockResolvedValue({ data: {} });
+      const { result } = renderHook(() => useAuth(), { wrapper });
+      await waitFor(() => expect(result.current.user).not.toBeNull());
+
+      await act(async () => result.current.logout({ all: true }));
+
+      expect(del).toHaveBeenCalledTimes(1);
+      expect(unsubscribe).toHaveBeenCalled();
+    });
+
+    it("ignore l'échec du DELETE : la déconnexion aboutit", async () => {
+      const unsubscribe = vi.fn().mockResolvedValue(true);
+      install({ endpoint: "e", unsubscribe });
+      vi.spyOn(apiClient, "post").mockResolvedValue({ data: {} });
+      vi.spyOn(apiClient, "delete").mockRejectedValue({ response: { status: 500 } });
+      const { result } = renderHook(() => useAuth(), { wrapper });
+      await waitFor(() => expect(result.current.user).not.toBeNull());
+
+      await act(async () => result.current.logout());
+
+      expect(unsubscribe).toHaveBeenCalled();
+      expect(result.current.isAuthenticated).toBe(false);
+    });
+
+    it("sans abonnement : aucun appel DELETE", async () => {
+      install(null);
+      vi.spyOn(apiClient, "post").mockResolvedValue({ data: {} });
+      const del = vi.spyOn(apiClient, "delete").mockResolvedValue({ data: {} });
+      const { result } = renderHook(() => useAuth(), { wrapper });
+      await waitFor(() => expect(result.current.user).not.toBeNull());
+
+      await act(async () => result.current.logout());
+
+      expect(del).not.toHaveBeenCalled();
+      expect(result.current.isAuthenticated).toBe(false);
+    });
+
+    it("session expirée : désabonnement local sans appel API", async () => {
+      const unsubscribe = vi.fn().mockResolvedValue(true);
+      install({ endpoint: "e", unsubscribe });
+      const del = vi.spyOn(apiClient, "delete").mockResolvedValue({ data: {} });
+      const { result } = renderHook(() => useAuth(), { wrapper });
+      await waitFor(() => expect(result.current.user).not.toBeNull());
+
+      act(() => {
+        window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+      });
+
+      await waitFor(() => expect(unsubscribe).toHaveBeenCalled());
+      expect(del).not.toHaveBeenCalled();
+    });
+
+    it("démarrage non authentifié : désabonnement local", async () => {
+      const unsubscribe = vi.fn().mockResolvedValue(true);
+      install({ endpoint: "e", unsubscribe });
+      tokenStorage.clear();
+      renderHook(() => useAuth(), { wrapper });
+      await waitFor(() => expect(unsubscribe).toHaveBeenCalled());
+    });
+  });
+
+  it("purge les codes de suivi invité du support à la déconnexion", async () => {
+    guestToken.set("t-1", "code");
+    vi.spyOn(apiClient, "post").mockResolvedValue({ data: {} });
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.user).not.toBeNull());
+    await act(async () => result.current.logout());
+    expect(guestToken.get("t-1")).toBeNull();
   });
 
   describe("jeton d'invitation rangé dans l'onglet (L1-01-F2)", () => {

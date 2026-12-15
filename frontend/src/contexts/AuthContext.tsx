@@ -7,6 +7,8 @@ import { httpStatus } from "@/lib/errors";
 import type { User } from "@/api/types";
 import { clearInvitationToken } from "@/lib/invitation-token";
 import { clearLegacyNotices } from "@/lib/legacy-notice";
+import { releasePushSubscription } from "@/lib/push";
+import { guestToken } from "@/lib/support";
 import { AUTH_EXPIRED_EVENT, tokenStorage } from "@/lib/tokens";
 
 /** Connexion par e-mail OU par téléphone au format +243XXXXXXXXX (CDC 3.1). */
@@ -85,6 +87,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const clearSession = useCallback(() => {
     tokenStorage.clear();
     clearLegacyNotices();
+    guestToken.clearAll();
+    // Session expirée ou fermée ailleurs : pas d'appel API possible, mais le navigateur ne doit plus rien recevoir.
+    // (À la déconnexion volontaire, l'abonnement est déjà révoqué côté serveur et local avant cet appel.)
+    void releasePushSubscription();
     // Jeton d'invitation rangé dans l'onglet : jamais réutilisable par le compte suivant (L1-01-F2, audit S2).
     // Couvre la déconnexion, la session expirée et la déconnexion depuis un autre onglet.
     clearInvitationToken();
@@ -97,17 +103,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // (réseau faible, ou serveur injoignable : l'utilisateur est déconnecté ici dans tous les cas).
   const logout = useCallback(
     async (options?: { all?: boolean }) => {
+      // Appareil push : révoqué côté serveur AVANT la purge du jeton (l'en-tête est fixé ici), borné à ~2 s.
+      const access = tokenStorage.getAccess();
+      const pushCleanup = releasePushSubscription((endpoint) =>
+        apiClient.delete("interactions/push/devices/", { data: { endpoint }, ...authHeader(access) }),
+      );
       if (options?.all) {
-        const done = await requestServerLogout(true);
+        const [done] = await Promise.all([requestServerLogout(true), pushCleanup]);
         clearSession();
         if (!done) toast.error(i18n.t("auth.logoutAllFailed"));
         return;
       }
       void requestServerLogout(false);
+      await pushCleanup;
       clearSession();
     },
     [clearSession],
   );
+
+  // Démarrage sans session : un abonnement push resté dans le navigateur (session expirée, autre onglet) est retiré.
+  useEffect(() => {
+    if (!tokenStorage.getAccess()) void releasePushSubscription();
+  }, []);
 
   // Session expirée (signalée par le client API) ou connexion/déconnexion dans un autre onglet
   useEffect(() => {

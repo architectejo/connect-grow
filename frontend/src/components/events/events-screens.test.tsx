@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
 import apiClient from "@/api/client";
+import { BottomNav } from "@/components/layout/BottomNav";
 import EventDetailPage from "@/pages/EventDetail";
 import EventOrder from "@/pages/EventOrder";
 import Events from "@/pages/Events";
@@ -116,6 +117,32 @@ describe("liste et calendrier", () => {
   });
 });
 
+describe("visiteur non connecté : accès aux événements", () => {
+  it("liste et calendrier sans demande de connexion", async () => {
+    state.auth = false;
+    answers["events/calendar/"] = { city: { id: "c1", name: "Kinshasa" }, month: "2026-12", timezone: "Africa/Kinshasa", count: 1, days: [{ date: "2026-12-20", events: [card()] }] };
+    renderAt("/events", "/events", <Events />);
+    fireEvent.click(screen.getByRole("button", { name: "Calendrier" }));
+    expect(await screen.findByRole("heading", { name: /20 décembre 2026/ })).toBeInTheDocument();
+    expect(screen.queryByText("ailleurs")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /connecter/ })).not.toBeInTheDocument();
+  });
+
+  it("calendrier : villes illisibles, « Réessayer » plutôt qu'un chargement sans fin", async () => {
+    state.auth = false;
+    answers["marketplace/cities/"] = new Error("500");
+    renderAt("/events", "/events", <Events />);
+    fireEvent.click(screen.getByRole("button", { name: "Calendrier" }));
+    expect(await screen.findByRole("button", { name: "Réessayer" })).toBeInTheDocument();
+  });
+
+  it("barre mobile : lien « Événements » direct", () => {
+    state.auth = false;
+    renderAt("/", "/", <BottomNav />);
+    expect(screen.getByRole("link", { name: "Événements" })).toHaveAttribute("href", "/events");
+  });
+});
+
 describe("fiche et achat", () => {
   const open = (extra: Record<string, unknown> = {}) => {
     answers["events/e1/"] = detail(extra);
@@ -136,17 +163,61 @@ describe("fiche et achat", () => {
     expect(screen.getByRole("radio")).toBeDisabled();
   });
 
-  it("non connecté : invite à se connecter", async () => {
+  const nextOf = (name: string) =>
+    new URL(screen.getByRole("link", { name }).getAttribute("href") ?? "", "http://x").searchParams.get("next");
+
+  it("non connecté : choisit type et quantité, puis inscription (principale) ou connexion avec retour", async () => {
     state.auth = false;
-    open();
-    expect(await screen.findByRole("link", { name: "Se connecter pour réserver" })).toHaveAttribute("href", expect.stringContaining("/login?next="));
+    const post = vi.spyOn(apiClient, "post");
+    open({ ticket_types: [ticketType(), ticketType({ id: "t2", name: "VIP", price: "25.00" })] });
+    fireEvent.click(await screen.findByRole("radio", { name: /VIP/ }));
+    for (let i = 0; i < 2; i++) fireEvent.click(screen.getByRole("button", { name: "Ajouter un billet" }));
+    expect(screen.getByText("75 $")).toBeInTheDocument();
+    expect(screen.queryByLabelText("Numéro Mobile Money")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Créer un compte" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Acheter" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Un compte est obligatoire pour acheter des billets.");
+    expect(screen.getByRole("link", { name: "Créer un compte" }).getAttribute("href")).toMatch(/^\/register\?next=/);
+    expect(screen.getByRole("link", { name: /me connecter/ }).getAttribute("href")).toMatch(/^\/login\?next=/);
+    expect(nextOf("Créer un compte")).toBe("/events/e1?type=t2&qty=3");
+    expect(nextOf("J'ai déjà un compte, me connecter")).toBe("/events/e1?type=t2&qty=3");
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("retour connecté : choix repris, aucun achat automatique", async () => {
+    const post = vi.spyOn(apiClient, "post");
+    answers["events/e1/"] = detail({ ticket_types: [ticketType(), ticketType({ id: "t2", name: "VIP", price: "25.00" })] });
+    renderAt("/events/e1?type=t2&qty=3", "/events/:id", <EventDetailPage />);
+    expect(await screen.findByRole("radio", { name: /VIP/ })).toBeChecked();
+    expect(document.getElementById("ticket-quantity")).toHaveTextContent("3");
+    expect(screen.getByText("75 $")).toBeInTheDocument();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("paramètres invalides : ignorés", async () => {
+    answers["events/e1/"] = detail();
+    renderAt("/events/e1?type=inconnu&qty=4", "/events/:id", <EventDetailPage />);
+    expect(await screen.findByRole("radio", { name: /Standard/ })).toBeChecked();
+    expect(screen.getByRole("button", { name: "Retirer un billet" })).toBeDisabled();
+  });
+
+  it("billet gratuit : quantité multiple et plafond par compte annoncé", async () => {
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ data: order({ status: "CONFIRMED", payment: null }) });
+    open({ is_free: true, ticket_types: [ticketType({ price: "0.00", is_free: true })] });
+    const add = await screen.findByRole("button", { name: "Ajouter un billet" });
+    for (let i = 0; i < 3; i++) fireEvent.click(add);
+    expect(screen.getByText(/Billets gratuits : 5 au plus par compte/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Obtenir mon billet gratuit" }));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    expect(post.mock.calls[0][1]).toEqual({ ticket_type_id: "t1", quantity: 4 });
   });
 
   it("paiement : numéro invalide refusé sans envoi ; envoi sans montant puis suivi de la commande", async () => {
     const post = vi.spyOn(apiClient, "post").mockResolvedValue({ data: order() });
     open();
     const phone = await screen.findByLabelText("Numéro Mobile Money");
-    fireEvent.change(screen.getByLabelText("Nombre de billets"), { target: { value: "2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ajouter un billet" }));
     expect(screen.getByText("20 $")).toBeInTheDocument();
     fireEvent.change(phone, { target: { value: "123" } });
     fireEvent.click(screen.getByRole("button", { name: "Demander le paiement" }));

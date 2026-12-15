@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link, NavLink, useNavigate } from "react-router-dom";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Briefcase, Building2, CalendarDays, ChevronDown, FileText, HeartHandshake, Heart, Layers, LayoutDashboard, LifeBuoy, LogOut, Menu, ShieldCheck, MessageSquare, Plus, Settings, ShoppingBag, Trash2, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -20,6 +20,7 @@ import { ActiveContextBanner, MANAGEMENT_LINKS_READY } from "./ActiveContextBann
 import { ContextSwitcher } from "./ContextSwitcher";
 import { useActiveContext } from "@/contexts/ActiveContextContext";
 import { useAuth } from "@/contexts/AuthContext";
+import { loginPath, registerPath } from "@/lib/auth-paths";
 import { backofficeHome, canUseBackoffice } from "@/lib/staff";
 import { cn } from "@/lib/utils";
 import { userContactLine } from "@/lib/user-contact";
@@ -44,6 +45,9 @@ const primaryLinks = [...mainLinks, ...discoverLinks] as const;
 const Navbar = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const { pathname, search } = useLocation();
+  // Sur la fiche d'un événement, inscription et connexion y ramènent (le choix de billets est dans l'URL)
+  const returnTo = /^\/events\/[^/]+$/.test(pathname) && pathname !== "/events/tickets" && pathname !== "/events/manage" ? pathname + search : undefined;
   const { user, isAuthenticated, logout } = useAuth();
   const { active } = useActiveContext();
   // Capacités du profil actif : masquer ne décide de rien (le serveur refuse), mais évite des boutons sans effet.
@@ -96,6 +100,21 @@ const Navbar = () => {
               {t(key)}
             </NavLink>
           ))}
+          {/* Visiteur : le calendrier des événements est en accès direct (grand écran ; sinon menu « Découvrir ») */}
+          {!isAuthenticated && (
+            <NavLink
+              to="/events"
+              className={({ isActive }) =>
+                cn(
+                  "hidden items-center gap-2 rounded-full px-4 py-2 text-sm font-semibold transition-colors lg:flex",
+                  isActive ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-secondary hover:text-foreground",
+                )
+              }
+            >
+              <CalendarDays className="h-4 w-4" aria-hidden />
+              {t("nav.events")}
+            </NavLink>
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger
               className="flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold text-muted-foreground transition-colors hover:bg-secondary hover:text-foreground data-[state=open]:bg-secondary data-[state=open]:text-foreground"
@@ -106,7 +125,11 @@ const Navbar = () => {
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-56 rounded-xl p-1.5">
               {discoverLinks.map(({ to, key, icon: Icon }) => (
-                <DropdownMenuItem key={to} asChild className="gap-2 rounded-lg py-2">
+                <DropdownMenuItem
+                  key={to}
+                  asChild
+                  className={cn("gap-2 rounded-lg py-2", !isAuthenticated && to === "/events" && "lg:hidden")}
+                >
                   <Link to={to}>
                     <Icon className="h-4 w-4" aria-hidden /> {t(key)}
                   </Link>
@@ -212,10 +235,10 @@ const Navbar = () => {
           ) : (
             <>
               <Button variant="ghost" asChild className="hidden md:inline-flex">
-                <Link to="/login">{t("nav.login")}</Link>
+                <Link to={loginPath(returnTo)}>{t("nav.login")}</Link>
               </Button>
               <Button asChild size="sm" className="shadow-glow">
-                <Link to="/register">{t("nav.register")}</Link>
+                <Link to={registerPath(returnTo)}>{t("nav.register")}</Link>
               </Button>
             </>
           )}
@@ -290,10 +313,10 @@ const Navbar = () => {
                 ) : (
                   <div className="grid gap-2">
                     <Button asChild variant="outline" onClick={() => setMenuOpen(false)}>
-                      <Link to="/login">{t("nav.login")}</Link>
+                      <Link to={loginPath(returnTo)}>{t("nav.login")}</Link>
                     </Button>
                     <Button asChild onClick={() => setMenuOpen(false)}>
-                      <Link to="/register">{t("nav.register")}</Link>
+                      <Link to={registerPath(returnTo)}>{t("nav.register")}</Link>
                     </Button>
                   </div>
                 )}

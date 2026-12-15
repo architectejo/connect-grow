@@ -3,7 +3,7 @@ import { AlertCircle, Eye, EyeOff } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { normalizeLocalPhone, formatLocalPhone, PHONE_PREFIX, passwordStrength } from "@/lib/validation";
+import { normalizeLocalPhone, formatLocalPhone, PHONE_PREFIX, passwordStrength } from "@/lib/validation-core";
 import { cn } from "@/lib/utils";
 
 interface FieldProps {

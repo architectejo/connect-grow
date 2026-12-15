@@ -58,15 +58,14 @@ export function VerifiedClaims({ claims, compact = false, showHelp = true, class
               title={scope || undefined}
               className={cn(
                 "inline-flex items-center gap-1 rounded-full bg-success/10 font-semibold text-success ring-1 ring-inset ring-success/25",
-                compact ? "whitespace-nowrap px-2 py-1 text-[11px] [&_svg]:h-3 [&_svg]:w-3" : "px-2.5 py-1.5 text-xs [&_svg]:h-3.5 [&_svg]:w-3.5",
+                compact ? "max-w-full px-2 py-1 text-[11px] leading-tight [&_svg]:h-3 [&_svg]:w-3 [&_svg]:shrink-0" : "flex-wrap px-2.5 py-1.5 text-xs [&_svg]:h-3.5 [&_svg]:w-3.5 [&_svg]:shrink-0",
               )}
             >
               <BadgeCheck aria-hidden />
               <span>{label}</span>
               {(date || expiry) && (
-                <span className="font-normal text-muted-foreground">
-                  {" "}
-                  · {[date, expiry].filter(Boolean).join(" · ")}
+                <span className="basis-full pl-[1.125rem] font-normal text-muted-foreground" data-testid="claim-dates">
+                  {[date, expiry].filter(Boolean).join(" · ")}
                 </span>
               )}
             </li>

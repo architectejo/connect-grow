@@ -4,7 +4,7 @@ import type { ApplicationStatus, ContractType, JobOfferBody, ManagedJobOffer, Ma
 import { describeApiError, isNetworkError } from "@/lib/api-errors";
 import { apiErrorCode, httpStatus } from "@/lib/errors";
 import { DISPLAY_TIME_ZONE, formatClockTime, formatLongDate } from "@/lib/format";
-import { parseApiErrors } from "@/lib/validation";
+import { parseApiErrors } from "@/lib/validation-core";
 
 // Logique pure des emplois, candidatures et appels d'offres (contrat DEMO-E). Aucun CV ni document n'est lu, copié
 // ni journalisé ici : le contenu d'un fichier ne quitte jamais l'envoi ou le téléchargement.

@@ -80,6 +80,14 @@ VERIFICATION_PERMISSIONS = {
     'identity.identitysettings': ['view', '=change_creation_review_settings'],
 }
 
+# Modération financière : suspension/réactivation des campagnes ONG et des promotions (droits exigés par les services
+# `campaigns.staff_suspend` et `promotions.suspend_promotion`). Aucun droit sur les paiements ni les remboursements :
+# la séparation avec « Finance » est voulue (qui modère le contenu ne manipule pas l'argent).
+FINANCIAL_MODERATION_PERMISSIONS = {
+    'campaigns.campaign': ['view', 'change'],
+    'payments.promotion': ['view', 'change'],
+}
+
 # Personnel du support (L1-21) : répond aux demandes, change leur statut et édite le centre d'aide. Aucun accès aux
 # comptes, pièces d'identité ni messages privés.
 SUPPORT_PERMISSIONS = {
@@ -123,6 +131,9 @@ class Command(BaseCommand):
         finance_perms = _permissions_for(FINANCE_PERMISSIONS)
         finance_group, _ = Group.objects.get_or_create(name='Finance')
         finance_group.permissions.set(finance_perms)
+
+        fin_moderation_group, _ = Group.objects.get_or_create(name='Modération financière')
+        fin_moderation_group.permissions.set(_permissions_for(FINANCIAL_MODERATION_PERMISSIONS))
 
         support_group, _ = Group.objects.get_or_create(name='Support')
         support_group.permissions.set(_permissions_for(SUPPORT_PERMISSIONS))

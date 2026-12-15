@@ -9,9 +9,10 @@ from rest_framework_simplejwt.settings import api_settings
 from apps.catalog import services as catalog_services
 from apps.common.serializers import PreloadingListSerializer
 
-from .models import KycDecision, KycDocument, OtpCode, User, normalize_email, phone_validator
+from .models import KycDecision, KycDocument, OtpCode, StaffStepUp, User, normalize_email, phone_validator
 from .permissions import REVIEW_KYC_PERMISSION
 from .services import validate_new_password
+from .step_up import is_backoffice_staff
 
 
 OTP_REJECTED = "Code invalide ou expiré."
@@ -61,14 +62,18 @@ class UserSerializer(CityCommuneNamesMixin, serializers.ModelSerializer):
     # Fourni uniquement lors d'une inscription/modification par téléphone (CDC 3.1) ;
     # ce n'est pas un champ du modèle, il est retiré dans validate().
     otp_code = serializers.CharField(write_only=True, required=False, allow_blank=True)
+    # Ancien mot de passe : exigé pour CHANGER le numéro de téléphone d'un compte existant (S-DONNÉES-1 : un jeton volé
+    # ne suffit pas à rediriger les codes SMS).
+    current_password = serializers.CharField(write_only=True, required=False, allow_blank=True, trim_whitespace=False)
     staff = serializers.SerializerMethodField()
 
     def get_staff(self, obj):
-        """Droits du personnel pour le front (masquer des liens) ; l'autorisation reste côté serveur."""
+        """Droits du personnel pour le front (masquer des liens) ; l'autorisation reste côté serveur. Même règle que les
+        vues : `has_perm` sur un compte actif (un superutilisateur passe, comme côté serveur)."""
         is_staff = bool(obj.is_staff and obj.is_active)
 
         def allowed(perm):
-            return is_staff and obj.has_perm(perm)
+            return bool(obj.is_active and obj.has_perm(perm))
         return {'is_staff': is_staff, 'backoffice': {
             'features': allowed('platform_core.change_featureflag'),
             'finance': allowed('payments.view_finance_dashboard'),
@@ -91,6 +96,7 @@ class UserSerializer(CityCommuneNamesMixin, serializers.ModelSerializer):
             'phone_verified',
             'password',
             'otp_code',
+            'current_password',
             'date_joined'
         ]
         extra_kwargs = {
@@ -155,11 +161,14 @@ class UserSerializer(CityCommuneNamesMixin, serializers.ModelSerializer):
 
         phone = attrs.get('phone')
         otp_code = attrs.pop('otp_code', None)
+        current_password = attrs.pop('current_password', None)
 
         self._phone_just_verified = False
         # Un numéro inchangé (PATCH /me/ qui renvoie le même numéro) ne redemande pas d'OTP.
         phone_unchanged = self.instance is not None and phone == self.instance.phone
         if phone and not phone_unchanged:
+            if self.instance is not None:
+                self._check_phone_change_allowed(current_password)
             if not otp_code:
                 raise serializers.ValidationError(
                     {'otp_code': "Un code de vérification est requis pour ce numéro de téléphone."}
@@ -182,6 +191,19 @@ class UserSerializer(CityCommuneNamesMixin, serializers.ModelSerializer):
             self._phone_just_verified = True
 
         return attrs
+
+    def _check_phone_change_allowed(self, current_password):
+        """Changement de numéro d'un compte existant : interdit au personnel (le numéro reçoit son OTP de seconde
+        authentification) et subordonné à l'ancien mot de passe."""
+        user = self.instance
+        if user.is_staff or user.is_superuser or user.groups.exists() or is_backoffice_staff(user):
+            raise serializers.ValidationError(
+                {'phone': "Le numéro d'un compte du back-office ne peut pas être modifié ici : contactez un administrateur."}
+            )
+        if not isinstance(current_password, str) or not current_password or not user.check_password(current_password):
+            raise serializers.ValidationError(
+                {'current_password': "Saisissez votre mot de passe actuel pour changer de numéro."}
+            )
 
     def _validate_city_and_commune(self, attrs):
         """La commune doit appartenir à la ville (vérifié via catalog.services) et une
@@ -221,9 +243,12 @@ class UserSerializer(CityCommuneNamesMixin, serializers.ModelSerializer):
     def update(self, instance, validated_data):
         for attr, value in validated_data.items():
             setattr(instance, attr, value)
+        phone_changed = 'phone' in validated_data and self._phone_just_verified
         if self._phone_just_verified:
             instance.phone_verified = True
         instance.save()
+        if phone_changed:
+            StaffStepUp.objects.filter(user=instance).delete()
         return instance
 
 

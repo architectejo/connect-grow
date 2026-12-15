@@ -26,7 +26,7 @@ from apps.platform_core.testing import dispatch_outbox_now
 from . import capabilities, restoration, services
 from .models import (
     ContactPoint, IdentitySettings, Membership, Organization, OrganizationLifecycleTransition,
-    OrganizationRestorationRequest, OrganizationRestriction, User,
+    KycDocument, OrganizationRestorationRequest, OrganizationRestriction, User,
 )
 from .testing import make_archived, make_suspended
 from .tests_organizations import ANALYST, TeamTestBase
@@ -289,6 +289,38 @@ class DecideTests(RestorationBase):
                          ('ARCHIVED', 'ACTIVE', 'restored', str(request.pk)))
         completed = self.events('identity.organization_restoration_changed', 'completed')[0].payload
         self.assertEqual((completed['reverification_required'], completed['requester_id']), (True, str(self.requester.pk)))
+
+    def test_reverification_resets_validated_pieces_but_not_without_it(self):
+        valid = KycDocument.objects.create(
+            organization=self.org, uploaded_by=self.requester, document_type=KycDocument.DOC_RCCM,
+            status=KycDocument.STATUS_VALIDE,
+        )
+        self.approve(self.ready())
+        valid.refresh_from_db()
+        self.assertEqual(valid.status, KycDocument.STATUS_REFUSE)
+        self.assertEqual(self.audit('KYC_REVOKED').filter(details__contains='reason=restoration').count(), 1)
+
+    def test_pieces_are_kept_when_reverification_is_waived(self):
+        valid = KycDocument.objects.create(
+            organization=self.org, uploaded_by=self.requester, document_type=KycDocument.DOC_RCCM,
+            status=KycDocument.STATUS_VALIDE,
+        )
+        self.approve(self.ready(reverification=False))
+        valid.refresh_from_db()
+        self.assertEqual(valid.status, KycDocument.STATUS_VALIDE)
+
+    def test_every_successive_preparer_is_excluded_from_the_decision(self):
+        both = self.staff('deux-roles2', 'Administrateur')
+        both.user_permissions.add(*Permission.objects.filter(codename='prepare_organizationrestorationrequest'))
+        both = User.objects.get(pk=both.pk)
+        request = self.record()
+        checks = {n: True for n in restoration.CHECK_NAMES}
+        services.complete_restoration_checks(both, request.pk, checks, True)
+        # Une autre personne reprend la préparation : `prepared_by` change, `both` reste exclu.
+        services.complete_restoration_checks(self.verifier2, request.pk, {'data_available': False}, True)
+        services.complete_restoration_checks(self.verifier2, request.pk, checks, True)
+        self.assertEqual(Request.objects.get(pk=request.pk).prepared_by, self.verifier2)
+        self.assertCoded('four_eyes_required', services.decide_restoration, both, request.pk, 'REJECT', 'other')
 
     def test_approve_without_reverification_adds_no_restriction_and_keeps_the_contact(self):
         ContactPoint.objects.create(organization=self.org, phone=ORG_NUMBER, is_verified=True, verified_at=timezone.now())

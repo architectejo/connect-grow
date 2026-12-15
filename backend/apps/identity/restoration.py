@@ -30,12 +30,12 @@ from rest_framework import serializers, status
 from apps.common.contexts import CONTEXT_ORGANIZATION, DENY_PERMISSION, ContextDenied
 from apps.common.exception_handler import CodedAPIException
 from apps.common.utils import parse_uuid
-from apps.moderation.services import record_audit
+from apps.moderation.services import audit_actor_ids, record_audit
 from apps.platform_core.services import publish_event
 
 from . import capabilities, lifecycle, lifecycle_ops
 from .governance import DECISION_APPROVE, DECISION_REJECT, DECISIONS, _staff_interest_conflict
-from .models import ContactPoint, Organization, OrganizationRestorationRequest, OrganizationRestriction, User
+from .models import ContactPoint, KycDocument, Organization, OrganizationRestorationRequest, OrganizationRestriction, User
 from .organizations import (
     STATE_CAUSE_RESTORATION, STATUS_REASON_RESTORED, OrganizationError, _lock_organization, get_identity_settings,
     refresh_primary_admin_state,
@@ -60,6 +60,7 @@ INTERNAL_NOTE_MAX_LENGTH = 2000
 
 # Restriction de revérification (D6 b).
 REVERIFICATION_CATEGORY = 'verification_identity'
+RESTORATION_REVOKED_REASON = "L'organisation a été restaurée : cette pièce doit être déposée de nouveau pour la revérification."
 
 AUDIT_REQUESTED = 'ORG_RESTORATION_REQUESTED'
 AUDIT_PREPARED = 'ORG_RESTORATION_PREPARED'
@@ -159,7 +160,11 @@ def _deny(staff, organization_id, request, reason, operation):
 
 
 def _violates_four_eyes(staff, request) -> bool:
-    return staff.pk in {request.prepared_by_id, request.recorded_by_id}
+    """Ni l'enregistreur, ni le dernier préparateur, ni AUCUN des préparateurs successifs (journal d'audit : une nouvelle
+    préparation remplace `prepared_by`, l'historique reste dans `ORG_RESTORATION_PREPARED`)."""
+    if staff.pk in {request.prepared_by_id, request.recorded_by_id}:
+        return True
+    return staff.pk in audit_actor_ids(AUDIT_PREPARED, request.pk)
 
 
 # --- Validation ---------------------------------------------------------------------------------------------------
@@ -461,6 +466,7 @@ def _approve(staff, organization, request, now):
             OrganizationRestriction.SOURCE_RESTORATION, source_id=request.pk,
         )
         ContactPoint.objects.filter(organization=organization).update(is_verified=False, verified_at=None)
+        _reset_pieces(staff, organization, request, now)
     if not _close_request(
         request, Request.STATUS_COMPLETED, now, decided_by=staff, decided_at=now,
         decision_reason=Request.DECISION_RESTORED,
@@ -474,6 +480,28 @@ def _approve(staff, organization, request, now):
         request_id=request.pk,
     )
     _publish(organization, request, CHANGE_COMPLETED, staff, reverification_required=reverify)
+
+
+def _reset_pieces(staff, organization, request, now) -> int:
+    """Revérification exigée (règle 3, D6 b) : les pièces `VALIDE` d'avant l'archivage ne redonnent aucun badge à la levée de
+    la restriction ; elles sont refusées (à redéposer), comme au changement de nom. Pièces `EN_ATTENTE` conservées."""
+    stale = list(KycDocument.objects.select_for_update().filter(
+        KycDocument.counting_q(), organization=organization, status=KycDocument.STATUS_VALIDE,
+    ))
+    for document in stale:
+        record_audit(
+            staff, 'KYC_REVOKED', target=document,
+            details=(
+                f"organization={organization.pk}; document_type={document.document_type}; "
+                f"previous_status={document.status}; reason=restoration; request={request.pk}"
+            ),
+            context=(CONTEXT_ORGANIZATION, organization.pk),
+        )
+        KycDocument.objects.filter(pk=document.pk).update(
+            status=KycDocument.STATUS_REFUSE, rejection_reason=RESTORATION_REVOKED_REASON, reviewed_by=staff,
+            reviewed_at=now, updated_at=now,
+        )
+    return len(stale)
 
 
 def _revalidate_governance(staff, organization, now):

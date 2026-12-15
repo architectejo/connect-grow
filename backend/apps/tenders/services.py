@@ -14,6 +14,7 @@ from rest_framework import serializers, status
 from apps.catalog import services as catalog_services
 from apps.common.contexts import CONTEXT_ORGANIZATION, CONTEXT_PROVIDER, ContextDenied
 from apps.common.exception_handler import CodedAPIException
+from apps.common.locking import LockTargetMissing, lock_row
 from apps.common.presentation import iso, public_organization_ids
 from apps.common.private_files import delete_file_after_commit, validate_pdf
 from apps.common.utils import parse_uuid
@@ -92,8 +93,8 @@ def public_tenders(*, search=None, category_id=None, city_id=None, organization_
             if parsed is None:
                 raise serializers.ValidationError({field: ["Identifiant invalide."]})
             queryset = queryset.filter(**{field: parsed})
-    visible = public_organization_ids(queryset.values_list('organization_id', flat=True))
-    return queryset.filter(organization_id__in=visible).order_by('-created_at', 'id')
+    # Sous-requête côté base (PERF-1) : plus de relecture de tous les émetteurs à chaque appel.
+    return queryset.filter(organization_id__in=identity_services.public_organization_ids_queryset()).order_by('-created_at', 'id')
 
 
 def get_public_tender(tender_id) -> Tender:
@@ -146,9 +147,13 @@ def get_organization_tender(user, organization_id, tender_id, capability=CAP_LIS
 
 
 def _lock_managed(user, organization_id, tender_id) -> Tender:
-    """Dans une transaction : autorisation refaite puis ligne verrouillée."""
+    """Dans une transaction : ligne verrouillée en premier (`lock_row`, ADR 0009 D9), puis autorisation refaite."""
+    try:
+        lock_row(Tender, tender_id)
+    except LockTargetMissing:
+        raise tender_not_found() from None
     _authorize(user, organization_id, CAP_MANAGE)
-    tender = Tender.objects.select_for_update().filter(pk=tender_id, organization_id=organization_id).first()
+    tender = Tender.objects.filter(pk=tender_id, organization_id=organization_id).first()
     if tender is None:
         raise tender_not_found()
     return tender
@@ -377,7 +382,8 @@ def get_my_submission(user, ctx, tender_id) -> TenderSubmission:
 
 
 def _lock_open_tender(tender_id) -> Tender:
-    tender = Tender.objects.select_for_update().get(pk=tender_id)
+    lock_row(Tender, tender_id)
+    tender = Tender.objects.get(pk=tender_id)
     if tender.status == Tender.STATUS_CANCELLED:
         raise _cancelled_conflict()
     if tender.status != Tender.STATUS_PUBLISHED or is_past_deadline(tender):

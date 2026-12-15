@@ -13,7 +13,7 @@ from apps.common.exception_handler import CodedAPIException
 from apps.common.utils import parse_uuid
 from apps.identity import services as identity_services
 
-from . import plans_services, services
+from . import plans_services, services, states
 from .api_helpers import WebhookThrottle, idempotency_key, no_store, ok, paginated
 from .models import Payment, ReconciliationCase, Refund
 from .serializers import case_dict, payment_dict, refund_dict
@@ -27,14 +27,14 @@ class WebhookView(APIView):
 
     authentication_classes = []
     permission_classes = [permissions.AllowAny]
-    throttle_classes = [WebhookThrottle]
+    throttle_classes = []  # pas de limite avant la signature : voir `services.handle_webhook` (échecs seulement)
     acting_context_exempt = "webhook du fournisseur : appel serveur à serveur, authentifié par signature"
 
     def post(self, request, provider):
         raw = request.body
         if len(raw) > MAX_WEBHOOK_BYTES:
             return Response({'detail': "Corps trop volumineux.", 'code': 'invalid_payload'}, status=400)
-        result = services.handle_webhook(provider, raw, request.META)
+        result = services.handle_webhook(provider, raw, request.META, client_ident=WebhookThrottle().get_ident(request))
         return no_store(Response(result.body, status=result.http_status))
 
 
@@ -80,6 +80,9 @@ class StaffRefundCreateView(_StaffView):
         payment_id = parse_uuid(data.get('payment_id'))
         if payment_id is None or not data.get('amount') or not data.get('reason_code'):
             raise CodedAPIException("payment_id, amount et reason_code sont obligatoires.", 'invalid', 400)
+        if str(data['reason_code']) not in states.STAFF_REFUND_REASONS:
+            raise CodedAPIException(
+                {'reason_code': ["Motif inconnu."]}, 'invalid', 400)
         try:
             refund = services.request_refund(
                 payment_id, data['amount'], str(data['reason_code']), str(data.get('notes', '')),

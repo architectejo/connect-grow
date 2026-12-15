@@ -353,3 +353,16 @@ Développeurs seuls (relecture, audit, recette et design formel reportés après
 - **Revérifié dans Chrome** : page organisation et prestataire (thèmes clair et sombre), messagerie, Facebook, statistiques, finance, `/admin/features` avec step-up.
 - **Non vérifié** : affichage mobile (viewport non redimensionnable par l'outil), « Près de moi » avec position autorisée, achat d'abonnement, don, scan d'un vrai billet, changement de nom avec nom verrouillé, messagerie en direct entre deux fenêtres.
 - **Vérifié** : front 1887 tests OK, lint 0 erreur, build OK ; backend lots verts.
+
+## 14/12/2026 — Retours de démonstration, relectures et audits
+
+- **Retours client** : calendrier des événements public, achat de billets ouvert à tous avec inscription obligatoire avant l'achat, plusieurs billets par achat ; les pages sont lentes (REM-1, PERF-1 au backlog).
+- **REM-1** (dev-frontend) : le visiteur choisit type et quantité (boutons − et +), puis crée un compte ou se connecte ; retour sur la fiche avec sa sélection, aucun achat automatique ; bloc Billets avant la description sur mobile ; « Événements » dans la barre du bas pour les visiteurs ; texte sous le QR.
+- **UX-FIX-1** (dev-frontend) : audit UX (designer-ux) ; dix correctifs mobile (détail d'un post, mentions vérifiées en entier, onglets d'organisation, bouton Suivre, double rangée d'onglets, « Mes billets », zones tactiles de 44 px).
+- **PERF-2** (dev-frontend) : bibliothèque de formulaires sortie du premier chargement, préchargement des pages au survol, galerie paresseuse. Gain modeste côté navigateur ; la lenteur est à chercher côté API (PERF-1, rapport non rendu : agent interrompu).
+- **R-FRONT-1** : abonnement push retiré à la déconnexion (bloquant de relecture) ; code de suivi invité effacé.
+- **R-BACK-1** (dev-paiements) : faux 409 à l'annulation d'un achat, comparaison des montants avec frais, cas de rapprochement pour paiement sans service rendu, CSV finance neutralisé, motifs de remboursement fermés, webhook (signature avant limite), annulation d'événement vendu réservée au propriétaire ou à l'administrateur, fenêtre de scan, cache partagé (`createcachetable`), groupe « Modération financière ».
+- **R-BACK-2** (dev-backend) : double publication Facebook (prise en charge `SENDING`), verrous `lock_row` sur jobs, tenders, social, obligations de fermeture d'organisation, push différé (`send_push` chaque minute), SSRF du push fermé (liste blanche), tri de `geo.nearby`.
+- **S-DONNÉES-1** (dev-backend) : en partie livré avant interruption (voir backlog) ; reprise à contrôler.
+- **Recette QA lot 2** : 7 parcours sur 7 sans anomalie bloquante ni majeure (13 tests).
+- **À trancher avec le client** : plafond de 5 billets, plafond par compte, billets nominatifs, validation des ONG avant collecte (ECA-01), CGU et confidentialité, précision de la géolocalisation, durées de conservation, agrégateur Mobile Money.

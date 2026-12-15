@@ -152,6 +152,8 @@ class OtpCode(BaseModel):
     PURPOSE_PASSWORD_RESET = 'PASSWORD_RESET'
     PURPOSE_CONTACT_VERIFY = 'CONTACT_VERIFY'
     PURPOSE_STAFF_STEP_UP = 'STAFF_STEP_UP'
+    # Seuls motifs demandables sans connexion ; CONTACT_VERIFY et STAFF_STEP_UP sont internes (utilisateur connecté).
+    PUBLIC_PURPOSES = (PURPOSE_REGISTER, PURPOSE_LOGIN, PURPOSE_PASSWORD_RESET)
     PURPOSE_CHOICES = (
         (PURPOSE_REGISTER, "Inscription"),
         (PURPOSE_LOGIN, "Connexion"),

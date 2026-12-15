@@ -38,9 +38,14 @@ def detect_kyc_file_type(file):
     return None
 
 
-# Actifs dangereux d'un PDF (analyse d'octets, sans dépendance). Ne remplace pas un antivirus : un analyseur
-# (ClamAV) reste un prérequis de production (ADR 0006, amendement T4).
-PDF_FORBIDDEN_NAMES = (b'/JavaScript', b'/JS', b'/Launch', b'/EmbeddedFile', b'/OpenAction')
+# Actifs dangereux d'un PDF (analyse d'octets, sans dépendance). Filtre de PREMIÈRE LIGNE, pas une garantie : des flux
+# compressés peuvent cacher des noms, d'où le refus de tout `/ObjStm` (flux d'objets compressés) et des noms d'actions
+# ou de contenus embarqués. Un antivirus (ClamAV) et une normalisation du PDF (`qpdf --object-streams=disable` ou
+# ré-impression) restent des PRÉREQUIS DE PRODUCTION (ADR 0006, amendement T4).
+PDF_FORBIDDEN_NAMES = (
+    b'/JavaScript', b'/JS', b'/Launch', b'/EmbeddedFile', b'/OpenAction', b'/ObjStm', b'/AA', b'/URI', b'/SubmitForm',
+    b'/RichMedia', b'/XFA',
+)
 _PDF_NAME_ESCAPE = re.compile(rb'#([0-9A-Fa-f]{2})')
 _PDF_NAME_END = rb'(?![A-Za-z0-9_.\-])'
 

@@ -162,6 +162,18 @@ class KycWriteThrottle(UserWriteThrottle):
     scope = 'kyc_write'
 
 
+class KycDownloadThrottle(SimpleRateThrottle):
+    """Téléchargement de pièces KYC par un examinateur : toutes requêtes comptées, par utilisateur (frein à l'exfiltration
+    de pièces d'identité, règle 10 ; chaque téléchargement reste journalisé). Taux : `kyc_download`."""
+
+    scope = 'kyc_download'
+
+    def get_cache_key(self, request, view):
+        if not (request.user and request.user.is_authenticated):
+            return None
+        return self.cache_format % {'scope': self.scope, 'ident': request.user.pk}
+
+
 class ContactSettingsThrottle(UserWriteThrottle):
     """Écritures des réglages de contact vendeur (numéro, code, canaux) : par utilisateur."""
 

@@ -322,7 +322,11 @@ def cancel_purchase(purchase_id, user):
         lock_row(HolderLock, lock_id)
         if Purchase.objects.filter(pk=purchase.pk, status=Purchase.OPEN).update(
                 status=Purchase.CLOSED, close_reason='cancelled') == 0:
-            raise CodedAPIException("Cet achat ne peut plus être annulé.", 'payment_not_cancellable', 409)
+            # Avec la diffusion immédiate de l'outbox, l'abonné `on_payment_closed` a pu clore l'achat entre-temps.
+            current = Purchase.objects.get(pk=purchase.pk)
+            if not (current.status == Purchase.CLOSED and current.close_reason in ('cancelled', 'payment_closed')):
+                raise CodedAPIException("Cet achat ne peut plus être annulé.", 'payment_not_cancellable', 409)
+            return current
         for ent in Entitlement.objects.filter(purchase=purchase, status=Entitlement.PENDING):
             Entitlement.objects.filter(pk=ent.pk, status=Entitlement.PENDING).update(
                 status=Entitlement.REVOKED, status_reason='cancelled')
@@ -372,9 +376,10 @@ def on_payment_succeeded(payload):
     purchase = _load_purchase(payload)
     payment = payment_services.get_payment(parse_uuid(payload.get('payment_id')))
     if payment is None or payment.item_amount != purchase.price_paid or payment.currency != purchase.currency \
-            or Decimal(str(payload.get('total_amount'))) != purchase.price_paid:
-        # Jamais d'activation sur un montant discordant.
-        raise PermanentEventError("montant discordant")
+            or Decimal(str(payload.get('total_amount'))) != payment.total_amount:
+        # Jamais d'activation sur un montant discordant : cas + remboursement à approuver (pas d'exception, qui
+        # annulerait ces écritures avec la transaction de l'abonné).
+        return payment_services.flag_unserved(payment)
     transition_id = parse_uuid(payload.get('transition_id'))
     lock_id = holder_lock(purchase.holder_type, purchase.holder_id)
     with transaction.atomic():

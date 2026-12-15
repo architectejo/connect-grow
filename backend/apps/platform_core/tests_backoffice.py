@@ -261,7 +261,7 @@ class FinanceDashboardTests(BackofficeBase):
 
     def test_refund_endpoint_uses_the_step_up(self):
         client = self.client_for(self.finance)
-        body = {'payment_id': str(self.ok.pk), 'amount': '1.00', 'reason_code': 'erreur'}
+        body = {'payment_id': str(self.ok.pk), 'amount': '1.00', 'reason_code': 'error'}
         refused = client.post('/api/v1/payments/staff/refunds/', body, format='json', HTTP_IDEMPOTENCY_KEY='refund-test-0001')
         self.assertEqual(refused.json()['code'], 'second_factor_required')
         self.open_step_up(self.finance)
@@ -289,10 +289,14 @@ class MeStaffBlockTests(BackofficeBase):
         self.assertTrue(block['is_staff'])
         self.assertTrue(block['backoffice']['features'])
 
-    def test_non_staff_never_exposed_even_with_permission(self):
+    def test_block_follows_has_perm_like_the_views(self):
+        # S-DONNÉES-1 : le bloc suit `has_perm` d'un compte actif, comme les vues (qui ne regardent pas `is_staff`) ;
+        # `is_staff` reste exposé tel quel. Un compte sans droit n'a rien.
         User.objects.filter(pk=self.finance.pk).update(is_staff=False)
         self.assertEqual(self.staff_block(self.finance),
-                         {'is_staff': False, 'backoffice': {'features': False, 'finance': False, 'finance_export': False}})
+                         {'is_staff': False, 'backoffice': {'features': False, 'finance': True, 'finance_export': True}})
+        User.objects.filter(pk=self.finance.pk).update(is_active=False)
+        self.assertEqual(self.staff_block(self.finance)['backoffice'], {'features': False, 'finance': False, 'finance_export': False})
         self.assertEqual(self.staff_block(self.plain)['backoffice'], {'features': False, 'finance': False, 'finance_export': False})
 
     def test_anonymous_refused(self):

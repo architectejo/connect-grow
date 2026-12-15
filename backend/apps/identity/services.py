@@ -54,7 +54,7 @@ from .invitations import (  # noqa: F401
 # Lectures des organisations : état de vérification dérivé, liste publique, limites (ADR 0006, 9.2 et 17.2).
 from .organization_reads import (  # noqa: F401
     get_category_ids_by_organization, get_internal_verification, get_organization_limits, get_verification_data,
-    get_open_name_change_id, is_name_locked, public_organizations_queryset, governance_block, get_organization_governance,
+    get_open_name_change_id, is_name_locked, public_organizations_queryset, public_organization_ids_queryset, governance_block, get_organization_governance,
 )
 
 # Cycle de vie et restrictions des organisations (ADR 0011) : façade publique.
@@ -126,9 +126,13 @@ def revoke_all_sessions(user) -> int:
 
     Atomique et sans course : une révocation simultanée du même jeton (autre requête,
     autre processus) est ignorée par `ignore_conflicts` au lieu de lever une erreur."""
+    from .models import StaffStepUp
+
     with transaction.atomic():
         tokens = list(OutstandingToken.objects.filter(user=user).exclude(blacklistedtoken__isnull=False))
         BlacklistedToken.objects.bulk_create([BlacklistedToken(token=t) for t in tokens], ignore_conflicts=True)
+        # La seconde authentification du personnel ne survit pas à une révocation des sessions (S-DONNÉES-1).
+        StaffStepUp.objects.filter(user=user).delete()
     return len(tokens)
 
 

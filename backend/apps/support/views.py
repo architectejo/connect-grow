@@ -5,6 +5,7 @@ from rest_framework.views import APIView
 
 from apps.common.pagination import StandardPagination
 from apps.common.throttles import PublicIpThrottle
+from apps.moderation.services import record_audit
 
 from . import services
 from .serializers import (MessageInput, StatusInput, TicketCreateInput, article_body, article_summary, category_body,
@@ -163,6 +164,11 @@ class StaffTicketDetailView(_Base):
         data['requester'] = 'guest' if ticket.user_id is None else 'member'
         if ticket.user_id is None:
             data['guest_email'] = ticket.guest_email
+        # Lecture d'une demande par le personnel journalisée (règle 12) ; l'e-mail du visiteur n'est jamais recopié.
+        record_audit(
+            request.user, 'SUPPORT_TICKET_READ', target=ticket,
+            details=f"ticket={ticket.pk}; requester={data['requester']}; guest_email_shown={str(ticket.user_id is None).lower()}",
+        )
         return self.respond(data)
 
 

@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from django.conf import settings as django_settings
 from django.db import transaction
+from django.db.models import ExpressionWrapper, F, FloatField, Value
 from django.utils import timezone
 from rest_framework import status
 
@@ -164,10 +165,18 @@ def nearby(target_type: str, near: NearQuery) -> dict:
     Pré-filtre par boîte englobante (ORM), distance exacte en Python (haversine)."""
     dlat = near.radius_km / KM_PER_DEGREE
     dlng = near.radius_km / (KM_PER_DEGREE * max(math.cos(math.radians(near.lat)), 0.01))
+    # Les plus proches d'abord : la troncature à `max_candidates` écarte les plus lointains, pas des cibles au hasard.
+    # Distance approchée (plan local, longitude pondérée par cos(lat)) : ORM seul, portable SQLite / MySQL.
+    scale = math.cos(math.radians(near.lat))
+    approx = ExpressionWrapper(
+        (F('lat') - Value(near.lat)) * (F('lat') - Value(near.lat))
+        + (F('lng') - Value(near.lng)) * (F('lng') - Value(near.lng)) * Value(scale * scale),
+        output_field=FloatField())
     rows = GeoPoint.objects.filter(
         target_type=target_type, lat__gte=near.lat - dlat, lat__lte=near.lat + dlat,
         lng__gte=near.lng - dlng, lng__lte=near.lng + dlng,
-    ).values_list('target_id', 'lat', 'lng')[:near.max_candidates]
+    ).annotate(approx_distance=approx).order_by('approx_distance', 'target_id').values_list(
+        'target_id', 'lat', 'lng')[:near.max_candidates]
     found = []
     for target_id, lat, lng in rows:
         distance = haversine_km(near.lat, near.lng, lat, lng)

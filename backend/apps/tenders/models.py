@@ -67,6 +67,8 @@ class Tender(BaseModel):
     awarded_submission_id = models.UUIDField(null=True, blank=True)
     publish_winner = models.BooleanField(default=False)
 
+    lock_seq = models.PositiveIntegerField(default=0)  # verrou de ligne (apps.common.locking)
+
     class Meta:
         verbose_name = "appel d'offres"
         verbose_name_plural = "appels d'offres"

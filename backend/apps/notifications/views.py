@@ -1,4 +1,5 @@
 from django.conf import settings
+from django.db import IntegrityError
 from django.http import HttpResponse
 from rest_framework import permissions, serializers, status, viewsets
 from rest_framework.decorators import action
@@ -52,10 +53,17 @@ class PushSubscriptionView(APIView):
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
         agent = request.META.get('HTTP_USER_AGENT', '')[:255]
-        row, created = PushSubscription.objects.update_or_create(
-            endpoint=data['endpoint'],
-            defaults={'user': request.user, 'p256dh': data['p256dh'], 'auth': data['auth'], 'user_agent': agent},
-        )
+        taken = Response({'error': "Cet appareil est déjà associé à un autre compte."}, status=status.HTTP_409_CONFLICT)
+        existing = PushSubscription.objects.filter(endpoint=data['endpoint']).first()
+        if existing is not None and existing.user_id != request.user.pk:
+            return taken  # jamais de réaffectation d'un endpoint à un autre compte
+        try:
+            row, created = PushSubscription.objects.update_or_create(
+                endpoint=data['endpoint'], user=request.user,
+                defaults={'p256dh': data['p256dh'], 'auth': data['auth'], 'user_agent': agent},
+            )
+        except IntegrityError:  # abonnement simultané du même endpoint par un autre compte
+            return taken
         return Response(PushSubscriptionSerializer(row).data, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
 
     def delete(self, request):
@@ -110,7 +118,15 @@ class NotificationPreferencesView(APIView):
         return Response(self._state(request.user))
 
     def patch(self, request):
-        serializer = PreferenceSerializer(data=request.data.get('preferences') or [], many=True)
+        body = request.data
+        if not hasattr(body, 'get'):
+            return Response({'error': "Le corps de la requête doit être un objet."}, status=status.HTTP_400_BAD_REQUEST)
+        preferences = body.get('preferences')
+        if preferences is None:
+            preferences = []
+        if not isinstance(preferences, list):
+            return Response({'preferences': ["Une liste de réglages est attendue."]}, status=status.HTTP_400_BAD_REQUEST)
+        serializer = PreferenceSerializer(data=preferences, many=True)
         serializer.is_valid(raise_exception=True)
         for item in serializer.validated_data:
             values = {k: item[k] for k in ('push_enabled',) if k in item}

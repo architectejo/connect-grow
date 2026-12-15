@@ -84,6 +84,21 @@ class ConnectionApiTests(Base):
         self.assertEqual(client.put(self.url, {'page_id': '1', 'page_name': 'X', 'access_token': 'court'},
                                     format='json').status_code, 400)
 
+    def test_page_id_refuses_dot_only_values(self):
+        client = self.client_for(self.owner)
+        for bad in ('..', '.', '-', '...'):
+            response = client.put(self.url, {'page_id': bad, 'page_name': 'X', 'access_token': TOKEN}, format='json')
+            self.assertEqual(response.status_code, 400, bad)
+        self.assertFalse(SocialConnection.objects.exists())
+
+    def test_dedicated_key_encrypts_and_legacy_tokens_stay_readable(self):
+        legacy = crypto.encrypt(TOKEN)  # sans clé dédiée : dérivée de SECRET_KEY
+        with override_settings(SOCIAL_TOKEN_KEY='cle-dediee-de-test'):
+            self.assertEqual(crypto.decrypt(legacy), TOKEN)
+            fresh = crypto.encrypt(TOKEN)
+            self.assertEqual(crypto.decrypt(fresh), TOKEN)
+        self.assertEqual(crypto.decrypt(fresh), '')  # sans la clé dédiée, illisible
+
     def test_state_before_connection_and_options(self):
         body = self.client_for(self.owner).get(self.url).json()
         self.assertFalse(body['connected'])
@@ -187,6 +202,37 @@ class PublishingTests(Base):
         services.publish_pending()  # trop tôt : délai non écoulé
         post.refresh_from_db()
         self.assertEqual((post.status, post.attempts), (SocialPost.FAILED, 1))
+
+    def test_overlapping_executions_publish_only_once(self):
+        """Une seconde exécution du cron lancée pendant l'appel réseau de la première ne republie pas."""
+        _, post = self.published_post()
+        inner = {}
+
+        class Reentrant(FakeSocialProvider):
+            def publish(provider, **kwargs):
+                inner['counts'] = services.publish_pending(provider=FakeSocialProvider())
+                return super().publish(**kwargs)
+
+        counts = services.publish_pending(provider=Reentrant())
+        post.refresh_from_db()
+        self.assertEqual(inner['counts'], {'sent': 0, 'failed': 0, 'skipped': 0})  # rien d'éligible pendant l'envoi
+        self.assertEqual(counts['sent'], 1)
+        self.assertEqual(len(FakeSocialProvider.sent), 1)
+        self.assertEqual((post.status, post.attempts, post.claim_token), (SocialPost.SENT, 1, ''))
+
+    def test_lost_claim_is_skipped_and_stale_sending_is_resumed(self):
+        _, post = self.published_post()
+        config = SocialSettings.get_solo()
+        now = timezone.now()
+        token = services._claim(post.pk, now, config)
+        self.assertTrue(token)
+        self.assertIsNone(services._claim(post.pk, now, config))  # déjà prise
+        self.assertEqual(services.publish_pending(now=now)['sent'], 0)
+        self.assertEqual(FakeSocialProvider.sent, [])
+        later = now + timedelta(minutes=config.sending_timeout_minutes + 1)
+        self.assertEqual(services.publish_pending(now=later)['sent'], 1)  # exécution interrompue : reprise
+        post.refresh_from_db()
+        self.assertEqual((post.status, post.attempts), (SocialPost.SENT, 2))
 
     def test_unavailable_content_fails_without_retry(self):
         self.connect()

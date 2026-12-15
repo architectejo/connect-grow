@@ -70,6 +70,8 @@ class JobOffer(BaseModel):
     published_at = models.DateTimeField(null=True, blank=True)
     deleted_at = models.DateTimeField(null=True, blank=True)
 
+    lock_seq = models.PositiveIntegerField(default=0)  # verrou de ligne (apps.common.locking)
+
     class Meta:
         verbose_name = "offre d'emploi"
         verbose_name_plural = "offres d'emploi"
@@ -97,6 +99,8 @@ class JobApplication(BaseModel):
     applied_at = models.DateTimeField()
     consent_at = models.DateTimeField()
     consent_version = models.CharField(max_length=20)
+
+    lock_seq = models.PositiveIntegerField(default=0)  # verrou de ligne (apps.common.locking)
 
     class Meta:
         verbose_name = "candidature"

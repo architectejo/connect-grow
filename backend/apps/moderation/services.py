@@ -136,6 +136,14 @@ def record_audit(actor, action, target=None, details='', context=None):
     return AuditLog.record(actor, action, target=target, details=details, context=context)
 
 
+def audit_actor_ids(action, target_id) -> set:
+    """Identifiants des acteurs ayant une entrée de ce type sur cette cible (ex. tous les préparateurs d'une demande)."""
+    return set(
+        AuditLog.objects.filter(action=action, target_id=target_id, actor__isnull=False)
+        .values_list('actor_id', flat=True)
+    )
+
+
 def count_audit_days(actor_id, action, since) -> int:
     """Nombre de JOURS distincts (fuseau local) où l'acteur a une entrée de ce type depuis `since` :
     une rafale le même jour ne compte qu'une fois (détection d'abus répétés sans faux positif)."""

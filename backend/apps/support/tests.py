@@ -202,6 +202,15 @@ class StaffTests(Base):
         self.assertIsNotNone(SupportTicket.objects.get(pk=self.ticket_id).closed_at)
         self.assertEqual(client_for(self.agent).post(reverse('support-staff-reply', args=[self.ticket_id]), {'body': 'x'}).status_code, 409)
 
+    def test_staff_reading_a_ticket_is_audited_without_the_guest_email(self):
+        from apps.moderation.models import AuditLog
+
+        client_for(self.agent).get(reverse('support-staff-ticket', args=[self.guest_id]))
+        entry = AuditLog.objects.get(action='SUPPORT_TICKET_READ')
+        self.assertEqual((entry.actor, str(entry.target_id)), (self.agent, str(self.guest_id)))
+        self.assertIn('guest_email_shown=true', entry.details)
+        self.assertNotIn('visiteur@example.com', entry.details)
+
     def test_unknown_ticket_is_404_for_staff(self):
         import uuid
         self.assertEqual(client_for(self.agent).get(reverse('support-staff-ticket', args=[uuid.uuid4()])).status_code, 404)

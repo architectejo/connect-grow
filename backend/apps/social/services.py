@@ -1,14 +1,17 @@
 """Diffusion sociale : connexion d'une page, file de publications, envoi avec reprise (L2-10).
 
 Capacité requise : `org.edit_profile` (propriétaire et administrateurs) ; aucune capacité dédiée n'existe."""
+import uuid
 from datetime import timedelta
 
 from django.db import IntegrityError, transaction
+from django.db.models import F, Q
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, ValidationError
 
 from apps.common.contexts import CONTEXT_ORGANIZATION
 from apps.common.exception_handler import CodedAPIException
+from apps.common.locking import LockTargetMissing, lock_row
 from apps.identity import services as identity_services
 from apps.moderation.services import record_audit
 
@@ -42,9 +45,10 @@ def connect(user, organization_id, *, page_id, page_name, token, options=None) -
     _authorize(user, organization_id)
     options = {k: v for k, v in (options or {}).items() if k in OPTION_FIELDS}
     with transaction.atomic():
+        _lock_connection(organization_id)
         _authorize(user, organization_id)
         now = timezone.now()
-        connection = SocialConnection.objects.select_for_update().filter(organization_id=organization_id).first()
+        connection = SocialConnection.objects.filter(organization_id=organization_id).first()
         values = dict(page_id=page_id, page_name=page_name, token_encrypted=crypto.encrypt(token),
                       status=SocialConnection.ACTIVE, connected_by_id=user.pk, connected_at=now,
                       disconnected_at=None, **options)
@@ -64,7 +68,8 @@ def connect(user, organization_id, *, page_id, page_name, token, options=None) -
 def update_options(user, organization_id, options) -> SocialConnection:
     _authorize(user, organization_id)
     with transaction.atomic():
-        connection = _active_connection(organization_id, lock=True)
+        _lock_connection(organization_id)
+        connection = _active_connection(organization_id)
         changed = {k: v for k, v in options.items() if k in OPTION_FIELDS and getattr(connection, k) != v}
         if changed:
             for name, value in changed.items():
@@ -77,7 +82,8 @@ def update_options(user, organization_id, options) -> SocialConnection:
 def disconnect(user, organization_id) -> None:
     _authorize(user, organization_id)
     with transaction.atomic():
-        connection = _active_connection(organization_id, lock=True)
+        _lock_connection(organization_id)
+        connection = _active_connection(organization_id)
         connection.status, connection.token_encrypted = SocialConnection.DISCONNECTED, ''
         connection.disconnected_at = timezone.now()
         connection.save()
@@ -87,9 +93,18 @@ def disconnect(user, organization_id) -> None:
         _audit(user, 'SOCIAL_DISCONNECTED', connection)
 
 
-def _active_connection(organization_id, lock=False) -> SocialConnection:
-    queryset = SocialConnection.objects.select_for_update() if lock else SocialConnection.objects
-    connection = queryset.filter(organization_id=organization_id, status=SocialConnection.ACTIVE).first()
+def _lock_connection(organization_id) -> None:
+    """Verrou de ligne (ADR 0009 D9) de la connexion de l'organisation, si elle existe ; première instruction."""
+    pk = SocialConnection.objects.filter(organization_id=organization_id).values_list('pk', flat=True).first()
+    if pk is not None:
+        try:
+            lock_row(SocialConnection, pk)
+        except LockTargetMissing:
+            pass
+
+
+def _active_connection(organization_id) -> SocialConnection:
+    connection = SocialConnection.objects.filter(organization_id=organization_id, status=SocialConnection.ACTIVE).first()
     if connection is None:
         raise NotFound("Aucune page connectée pour cette organisation.")
     return connection
@@ -110,7 +125,11 @@ def posts_of(user, organization_id, status=None):
 def retry_post(user, organization_id, post_id) -> SocialPost:
     _authorize(user, organization_id)
     with transaction.atomic():
-        post = SocialPost.objects.select_for_update().filter(pk=post_id, organization_id=organization_id).first()
+        try:
+            lock_row(SocialPost, post_id)
+        except LockTargetMissing:
+            raise NotFound("Publication introuvable.") from None
+        post = SocialPost.objects.filter(pk=post_id, organization_id=organization_id).first()
         if post is None:
             raise NotFound("Publication introuvable.")
         if post.status != SocialPost.FAILED:
@@ -135,55 +154,71 @@ def on_content_published(content_type, content_id, organization_id, sponsored=Fa
     return created
 
 
+def _claimable(config, now):
+    """Publications à envoyer : en attente, en échec sous le plafond, ou en envoi depuis trop longtemps (exécution
+    interrompue : reprise)."""
+    stale = now - timedelta(minutes=config.sending_timeout_minutes)
+    return Q(
+        Q(status=SocialPost.PENDING) | Q(status=SocialPost.FAILED, attempts__lt=config.max_attempts),
+        Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now),
+    ) | Q(status=SocialPost.SENDING, claimed_at__lt=stale, attempts__lt=config.max_attempts)
+
+
 def publish_pending(now=None, provider=None) -> dict:
-    """Envoie les publications en attente et reprend les échecs sous le plafond de tentatives. Idempotent : une
-    publication déjà envoyée n'est jamais renvoyée (verrou + contrôle du statut)."""
+    """Envoie les publications en attente et reprend les échecs et les envois périmés sous le plafond de tentatives.
+    Idempotent et sûr en cas de chevauchement de deux exécutions : chaque publication est d'abord prise en charge par
+    un `UPDATE` conditionnel (statut `SENDING` + jeton), l'appel réseau n'a lieu que pour l'exécution qui l'a obtenue."""
     now = now or timezone.now()
     config = get_settings()
     provider = provider or get_provider()
     counts = {'sent': 0, 'failed': 0, 'skipped': 0}
-    from django.db.models import Q
-    due = SocialPost.objects.filter(
-        Q(status=SocialPost.PENDING) | Q(status=SocialPost.FAILED, attempts__lt=config.max_attempts),
-        Q(next_attempt_at__isnull=True) | Q(next_attempt_at__lte=now),
-    ).order_by('created_at', 'id').values_list('pk', flat=True)[:config.batch_size]
-    for post_id in list(due):
+    due = SocialPost.objects.filter(_claimable(config, now)).order_by('created_at', 'id').values_list('pk', flat=True)
+    for post_id in list(due[:config.batch_size]):
         result = _send_one(post_id, now, config, provider)
         counts[result] += 1
     return counts
 
 
-def _fail(post, message, now, config):
-    post.status, post.last_error = SocialPost.FAILED, message[:255]
-    post.next_attempt_at = now + timedelta(minutes=config.retry_delay_minutes)
-    post.save()
+def _claim(post_id, now, config):
+    """Prend la publication en charge ; renvoie le jeton, ou None si une autre exécution l'a déjà prise."""
+    token = uuid.uuid4().hex
+    taken = SocialPost.objects.filter(_claimable(config, now), pk=post_id).update(
+        status=SocialPost.SENDING, claim_token=token, claimed_at=now, attempts=F('attempts') + 1)
+    return token if taken else None
+
+
+def _finish(post_id, token, **values) -> bool:
+    """Clôt l'envoi si cette exécution en est toujours propriétaire (jeton inchangé)."""
+    return bool(SocialPost.objects.filter(pk=post_id, status=SocialPost.SENDING, claim_token=token).update(
+        claim_token='', claimed_at=None, **values))
+
+
+def _fail(post_id, token, message, now, config, final=False) -> str:
+    values = {'status': SocialPost.FAILED, 'last_error': message[:255],
+              'next_attempt_at': now + timedelta(minutes=config.retry_delay_minutes)}
+    if final:  # inutile de réessayer (page déconnectée, contenu retiré)
+        values['attempts'] = config.max_attempts
+    _finish(post_id, token, **values)
+    return 'failed'
 
 
 def _send_one(post_id, now, config, provider) -> str:
-    with transaction.atomic():
-        post = SocialPost.objects.select_for_update().select_related('connection').filter(pk=post_id).first()
-        if post is None or post.status == SocialPost.SENT or (
-                post.status == SocialPost.FAILED and post.attempts >= config.max_attempts):
-            return 'skipped'
-        connection = post.connection
-        post.attempts += 1
-        if connection.status != SocialConnection.ACTIVE:
-            post.attempts = config.max_attempts
-            _fail(post, "Page déconnectée.", now, config)
-            return 'failed'
-        try:
-            message, link = content.build(post.content_type, post.content_id, post.sponsored)
-        except content.ContentUnavailable as exc:
-            post.attempts = config.max_attempts  # inutile de réessayer un contenu retiré
-            _fail(post, str(exc), now, config)
-            return 'failed'
-        try:
-            external_id = provider.publish(page_id=connection.page_id, token=crypto.decrypt(connection.token_encrypted),
-                                           message=message, link=link)
-        except SocialDeliveryError as exc:
-            _fail(post, str(exc) or "Échec de la publication.", now, config)
-            return 'failed'
-        post.status, post.external_id, post.message = SocialPost.SENT, external_id[:100], message
-        post.sent_at, post.last_error, post.next_attempt_at = now, '', None
-        post.save()
-        return 'sent'
+    token = _claim(post_id, now, config)
+    if token is None:
+        return 'skipped'
+    post = SocialPost.objects.select_related('connection').get(pk=post_id)
+    connection = post.connection
+    if connection.status != SocialConnection.ACTIVE:
+        return _fail(post_id, token, "Page déconnectée.", now, config, final=True)
+    try:
+        message, link = content.build(post.content_type, post.content_id, post.sponsored)
+    except content.ContentUnavailable as exc:
+        return _fail(post_id, token, str(exc), now, config, final=True)
+    try:  # appel réseau hors transaction et hors verrou
+        external_id = provider.publish(page_id=connection.page_id, token=crypto.decrypt(connection.token_encrypted),
+                                       message=message, link=link)
+    except SocialDeliveryError as exc:
+        return _fail(post_id, token, str(exc) or "Échec de la publication.", now, config)
+    _finish(post_id, token, status=SocialPost.SENT, external_id=external_id[:100], message=message,
+            sent_at=now, last_error='', next_attempt_at=None)
+    return 'sent'

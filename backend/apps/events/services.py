@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import Count, Sum
+from django.db.models import Count, Q, Sum
 from django.utils import timezone
 from rest_framework.exceptions import NotFound
 
@@ -66,11 +66,19 @@ def _field_error(field, message):
 def public_queryset():
     """Événements publiés ou reportés d'organisateurs publics."""
     queryset = Event.objects.filter(status__in=Event.ON_SALE_STATUSES)
+    # Organisations : sous-requête côté base (aucune liste d'identifiants relue à chaque appel, PERF-1).
+    visible = Q(organizer_context_type=CONTEXT_ORGANIZATION,
+                organizer_context_id__in=identity_services.public_organization_ids_queryset())
+    # Prestataires : peu nombreux, évalués par lot (profil actif et compte public).
     # `order_by()` : le tri par défaut fausserait le `distinct`.
-    keys = list(queryset.order_by().values_list('organizer_context_type', 'organizer_context_id').distinct())
-    flags = identity_services.get_seller_context_public_flags(keys)
-    hidden = [context_id for context_type, context_id in keys if not flags.get((context_type, context_id))]
-    return queryset.exclude(organizer_context_id__in=hidden) if hidden else queryset
+    providers = [(CONTEXT_PROVIDER, pk) for pk in queryset.order_by().filter(
+        organizer_context_type=CONTEXT_PROVIDER).values_list('organizer_context_id', flat=True).distinct()]
+    if providers:
+        flags = identity_services.get_seller_context_public_flags(providers)
+        public_providers = [pk for (_, pk) in providers if flags.get((CONTEXT_PROVIDER, pk))]
+        if public_providers:
+            visible |= Q(organizer_context_type=CONTEXT_PROVIDER, organizer_context_id__in=public_providers)
+    return queryset.filter(visible)
 
 
 def get_public_event(event_id) -> Event:
@@ -303,9 +311,16 @@ def postpone(user, event_id, starts_at, ends_at) -> Event:
 def cancel(user, event_id, message='') -> Event:
     """Annule : billets invalidés, commandes annulées, demandes de remboursement ouvertes. Aucun argent ne bouge ici."""
     with transaction.atomic():
-        event, _ = _locked_managed_event(user, event_id, CAP_CANCEL)
+        event, ctx = _locked_managed_event(user, event_id, CAP_CANCEL)
         if event.status == Event.CANCELLED:
             return event  # rejeu : sans effet
+        if (ctx.type != CONTEXT_PROVIDER and ctx.role not in REVENUE_ROLES
+                and Ticket.objects.filter(event=event, status__in=HOLDING_STATUSES).exists()):
+            # Des billets sont vendus : l'annulation déclenche des remboursements, elle est réservée aux responsables
+            # (propriétaire, administrateur), pas aux éditeurs qui ont pourtant `offer.delete`.
+            raise CodedAPIException(
+                "Seul un propriétaire ou un administrateur peut annuler un événement dont des billets sont vendus.",
+                'DENY_PERMISSION', 403)
         if event.ends_at <= timezone.now():
             raise _error("Un événement terminé ne peut plus être annulé.", 'event_not_cancellable')
         now = timezone.now()
@@ -563,8 +578,10 @@ def on_payment_succeeded(payload):
     payment = payment_services.get_payment(parse_uuid(payload.get('payment_id')))
     if (payment is None or payment.purpose_id != order.id or payment.item_amount != order.total_amount
             or payment.currency != order.currency
-            or Decimal(str(payload.get('total_amount'))) != order.total_amount):
-        raise PermanentEventError("montant discordant")  # jamais de billet sur un montant discordant
+            or Decimal(str(payload.get('total_amount'))) != payment.total_amount):
+        # Paiement réussi mais billet non émis (jamais de billet sur un montant discordant) : cas + remboursement à
+        # approuver. On ne lève pas : l'exception annulerait ces écritures avec la transaction de l'abonné.
+        return payment_services.flag_unserved(payment)
     with transaction.atomic():
         lock_row(Event, order.event_id)
         order = TicketOrder.objects.select_related('event', 'ticket_type').get(pk=order.pk)
@@ -648,6 +665,11 @@ def check_in(user, event_id, token) -> Ticket:
     ticket = Ticket.objects.filter(pk=ticket_id, event=event).first() if ticket_id else None
     if ticket is None:
         raise _error("Billet non reconnu pour cet événement.", 'ticket_invalid', 400)
+    opens_at = event.starts_at - timedelta(hours=get_settings().check_in_opens_hours_before)
+    if ticket.status == Ticket.VALID and timezone.now() < opens_at:
+        # Avant l'ouverture : refusé SANS consommer le billet (un scan prématuré ne doit pas le brûler).
+        raise _error("Le contrôle des entrées n'est pas encore ouvert pour cet événement.", 'check_in_not_open',
+                     opens_at=opens_at.isoformat())
     with transaction.atomic():
         now = timezone.now()
         accepted = Ticket.objects.filter(pk=ticket.pk, status=Ticket.VALID).update(
@@ -664,3 +686,15 @@ def check_in(user, event_id, token) -> Ticket:
         raise _error(f"Billet déjà utilisé : premier scan le {first:%d/%m/%Y à %H:%M}.", 'ticket_already_used',
                      first_scanned_at=first.isoformat(), **extra)
     raise _error("Ce billet est annulé.", 'ticket_cancelled', **extra)
+
+
+# --- Registre d'obligations de fermeture d'organisation (ADR 0011 §6.4) -------------------------------------------
+
+def open_closure_obligations(context_type, context_id) -> list:
+    """Codes seulement, lecture seule : `tickets_sold` tant qu'un billet valide existe pour un événement de ce
+    contexte qui n'est ni annulé ni terminé (le détenteur y a droit)."""
+    held = Ticket.objects.filter(
+        status=Ticket.VALID, event__organizer_context_type=context_type, event__organizer_context_id=context_id,
+        event__ends_at__gte=timezone.now(),
+    ).exclude(event__status=Event.CANCELLED)
+    return ['tickets_sold'] if held.exists() else []

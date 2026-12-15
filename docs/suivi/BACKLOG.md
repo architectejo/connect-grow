@@ -97,6 +97,32 @@ Le code existant a été écrit sur la base du CDC v1.0. Ces tâches l'alignent 
 | L2-10 | Publication automatique sur page Facebook | dev-backend | Fait en démo (fournisseur factice ; Meta réel bloqué) | §3.8 |
 | L2-11 | Recette du lot 2 | qa-testeur | À faire | §10.3 |
 
+## Remarques client et écarts de conformité (analyse A-CONF du 14/12/2026)
+
+Priorités : P1 = à traiter avant la recette ou contraire au CDC / à la règle ; P2 = écart fonctionnel du CDC ; P3 = amélioration. Les écarts sont relevés par lecture du code et des contrats, sans exécution.
+
+| ID | Tâche | Agents | Statut | Réf. CDC / client |
+|---|---|---|---|---|
+| REM-1 | Calendrier public ; achat de billets ouvert à tous (inscription obligatoire avant achat pour un visiteur) ; plusieurs billets par utilisateur. Backend déjà conforme ; reste le parcours « Créer un compte » depuis la fiche, le retour à l'achat, les plafonds à confirmer (Q-EVT-1 à 5) et les tests | analyste, dev-frontend, dev-backend, qa-testeur | À faire | §3.10, §3.1 — EVT-004/005 |
+| PERF-1 | Pages lentes à s'afficher : mesurer d'abord, puis corriger (cibles §4.1 : 3 s en 3G simulée, API p95 < 300 ms, liste < 1 Mo) | qa-testeur (mesure), dev-frontend, dev-backend | À faire (P1) | §4.1, §4.5 |
+| ECA-01 | P1 — Campagnes ONG : validation par la modération avant publication absente (la suspension la remplace) ; exigence « ONG vérifiée » absente | dev-backend, auditeur-securite | À faire | §3.12 — NPO-002 |
+| ECA-02 | P1 — Appels d'offres : soumissions non chiffrées au repos (scellement logique seulement) | dev-backend, auditeur-securite | À faire | §4.2 |
+| ECA-03 | P1 — Quotas des plans non appliqués (offres actives, crédits de promotion, équipe) : le plan ne change rien | dev-backend | À faire | §3.5 — ENT-001/002 |
+| ECA-04 | P1 — CGU et politique de confidentialité : case à cocher sans page de texte ni trace serveur de l'acceptation | dev-backend, dev-frontend (texte : client et juriste) | À faire | §2.1 |
+| ECA-05 | P2 — Billets : envoi par e-mail et PDF téléchargeable absents ; politique de remboursement non affichée à l'achat | dev-backend, dev-frontend | À faire | §3.10 — EVT-005/007, LEG-EVT-02 |
+| ECA-06 | P2 — Événements : catégories, lien en ligne, événement privé, vue semaine, mode réseau faible du check-in, membres désignés au contrôle (capacité `event.*` propre), corbeille | dev-backend, dev-frontend | À faire | §3.10 — EVT-001/002/006 |
+| ECA-07 | P2 — Page d'organisation : onglet Abonnements absent (aucun lien vers les formules) ; onglet Campagnes réservé ONG à vérifier | dev-frontend | À faire | §3.2, §3.11 |
+| ECA-08 | P2 — Promotions : cibles limitées à offre et organisation (CDC : événement, campagne, emploi) ; ciblage par commune absent ; durées 24 h et 3 jours absentes du semis ; crédits de plan non consommés | dev-paiements, dev-frontend | À faire | §3.5 — PRM-001 |
+| ECA-09 | P2 — Emplois : questions de présélection absentes ; capacité « recruteur » propre absente (réutilise `contact.manage_channels`) | dev-backend, dev-frontend | À faire | §3.13 — JOB-001/003 |
+| ECA-10 | P2 — Appels d'offres : lots, documents joints de l'émetteur, questions/réponses publiques, additifs, alerte par catégorie absents | architecte, dev-backend, dev-frontend | À faire | §3.13 |
+| ECA-11 | P2 — Campagnes : mises à jour publiées par l'ONG, plusieurs photos ou vidéo absentes | dev-backend, dev-frontend | À faire | §3.12 |
+| ECA-12 | P2 — Messagerie : conversation liée à l'offre seulement (pas événement, abonnement, emploi, appel d'offres) ; blocage d'un correspondant et pièces photo à vérifier | dev-temps-reel, dev-frontend | À faire | §3.15 — MSG-001/002 |
+| ECA-13 | P2 — Statistiques : affichages organiques dans les listes non comptés (CDC : « affichages dans les listes ») | dev-backend | À faire | §3.6 |
+| ECA-14 | P3 — Partage : LinkedIn absent (Facebook, WhatsApp, X, lien copié présents) ; option « Publier aussi sur mes réseaux » à la publication à vérifier | dev-frontend | À faire | §3.8 |
+| ECA-15 | P3 — Liste « À traiter » (paiement en attente, renouvellement, candidature reçue, soumission reçue) absente hors équipe | dev-backend, dev-frontend | À faire | §3.15 |
+| ECA-16 | P3 — Alerte de baisse de prix d'une offre en favori (lot 2) | dev-backend | À faire | §3.7 |
+| ECA-17 | P3 — Valeurs en dur à passer en réglage (règle 11) : plafond par défaut de 5 billets par type (`min(5, …)` dans `events/services.py`) | dev-backend | À faire | règle 11 |
+
 ## Fin de projet
 
 | ID | Tâche | Agents | Statut |

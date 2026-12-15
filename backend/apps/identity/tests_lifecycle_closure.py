@@ -676,10 +676,11 @@ class RegistrationTests(LifecycleBase):
         call_command('process_organization_lifecycle', stdout=out)
         self.assertIn('0 fermeture(s) finalisée(s)', out.getvalue())
 
-    def test_the_closure_provider_registry_is_empty_in_v1(self):
+    def test_the_closure_provider_registry_declares_the_business_modules(self):
         from django.conf import settings
 
-        self.assertEqual(list(settings.IDENTITY_CLOSURE_OBLIGATION_PROVIDERS), [])
+        self.assertEqual(set(settings.IDENTITY_CLOSURE_OBLIGATION_PROVIDERS), {
+            'apps.payments.closure', 'apps.events.services', 'apps.subscriptions.services', 'apps.campaigns.services'})
 
 
 class AdminArchiveActionTests(LifecycleBase):

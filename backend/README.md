@@ -46,7 +46,7 @@ python manage.py test apps
 
 ## Limitation de débit derrière Nginx
 
-Définir `NUM_PROXIES=1` (et `BEHIND_PROXY=True`) en production derrière Nginx, avec `proxy_set_header X-Forwarded-For $remote_addr;` et `proxy_set_header X-Forwarded-Proto $scheme;` : sans cela, tous les clients partagent l'IP du proxy ou l'en-tête devient falsifiable. Le cache de production devra être partagé entre processus (LocMem est local à chaque processus).
+Définir `NUM_PROXIES=1` (et `BEHIND_PROXY=True`) en production derrière Nginx, avec `proxy_set_header X-Forwarded-For $remote_addr;` et `proxy_set_header X-Forwarded-Proto $scheme;` : sans cela, tous les clients partagent l'IP du proxy ou l'en-tête devient falsifiable. Le cache de production devra être partagé entre processus (LocMem est local à chaque processus). Les marqueurs financiers et anti-gonflage utilisent le cache nommé `shared` (table de base `django_cache`) : lancer `python manage.py createcachetable` après `migrate` (voir `docs/CACHE_PARTAGE.md`). `EVENTS_TICKET_SECRET` est obligatoire hors dev/test (contrôle `events.E001`).
 
 ### NUM_PROXIES (obligatoire hors développement)
 

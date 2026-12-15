@@ -3,6 +3,7 @@ from rest_framework import serializers
 from apps.common.serializers import PreloadingListSerializer
 from apps.identity import services as identity_services
 
+from . import push_security
 from .models import Notification, PushSubscription
 
 
@@ -65,6 +66,7 @@ class PushSubscriptionSerializer(serializers.ModelSerializer):
         return super().to_internal_value(data)
 
     def validate_endpoint(self, value):
-        if not value.startswith('https://'):
-            raise serializers.ValidationError("L'endpoint doit utiliser HTTPS.")
-        return value
+        try:
+            return push_security.validate_endpoint(value)
+        except push_security.EndpointRefused as exc:
+            raise serializers.ValidationError(str(exc)) from None

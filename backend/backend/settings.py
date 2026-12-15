@@ -50,6 +50,25 @@ if not SECRET_KEY or SECRET_KEY == 'change-me':
 # ALLOWED_HOSTS='localhost,127.0.0.1,api.connecteplus.cd' dans .env pour la recette/prod
 ALLOWED_HOSTS = [h.strip() for h in os.getenv('ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',') if h.strip()]
 
+# Cohérence d'environnement au démarrage (S-DONNÉES-1) : un mode « dev » exposé sur un hôte public, ou DEBUG en
+# production, sont des erreurs de configuration, pas des choix.
+_LOCAL_HOSTS = {'localhost', '127.0.0.1', '::1', '[::1]', 'testserver'}
+if DJANGO_ENV == 'dev':
+    _public_hosts = [h for h in ALLOWED_HOSTS if h not in _LOCAL_HOSTS and not h.endswith('.localhost')]
+    if _public_hosts:
+        raise ImproperlyConfigured(
+            "DJANGO_ENV=dev est refusé avec un hôte non local dans ALLOWED_HOSTS : utilisez DJANGO_ENV=production "
+            "(voir .env.production.example)."
+        )
+if DJANGO_ENV == 'production' and DEBUG:
+    raise ImproperlyConfigured("DEBUG=True est interdit avec DJANGO_ENV=production.")
+
+# Back-office Django (/admin/) : désactivé par défaut hors développement ; sinon, restreignable par adresse IP
+# (liste séparée par des virgules, vide = aucune restriction) et limité en tentatives de connexion par IP.
+ADMIN_ENABLED = os.getenv('ADMIN_ENABLED', 'True' if DJANGO_ENV in ('dev', 'test') else 'False') == 'True'
+ADMIN_ALLOWED_IPS = [ip.strip() for ip in os.getenv('ADMIN_ALLOWED_IPS', '').split(',') if ip.strip()]
+ADMIN_LOGIN_MAX_PER_HOUR = int(os.getenv('ADMIN_LOGIN_MAX_PER_HOUR', '10'))
+
 
 # --- DÉFINITION DES APPLICATIONS ---
 INSTALLED_APPS = [
@@ -95,6 +114,7 @@ INSTALLED_APPS = [
 MIDDLEWARE = [
     'corsheaders.middleware.CorsMiddleware', # Doit être avant CommonMiddleware
     'django.middleware.security.SecurityMiddleware',
+    'apps.common.middleware.RequestScopedCacheMiddleware',  # mémo des réglages par requête (PERF-1)
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware', # Protection contre les attaques CSRF
@@ -102,6 +122,7 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware', # Protection contre le Clickjacking
     'apps.platform_core.middleware.FeatureSwitchMiddleware',  # interrupteurs de fonctionnalités (L1-15)
+    'apps.common.middleware.AdminAccessMiddleware',  # /admin/ : interrupteur, IP autorisées, limite de connexion
     'apps.common.middleware.ApiCacheHeadersMiddleware',  # Vary/Cache-Control de l'API (vie privée)
 ]
 
@@ -166,6 +187,7 @@ REST_FRAMEWORK = {
         'profile_write_ip': '60/hour',  # écritures du profil, par IP
         'logout': '60/hour',        # déconnexion (publique), par IP
         'change_password': '10/hour',  # par utilisateur
+        'kyc_download': '60/hour',  # téléchargement de pièces KYC, par examinateur (S-DONNÉES-1)
         'kyc_write': '20/hour',     # dépôt/suppression de pièces KYC, par utilisateur
         'provider_write': '20/hour',  # profil prestataire (activation, modification, archivage), par utilisateur
         'org_create': '5/day',      # création d'organisation, par utilisateur (ADR 0006, 9.2)
@@ -213,9 +235,14 @@ SIMPLE_JWT = {
 }
 
 # Registre d'obligations ouvertes avant la fermeture d'une organisation (ADR 0011 §6.4) : chemins de modules qui exposent
-# `open_closure_obligations(context_type, context_id) -> list[str]` (codes seulement). V1 : aucun module inscrit ; les
-# modules de paiement, billetterie et abonnements s'y inscriront dans leurs tâches.
-IDENTITY_CLOSURE_OBLIGATION_PROVIDERS = []
+# `open_closure_obligations(context_type, context_id) -> list[str]` (codes seulement). Échec fermé : un module en erreur
+# compte comme obligation `provider_unavailable`.
+IDENTITY_CLOSURE_OBLIGATION_PROVIDERS = [
+    'apps.payments.closure',        # payments_open, refunds_open
+    'apps.events.services',         # tickets_sold
+    'apps.subscriptions.services',  # subscriptions_active
+    'apps.campaigns.services',      # campaigns_running
+]
 
 # --- CONFIGURATION CORS ---
 # En production, remplacez CORS_ALLOW_ALL_ORIGINS par une liste précise
@@ -237,7 +264,7 @@ CORS_EXPOSE_HEADERS = ['Retry-After']
 
 # En-tête du contexte actif (ADR 0006, 6.1) : en plus des en-têtes par défaut de django-cors-headers,
 # sinon la requête préalable du navigateur le refuse.
-CORS_ALLOW_HEADERS = (*default_headers, 'x-context', 'idempotency-key')
+CORS_ALLOW_HEADERS = (*default_headers, 'x-context', 'idempotency-key', 'x-support-token')
 
 # 3. Assure-toi que ces méthodes sont autorisées
 CORS_ALLOW_METHODS = [
@@ -389,6 +416,16 @@ DATA_UPLOAD_MAX_NUMBER_FIELDS = 200
 # Cookie signé qui identifie un visiteur anonyme pour le comptage des vues (apps.marketplace).
 ANON_VIEW_COOKIE_MAX_AGE = 365 * 86400
 
+# --- Caches ---
+# `default` : LocMem, local à chaque processus (limitation de débit DRF, mémoïsation).
+# `shared` : partagé entre processus (table de base de données, sans Redis) pour les marqueurs dont la justesse
+# en dépend (anti-gonflage des affichages/clics sponsorisés, compteur d'échecs de signature des webhooks).
+# Prérequis après `migrate` : `python manage.py createcachetable` (voir docs/CACHE_PARTAGE.md).
+CACHES = {
+    'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'connecteplus-default'},
+    'shared': {'BACKEND': 'django.core.cache.backends.db.DatabaseCache', 'LOCATION': 'django_cache'},
+}
+
 # --- Outbox des événements de domaine (ADR 0003) ---
 # Diffusion immédiate après validation de la transaction émettrice ; le cron `dispatch_outbox`
 # (chaque minute) reste le filet de sécurité. Désactivée sous settings_test.
@@ -429,9 +466,20 @@ VAPID_PRIVATE_KEY = os.getenv('VAPID_PRIVATE_KEY', '')
 VAPID_CLAIMS_SUBJECT = os.getenv('VAPID_CLAIMS_SUBJECT', 'mailto:contact@example.com')
 # fake (journal seulement, défaut) | pywebpush (nécessite `pip install pywebpush`)
 WEBPUSH_PROVIDER = os.getenv('WEBPUSH_PROVIDER', 'fake')
+# Envoi différé (commande `send_push`) : taille de lot, âge maximal d'une notification à pousser, délai réseau.
+WEBPUSH_BATCH_SIZE = int(os.getenv('WEBPUSH_BATCH_SIZE', '200'))
+WEBPUSH_MAX_AGE_MINUTES = int(os.getenv('WEBPUSH_MAX_AGE_MINUTES', '60'))
+WEBPUSH_TIMEOUT_SECONDS = int(os.getenv('WEBPUSH_TIMEOUT_SECONDS', '10'))
+# Hôtes de services push acceptés pour un endpoint d'abonnement (anti-SSRF) ; `*.` = sous-domaines.
+WEBPUSH_ALLOWED_HOSTS = (
+    'fcm.googleapis.com', '*.push.services.mozilla.com', '*.push.apple.com', '*.notify.windows.com',
+)
 # --- Diffusion sociale (L2-10) ---
 # fake (journal seulement, défaut) | meta (API Graph, non testé : jamais en démo)
 SOCIAL_PROVIDER = os.getenv('SOCIAL_PROVIDER', 'fake')
+# Clé de chiffrement des jetons de page (Fernet, dérivée par SHA-256). Vide : repli sur la dérivation de SECRET_KEY
+# (apps/social/crypto.py). En production, définir une clé dédiée (les jetons existants restent lisibles).
+SOCIAL_TOKEN_KEY = os.getenv('SOCIAL_TOKEN_KEY', '')
 SOCIAL_PUBLIC_BASE_URL = os.getenv('SOCIAL_PUBLIC_BASE_URL', 'http://localhost:8080')
 # E-mail : console en développement ; SMTP en production.
 EMAIL_BACKEND = os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend')

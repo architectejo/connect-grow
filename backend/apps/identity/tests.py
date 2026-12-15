@@ -654,7 +654,9 @@ class CityCommuneConsistencyAndRegistrationTests(APITestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
         # Un numéro différent exige toujours un code.
-        response = self.client.patch(reverse('user_me'), {'phone': '+243822222222'}, format='json')
+        response = self.client.patch(
+            reverse('user_me'), {'phone': '+243822222222', 'current_password': 'x'}, format='json',
+        )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertIn('otp_code', response.data)
 

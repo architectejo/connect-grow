@@ -16,7 +16,7 @@ from apps.platform_core.testing import dispatch_outbox_now
 from . import plans_services, services
 from .models import (
     Entitlement, EntitlementHistory, FakeProviderEntry, Payment, Product, ProductPrice, ProductVersion, Purchase,
-    Refund,
+    ReconciliationCase, Refund,
 )
 from .providers.base import ProviderTimeout
 from .providers.fake import FakeProvider, deliver_entry
@@ -372,8 +372,12 @@ class EventContractTests(PlanBase):
         deliver_entry(entry)
         dispatch_outbox_now()
         self.assertEqual(Entitlement.objects.get().status, Entitlement.PENDING)
+        # Aucune exception (elle annulerait les écritures de l'abonné) : le paiement réussi sans service est signalé.
         delivery = OutboxDelivery.objects.get(handler='payments.activate_plan_on_payment')
-        self.assertEqual(delivery.status, 'dead')
+        self.assertEqual(delivery.status, 'done')
+        payment = Payment.objects.get()
+        self.assertTrue(ReconciliationCase.objects.filter(dedup_key=f'UNSERVED:{payment.id}').exists())
+        self.assertEqual(Refund.objects.get().status, 'REQUESTED')
 
     def test_events_of_other_purposes_are_ignored_without_error(self):
         self.make_payment('0001', purpose_type='promotion')

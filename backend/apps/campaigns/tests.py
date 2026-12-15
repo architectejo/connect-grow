@@ -236,10 +236,9 @@ class DonationFlowTests(CampaignsBase):
         Donation.objects.update(amount=Decimal('26.00'))
         payload = {'purpose_type': 'donation', 'purpose_id': str(payment.purpose_id), 'payment_id': str(payment.id),
                    'total_amount': str(payment.total_amount)}
-        from apps.platform_core.registry import PermanentEventError
-        with self.assertRaises(PermanentEventError):
-            services.on_payment_succeeded(payload)
+        services.on_payment_succeeded(payload)  # ne lève pas : le cas de rapprochement doit survivre à la transaction
         self.assertEqual(Donation.objects.get().status, Donation.PENDING_PAYMENT)
+        self.assertTrue(ReconciliationCase.objects.filter(payment=payment, dedup_key=f'UNSERVED:{payment.id}').exists())
 
     def test_missing_webhook_is_caught_up_by_reconciliation(self):
         self.donate(self.campaign, last4='0006')

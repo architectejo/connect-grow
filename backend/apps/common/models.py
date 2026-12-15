@@ -3,9 +3,17 @@
 Ce module ne porte aucun modèle concret : uniquement la classe abstraite dont
 héritent les modèles de domaine.
 """
+import copy
 import uuid
+from contextvars import ContextVar
 
 from django.db import models
+from django.db.models.signals import post_delete, post_save
+
+# Mémo des réglages lus PENDANT une requête HTTP (PERF-1) : un même singleton (réglages d'avis, de marketplace…) était
+# relu plusieurs fois par requête. Actif seulement entre l'entrée et la sortie de `RequestScopedCacheMiddleware` ;
+# hors requête (commandes, tests de service) chaque lecture va en base. Aucune donnée ne survit à la requête.
+REQUEST_SETTINGS_CACHE = ContextVar('request_settings_cache', default=None)
 
 
 class BaseModel(models.Model):
@@ -37,5 +45,22 @@ class SingletonSettingsModel(BaseModel):
 
     @classmethod
     def get_solo(cls):
+        memo = REQUEST_SETTINGS_CACHE.get()
+        if memo is not None and cls in memo:
+            return copy.copy(memo[cls])
         obj, _ = cls.objects.get_or_create(pk=cls.SINGLETON_ID)
+        if memo is not None:
+            memo[cls] = obj
+            return copy.copy(obj)
         return obj
+
+
+def _forget_settings(sender, **kwargs):
+    """Une écriture invalide le mémo de la requête en cours (relecture fraîche ensuite)."""
+    memo = REQUEST_SETTINGS_CACHE.get()
+    if memo and isinstance(sender, type) and issubclass(sender, SingletonSettingsModel):
+        memo.pop(sender, None)
+
+
+post_save.connect(_forget_settings, dispatch_uid='common.forget_settings_save')
+post_delete.connect(_forget_settings, dispatch_uid='common.forget_settings_delete')

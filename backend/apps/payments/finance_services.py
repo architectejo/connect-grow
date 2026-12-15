@@ -135,7 +135,23 @@ def build_dashboard(params):
     }
 
 
+_FORMULA_PREFIXES = ('=', '+', '-', '@', '\t', '\r')
+
+
+def csv_safe(value):
+    """Neutralise l'injection de formule (tableur) : toute cellule TEXTE commençant par `= + - @ tab CR` reçoit une
+    apostrophe. Les nombres (Decimal, int) passent tels quels : un montant n'est jamais une chaîne ici."""
+    if isinstance(value, str) and value.startswith(_FORMULA_PREFIXES):
+        return "'" + value
+    return value
+
+
 def _rows(kind, lo, hi):
+    header, rows = _raw_rows(kind, lo, hi)
+    return header, (tuple(csv_safe(cell) for cell in row) for row in rows)
+
+
+def _raw_rows(kind, lo, hi):
     if kind == 'payments':
         header = ['reference', 'purpose_type', 'currency', 'method', 'provider', 'status', 'item_amount',
                   'provider_fee', 'total_amount', 'created_at', 'confirmed_at']

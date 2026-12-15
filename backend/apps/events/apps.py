@@ -7,4 +7,4 @@ class EventsConfig(AppConfig):
     label = 'events'
 
     def ready(self):
-        from . import subscribers  # noqa: F401  (enregistre les abonnés aux événements de domaine)
+        from . import checks, subscribers  # noqa: F401  (abonnés aux événements de domaine ; contrôle de démarrage)

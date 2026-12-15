@@ -14,7 +14,7 @@ from apps.moderation.models import AuditLog
 from apps.notifications.models import Notification
 from apps.payments import services as payment_services
 from apps.payments import states
-from apps.payments.models import FakeProviderEntry, Payment, ProviderEvent, Refund
+from apps.payments.models import FakeProviderEntry, Payment, ProviderEvent, ReconciliationCase, Refund
 from apps.payments.providers.base import ProviderTimeout
 from apps.payments.providers.fake import FakeProvider, build_event_body
 from apps.payments.tests_support import PaymentsBase, ctx_header, fake_provider, msisdn
@@ -354,7 +354,8 @@ class PurchaseTests(EventsBase):
 class CheckInTests(EventsBase):
     def setUp(self):
         super().setUp()
-        self.event = self.create_event()
+        start = timezone.now() + timedelta(hours=2)  # fenêtre d'ouverture des scans atteinte (12 h par défaut)
+        self.event = self.create_event(starts_at=start.isoformat(), ends_at=(start + timedelta(hours=3)).isoformat())
         self.kind = self.add_type(self.event)
         self.order = self.paid_ticket(self.kind)
         self.ticket = self.order.tickets.get()
@@ -389,6 +390,20 @@ class CheckInTests(EventsBase):
         self.assertEqual(summary['revenue'], [{'currency': 'USD', 'amount': '10.00'}])
         self.assertIsNone(self.client_for(self.editor).get(
             reverse('events-summary', args=[self.event.pk])).json()['revenue'])
+
+    def test_scan_before_the_opening_window_is_refused_and_does_not_consume_the_ticket(self):
+        early = timezone.now() + timedelta(days=3)
+        event = self.create_event(title='Soirée lointaine', starts_at=early.isoformat(),
+                                  ends_at=(early + timedelta(hours=3)).isoformat())
+        order = self.paid_ticket(self.add_type(event))
+        ticket = order.tickets.get()
+        refused = self.scan(event, self.token(ticket))
+        self.assertEqual((refused.status_code, refused.json()['code']), (409, 'check_in_not_open'))
+        ticket.refresh_from_db()
+        self.assertEqual((ticket.status, ticket.checked_in_at), (Ticket.VALID, None))  # billet intact
+        EventsSettings.objects.update_or_create(
+            pk=EventsSettings.SINGLETON_ID, defaults={'check_in_opens_hours_before': 72})  # réglable : la fenêtre s'ouvre
+        self.assertEqual(self.scan(event, self.token(ticket)).json()['result'], 'accepted')
 
     def test_check_in_is_reserved_to_the_team(self):
         token = self.token(self.ticket)
@@ -451,6 +466,36 @@ class CancellationTests(EventsBase):
         self.assertEqual(self.anon.get(reverse('events-list')).json()['count'], 0)
         self.assertEqual(self.anon.get(reverse('events-detail', args=[self.event.pk])).json()['status'], 'CANCELLED')
         self.assertEqual(self.buy(self.kind).json()['code'], 'event_not_on_sale')
+
+    def test_an_editor_cannot_cancel_an_event_with_sold_tickets_but_an_admin_can(self):
+        self.paid_ticket(self.kind)
+        url = reverse('events-cancel', args=[self.event.pk])
+        denied = self.client_for(self.editor).post(url, {'message': 'x'}, format='json')
+        self.assertEqual((denied.status_code, denied.json()['code']), (403, 'DENY_PERMISSION'))
+        self.event.refresh_from_db()
+        self.assertNotEqual(self.event.status, 'CANCELLED')
+        self.assertEqual(Ticket.objects.filter(status='CANCELLED').count(), 0)
+        ok = self.client_for(self.member('ADMIN')).post(url, {'message': 'x'}, format='json')
+        self.assertEqual(ok.status_code, 200, ok.content)
+
+    def test_an_editor_can_still_cancel_an_event_without_sold_tickets(self):
+        response = self.client_for(self.editor).post(
+            reverse('events-cancel', args=[self.event.pk]), {'message': 'x'}, format='json')
+        self.assertEqual(response.status_code, 200, response.content)
+
+    def test_ticket_is_issued_when_the_provider_fee_is_passed_through(self):
+        """item_amount <-> commande ; total_amount (avec frais) <-> charge utile : jamais de faux « montant discordant »."""
+        response = self.buy(self.kind, last4='0004')
+        self.assertEqual(response.status_code, 201, response.content)
+        payment = Payment.objects.get()
+        Payment.objects.filter(pk=payment.pk).update(
+            provider_fee=Decimal('0.50'), total_amount=payment.item_amount + Decimal('0.50'))
+        payment.refresh_from_db()
+        services.on_payment_succeeded({
+            'purpose_type': 'ticket', 'purpose_id': str(payment.purpose_id), 'payment_id': str(payment.id),
+            'total_amount': str(payment.total_amount), 'transition_id': str(payment.id)})
+        self.assertEqual(Ticket.objects.count(), 1)
+        self.assertEqual(ReconciliationCase.objects.count(), 0)
 
     def test_payment_confirmed_after_cancellation_gives_no_ticket(self):
         self.buy(self.kind, last4='0004')

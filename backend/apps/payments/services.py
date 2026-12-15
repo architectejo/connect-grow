@@ -20,6 +20,7 @@ from decimal import Decimal
 from django.db import IntegrityError, transaction
 from django.db.models import Q, Sum
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 
 from apps.common.exception_handler import CodedAPIException
 from apps.common.locking import lock_row
@@ -106,6 +107,9 @@ def create_payment(
     fingerprint = _fingerprint(
         purpose_type=purpose_type, purpose_id=purpose_id, amount=item_amount, currency=currency,
         context=(payer_context_type, payer_context_id), method=method, last4=last4,
+        # Haché à clé secrète du numéro COMPLET : deux numéros finissant par les mêmes 4 chiffres ne se confondent plus,
+        # et l'empreinte stockée ne permet pas de retrouver le numéro (HMAC, pas un simple SHA).
+        msisdn_mac=salted_hmac('payments.msisdn', _digits(msisdn), algorithm='sha256').hexdigest() if msisdn else '',
     )
     created = False
     try:
@@ -268,6 +272,27 @@ def cancel_payment(payment_id, actor_user_id):
     return payment
 
 
+def flag_unserved_payment(payment_id, detail='amount_mismatch'):
+    """Paiement SUCCESSFUL pour lequel le module métier n'a rendu aucun service (montant ou objet discordant) :
+    ouvre un cas de rapprochement ET une demande de remboursement du solde (REQUESTED : jamais remboursée sans
+    approbation du personnel). Idempotent. À appeler sans lever d'exception ensuite."""
+    with transaction.atomic():
+        lock_row(Payment, payment_id)
+        payment = Payment.objects.get(pk=payment_id)
+        _open_case('INCOHERENT_EVENT', payment=payment, dedup_key=f'UNSERVED:{payment.id}', detail=detail)
+        record_audit(None, 'PAYMENT_UNSERVED_FLAGGED', target=payment, details=f'detail={detail}')
+    return open_refund_request(payment_id, reason_code='service_not_rendered', idempotency_key=f'unserved:{payment_id}')
+
+
+def flag_unserved(payment):
+    """Point d'entrée des abonnés : `payment` est None (introuvable) -> rien à signaler, erreur permanente."""
+    from apps.platform_core.registry import PermanentEventError
+
+    if payment is None:
+        raise PermanentEventError("paiement inconnu")
+    return flag_unserved_payment(payment.id)
+
+
 def needs_submission(payment_id) -> bool:
     """Vrai si le paiement n'a pas (ou peut-être pas) atteint le fournisseur : un rejeu de la même clé le retransmet
     avec la même référence marchande."""
@@ -306,7 +331,25 @@ class _Target:
     refund_id: uuid.UUID = None
 
 
-def handle_webhook(provider_name, raw_body: bytes, headers) -> WebhookResult:
+WEBHOOK_FAILURE_LIMIT = 30  # échecs de signature par adresse (/64 en IPv6) et par fenêtre
+WEBHOOK_FAILURE_WINDOW = 600
+WEBHOOK_AUDIT_EVERY = 50  # un rejet isolé est journalisé ; ensuite une ligne agrégée tous les N rejets
+
+
+def _webhook_failure_count(client_ident) -> int:
+    """Compte un échec de signature dans le cache PARTAGÉ (jamais les appels valides : un appel signé n'est pas limité)."""
+    from django.core.cache import caches
+
+    shared = caches['shared']
+    key = f'webhook-fail:{client_ident or "unknown"}'
+    shared.add(key, 0, WEBHOOK_FAILURE_WINDOW)
+    try:
+        return shared.incr(key)
+    except ValueError:
+        return 1
+
+
+def handle_webhook(provider_name, raw_body: bytes, headers, client_ident='') -> WebhookResult:
     """Chaîne : fournisseur actif -> signature (temps constant, fenêtre) -> lecture -> verrou -> insertion idempotente
     de l'événement -> transition. Un rejet ne modifie aucun état et n'est jamais stocké (D14)."""
     provider = get_active_provider()
@@ -315,7 +358,12 @@ def handle_webhook(provider_name, raw_body: bytes, headers) -> WebhookResult:
     try:
         provider.verify_signature(raw_body, headers, get_settings().webhook_tolerance_seconds)
     except InvalidSignature as exc:
-        record_audit(None, 'WEBHOOK_REJECTED', details=f'provider={provider.name}; reason={exc.reason}')
+        failures = _webhook_failure_count(client_ident)
+        if failures == 1 or failures % WEBHOOK_AUDIT_EVERY == 0:  # agrégé : un flot de rejets ne noie pas le journal
+            record_audit(None, 'WEBHOOK_REJECTED',
+                         details=f'provider={provider.name}; reason={exc.reason}; failures_in_window={failures}')
+        if failures > WEBHOOK_FAILURE_LIMIT:
+            return WebhookResult(429, {'detail': "Trop de tentatives.", 'code': 'throttled'})
         return WebhookResult(401, {'detail': "Signature invalide.", 'code': 'invalid_signature'})
     try:
         event = provider.parse_event(raw_body)
@@ -447,6 +495,20 @@ def _refund_move(refund, payment, to_status, *, source, reason='', provider_even
     return True
 
 
+def _locked_payment_or_404(payment_id):
+    if not Payment.objects.filter(pk=payment_id).exists():
+        raise CodedAPIException("Paiement introuvable.", 'not_found', 404)
+    lock_row(Payment, payment_id)
+    return Payment.objects.get(pk=payment_id)
+
+
+def _refund_or_404(refund_id):
+    refund = Refund.objects.filter(pk=refund_id).first()
+    if refund is None:
+        raise CodedAPIException("Remboursement introuvable.", 'not_found', 404)
+    return refund
+
+
 def ensure_finance_staff(actor):
     if actor is None or not actor.is_active or not actor.has_perm('payments.change_refund'):
         raise CodedAPIException("Action réservée au personnel financier.", 'DENY_PERMISSION', 403)
@@ -461,8 +523,7 @@ def request_refund(payment_id, amount, reason_code, notes='', *, source, request
     if source == Refund.SOURCE_STAFF:
         ensure_finance_staff(actor)
     with transaction.atomic():
-        lock_row(Payment, payment_id)
-        payment = Payment.objects.get(pk=payment_id)
+        payment = _locked_payment_or_404(payment_id)
         existing = Refund.objects.filter(idempotency_key=idempotency_key).first()
         if existing is not None:
             if existing.payment_id != payment.id or existing.amount != amount:
@@ -527,7 +588,7 @@ def set_purpose_enabled(purpose_type, enabled, actor=None):
 def approve_refund(refund_id, actor):
     """Approuve puis soumet. Quatre yeux (réglage) : l'approbateur n'est pas le demandeur. Action journalisée."""
     ensure_finance_staff(actor)
-    refund = Refund.objects.get(pk=refund_id)
+    refund = _refund_or_404(refund_id)
     if get_settings().refund_four_eyes and refund.requested_by_id == actor.pk:
         raise CodedAPIException("Un remboursement doit être approuvé par une autre personne.", 'four_eyes_required', 403)
     return _approve_and_submit(refund_id, approved_by_id=actor.pk, source='STAFF', actor=actor)
@@ -601,8 +662,14 @@ def _apply_refund_event(refund_id, event, stored):
             _open_case('AMOUNT_MISMATCH', payment=refund.payment, refund=refund, dedup_key=f'REFUND_MISMATCH:{refund.id}',
                        detail='refund_amount_mismatch')
             return 'flagged'
+        # APPROVED -> REFUNDED est permis : la confirmation signée peut précéder l'enregistrement de la transmission.
         moved = _refund_move(refund, refund.payment, states.R_REFUNDED, source='WEBHOOK', provider_event=stored,
                              refunded_at=timezone.now())
+        if not moved:
+            # Succès signé sur un remboursement jamais approuvé (REQUESTED, rejeté, annulé) : argent sorti sans
+            # décision du personnel, un cas de rapprochement est ouvert.
+            _open_case('INCOHERENT_EVENT', payment=refund.payment, refund=refund,
+                       dedup_key=f'REFUND_UNEXPECTED_SUCCESS:{refund.id}', detail='refund_success_unexpected')
     else:
         moved = _refund_move(refund, refund.payment, states.R_FAILED, source='WEBHOOK', provider_event=stored,
                              failure_reason='provider_failed')

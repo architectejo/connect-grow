@@ -280,3 +280,14 @@ class MathTests(GeoBase):
         self.assertAlmostEqual(services.haversine_km(0, 0, 0, 1), 111.19, places=1)
         self.assertEqual(services.round_distance(1.3, 0.5), 1.5)
         self.assertEqual(services.round_distance(0.2, 0.5), 0.0)
+
+    def test_truncation_keeps_the_nearest_candidates(self):
+        import uuid
+
+        ids = {name: uuid.uuid4() for name in ('far', 'mid', 'close')}
+        # Insérés du plus lointain au plus proche : sans tri, la troncature à 2 garderait les plus lointains.
+        self.place('offer', ids['far'], HERE[0] + 0.05, HERE[1])
+        self.place('offer', ids['mid'], HERE[0] + 0.02, HERE[1])
+        self.place('offer', ids['close'], HERE[0] + 0.001, HERE[1])
+        near = services.NearQuery(HERE[0], HERE[1], 20, 0.5, 2)
+        self.assertEqual(list(services.nearby('offer', near)), [ids['close'], ids['mid']])

@@ -1,4 +1,5 @@
 """Briques communes des vues de paiement : clé d'idempotence, en-têtes, pagination, entrée du paiement."""
+import ipaddress
 import re
 
 from rest_framework.response import Response
@@ -12,9 +13,28 @@ MSISDN_RE = re.compile(r'^\+243\d{9}$')
 MOBILE_METHODS = ('MPESA', 'ORANGE_MONEY', 'AIRTEL_MONEY')
 
 
+def normalize_ip(ip) -> str:
+    """Adresse de regroupement des compteurs : IPv4 telle quelle, IPv6 réduite à son préfixe /64 (un abonné reçoit au
+    moins un /64 : sans cela, il changerait d'adresse à volonté), IPv6 « mappée » ramenée à l'IPv4."""
+    try:
+        addr = ipaddress.ip_address(str(ip).strip())
+    except ValueError:
+        return 'invalid'
+    if addr.version == 6:
+        if addr.ipv4_mapped is not None:
+            return str(addr.ipv4_mapped)
+        return str(ipaddress.ip_network(f'{addr}/64', strict=False))
+    return str(addr)
+
+
 class WebhookThrottle(AnonRateThrottle):
+    """Ne sert plus de limiteur (un appel signé valide ne doit jamais être refusé) : fournit l'identité réseau
+    normalisée au compteur d'échecs de signature de `services.handle_webhook`."""
     scope = 'payments_webhook'
     rate = '600/min'
+
+    def get_ident(self, request):
+        return normalize_ip(super().get_ident(request))
 
 
 class PurchaseThrottle(UserRateThrottle):

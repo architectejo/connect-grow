@@ -7,7 +7,8 @@ from .models import SocialConnection, SocialPost
 
 
 class ConnectInput(serializers.Serializer):
-    page_id = serializers.RegexField(r'^[0-9A-Za-z_.-]+$', max_length=64)
+    # Au moins un caractère alphanumérique ou « _ » : jamais « . » ni « .. » ni « - » seuls (chemin d'URL).
+    page_id = serializers.RegexField(r'^(?=.*[0-9A-Za-z_])[0-9A-Za-z_.-]+$', max_length=64)
     page_name = serializers.CharField(max_length=150)
     access_token = serializers.CharField(min_length=10, max_length=1000, write_only=True, trim_whitespace=True)
     publish_events = serializers.BooleanField(required=False)

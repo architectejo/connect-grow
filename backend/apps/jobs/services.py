@@ -13,6 +13,7 @@ from rest_framework import serializers, status
 from apps.catalog import services as catalog_services
 from apps.common.contexts import CONTEXT_ORGANIZATION, ContextDenied
 from apps.common.exception_handler import CodedAPIException
+from apps.common.locking import LockTargetMissing, lock_row
 from apps.common.presentation import public_organization_ids
 from apps.common.private_files import delete_file_after_commit, validate_pdf
 from apps.common.utils import parse_uuid
@@ -71,8 +72,8 @@ def public_offers(*, search=None, contract_type=None, city_id=None, organization
             if parsed is None:
                 raise serializers.ValidationError({field: ["Identifiant invalide."]})
             queryset = queryset.filter(**{field: parsed})
-    visible = public_organization_ids(queryset.values_list('organization_id', flat=True))
-    return queryset.filter(organization_id__in=visible).order_by('-published_at', 'id')
+    # Sous-requête côté base (PERF-1) : plus de relecture de tous les employeurs à chaque appel.
+    return queryset.filter(organization_id__in=identity_services.public_organization_ids_queryset()).order_by('-published_at', 'id')
 
 
 def get_public_offer(offer_id) -> JobOffer:
@@ -116,9 +117,13 @@ def get_organization_offer(user, organization_id, offer_id, capability=CAP_LIST)
 
 
 def _lock_offer(user, organization_id, offer_id) -> JobOffer:
-    """Dans une transaction : autorisation refaite puis ligne verrouillée."""
+    """Dans une transaction : ligne verrouillée en premier (`lock_row`, ADR 0009 D9), puis autorisation refaite."""
+    try:
+        lock_row(JobOffer, offer_id)
+    except LockTargetMissing:
+        raise offer_not_found() from None
     _authorize(user, organization_id, CAP_EDIT)
-    offer = JobOffer.objects.select_for_update().filter(
+    offer = JobOffer.objects.filter(
         pk=offer_id, organization_id=organization_id, deleted_at__isnull=True,
     ).first()
     if offer is None:
@@ -258,7 +263,8 @@ def apply(user, offer_id, *, cv, message='', consent=False) -> JobApplication:
     now = timezone.now()
     try:
         with transaction.atomic():
-            application = JobApplication.objects.select_for_update().filter(
+            lock_row(JobOffer, offer.pk)  # sérialise les candidatures d'une même offre (ADR 0009 D9)
+            application = JobApplication.objects.filter(
                 offer=offer, candidate_id=user.pk,
             ).first()
             if application is not None and application.status != JobApplication.STATUS_WITHDRAWN:
@@ -304,7 +310,11 @@ def get_my_application(user_id, offer_id) -> JobApplication:
 def withdraw(user, application_id) -> JobApplication:
     """Retrait par le candidat : CV et message effacés (minimisation). Idempotent."""
     with transaction.atomic():
-        application = my_applications(user.pk).select_for_update().filter(pk=application_id).first()
+        try:
+            lock_row(JobApplication, application_id)
+        except LockTargetMissing:
+            raise application_not_found() from None
+        application = my_applications(user.pk).filter(pk=application_id).first()
         if application is None:
             raise application_not_found()
         if application.status != JobApplication.STATUS_WITHDRAWN:

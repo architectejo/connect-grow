@@ -10,7 +10,7 @@ from datetime import date, datetime, timedelta
 from typing import Iterable, Optional
 
 from django.core import signing
-from django.core.cache import cache
+from django.core.cache import caches
 from django.db import transaction
 from django.db.models import F, Sum
 from django.utils.crypto import salted_hmac
@@ -312,6 +312,7 @@ def record_sponsored_event(promotion_id, event: str, client_ident: str, day: Opt
     row = get_visibility_settings()
     ttl = row.sponsored_window_minutes * 60
     digest = salted_hmac(_SPONSORED_SALT, str(client_ident), algorithm='sha256').hexdigest()[:32]
+    cache = caches['shared']  # partagé entre processus : un cache par processus laisserait gonfler les compteurs
     base = f'sponsored:{promotion_id}:{digest}'
     if event == SPONSORED_CLICK:
         if not cache.get(f'{base}:seen'):

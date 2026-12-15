@@ -17,6 +17,8 @@ class SocialSettings(SingletonSettingsModel):
     max_attempts = models.PositiveSmallIntegerField("tentatives maximales", default=5)
     retry_delay_minutes = models.PositiveSmallIntegerField("délai entre deux tentatives (minutes)", default=15)
     batch_size = models.PositiveSmallIntegerField("publications traitées par passage", default=50)
+    sending_timeout_minutes = models.PositiveSmallIntegerField(
+        "délai avant reprise d'un envoi interrompu (minutes)", default=10)
 
     class Meta:
         verbose_name = "réglages de diffusion sociale"
@@ -40,6 +42,8 @@ class SocialConnection(BaseModel):
     connected_at = models.DateTimeField(null=True, blank=True)
     disconnected_at = models.DateTimeField(null=True, blank=True)
 
+    lock_seq = models.PositiveIntegerField(default=0)  # verrou de ligne (apps.common.locking)
+
     class Meta:
         verbose_name = "connexion sociale"
         verbose_name_plural = "connexions sociales"
@@ -53,8 +57,8 @@ class SocialConnection(BaseModel):
 
 
 class SocialPost(BaseModel):
-    PENDING, SENT, FAILED = 'PENDING', 'SENT', 'FAILED'
-    STATUS_CHOICES = ((PENDING, "En attente"), (SENT, "Publiée"), (FAILED, "Échec"))
+    PENDING, SENDING, SENT, FAILED = 'PENDING', 'SENDING', 'SENT', 'FAILED'
+    STATUS_CHOICES = ((PENDING, "En attente"), (SENDING, "Envoi en cours"), (SENT, "Publiée"), (FAILED, "Échec"))
 
     connection = models.ForeignKey(SocialConnection, on_delete=models.CASCADE, related_name='posts')
     organization_id = models.UUIDField(db_index=True)
@@ -68,6 +72,11 @@ class SocialPost(BaseModel):
     message = models.TextField(blank=True, default='')  # texte réellement publié (renseigné à l'envoi)
     next_attempt_at = models.DateTimeField(null=True, blank=True)
     sent_at = models.DateTimeField(null=True, blank=True)
+    # Prise en charge avant l'appel réseau : jeton de l'exécution qui envoie et heure (reprise des envois périmés).
+    claim_token = models.CharField(max_length=36, blank=True, default='')
+    claimed_at = models.DateTimeField(null=True, blank=True)
+
+    lock_seq = models.PositiveIntegerField(default=0)  # verrou de ligne (apps.common.locking)
 
     class Meta:
         verbose_name = "publication sociale"

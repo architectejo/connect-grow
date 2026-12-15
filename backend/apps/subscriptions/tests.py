@@ -242,10 +242,10 @@ class SubscribeFlowTests(SubscriptionsBase):
         SubscriptionCharge.objects.update(amount=Decimal('31.00'))
         payload = {'purpose_type': 'subscription', 'purpose_id': str(payment.purpose_id), 'payment_id': str(payment.id),
                    'total_amount': str(payment.total_amount)}
-        from apps.platform_core.registry import PermanentEventError
-        with self.assertRaises(PermanentEventError):
-            services.on_payment_succeeded(payload)
+        services.on_payment_succeeded(payload)  # ne lève pas : le cas de rapprochement doit survivre à la transaction
         self.assertEqual(Subscription.objects.get().status, Subscription.PENDING_PAYMENT)
+        from apps.payments.models import ReconciliationCase
+        self.assertTrue(ReconciliationCase.objects.filter(dedup_key=f'UNSERVED:{payment.id}').exists())
 
     def test_missing_webhook_is_caught_up_by_reconciliation(self):
         self.subscribe(self.plan, last4='0006')

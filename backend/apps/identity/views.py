@@ -35,7 +35,7 @@ from .sms import send_otp_sms
 from .throttles import (
     ContactSettingsThrottle, ProfileWriteIpThrottle, ProfileWriteThrottle, RegisterIpThrottle,
     ChangePasswordThrottle, ContextsListThrottle, FailureLimiter, LoginIpThrottle,
-    OtpConfirmIpThrottle,
+    OtpConfirmIpThrottle, KycDownloadThrottle,
     LogoutIpThrottle, OtpRequestIpThrottle, OtpRequestPhoneDailyThrottle, OtpRequestPhoneThrottle, RefreshIpThrottle,
 )
 
@@ -259,8 +259,9 @@ class OtpRequestView(APIView):
         phone = request.data.get('phone', '')
         purpose = request.data.get('purpose', OtpCode.PURPOSE_REGISTER)
 
-        # CONTACT_VERIFY n'est émis que par les réglages de contact (utilisateur connecté, ADR 0005).
-        if purpose not in dict(OtpCode.PURPOSE_CHOICES) or purpose == OtpCode.PURPOSE_CONTACT_VERIFY:
+        # Seuls les motifs publics sont acceptés : CONTACT_VERIFY (réglages de contact, ADR 0005) et STAFF_STEP_UP
+        # (seconde authentification du personnel) sont émis par des routes authentifiées.
+        if not isinstance(purpose, str) or purpose not in OtpCode.PUBLIC_PURPOSES:
             return Response({'error': "purpose invalide."}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
@@ -377,6 +378,7 @@ class KycDocumentDownloadView(APIView):
     """Accès aux pièces KYC réservé aux examinateurs habilités (CDC 4.2, 5.8), journalisé."""
 
     permission_classes = [CanReviewKyc]
+    throttle_classes = [KycDownloadThrottle]
 
     def get(self, request, pk):
         try:

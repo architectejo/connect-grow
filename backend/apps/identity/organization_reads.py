@@ -119,6 +119,22 @@ def _validated_exists(document_type=None):
     return Exists(documents)
 
 
+def public_organization_ids_queryset():
+    """Sous-requête `values('id')` des organisations publiques, MÊME règle que
+    `sellers.get_seller_context_public_flags` (cycle de vie opérationnel ACTIVE ou DORMANT, sans masquage, hors revue
+    de création, administration régularisée, au moins un propriétaire effectif). À utiliser en `__in=` : aucune liste
+    d'identifiants n'est relue ni renvoyée à la base (ADR 0006, A7)."""
+    led = Membership.objects.filter(
+        organization_id=OuterRef('pk'), role=capabilities.ROLE_OWNER, status=Membership.STATUS_ACTIVE,
+        user__is_active=True,
+    ).filter(~Exists(moderation_services.blocking_sanctions_for(OuterRef('user_id'))))
+    return Organization.objects.filter(
+        lifecycle_status__in=capabilities.OPERATIONAL_LIFECYCLES, public_visibility_blocked=False,
+    ).exclude(
+        creation_review_status=Organization.CREATION_REVIEW_PENDING,
+    ).exclude(primary_admin_state=Organization.PRIMARY_ADMIN_MISSING).filter(Exists(led)).order_by().values('id')
+
+
 def public_organizations_queryset(params):
     """Organisations ACTIVE et publiques, filtrées par `search` (nom et description), `org_type`, `claim` et
     `fully_verified` ; tri par nom (casse ignorée) puis identifiant. Toute valeur de filtre invalide est

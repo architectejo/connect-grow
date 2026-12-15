@@ -27,10 +27,13 @@ class Notification(BaseModel):
     # T5b : aucun code ne les lit ni ne les écrit avant T6.
     context_type = models.CharField(max_length=20, choices=ALL_CONTEXT_CHOICES, null=True, blank=True)
     context_id = models.UUIDField(null=True, blank=True)
+    # Web Push différé : vrai tant que la commande `send_push` n'a pas pris la notification en charge (hors requête).
+    push_pending = models.BooleanField(default=True)
 
     class Meta:
         ordering = ['-created_at']
         indexes = [
+            models.Index(fields=['push_pending', 'created_at'], name='notif_push_pending'),
             models.Index(fields=['user', 'is_read'], name='notif_user_read'),
             models.Index(fields=['user', 'context_type', 'context_id'], name='notif_user_ctx'),
         ]

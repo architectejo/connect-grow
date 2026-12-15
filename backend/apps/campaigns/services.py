@@ -116,10 +116,8 @@ def counts_for_management(campaign_ids) -> dict:
 def public_queryset():
     """Campagnes actives ou closes d'organisations publiques (brouillons et suspendues jamais publics)."""
     queryset = Campaign.objects.filter(status__in=(Campaign.ACTIVE, Campaign.CLOSED))
-    keys = list(queryset.order_by().values_list('organization_id', flat=True).distinct())
-    flags = identity_services.get_seller_context_public_flags([(CONTEXT_ORGANIZATION, key) for key in keys])
-    hidden = [key for key in keys if not flags.get((CONTEXT_ORGANIZATION, key))]
-    return queryset.exclude(organization_id__in=hidden) if hidden else queryset
+    # Sous-requête côté base : aucune liste d'identifiants relue à chaque appel (PERF-1).
+    return queryset.filter(organization_id__in=identity_services.public_organization_ids_queryset())
 
 
 def get_public_campaign(campaign_id) -> Campaign:
@@ -423,7 +421,9 @@ def on_payment_succeeded(payload):
     if (payment is None or payment.purpose_id != donation.id or payment.item_amount != donation.amount
             or payment.currency != donation.currency
             or Decimal(str(payload.get('total_amount'))) != payment.total_amount):
-        raise PermanentEventError("montant discordant")  # jamais de don confirmé sur un montant discordant
+        # Paiement réussi, don non confirmé (montant discordant) : cas + remboursement à approuver. On ne lève pas :
+        # l'exception annulerait ces écritures avec la transaction de l'abonné.
+        return payment_services.flag_unserved(payment)
     with transaction.atomic():
         lock_row(Campaign, donation.campaign_id)
         donation = Donation.objects.select_related('campaign').get(pk=donation.pk)
@@ -507,3 +507,15 @@ def find_campaign(organization_id, title):
 def managed_queryset(organization_id, status=None):
     queryset = Campaign.objects.filter(organization_id=organization_id)
     return queryset.filter(status=status) if status else queryset
+
+
+# --- Registre d'obligations de fermeture d'organisation (ADR 0011 §6.4) -------------------------------------------
+
+def open_closure_obligations(context_type, context_id) -> list:
+    """Codes seulement, lecture seule : `campaigns_running` tant qu'une campagne de l'organisation est active ou
+    suspendue (des fonds sont engagés)."""
+    if context_type != CONTEXT_ORGANIZATION:
+        return []
+    running = Campaign.objects.filter(
+        organization_id=context_id, status__in=(Campaign.ACTIVE, Campaign.SUSPENDED))
+    return ['campaigns_running'] if running.exists() else []

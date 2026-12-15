@@ -187,8 +187,10 @@ def on_payment_succeeded(payload):
     promotion = _load(payload)
     payment = payment_services.get_payment(parse_uuid(payload.get('payment_id')))
     if payment is None or payment.item_amount != promotion.price_paid or payment.currency != promotion.currency \
-            or Decimal(str(payload.get('total_amount'))) != promotion.price_paid:
-        raise PermanentEventError("montant discordant")  # jamais d'activation sur un montant discordant
+            or Decimal(str(payload.get('total_amount'))) != payment.total_amount:
+        # Jamais d'activation sur un montant discordant : cas + remboursement à approuver (pas d'exception, qui
+        # annulerait ces écritures avec la transaction de l'abonné).
+        return payment_services.flag_unserved(payment)
     lock_id = plans_services.holder_lock(promotion.owner_context_type, promotion.owner_context_id)
     with transaction.atomic():
         lock_row(HolderLock, lock_id)
@@ -354,6 +356,8 @@ def sponsored_slots(*, city_id=None, category_id=None, limit=None, exclude_ids=(
     promotions = _active_promotions(now, city_id, category_id)
     excluded = {str(x) for x in exclude_ids}
     offers = marketplace_services.get_offers_by_ids([p.target_id for p in promotions if p.target_type == Promotion.TARGET_OFFER])
+    organizations = _public_organization_summaries(
+        [p.target_id for p in promotions if p.target_type != Promotion.TARGET_OFFER])
     shuffled = list(promotions)
     (rng or random).shuffle(shuffled)
     slots, seen = [], set()
@@ -363,7 +367,7 @@ def sponsored_slots(*, city_id=None, category_id=None, limit=None, exclude_ids=(
         key = (promotion.target_type, promotion.target_id)
         if key in seen or str(promotion.target_id) in excluded:
             continue
-        item = _slot(promotion, offers)
+        item = _slot(promotion, offers, organizations)
         if item is None:
             continue
         seen.add(key)
@@ -371,7 +375,19 @@ def sponsored_slots(*, city_id=None, category_id=None, limit=None, exclude_ids=(
     return slots
 
 
-def _slot(promotion, offers):
+def _public_organization_summaries(organization_ids) -> dict:
+    """`{id: résumé}` des organisations publiques parmi `organization_ids`, par lot (PERF-1 : plus un profil complet
+    par promotion). Même règle de visibilité que le profil public d'une organisation (annuaire, A7)."""
+    keys = [(CONTEXT_ORGANIZATION, pk) for pk in set(organization_ids)]
+    if not keys:
+        return {}
+    flags = identity_services.get_seller_context_public_flags(keys)
+    public = [key for key in keys if flags.get(key)]
+    summaries = identity_services.get_seller_summaries(public) if public else {}
+    return {pk: summaries[(kind, pk)] for (kind, pk) in public if (kind, pk) in summaries}
+
+
+def _slot(promotion, offers, organizations):
     base = {'sponsored': True, 'label': SPONSORED_LABEL, 'promotion_id': str(promotion.id),
             'target_type': promotion.target_type, 'target_id': str(promotion.target_id)}
     if promotion.target_type == Promotion.TARGET_OFFER:
@@ -380,10 +396,10 @@ def _slot(promotion, offers):
             return None
         return {**base, 'title': offer.title, 'image_url': offer.main_image_url,
                 'seller': {'type': offer.seller_context_type, 'id': str(offer.seller_context_id)}}
-    profile = marketplace_services.get_public_seller_profile(CONTEXT_ORGANIZATION, promotion.target_id)
-    if profile is None:
+    summary = organizations.get(promotion.target_id)
+    if summary is None:
         return None
-    return {**base, 'name': profile.summary.display_name, 'image_url': profile.summary.photo}
+    return {**base, 'name': summary.display_name, 'image_url': summary.photo}
 
 
 def merge_sponsored(organic: list, sponsored: list, every_n=None) -> list:

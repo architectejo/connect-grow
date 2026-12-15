@@ -399,7 +399,9 @@ def on_payment_succeeded(payload):
     if (payment is None or payment.purpose_id != charge.id or payment.item_amount != charge.amount
             or payment.currency != charge.currency
             or Decimal(str(payload.get('total_amount'))) != payment.total_amount):
-        raise PermanentEventError("montant discordant")  # jamais de période payée sur un montant discordant
+        # Paiement réussi, période non payée (montant discordant) : cas + remboursement à approuver. On ne lève pas :
+        # l'exception annulerait ces écritures avec la transaction de l'abonné.
+        return payment_services.flag_unserved(payment)
     with transaction.atomic():
         lock_row(Subscription, charge.subscription_id)
         charge = SubscriptionCharge.objects.get(pk=charge.pk)
@@ -588,3 +590,13 @@ def charges_of(subscription_ids):
         if len(rows) < CHARGES_SHOWN:
             rows.append(charge)
     return grouped
+
+
+# --- Registre d'obligations de fermeture d'organisation (ADR 0011 §6.4) -------------------------------------------
+
+def open_closure_obligations(context_type, context_id) -> list:
+    """Codes seulement, lecture seule : `subscriptions_active` tant qu'un abonnement vivant (en attente de paiement,
+    actif ou en retard) dépend d'une formule de ce contexte."""
+    live = Subscription.objects.filter(
+        status__in=Subscription.LIVE_STATUSES, plan__owner_context_type=context_type, plan__owner_context_id=context_id)
+    return ['subscriptions_active'] if live.exists() else []

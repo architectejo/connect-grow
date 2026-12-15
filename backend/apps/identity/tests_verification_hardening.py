@@ -63,7 +63,8 @@ class HardeningTests(VerificationBase):
         self.assertEqual((response.status_code, response.data['file'][0].code), (400, 'image_too_large'))
 
     def test_pdf_with_active_content_is_refused_including_escaped_names(self):
-        for marker in (b'/JavaScript', b'/JS (alert(1))', b'/Launch', b'/EmbeddedFile', b'/OpenAction', b'/J#61vaScript'):
+        for marker in (b'/JavaScript', b'/JS (alert(1))', b'/Launch', b'/EmbeddedFile', b'/OpenAction', b'/J#61vaScript',
+                       b'/ObjStm', b'/AA', b'/URI (http://x)', b'/SubmitForm', b'/RichMedia', b'/XFA', b'/Obj#53tm'):
             response = self.post_doc(self.owner, content=b'%PDF-1.4\n1 0 obj << ' + marker + b' >> endobj\n')
             self.assertEqual(response.status_code, 400, marker)
             self.assertEqual(response.data['file'][0].code, 'pdf_active_content', marker)

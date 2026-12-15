@@ -4,7 +4,7 @@ import csv
 import io
 from datetime import timedelta
 
-from django.core.cache import cache
+from django.core.cache import cache, caches
 from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
 
@@ -22,7 +22,11 @@ from .models import DailySponsoredCounter, DailyVisibilityCounter, VisibilitySet
 STATS = '/api/v1/stats/'
 SPONSORED = '/api/v1/promotions/sponsored/'
 EVENTS = '/api/v1/promotions/sponsored/events/'
-LOCMEM = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'demo-g'}}
+LOCMEM = {
+    'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'demo-g'},
+    # Le marqueur anti-gonflage vit dans le cache partagé (en production : table `django_cache`).
+    'shared': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'demo-g-shared'},
+}
 
 
 class StatsBase(PromotionBase):
@@ -154,6 +158,7 @@ class SponsoredCountingTests(StatsBase):
     def setUp(self):
         super().setUp()
         cache.clear()
+        caches['shared'].clear()
         self.promotion = self.org_promotion()
 
     def token(self):

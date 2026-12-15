@@ -40,6 +40,10 @@ class EventsSettings(SingletonSettingsModel):
     max_ticket_types = models.PositiveSmallIntegerField(
         default=10, validators=[MinValueValidator(1), MaxValueValidator(50)],
     )
+    check_in_opens_hours_before = models.PositiveSmallIntegerField(
+        default=12, validators=[MinValueValidator(1), MaxValueValidator(72)],
+        help_text="Les scans à l'entrée sont refusés plus de N heures avant le début (le billet n'est pas consommé).",
+    )
 
     class Meta:
         verbose_name = "réglages de la billetterie"

@@ -4,7 +4,7 @@ import { API_URL } from "@/config/env";
 import i18n from "@/i18n";
 import { describeApiError, isNetworkError } from "@/lib/api-errors";
 import { describeBillingError } from "@/lib/billing";
-import { apiErrorCode } from "@/lib/errors";
+import { apiErrorCode, isRateLimited, rateLimitMessage, retryAfterSeconds } from "@/lib/errors";
 import { DISPLAY_TIME_ZONE } from "@/lib/format";
 
 // Logique pure des événements et de la billetterie (contrat DEMO-D). Aucun jeton de QR n'est lu, copié ni écrit ici.
@@ -310,6 +310,35 @@ export function classifyCheckIn(response: unknown, error?: unknown): CheckInOutc
       return { kind: "cancelled", code: str(data.ticket_code), ticketType: str(data.ticket_type) };
     default:
       return { kind: "error", error };
+  }
+}
+
+export type VerificationOutcome =
+  | { kind: "authentic"; ticketType: string; eventStatus: string }
+  | { kind: "used"; ticketType: string; usedAt: string; eventStatus: string }
+  | { kind: "cancelled"; ticketType: string; eventStatus: string }
+  | { kind: "not_recognized" }
+  | { kind: "rate_limited"; message: string; seconds?: number }
+  | { kind: "error"; error: unknown };
+
+/** Résultat d'une vérification d'authenticité d'après la réponse du serveur (lecture seule). Tout statut inconnu = non reconnu. */
+export function classifyVerification(response: unknown, error?: unknown): VerificationOutcome {
+  if (error !== undefined) {
+    if (isRateLimited(error)) return { kind: "rate_limited", message: rateLimitMessage(error), seconds: retryAfterSeconds(error) };
+    // 404 : non autorisé ou événement inconnu, jamais un résultat sur le billet.
+    return { kind: "error", error };
+  }
+  const body = response as { status?: string; ticket_type?: unknown; checked_in_at?: unknown; event_status?: unknown } | null;
+  const str = (v: unknown) => (typeof v === "string" ? v : "");
+  switch (body?.status) {
+    case "authentic":
+      return { kind: "authentic", ticketType: str(body.ticket_type), eventStatus: str(body.event_status) };
+    case "used":
+      return { kind: "used", ticketType: str(body.ticket_type), usedAt: str(body.checked_in_at), eventStatus: str(body.event_status) };
+    case "cancelled":
+      return { kind: "cancelled", ticketType: str(body.ticket_type), eventStatus: str(body.event_status) };
+    default:
+      return { kind: "not_recognized" };
   }
 }
 

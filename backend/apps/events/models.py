@@ -45,6 +45,11 @@ class EventsSettings(SingletonSettingsModel):
         help_text="Les scans à l'entrée sont refusés plus de N heures avant le début (le billet n'est pas consommé).",
     )
 
+    verify_per_hour_per_account = models.PositiveIntegerField(
+        default=600, validators=[MinValueValidator(1), MaxValueValidator(100000)],
+        help_text="Vérifications d'authenticité de billets (sans validation d'entrée) par compte et par heure.",
+    )
+
     class Meta:
         verbose_name = "réglages de la billetterie"
         verbose_name_plural = "réglages de la billetterie"

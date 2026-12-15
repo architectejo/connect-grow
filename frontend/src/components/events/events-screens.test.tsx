@@ -333,7 +333,7 @@ describe("contrôle des entrées", () => {
       </QueryClientProvider>,
     );
     fireEvent.change(screen.getByLabelText("Contenu du QR code"), { target: { value } });
-    fireEvent.click(screen.getByRole("button", { name: "Vérifier" }));
+    fireEvent.click(screen.getByRole("button", { name: "Valider l'entrée" }));
   };
   const apiError = (status: number, data: Record<string, unknown>) => ({ isAxiosError: true, response: { status, data, headers: {} } });
 
@@ -357,7 +357,7 @@ describe("contrôle des entrées", () => {
     expect(await screen.findByText("Billet invalide")).toBeInTheDocument();
     post.mockClear();
     fireEvent.change(screen.getByLabelText("Contenu du QR code"), { target: { value: "n'importe quoi" } });
-    fireEvent.click(screen.getByRole("button", { name: "Vérifier" }));
+    fireEvent.click(screen.getByRole("button", { name: "Valider l'entrée" }));
     expect(post).not.toHaveBeenCalled();
   });
 
@@ -372,5 +372,110 @@ describe("contrôle des entrées", () => {
     verifyWith(TOKEN);
     expect(await screen.findByText("Contrôle impossible")).toBeInTheDocument();
     expect(screen.queryByText("Entrée valide")).not.toBeInTheDocument();
+  });
+
+  describe("vérification sans consommation", () => {
+    const verifyTicketWith = (value: string) => {
+      render(
+        <QueryClientProvider client={new QueryClient()}>
+          <CheckInScanner eventId="e1" />
+        </QueryClientProvider>,
+      );
+      fireEvent.change(screen.getByLabelText("Contenu du QR code"), { target: { value } });
+      fireEvent.click(screen.getByRole("button", { name: "Vérifier le billet" }));
+    };
+
+    it("authentique : type affiché, rappel que l'entrée n'est pas validée, appel au point de lecture seule", async () => {
+      const post = vi.spyOn(apiClient, "post").mockResolvedValue({ data: { status: "authentic", ticket_type: "VIP", event: "Concert Démo", event_status: "PUBLISHED" } });
+      verifyTicketWith(TOKEN);
+      expect(await screen.findByText("Billet authentique")).toBeInTheDocument();
+      expect(screen.getByText("Billet VIP pour cet événement.")).toBeInTheDocument();
+      expect(screen.getByText(/l'entrée n'est pas enregistrée/)).toBeInTheDocument();
+      expect(post).toHaveBeenCalledWith("events/manage/e1/verify/", { token: TOKEN });
+      expect(post).not.toHaveBeenCalledWith("events/manage/e1/check-in/", expect.anything());
+    });
+
+    it("déjà utilisé : heure affichée", async () => {
+      vi.spyOn(apiClient, "post").mockResolvedValue({ data: { status: "used", ticket_type: "VIP", checked_in_at: "2026-12-20T18:05:00+01:00" } });
+      verifyTicketWith(TOKEN);
+      expect(await screen.findByText("Billet déjà utilisé")).toBeInTheDocument();
+      expect(screen.getByText(/utilisé le 20 décembre à 18:05/)).toBeInTheDocument();
+    });
+
+    it("événement annulé : avertissement sous le résultat ; champ absent toléré", async () => {
+      const post = vi.spyOn(apiClient, "post").mockResolvedValue({ data: { status: "authentic", ticket_type: "VIP", event_status: "CANCELLED" } });
+      verifyTicketWith(TOKEN);
+      expect(await screen.findByText("Attention : événement annulé.")).toBeInTheDocument();
+      post.mockResolvedValue({ data: { status: "authentic", ticket_type: "VIP" } });
+      fireEvent.change(screen.getByLabelText("Contenu du QR code"), { target: { value: "tkt-7kq2m9xa" } });
+      fireEvent.click(screen.getByRole("button", { name: "Vérifier le billet" }));
+      await waitFor(() => expect(screen.queryByText(/Attention/)).not.toBeInTheDocument());
+      expect(post).toHaveBeenLastCalledWith("events/manage/e1/verify/", { token: "tkt-7kq2m9xa" });
+    });
+
+    it("mode « vérifie seulement » : bandeau visible et un scan caméra n'appelle jamais check-in", async () => {
+      class FakeDetector {
+        detect = async () => [{ rawValue: TOKEN }];
+      }
+      (window as unknown as { BarcodeDetector: unknown }).BarcodeDetector = FakeDetector;
+      Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: async () => ({ getTracks: () => [] }) } });
+      Object.defineProperty(HTMLVideoElement.prototype, "readyState", { configurable: true, get: () => 4 });
+      vi.spyOn(HTMLVideoElement.prototype, "play").mockResolvedValue(undefined);
+      const post = vi.spyOn(apiClient, "post").mockResolvedValue({ data: { status: "authentic", ticket_type: "VIP" } });
+      try {
+        render(
+          <QueryClientProvider client={new QueryClient()}>
+            <CheckInScanner eventId="e1" />
+          </QueryClientProvider>,
+        );
+        fireEvent.click(screen.getByLabelText(/vérifie seulement le billet/));
+        expect(screen.getByText("Mode vérification : l'entrée n'est PAS enregistrée.")).toBeInTheDocument();
+        fireEvent.click(screen.getByRole("button", { name: "Activer la caméra" }));
+        expect(await screen.findByText("Billet authentique", {}, { timeout: 5000 })).toBeInTheDocument();
+        expect(post).toHaveBeenCalledWith("events/manage/e1/verify/", { token: TOKEN });
+        expect(post).not.toHaveBeenCalledWith("events/manage/e1/check-in/", expect.anything());
+      } finally {
+        delete (window as unknown as { BarcodeDetector?: unknown }).BarcodeDetector;
+        delete (HTMLVideoElement.prototype as unknown as { readyState?: unknown }).readyState;
+      }
+    });
+
+    it("annulé et non reconnu", async () => {
+      const post = vi.spyOn(apiClient, "post").mockResolvedValue({ data: { status: "cancelled" } });
+      verifyTicketWith(TOKEN);
+      expect(await screen.findByText("Billet annulé")).toBeInTheDocument();
+      post.mockResolvedValue({ data: { status: "not_recognized" } });
+      fireEvent.change(screen.getByLabelText("Contenu du QR code"), { target: { value: TOKEN } });
+      fireEvent.click(screen.getByRole("button", { name: "Vérifier le billet" }));
+      expect(await screen.findByText("Billet non reconnu")).toBeInTheDocument();
+      expect(screen.queryByText("Billet annulé")).not.toBeInTheDocument();
+    });
+
+    it("429 : délai avant nouvel essai", async () => {
+      vi.spyOn(apiClient, "post").mockRejectedValue({ isAxiosError: true, response: { status: 429, data: {}, headers: { "retry-after": "30" } } });
+      verifyTicketWith(TOKEN);
+      expect(await screen.findByText("Trop de vérifications")).toBeInTheDocument();
+      expect(screen.getByText(/30/)).toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText("Contenu du QR code"), { target: { value: TOKEN } });
+      expect(screen.getByRole("button", { name: "Vérifier le billet" })).toBeDisabled();
+    });
+
+    it("boutons désactivés pendant l'envoi, aucune validation d'entrée", async () => {
+      let release: (value: unknown) => void = () => {};
+      vi.spyOn(apiClient, "post").mockReturnValue(new Promise((resolve) => (release = resolve)) as never);
+      verifyTicketWith(TOKEN);
+      fireEvent.change(screen.getByLabelText("Contenu du QR code"), { target: { value: TOKEN } });
+      await waitFor(() => expect(screen.getByRole("button", { name: "Vérifier le billet" })).toBeDisabled());
+      expect(screen.getByRole("button", { name: "Valider l'entrée" })).toBeDisabled();
+      release({ data: { status: "authentic", ticket_type: "VIP" } });
+      expect(await screen.findByText("Billet authentique")).toBeInTheDocument();
+    });
+
+    it("réseau coupé : message d'erreur, jamais « authentique »", async () => {
+      vi.spyOn(apiClient, "post").mockRejectedValue({ isAxiosError: true });
+      verifyTicketWith(TOKEN);
+      expect(await screen.findByText("Vérification impossible")).toBeInTheDocument();
+      expect(screen.queryByText("Billet authentique")).not.toBeInTheDocument();
+    });
   });
 });

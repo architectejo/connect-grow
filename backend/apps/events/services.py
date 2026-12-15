@@ -9,6 +9,7 @@ Règles tenues ici :
 - aucune commission (règle 6) : le montant payé est `prix x quantité`, reversé au bénéficiaire par le fournisseur ;
 - autres domaines : uniquement leurs `services.py`.
 """
+import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -16,7 +17,7 @@ from decimal import Decimal
 from django.db import transaction
 from django.db.models import Count, Q, Sum
 from django.utils import timezone
-from rest_framework.exceptions import NotFound
+from rest_framework.exceptions import NotFound, Throttled
 
 from apps.catalog import services as catalog_services
 from apps.common.contexts import (
@@ -26,6 +27,7 @@ from apps.common.exception_handler import CodedAPIException
 from apps.common.locking import lock_row
 from apps.common.utils import day_bounds, parse_uuid
 from apps.identity import services as identity_services
+from apps.moderation.services import audit_window as moderation_audit_window
 from apps.moderation.services import record_audit
 from apps.payments import services as payment_services
 from apps.platform_core.registry import PermanentEventError
@@ -47,6 +49,7 @@ CAP_VIEW = 'offer.view_internal'
 REVENUE_ROLES = ('OWNER', 'ADMIN')
 CALENDAR_LIMIT = 200
 HOLDING_STATUSES = (Ticket.VALID, Ticket.USED)
+_SHORT_CODE = re.compile(r'^TKT-[ABCDEFGHJKMNPQRSTVWXYZ23456789]{8}$')  # alphabet de `new_ticket_code`
 
 
 def get_settings() -> EventsSettings:
@@ -686,6 +689,49 @@ def check_in(user, event_id, token) -> Ticket:
         raise _error(f"Billet déjà utilisé : premier scan le {first:%d/%m/%Y à %H:%M}.", 'ticket_already_used',
                      first_scanned_at=first.isoformat(), **extra)
     raise _error("Ce billet est annulé.", 'ticket_cancelled', **extra)
+
+
+def verify_ticket(user, event_id, token) -> dict:
+    """Vérifie l'authenticité d'un billet SANS le consommer (lecture seule sur Ticket).
+
+    Accepte le jeton du QR ou le code court imprimé (`TKT-XXXXXXXX`). Billet falsifié, d'un autre événement ou
+    inconnu : réponse unique `not_recognized` (pas d'oracle). Aucune donnée personnelle dans la réponse."""
+    event, _ = get_managed_event(user, event_id, CAP_CHECK_IN)
+    limit = get_settings().verify_per_hour_per_account
+    since = timezone.now() - timedelta(hours=1)
+    count, oldest = moderation_audit_window(user.pk, 'TICKET_VERIFIED', since)
+    # Course connue et acceptée : deux requêtes simultanées peuvent dépasser le quota de quelques unités
+    # (compteur lu puis écrit sans verrou) ; le quota est un frein anti-abus, pas une garantie stricte.
+    if count >= limit:
+        if not moderation_audit_window(user.pk, 'TICKET_VERIFY_THROTTLED', since)[0]:
+            record_audit(user, 'TICKET_VERIFY_THROTTLED', target=event, details=f'limit={limit}',
+                         context=(event.organizer_context_type, event.organizer_context_id))
+        wait = max(1, int((oldest + timedelta(hours=1) - timezone.now()).total_seconds()) + 1)
+        raise Throttled(wait=wait)
+    ticket = None
+    if isinstance(token, str) and len(token) <= tokens.MAX_TOKEN_LENGTH:
+        cleaned = token.strip()
+        if cleaned.startswith(tokens.PREFIX + '.'):
+            ticket_id = tokens.read_token(cleaned, event.pk)
+            ticket = Ticket.objects.filter(pk=ticket_id, event=event).select_related('ticket_type').first() \
+                if ticket_id else None
+        elif _SHORT_CODE.match(cleaned.upper()):
+            ticket = Ticket.objects.filter(code=cleaned.upper(), event=event).select_related('ticket_type').first()
+    result = {'status': 'not_recognized'}
+    if ticket is not None:
+        info = {'ticket_type': ticket.ticket_type.name, 'event': event.title, 'event_status': event.status}
+        if ticket.status == Ticket.VALID:
+            result = {'status': 'authentic', **info}
+        elif ticket.status == Ticket.USED:
+            result = {'status': 'used', **info,
+                      'checked_in_at': timezone.localtime(ticket.checked_in_at).isoformat()}
+        elif ticket.status == Ticket.CANCELLED:
+            result = {'status': 'cancelled', **info}
+    # Trace sans jeton ni condensé de la saisie : le résultat et la longueur seulement.
+    length = len(token) if isinstance(token, str) else 0
+    record_audit(user, 'TICKET_VERIFIED', target=event, details=f'result={result["status"]}; input_length={length}',
+                 context=(event.organizer_context_type, event.organizer_context_id))
+    return result
 
 
 # --- Registre d'obligations de fermeture d'organisation (ADR 0011 §6.4) -------------------------------------------

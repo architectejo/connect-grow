@@ -19,6 +19,7 @@ urlpatterns = [
     path('manage/<uuid:pk>/ticket-types/<uuid:type_id>/', views.TicketTypeUpdateView.as_view(),
          name='events-ticket-type-detail'),
     path('manage/<uuid:pk>/check-in/', views.CheckInView.as_view(), name='events-check-in'),
+    path('manage/<uuid:pk>/verify/', views.VerifyTicketView.as_view(), name='events-verify-ticket'),
     path('manage/<uuid:pk>/summary/', views.SummaryView.as_view(), name='events-summary'),
     path('<uuid:pk>/', views.EventDetailView.as_view(), name='events-detail'),
     path('<uuid:pk>/ics/', views.EventCalendarFileView.as_view(), name='events-ics'),

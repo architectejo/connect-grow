@@ -413,6 +413,75 @@ class CheckInTests(EventsBase):
         self.ticket.refresh_from_db()
         self.assertEqual(self.ticket.status, Ticket.VALID)
 
+    # --- Vérification d'authenticité (REM-2), sans consommer le billet ---
+
+    def verify(self, event, token, user=None):
+        return self.client_for(user or self.owner).post(
+            reverse('events-verify-ticket', args=[event.pk]), {'token': token}, format='json')
+
+    def test_verify_authentic_does_not_write_the_ticket(self):
+        before = Ticket.objects.filter(pk=self.ticket.pk).values().get()
+        response = self.verify(self.event, self.token(self.ticket), user=self.editor)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json(), {'status': 'authentic', 'ticket_type': self.kind.name,
+                                           'event': self.event.title, 'event_status': self.event.status})
+        Event.objects.filter(pk=self.event.pk).update(status=Event.CANCELLED)
+        self.assertEqual(self.verify(self.event, self.token(self.ticket)).json()['event_status'], 'CANCELLED')
+        Event.objects.filter(pk=self.event.pk).update(status=self.event.status)
+        self.assertEqual(Ticket.objects.filter(pk=self.ticket.pk).values().get(), before)
+        self.assertEqual(self.scan(self.event, self.token(self.ticket)).json()['result'], 'accepted')
+
+    def test_verify_manual_short_code(self):
+        self.assertEqual(self.verify(self.event, self.ticket.code.lower()).json()['status'], 'authentic')
+
+    def test_verify_used_and_cancelled(self):
+        self.scan(self.event, self.token(self.ticket))
+        used = self.verify(self.event, self.token(self.ticket)).json()
+        self.assertEqual(used['status'], 'used')
+        self.assertIn('checked_in_at', used)
+        Ticket.objects.filter(pk=self.ticket.pk).update(status=Ticket.CANCELLED)
+        self.assertEqual(self.verify(self.event, self.token(self.ticket)).json()['status'], 'cancelled')
+
+    def test_verify_not_recognized_is_identical_for_every_failure(self):
+        other = self.create_event(title='Autre soirée démo')
+        good = self.token(self.ticket)
+        forged = f'CPT1.{self.ticket.pk.hex}.{"A" * 32}'
+        unknown = tokens.build_token(Ticket().pk, self.event.pk)
+        bodies = {self.verify(self.event, t).content for t in (forged, unknown, 'n-importe-quoi', '', None, 12, 'TKT-ZZZZZZZZ')}
+        bodies.add(self.verify(other, good).content)
+        self.assertEqual(len(bodies), 1)
+        self.assertEqual(json.loads(bodies.pop()), {'status': 'not_recognized'})
+
+    def test_verify_is_reserved_to_the_team(self):
+        token = self.token(self.ticket)
+        self.assertEqual(self.verify(self.event, token, user=self.fan).status_code, 404)
+        self.assertEqual(APIClient().post(reverse('events-verify-ticket', args=[self.event.pk])).status_code, 401)
+
+    def test_verify_is_audited_without_the_full_token(self):
+        token = self.token(self.ticket)
+        self.verify(self.event, token)
+        entry = AuditLog.objects.get(action='TICKET_VERIFIED')
+        self.assertEqual(entry.actor_id, self.owner.pk)
+        self.assertEqual(entry.target_id, self.event.pk)
+        self.assertIn('authentic', entry.details)
+        self.assertNotIn(token, entry.details)
+        self.assertNotIn(token.split('.')[2], entry.details)
+        self.assertNotIn('ref=', entry.details)
+        self.assertIn(f'input_length={len(token)}', entry.details)
+
+    def test_verify_quota_is_configurable_and_returns_429(self):
+        EventsSettings.objects.update_or_create(
+            pk=EventsSettings.SINGLETON_ID, defaults={'verify_per_hour_per_account': 2})
+        token = self.token(self.ticket)
+        self.assertEqual(self.verify(self.event, token).status_code, 200)
+        self.assertEqual(self.verify(self.event, token).status_code, 200)
+        refused = self.verify(self.event, token)
+        self.assertEqual(refused.status_code, 429)
+        self.assertTrue(int(refused['Retry-After']) >= 1)
+        self.assertEqual(self.verify(self.event, token).status_code, 429)
+        self.assertEqual(AuditLog.objects.filter(action='TICKET_VERIFY_THROTTLED').count(), 1)  # une fois par fenêtre
+        self.assertEqual(self.verify(self.event, token, user=self.editor).status_code, 200)  # par compte
+
     def test_full_refund_invalidates_the_ticket(self):
         staff = self.user('finance@example.com', 'Finance')
         staff.is_superuser = staff.is_staff = True

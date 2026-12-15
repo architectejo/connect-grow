@@ -308,6 +308,15 @@ class CheckInView(_ObjectView):
         }})
 
 
+class VerifyTicketView(_ObjectView):
+    """Authenticité d'un billet sans le consommer (distinct du check-in)."""
+    http_method_names = ['post', 'options']
+
+    def post(self, request, pk):
+        data = request.data if isinstance(request.data, dict) else {}
+        return ok(services.verify_ticket(request.user, pk, data.get('token')))
+
+
 class SummaryView(_ObjectView):
     http_method_names = ['get', 'head', 'options']
 

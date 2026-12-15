@@ -1365,6 +1365,15 @@ export interface CheckInAccepted {
     ticket: { code: string; ticket_type: string; status: TicketStatus; checked_in_at: string };
 }
 
+/** Vérification d'authenticité d'un billet (lecture seule, ne valide pas l'entrée). */
+export interface TicketVerification {
+    status: "authentic" | "used" | "cancelled" | "not_recognized";
+    ticket_type?: string;
+    event?: string;
+    event_status?: EventStatus;
+    checked_in_at?: string;
+}
+
 // --- Emplois, candidatures et appels d'offres (DEMO-E) ---
 
 export interface RecruitmentOrganization {

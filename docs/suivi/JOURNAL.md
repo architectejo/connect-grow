@@ -366,3 +366,10 @@ Développeurs seuls (relecture, audit, recette et design formel reportés après
 - **S-DONNÉES-1** (dev-backend) : en partie livré avant interruption (voir backlog) ; reprise à contrôler.
 - **Recette QA lot 2** : 7 parcours sur 7 sans anomalie bloquante ni majeure (13 tests).
 - **À trancher avec le client** : plafond de 5 billets, plafond par compte, billets nominatifs, validation des ONG avant collecte (ECA-01), CGU et confidentialité, précision de la géolocalisation, durées de conservation, agrégateur Mobile Money.
+
+## 15/12/2026 — REM-2 (partie personnel) : vérifier l'authenticité d'un billet
+
+- **Livré** (dev-backend, dev-frontend) : `POST /api/v1/events/manage/<id>/verify/`, lecture seule, réservé au personnel (même droit que le check-in). Réponses `authentic` / `used` / `cancelled` / `not_recognized` (identique pour faux, autre événement, inconnu), sans donnée de l'acheteur, avec `event_status`. Saisie du jeton ou du code court `TKT-…`. Quota par compte configurable (`verify_per_hour_per_account`, 600 par défaut), 429 avec Retry-After. Audit `TICKET_VERIFIED` (sans jeton) et `TICKET_VERIFY_THROTTLED`. Index `AuditLog (actor, action, created_at)`. Front : bouton « Vérifier le billet », bandeau de mode vérification, teinte distincte de « Entrée valide ».
+- **Contrôles** : audit sécurité (aucun bloquant ; 4 corrections mineures faites), relecture (aucun bloquant ; confusion vérifier/valider traitée), recette QA (8 scénarios verts), tests events + moderation verts.
+- **Décisions** : course du quota acceptée et documentée ; le scan caméra valide l'entrée par défaut, une case bascule en mode vérification seule.
+- **Points ouverts** : page publique de vérification (porteur, tiers) en attente du client ; durée de conservation de l'AuditLog ; toute purge future doit garder 1 h d'historique ; caméra et mobile réels non testés ; suite backend complète non relancée après REM-2.

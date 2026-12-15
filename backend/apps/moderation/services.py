@@ -136,6 +136,17 @@ def record_audit(actor, action, target=None, details='', context=None):
     return AuditLog.record(actor, action, target=target, details=details, context=context)
 
 
+def audit_window(actor_id, action, since):
+    """(nombre d'entrées, date de la plus ancienne) d'un acteur pour une action depuis `since` : sert aux quotas.
+
+    Dépendance : le quota de vérification des billets (events.verify_ticket) compte ces entrées sur 1 h. Toute
+    purge future de l'AuditLog doit donc conserver au moins 1 h d'historique."""
+    rows = AuditLog.objects.filter(actor_id=actor_id, action=action, created_at__gte=since)
+    count = rows.count()
+    oldest = rows.order_by('created_at').values_list('created_at', flat=True).first() if count else None
+    return count, oldest
+
+
 def audit_actor_ids(action, target_id) -> set:
     """Identifiants des acteurs ayant une entrée de ce type sur cette cible (ex. tous les préparateurs d'une demande)."""
     return set(

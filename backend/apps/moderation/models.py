@@ -215,7 +215,10 @@ class AuditLog(BaseModel):
 
     class Meta:
         ordering = ['-created_at']
-        indexes = [models.Index(fields=['target_type', 'target_id'], name='audit_target')]
+        indexes = [
+            models.Index(fields=['target_type', 'target_id'], name='audit_target'),
+            models.Index(fields=['actor', 'action', 'created_at'], name='audit_actor_action_date'),
+        ]
 
     @classmethod
     def record(cls, actor, action, target=None, details='', context=None):

@@ -308,3 +308,20 @@ def make_review(author, seller, **extra):
     )
     values.update(extra)
     return Review.objects.create(**values)
+
+
+class AuditWindowTests(ModerationTestBase):
+    """Déclare la dépendance du quota de vérification des billets : l'AuditLog récent (< 1 h) doit rester."""
+
+    def test_audit_window_counts_recent_entries_of_an_actor(self):
+        from datetime import timedelta
+        from django.utils import timezone
+        from . import services
+        actor = User.objects.create_user(email='quota@example.com', password='x', full_name='Quota')
+        for _ in range(2):
+            AuditLog.record(actor, 'TICKET_VERIFIED')
+        AuditLog.record(None, 'TICKET_VERIFIED')
+        count, oldest = services.audit_window(actor.pk, 'TICKET_VERIFIED', timezone.now() - timedelta(hours=1))
+        self.assertEqual(count, 2)
+        self.assertIsNotNone(oldest)
+        self.assertEqual(services.audit_window(actor.pk, 'AUTRE', timezone.now() - timedelta(hours=1)), (0, None))

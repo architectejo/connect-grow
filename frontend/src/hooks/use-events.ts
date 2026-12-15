@@ -4,6 +4,7 @@ import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClie
 import apiClient from "@/api/client";
 import type {
   CheckInAccepted,
+  TicketVerification,
   EventCalendar,
   EventDetail,
   EventFilters,
@@ -270,5 +271,18 @@ export function useCheckIn(eventId: Uuid) {
     mutationFn: async (token: string) => (await apiClient.post<CheckInAccepted>(`events/manage/${eventId}/check-in/`, { token })).data,
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: eventKeys.summary(eventId) }),
     onError: () => void queryClient.invalidateQueries({ queryKey: eventKeys.summary(eventId) }),
+  });
+}
+
+/**
+ * Vérification d'authenticité d'un billet, en lecture seule : ne consomme pas le billet et ne touche à aucun compteur.
+ * Le jeton n'est ni gardé dans le cache (`gcTime: 0`) ni journalisé.
+ */
+export function useVerifyTicket(eventId: Uuid) {
+  return useMutation({
+    networkMode: "always",
+    retry: false,
+    gcTime: 0,
+    mutationFn: async (token: string) => (await apiClient.post<TicketVerification>(`events/manage/${eventId}/verify/`, { token })).data,
   });
 }

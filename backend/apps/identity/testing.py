@@ -5,7 +5,9 @@ restriction ou la transition de cycle de vie par le noyau des services (`refresh
 from django.utils import timezone
 
 from . import capabilities, lifecycle, lifecycle_ops
-from .models import OrganizationRestriction, RestrictionCategory
+from .models import (
+    LEGAL_DOCUMENT_CGU, LEGAL_DOCUMENT_PRIVACY, LEGAL_TEXT_VERSIONS, OrganizationRestriction, RestrictionCategory,
+)
 from .restrictions import refresh_restriction_summary
 
 
@@ -86,3 +88,10 @@ def archive_as_member(actor, organization_id):
     ressaisie du mot de passe (couverte par les tests de `request_closure`). Mêmes contrôles d'autorisation et d'état,
     même délai de fermeture (réglage `closure_delay_days`, 0 par défaut : archivage immédiat)."""
     return lifecycle_ops._close(actor, organization_id, 'other', reauth=False)
+
+
+# Champs d'acceptation des textes légaux en vigueur, à joindre à toute inscription par l'API (ECA-04).
+LEGAL_ACCEPTANCE_PAYLOAD = {
+    'accepted_terms_version': LEGAL_TEXT_VERSIONS[LEGAL_DOCUMENT_CGU],
+    'accepted_privacy_version': LEGAL_TEXT_VERSIONS[LEGAL_DOCUMENT_PRIVACY],
+}

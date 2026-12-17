@@ -31,3 +31,30 @@ describe("parseMarkdown", () => {
     expect(p).toMatchObject({ children: [{ type: "text", text: "<script>alert(1)</script>" }] });
   });
 });
+
+describe("parseMarkdown : citations et tableaux (ECA-04)", () => {
+  it("une citation `>` devient un bloc quote (lignes consécutives réunies)", () => {
+    const blocks = parseMarkdown("Avant.\n\n> ⚖️ À valider par un juriste : **âge** minimum\n> et mineurs.\n\nAprès.");
+    expect(blocks.map((b) => b.type)).toEqual(["paragraph", "quote", "paragraph"]);
+    expect(blocks[1]).toMatchObject({
+      type: "quote",
+      children: [{ type: "text", text: "⚖️ À valider par un juriste : " }, { type: "bold" }, { type: "text", text: " minimum et mineurs." }],
+    });
+  });
+
+  it("un tableau avec séparateur : en-tête et lignes, crochets conservés en texte", () => {
+    const [table] = parseMarkdown("| Donnée | Durée |\n|---|---|\n| Compte | Tant que le compte est ouvert |\n| Pièces | [À compléter] |");
+    expect(table).toMatchObject({
+      type: "table",
+      header: [[{ text: "Donnée" }], [{ text: "Durée" }]],
+      rows: [
+        [[{ text: "Compte" }], [{ text: "Tant que le compte est ouvert" }]],
+        [[{ text: "Pièces" }], [{ text: "[À compléter]" }]],
+      ],
+    });
+  });
+
+  it("une ligne `|` sans séparateur reste un paragraphe", () => {
+    expect(parseMarkdown("| a | b |").map((b) => b.type)).toEqual(["paragraph"]);
+  });
+});

@@ -25,7 +25,7 @@ from apps.moderation.services import record_audit
 from . import capabilities, services
 from .permissions import REVIEW_KYC_PERMISSION
 from .models import (
-    ContactConsent, KycDecision, HighAssuranceCategory, IdentitySettings, KycDocument, Membership, OtpCode,
+    ContactConsent, KycDecision, LegalAcceptance, HighAssuranceCategory, IdentitySettings, KycDocument, Membership, OtpCode,
     Organization, OrganizationCreationReview, OrganizationNameChangeRequest, OrganizationNameHistory, OrganizationRestorationRequest, OrganizationRestriction, RestrictionCategory, OrganizationDocumentRequirement, OrganizationInvitation,
     PrimaryAdminNomination, ProviderProfile, User,
 )
@@ -73,6 +73,14 @@ class UserAdmin(admin.ModelAdmin):
                 request.user, 'USER_ADMIN_CHANGED', target=obj,
                 details="Champs modifiés : " + ', '.join(sorted(form.changed_data)),
             )
+
+    def get_deleted_objects(self, objs, request):
+        # Les acceptations des textes légaux sont en lecture seule dans leur propre admin (pas de suppression
+        # directe), mais elles suivent le compte supprimé (CASCADE) : leur droit de suppression n'est pas exigé ici,
+        # sinon toute suppression d'un compte inscrit serait refusée (403). Le droit sur `User` reste vérifié.
+        deleted, model_count, perms_needed, protected = super().get_deleted_objects(objs, request)
+        perms_needed.discard(LegalAcceptance._meta.verbose_name)
+        return deleted, model_count, perms_needed, protected
 
     def _audit_refusal(self, request, obj, exc):
         """Refus de suppression journalisé (règle 12) : code stable seulement, aucune donnée personnelle."""
@@ -239,6 +247,25 @@ class ContactConsentAdmin(admin.ModelAdmin):
         'phone_last4',
         'revoked_reason', 'created_at', 'updated_at',
     )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(LegalAcceptance)
+class LegalAcceptanceAdmin(admin.ModelAdmin):
+    """Acceptations des textes légaux (ECA-04) : consultation seule, preuve du consentement."""
+
+    list_display = ('user', 'document', 'version', 'accepted_at', 'source')
+    list_filter = ('document', 'version', 'source')
+    list_select_related = ('user',)
+    readonly_fields = ('user', 'document', 'version', 'accepted_at', 'source', 'created_at', 'updated_at')
 
     def has_add_permission(self, request):
         return False

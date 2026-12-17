@@ -12,7 +12,9 @@ from apps.campaigns.models import Campaign, Donation
 from apps.events.models import Event, Ticket, TicketOrder
 from apps.follows.models import Follow, Post
 from apps.geo.models import GeoConsent, GeoPoint
-from apps.identity.models import KycDocument, Membership, Organization
+from apps.common import demo_data
+from apps.identity import legal
+from apps.identity.models import KycDocument, LegalAcceptance, Membership, Organization
 from apps.marketplace.models import ContactEvent, Offer, OfferImage
 from apps.messaging.models import Message
 from apps.payments.models import Payment, Promotion, ProviderEvent
@@ -35,6 +37,7 @@ COUNTED = (
     DailyVisibilityCounter, DailySponsoredCounter, Payment, ProviderEvent, Promotion,
     Event, Ticket, TicketOrder, Campaign, Donation, SubscriptionPlan, Subscription, SubscriptionCharge,
     GeoPoint, GeoConsent, SocialConnection, SocialPost, SupportTicket, PushSubscription, KycDocument,
+    LegalAcceptance,
 )
 
 
@@ -136,6 +139,13 @@ class SeedDemoTests(TestCase):
         self.assertTrue(admin.is_staff)
         self.assertTrue(admin.groups.filter(name='Administrateur').exists())
         self.assertTrue(admin.has_perm('platform_core.change_featureflag'))
+
+        # Textes légaux en vigueur acceptés par chaque compte de démo, comme à l'inscription (ECA-04).
+        self.assertEqual(first['LegalAcceptance'], 2 * len(demo_data.ACCOUNTS))
+        self.assertEqual(set(LegalAcceptance.objects.values_list('source', flat=True)), {'seed'})
+        for key in demo_data.ACCOUNTS:
+            user = get_user_model().objects.get(email=f'demo.{key}@{demo_data.EMAIL_DOMAIN}')
+            self.assertTrue(legal.get_acceptance_status(user)['up_to_date'], key)
 
         second = _run(password=PASSWORD)
         self.assertEqual(_counts(), first)

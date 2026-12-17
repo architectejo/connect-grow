@@ -8,6 +8,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.identity.models import User
+from apps.identity.testing import LEGAL_ACCEPTANCE_PAYLOAD
 from apps.notifications.models import Notification
 from apps.payments import services as payment_services
 from apps.payments.models import FakeProviderEntry, Payment, Refund
@@ -32,7 +33,7 @@ class _Journey(base.EventsBase):
         with mock.patch('apps.identity.views.send_otp_sms', fake_sms):
             response = client.post(reverse('otp_request'), {'phone': phone, 'purpose': 'REGISTER'}, format='json')
         self.assertEqual(response.status_code, 200, response.content)
-        data = {'full_name': 'Visiteuse Recette', 'phone': phone, 'password': password}
+        data = {'full_name': 'Visiteuse Recette', 'phone': phone, 'password': password, **LEGAL_ACCEPTANCE_PAYLOAD}
         wrong = '000000' if sent[phone] != '000000' else '111111'
         refused = client.post(reverse('register'), {**data, 'otp_code': wrong}, format='json')
         self.assertEqual(refused.status_code, 400, refused.content)

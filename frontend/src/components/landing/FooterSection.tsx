@@ -24,8 +24,11 @@ const columns: { titleKey: string; links: FooterLink[] }[] = [
   },
 ];
 
-// Documents légaux en cours de rédaction (CDC 11.3) : affichés sans lien tant qu'ils n'existent pas.
-const legal = ["landing.footer.terms", "landing.footer.privacy"];
+// Documents légaux (CDC 2.1, ECA-04)
+const legal: FooterLink[] = [
+  { labelKey: "landing.footer.terms", to: "/cgu" },
+  { labelKey: "landing.footer.privacy", to: "/confidentialite" },
+];
 
 const FooterSection = () => {
   const { t } = useTranslation();
@@ -60,8 +63,10 @@ const FooterSection = () => {
       <div className="mt-12 flex flex-col gap-3 border-t pt-6 text-xs text-muted-foreground md:flex-row md:items-center md:justify-between">
         <p>{t("landing.footer.rights", { year: new Date().getFullYear() })}</p>
         <p className="flex flex-wrap gap-x-4 gap-y-1">
-          {legal.map((item) => (
-            <span key={item}>{t(item)}</span>
+          {legal.map((link) => (
+            <Link key={link.to} to={link.to} className="transition-colors hover:text-primary hover:underline">
+              {t(link.labelKey)}
+            </Link>
           ))}
           <span>{t("landing.footer.madeBy")}</span>
         </p>

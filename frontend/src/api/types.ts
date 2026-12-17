@@ -2027,3 +2027,31 @@ export interface AccountDeletionBlockers {
   }[];
   has_other_blocker: boolean;
 }
+
+// --- Textes légaux et acceptation versionnée (ECA-04) ---
+
+/** Documents légaux publiés : `GET accounts/legal/<kind>/`. */
+export type LegalKind = "cgu" | "confidentialite";
+
+/** Versions en vigueur : `GET accounts/legal/` (public). */
+export type LegalVersions = Record<LegalKind, string>;
+
+/** Texte d'un document : `body` est du Markdown brut, rendu sans HTML (SafeMarkdown). */
+export interface LegalDocument {
+  kind: LegalKind;
+  version: string;
+  body: string;
+}
+
+export interface LegalAcceptance {
+  document: LegalKind;
+  version: string;
+  accepted_at: string;
+}
+
+/** `GET accounts/me/legal/` (connecté). */
+export interface MyLegalStatus {
+  acceptances: LegalAcceptance[];
+  current: LegalVersions;
+  up_to_date: boolean;
+}

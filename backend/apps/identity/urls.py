@@ -10,9 +10,12 @@ from .views import (
     KycDecisionView,
     KycDocumentDownloadView,
     KycReviewQueueView,
+    LegalTextView,
+    LegalVersionsView,
     LoginView,
     LogoutAllView,
     LogoutView,
+    MyLegalAcceptancesView,
     OtpRequestView,
     PasswordResetConfirmView,
     RefreshView,
@@ -58,6 +61,11 @@ urlpatterns = [
 
     # Profil actuel
     path('me/', UserDetailView.as_view(), name='user_me'),
+
+    # Textes légaux versionnés et acceptations du compte (ECA-04)
+    path('legal/', LegalVersionsView.as_view(), name='legal_versions'),
+    path('legal/<str:kind>/', LegalTextView.as_view(), name='legal_text'),
+    path('me/legal/', MyLegalAcceptancesView.as_view(), name='my_legal_acceptances'),
 
     path('change-password/', ChangePasswordView.as_view(), name='change_password'),
 

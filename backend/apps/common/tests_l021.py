@@ -15,6 +15,7 @@ from apps.common.tests_recette_lot0 import PASSWORD, POSTS_URL, UUID_RE, Recette
 from apps.common.utils import seconds_until_next_day
 from apps.identity.models import User, normalize_email
 from apps.identity.sms import send_otp_sms
+from apps.identity.testing import LEGAL_ACCEPTANCE_PAYLOAD
 from apps.marketplace.models import Offer
 from apps.moderation.models import Sanction
 from apps.platform_core.testing import dispatch_outbox_now
@@ -59,7 +60,7 @@ class OfferNumbersTests(RecetteBase):
 class EmailCaseTests(RecetteBase):
     def register(self, email):
         return APIClient().post('/api/v1/accounts/register/', {
-            'full_name': 'Test Casse', 'password': PASSWORD, 'email': email}, format='json')
+            'full_name': 'Test Casse', 'password': PASSWORD, 'email': email, **LEGAL_ACCEPTANCE_PAYLOAD}, format='json')
 
     def test_normalize_email(self):
         self.assertEqual(normalize_email('  Jean.Dupont@Example.COM '), 'jean.dupont@example.com')

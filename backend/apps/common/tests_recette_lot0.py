@@ -25,6 +25,7 @@ from rest_framework.test import APIClient, APITestCase
 
 from apps.common.factories import make_test_image
 from apps.identity.models import KycDocument, Membership, Organization, OtpCode, User
+from apps.identity.testing import LEGAL_ACCEPTANCE_PAYLOAD
 from apps.marketplace import services as marketplace_services
 from apps.marketplace.models import ContactEvent, Offer
 from apps.messaging.models import Conversation, Message
@@ -353,14 +354,16 @@ class ContractTests(RecetteBase):
         client = APIClient()
         typed = 'Jean.Dupont@Example.com'
         self.assertEqual(client.post('/api/v1/accounts/register/', {
-            'full_name': 'Casse Test', 'password': PASSWORD, 'email': typed}, format='json').status_code, 201)
+            'full_name': 'Casse Test', 'password': PASSWORD, 'email': typed, **LEGAL_ACCEPTANCE_PAYLOAD},
+            format='json').status_code, 201)
         login = client.post('/api/v1/accounts/login/', {'email': typed, 'password': PASSWORD}, format='json')
         self.assertEqual(login.status_code, 200)
 
     def test_R0_05b_same_email_in_another_case_is_a_duplicate(self):
         """ANOMALIE R0-05 (suite) : `BUYER@example.com` est accepté alors que `buyer@example.com` existe."""
         response = APIClient().post('/api/v1/accounts/register/', {
-            'full_name': 'Doublon Casse', 'password': PASSWORD, 'email': 'BUYER@example.com'}, format='json')
+            'full_name': 'Doublon Casse', 'password': PASSWORD, 'email': 'BUYER@example.com', **LEGAL_ACCEPTANCE_PAYLOAD},
+            format='json')
         self.assertEqual(response.status_code, 400)
 
     def test_R0_06_daily_review_limit_429_carries_retry_after(self):
@@ -403,7 +406,8 @@ class JourneyTests(RecetteBase):
         self.assertEqual(requested.status_code, 200)
         self.assertShape(requested.json(), {'message': 'str', 'expires_in_minutes': 'num'}, 'OTP')
         code = sms.call_args[0][1]
-        body = {'full_name': name, 'password': PASSWORD, 'phone': phone, 'otp_code': code, **extra}
+        body = {'full_name': name, 'password': PASSWORD, 'phone': phone, 'otp_code': code, **LEGAL_ACCEPTANCE_PAYLOAD,
+                **extra}
         return client.post('/api/v1/accounts/register/', body, format='json'), code
 
     def test_register_by_otp_then_login_refresh_logout(self):
@@ -420,8 +424,10 @@ class JourneyTests(RecetteBase):
         self.assertTrue(body['phone_verified'])
         # Un code OTP ne sert qu'une fois.
         again = APIClient().post('/api/v1/accounts/register/', {
-            'full_name': 'Rejeu', 'password': PASSWORD, 'phone': phone, 'otp_code': code}, format='json')
+            'full_name': 'Rejeu', 'password': PASSWORD, 'phone': phone, 'otp_code': code, **LEGAL_ACCEPTANCE_PAYLOAD},
+            format='json')
         self.assertEqual(again.status_code, 400)
+        self.assertIn('otp_code', again.json())
 
         client = APIClient()
         tokens = client.post('/api/v1/accounts/login/', {'phone': phone, 'password': PASSWORD}, format='json').json()

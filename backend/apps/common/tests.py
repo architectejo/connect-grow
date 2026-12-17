@@ -46,6 +46,9 @@ EXPECTED_PUBLIC = {
     ('get', 'api/v1/accounts/organizations/'),  # liste publique minimale des organisations (L0-09g)
     ('get', 'api/v1/accounts/organizations/<org_id>/badges/'),  # badges précis d'une organisation publique (L1-02)
     ('post', 'api/v1/accounts/register/'),
+    # Textes légaux en vigueur (ECA-04) : versions et contenu des CGU et de la politique de confidentialité.
+    ('get', 'api/v1/accounts/legal/'),
+    ('get', 'api/v1/accounts/legal/<kind>/'),
     ('post', 'api/v1/accounts/login/'),
     ('post', 'api/v1/accounts/token/refresh/'),
     ('get', 'api/v1/config/features/'),  # fonctionnalités activables, sans donnée personnelle (L0-14)

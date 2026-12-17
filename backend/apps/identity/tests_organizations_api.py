@@ -23,6 +23,7 @@ from .models import (
 )
 from .tests_route_guard import collect_unguarded_write_routes
 from apps.identity.testing import new_org, set_org_status
+from apps.identity.testing import LEGAL_ACCEPTANCE_PAYLOAD
 
 LOCMEM_CACHE = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'org-api-throttle'}}
 ORGS = '/api/v1/accounts/organizations/'
@@ -846,7 +847,8 @@ class RegistrationAndMeTests(TestCase):
         self.client = APIClient()
 
     def register(self, **extra):
-        body = {'email': 'nouveau@example.com', 'password': 'un-mot-de-passe-solide', 'full_name': 'Nouveau', **extra}
+        body = {'email': 'nouveau@example.com', 'password': 'un-mot-de-passe-solide', 'full_name': 'Nouveau',
+                **LEGAL_ACCEPTANCE_PAYLOAD, **extra}
         return self.client.post('/api/v1/accounts/register/', body, format='json')
 
     def test_register_never_exposes_nor_reads_the_account_type_or_business_profile(self):
@@ -899,6 +901,7 @@ class RegistrationAndMeTests(TestCase):
         _, code = OtpCode.issue(phone, OtpCode.PURPOSE_REGISTER)
         registered = self.client.post('/api/v1/accounts/register/', {
             'phone': phone, 'otp_code': code, 'password': 'un-mot-de-passe-solide', 'full_name': 'Par Téléphone',
+            **LEGAL_ACCEPTANCE_PAYLOAD,
         }, format='json')
         self.assertEqual(registered.status_code, 201, registered.content)
         self.assertIs(registered.json()['phone_verified'], True)

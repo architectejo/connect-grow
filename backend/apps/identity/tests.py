@@ -17,6 +17,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from apps.catalog.models import Category, City, Commune
 
 from .models import KycDocument, Membership, Organization, OrganizationCategory, OtpCode, User
+from .testing import LEGAL_ACCEPTANCE_PAYLOAD
 
 
 class OtpCodeModelTests(TestCase):
@@ -66,6 +67,7 @@ class RegistrationApiTests(APITestCase):
             'email': 'alice@example.com',
             'password': 'un-mot-de-passe-solide',
             'full_name': 'Alice',
+            **LEGAL_ACCEPTANCE_PAYLOAD,
         })
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         self.assertTrue(User.objects.filter(email='alice@example.com').exists())
@@ -75,6 +77,7 @@ class RegistrationApiTests(APITestCase):
             'phone': '+243822222222',
             'password': 'un-mot-de-passe-solide',
             'full_name': 'Bob',
+            **LEGAL_ACCEPTANCE_PAYLOAD,
         })
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertFalse(User.objects.filter(phone='+243822222222').exists())
@@ -87,6 +90,7 @@ class RegistrationApiTests(APITestCase):
             'otp_code': code,
             'password': 'un-mot-de-passe-solide',
             'full_name': 'Carole',
+            **LEGAL_ACCEPTANCE_PAYLOAD,
         })
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
         user = User.objects.get(phone=phone)
@@ -100,6 +104,7 @@ class RegistrationApiTests(APITestCase):
             'otp_code': '000000',
             'password': 'un-mot-de-passe-solide',
             'full_name': 'David',
+            **LEGAL_ACCEPTANCE_PAYLOAD,
         })
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         self.assertFalse(User.objects.filter(phone=phone).exists())
@@ -280,7 +285,8 @@ class UuidAndCatalogReferenceTests(APITestCase):
         self.category = Category.objects.create(name='Mode', slug='mode')
 
     def register(self, **extra):
-        data = {'email': 'alice@example.com', 'password': 'un-mot-de-passe-solide', 'full_name': 'Alice'}
+        data = {'email': 'alice@example.com', 'password': 'un-mot-de-passe-solide', 'full_name': 'Alice',
+                **LEGAL_ACCEPTANCE_PAYLOAD}
         data.update(extra)
         return self.client.post(reverse('register'), data, format='json')
 
@@ -473,7 +479,8 @@ class TokenLifetimeTests(APITestCase):
 
 class PasswordPolicyTests(APITestCase):
     def register(self, password, **extra):
-        data = {'email': 'alice@example.com', 'password': password, 'full_name': 'Alice Martin'}
+        data = {'email': 'alice@example.com', 'password': password, 'full_name': 'Alice Martin',
+                **LEGAL_ACCEPTANCE_PAYLOAD}
         data.update(extra)
         return self.client.post(reverse('register'), data)
 
@@ -612,7 +619,8 @@ class CityCommuneConsistencyAndRegistrationTests(APITestCase):
         self.other_city = City.objects.create(name='Matadi')
 
     def register(self, **extra):
-        data = {'email': 'alice@example.com', 'password': 'cheval-agrafe-pile-47', 'full_name': 'Alice'}
+        data = {'email': 'alice@example.com', 'password': 'cheval-agrafe-pile-47', 'full_name': 'Alice',
+                **LEGAL_ACCEPTANCE_PAYLOAD}
         data.update(extra)
         return self.client.post(reverse('register'), data, format='json')
 
@@ -639,10 +647,13 @@ class CityCommuneConsistencyAndRegistrationTests(APITestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
 
     def test_registration_without_email_or_phone_is_400_not_500(self):
-        response = self.client.post(reverse('register'), {'password': 'cheval-agrafe-pile-47', 'full_name': 'X'})
+        response = self.client.post(
+            reverse('register'), {'password': 'cheval-agrafe-pile-47', 'full_name': 'X', **LEGAL_ACCEPTANCE_PAYLOAD},
+        )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
         response = self.client.post(
-            reverse('register'), {'email': '', 'password': 'cheval-agrafe-pile-47', 'full_name': 'X'},
+            reverse('register'),
+            {'email': '', 'password': 'cheval-agrafe-pile-47', 'full_name': 'X', **LEGAL_ACCEPTANCE_PAYLOAD},
         )
         self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
@@ -719,7 +730,7 @@ class PhoneExistenceOracleTests(APITestCase):
         self.owner = User.objects.create_user(phone=self.TAKEN, password='x', full_name='Titulaire')
 
     def register(self, phone, **extra):
-        payload = {'phone': phone, 'password': 'un-mot-de-passe-solide', 'full_name': 'Zoé'}
+        payload = {'phone': phone, 'password': 'un-mot-de-passe-solide', 'full_name': 'Zoé', **LEGAL_ACCEPTANCE_PAYLOAD}
         payload.update(extra)
         return self.client.post(reverse('register'), payload)
 

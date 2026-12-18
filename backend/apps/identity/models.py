@@ -406,6 +406,45 @@ class ContactConsent(BaseModel):
         return f"Consentement {self.channel} de {self.user_id or self.organization_id}"
 
 
+# --- Textes légaux (CDC v1.2 §2.1, réponse client Q6, ECA-04) ----------------------------------------
+
+LEGAL_DOCUMENT_CGU = 'cgu'
+LEGAL_DOCUMENT_PRIVACY = 'confidentialite'
+LEGAL_DOCUMENT_CHOICES = (
+    (LEGAL_DOCUMENT_CGU, "Conditions générales d'utilisation"),
+    (LEGAL_DOCUMENT_PRIVACY, "Politique de confidentialité"),
+)
+# Versions en vigueur des textes servis depuis `legal_texts/` (chaque fichier porte « Version <x> » en ligne 3).
+# Changer une version ici exige de mettre à jour le fichier correspondant (un test vérifie la cohérence).
+LEGAL_TEXT_VERSIONS = {
+    LEGAL_DOCUMENT_CGU: '2026-12-v1',
+    LEGAL_DOCUMENT_PRIVACY: '2026-12-v1',
+}
+
+
+class LegalAcceptance(BaseModel):
+    """Acceptation datée et versionnée d'un texte légal par un compte (consentement traçable, réponse client Q6).
+
+    Pas d'unicité : une nouvelle version acceptée crée une nouvelle ligne (historique conservé). Minimisation :
+    ni adresse IP ni agent utilisateur."""
+
+    SOURCE_REGISTER = 'register'
+    SOURCE_SEED = 'seed'  # comptes fictifs de démonstration (`seed_demo`)
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='legal_acceptances')
+    document = models.CharField(max_length=20, choices=LEGAL_DOCUMENT_CHOICES)
+    version = models.CharField(max_length=20)
+    accepted_at = models.DateTimeField(default=timezone.now)
+    source = models.CharField(max_length=20, default=SOURCE_REGISTER)
+
+    class Meta:
+        indexes = [models.Index(fields=['user', 'document'], name='legal_accept_user_doc_idx')]
+        ordering = ['-accepted_at']
+
+    def __str__(self):
+        return f"Acceptation {self.document} {self.version} de {self.user_id}"
+
+
 # --- Organisations, appartenances, prestataire, réglages (ADR 0006, sections 4.2 et 4.3) -------------
 
 ORG_TYPE_ENTREPRISE = 'ENTREPRISE'

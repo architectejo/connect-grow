@@ -3,9 +3,9 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { Check, Loader2, Mail, Smartphone } from "lucide-react";
+import { Check, Loader2, Mail, RefreshCw, Smartphone } from "lucide-react";
 import { toast } from "sonner";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 import apiClient from "@/api/client";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -14,6 +14,7 @@ import { AuthLayout } from "@/components/auth/AuthLayout";
 import { errorProps, Field, fieldInputClass, FormAlert, MethodToggle, PasswordInput, PhoneInput } from "@/components/auth/FormFields";
 import { OtpStep } from "@/components/auth/OtpStep";
 import { useAuth } from "@/contexts/AuthContext";
+import { useLegalVersions } from "@/hooks/use-legal";
 import { useRequestOtp } from "@/hooks/use-otp";
 import { loginPath, safeNext } from "@/lib/auth-paths";
 import { cn } from "@/lib/utils";
@@ -49,7 +50,12 @@ const API_FIELD_MAP: Record<string, keyof FormValues> = {
   phone: "phone",
   full_name: "fullName",
   password: "password",
+  // Version des CGU ou de la politique refusée (périmée, inconnue) : message sous la case à cocher
+  accepted_terms_version: "acceptTerms",
+  accepted_privacy_version: "acceptTerms",
 };
+
+const legalLinkClass = "font-semibold text-primary underline underline-offset-2 hover:no-underline";
 
 function Stepper({ step }: { step: 1 | 2 }) {
   const { t } = useTranslation();
@@ -88,6 +94,9 @@ const Register = () => {
   const { login, isAuthenticated } = useAuth();
   const requestOtp = useRequestOtp();
   const { t } = useTranslation();
+  // Versions des CGU et de la politique de confidentialité acceptées, transmises au serveur (ECA-04)
+  const legalVersions = useLegalVersions();
+  const [legalMissing, setLegalMissing] = useState(false);
 
   const [step, setStep] = useState<1 | 2>(1);
   const [otpCode, setOtpCode] = useState("");
@@ -124,10 +133,18 @@ const Register = () => {
 
   /** Crée le compte puis connecte l'utilisateur. Renvoie false si l'API a refusé les données. */
   const createAccount = async (values: FormValues, code?: string) => {
+    const versions = legalVersions.data;
+    if (!versions) {
+      setStep(1);
+      setLegalMissing(true);
+      return false;
+    }
     setIsCreating(true);
     const payload: Record<string, unknown> = {
       full_name: values.fullName.trim(),
       password: values.password,
+      accepted_terms_version: versions.cgu,
+      accepted_privacy_version: versions.confidentialite,
       ...(values.method === "phone" ? { phone: toE164(values.phone), otp_code: code } : { email: values.email.trim() }),
     };
 
@@ -143,6 +160,8 @@ const Register = () => {
       // Erreur sur les informations du compte : retour à la première étape, erreurs sur les champs
       setStep(1);
       let mapped = false;
+      // Une version refusée est sans doute périmée : on recharge les versions en vigueur
+      if (fields.accepted_terms_version || fields.accepted_privacy_version) void legalVersions.refetch();
       for (const [apiField, message] of Object.entries(fields)) {
         const field = API_FIELD_MAP[apiField];
         if (field) {
@@ -171,6 +190,13 @@ const Register = () => {
 
   const onAccountSubmit = async (values: FormValues) => {
     setGeneralError(undefined);
+    // Sans les versions des textes acceptés, l'inscription n'est pas envoyée (trace d'acceptation obligatoire)
+    if (!legalVersions.data) {
+      setLegalMissing(true);
+      void legalVersions.refetch();
+      return;
+    }
+    setLegalMissing(false);
     if (values.method === "email") {
       await createAccount(values);
       return;
@@ -310,9 +336,25 @@ const Register = () => {
                 )}
               />
               <label htmlFor="acceptTerms" className="text-sm leading-relaxed text-muted-foreground">
-                {t("authForm.register.acceptTerms")}
+                {/* Liens dans le libellé : un lien (contenu interactif) n'active pas la case à cocher */}
+                <Trans
+                  i18nKey="authForm.register.acceptTerms"
+                  components={{
+                    terms: <a href="/cgu" target="_blank" rel="noopener noreferrer" className={legalLinkClass} />,
+                    privacy: <a href="/confidentialite" target="_blank" rel="noopener noreferrer" className={legalLinkClass} />,
+                  }}
+                />
               </label>
             </div>
+            {legalMissing && !legalVersions.data && (
+              <div role="alert" className="flex flex-wrap items-center gap-2 rounded-xl border border-destructive/40 bg-destructive/5 p-3 text-sm text-destructive">
+                <p className="flex-1 font-medium">{t("authForm.register.legalUnavailable")}</p>
+                <Button type="button" size="sm" variant="outline" onClick={() => void legalVersions.refetch()} disabled={legalVersions.isFetching}>
+                  <RefreshCw className={cn(legalVersions.isFetching && "animate-spin")} aria-hidden />
+                  {t("states.retry")}
+                </Button>
+              </div>
+            )}
             {errors.acceptTerms && (
               <p id="acceptTerms-error" role="alert" className="text-sm font-medium text-destructive">
                 {errors.acceptTerms.message}

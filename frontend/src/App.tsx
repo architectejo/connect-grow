@@ -100,6 +100,8 @@ const SupportContact = lazy(() => import("./pages/SupportContact.tsx"));
 const SupportTickets = lazy(() => import("./pages/SupportTickets.tsx"));
 const SupportTicketDetail = lazy(() => import("./pages/SupportTicketDetail.tsx"));
 const SupportGuestTicket = lazy(() => import("./pages/SupportGuestTicket.tsx"));
+// CGU et politique de confidentialité (ECA-04)
+const LegalPage = lazy(() => import("./pages/LegalPage.tsx"));
 // Galerie des composants, disponible uniquement en développement
 const DesignSystem = import.meta.env.DEV ? lazy(() => import("./pages/DesignSystem.tsx")) : null;
 
@@ -268,6 +270,8 @@ const App = () => {
                   {/* Publique, hors RequireAuth : le jeton est dans le fragment (#token=), jamais dans le chemin */}
                   <Route path="/organization-invitation" element={<OrganizationInvitation />} />
                   <Route path="/profile" element={<Navigate to="/settings" replace />} />
+                  <Route path="/cgu" element={<LegalPage kind="cgu" />} />
+                  <Route path="/confidentialite" element={<LegalPage kind="confidentialite" />} />
                   <Route path="/aide" element={<Help />} />
                   <Route path="/aide/contact" element={<SupportContact />} />
                   <Route path="/aide/demandes" element={<SupportTickets />} />

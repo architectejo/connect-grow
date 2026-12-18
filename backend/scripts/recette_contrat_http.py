@@ -294,8 +294,11 @@ def main():
         finding("OTP : le code n'apparait pas dans le journal serveur (logger apps.identity.sms au niveau INFO "
                 "non configuré par settings.py ?) - inscription par téléphone impossible en recette locale")
         return
+    # Versions en vigueur des CGU et de la politique de confidentialité (ECA-04), lues sur l'API publique.
+    versions = call('GET', 'accounts/legal/').json or {}
+    legal = {'accepted_terms_version': versions.get('cgu'), 'accepted_privacy_version': versions.get('confidentialite')}
     r = call('POST', 'accounts/register/', {
-        'full_name': 'Sandrine Mbala', 'password': pw, 'phone': phone, 'otp_code': code,
+        'full_name': 'Sandrine Mbala', 'password': pw, 'phone': phone, 'otp_code': code, **legal,
         # Anciens champs : ignorés par le serveur (champs inconnus), aucune organisation créée.
         'user_type': 'ENTREPRISE', 'business_profile': {'business_name': f'Atelier {RUN}'},
     }, ip=ip_reg)
@@ -310,19 +313,19 @@ def main():
     org_id = None  # organisation du vendeur, créée par l'API à l'étape 9
 
     # Mauvais OTP, rejeu du même code
-    r = call('POST', 'accounts/register/', {'full_name': 'X', 'password': pw, 'phone': phone, 'otp_code': code})
+    r = call('POST', 'accounts/register/', {'full_name': 'X', 'password': pw, 'phone': phone, 'otp_code': code, **legal})
     expect('register rejeu du code OTP', r, 400)
 
     # Acheteurs par e-mail (sans téléphone : email non nul, phone null)
     emails = [f'acheteur{i}.{RUN}@example.com' for i in (1, 2, 3)]
     buyer_ids = []
     for i, em in enumerate(emails):
-        r = call('POST', 'accounts/register/', {'full_name': f'Acheteur Numéro{i}', 'password': pw, 'email': em})
+        r = call('POST', 'accounts/register/', {'full_name': f'Acheteur Numéro{i}', 'password': pw, 'email': em, **legal})
         expect(f'register e-mail {i}', r, 201)
         buyer_ids.append(r.json['id'])
         if i == 0:
             check_shape('register e-mail -> User', r.json, SPEC_USER)
-    r = call('POST', 'accounts/register/', {'full_name': 'Doublon', 'password': pw, 'email': emails[0]})
+    r = call('POST', 'accounts/register/', {'full_name': 'Doublon', 'password': pw, 'email': emails[0], **legal})
     expect('register e-mail déjà pris', r, 400)
 
     # 2. Connexion, profil, refresh, logout, logout-all

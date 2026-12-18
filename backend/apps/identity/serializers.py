@@ -9,13 +9,24 @@ from rest_framework_simplejwt.settings import api_settings
 from apps.catalog import services as catalog_services
 from apps.common.serializers import PreloadingListSerializer
 
-from .models import KycDecision, KycDocument, OtpCode, StaffStepUp, User, normalize_email, phone_validator
+from . import legal
+from .models import (
+    LEGAL_DOCUMENT_CGU, LEGAL_DOCUMENT_PRIVACY, KycDecision, KycDocument, OtpCode, StaffStepUp, User, normalize_email,
+    phone_validator,
+)
 from .permissions import REVIEW_KYC_PERMISSION
 from .services import validate_new_password
 from .step_up import is_backoffice_staff
 
 
 OTP_REJECTED = "Code invalide ou expiré."
+TERMS_NOT_ACCEPTED = "Veuillez accepter la version en vigueur des conditions générales d'utilisation."
+PRIVACY_NOT_ACCEPTED = "Veuillez accepter la version en vigueur de la politique de confidentialité."
+# Champ d'inscription -> (document légal, message si la version en vigueur n'est pas acceptée). ECA-04.
+LEGAL_ACCEPTANCE_FIELDS = {
+    'accepted_terms_version': (LEGAL_DOCUMENT_CGU, TERMS_NOT_ACCEPTED),
+    'accepted_privacy_version': (LEGAL_DOCUMENT_PRIVACY, PRIVACY_NOT_ACCEPTED),
+}
 
 
 class CityCommuneNamesMixin:
@@ -65,6 +76,10 @@ class UserSerializer(CityCommuneNamesMixin, serializers.ModelSerializer):
     # Ancien mot de passe : exigé pour CHANGER le numéro de téléphone d'un compte existant (S-DONNÉES-1 : un jeton volé
     # ne suffit pas à rediriger les codes SMS).
     current_password = serializers.CharField(write_only=True, required=False, allow_blank=True, trim_whitespace=False)
+    # Versions des CGU et de la politique de confidentialité acceptées (ECA-04) : exigées à la création seulement
+    # (contrôle dans validate()), ignorées sur PATCH /me/. Ce ne sont pas des champs du modèle.
+    accepted_terms_version = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=20)
+    accepted_privacy_version = serializers.CharField(write_only=True, required=False, allow_blank=True, max_length=20)
     staff = serializers.SerializerMethodField()
 
     def get_staff(self, obj):
@@ -97,6 +112,8 @@ class UserSerializer(CityCommuneNamesMixin, serializers.ModelSerializer):
             'password',
             'otp_code',
             'current_password',
+            'accepted_terms_version',
+            'accepted_privacy_version',
             'date_joined'
         ]
         extra_kwargs = {
@@ -158,6 +175,8 @@ class UserSerializer(CityCommuneNamesMixin, serializers.ModelSerializer):
             raise serializers.ValidationError("Un e-mail ou un numéro de téléphone est obligatoire.")
 
         self._validate_city_and_commune(attrs)
+        # Avant la vérification de l'OTP : un refus pour textes non acceptés ne consomme pas le code.
+        self._accepted_legal_versions = self._validate_legal_acceptance(attrs)
 
         phone = attrs.get('phone')
         otp_code = attrs.pop('otp_code', None)
@@ -191,6 +210,21 @@ class UserSerializer(CityCommuneNamesMixin, serializers.ModelSerializer):
             self._phone_just_verified = True
 
         return attrs
+
+    def _validate_legal_acceptance(self, attrs):
+        """Retire les champs d'acceptation des textes légaux. À la création, chacun doit valoir la version en
+        vigueur du document (ECA-04) ; renvoie alors `{document: version}`. En mise à jour, ils sont sans effet."""
+        submitted = {field: attrs.pop(field, None) for field in LEGAL_ACCEPTANCE_FIELDS}
+        if self.instance is not None:
+            return {}
+        current = legal.current_versions()
+        errors = {
+            field: message for field, (document, message) in LEGAL_ACCEPTANCE_FIELDS.items()
+            if submitted[field] != current[document]
+        }
+        if errors:
+            raise serializers.ValidationError(errors)
+        return {document: submitted[field] for field, (document, _) in LEGAL_ACCEPTANCE_FIELDS.items()}
 
     def _check_phone_change_allowed(self, current_password):
         """Changement de numéro d'un compte existant : interdit au personnel (le numéro reçoit son OTP de seconde
@@ -228,6 +262,8 @@ class UserSerializer(CityCommuneNamesMixin, serializers.ModelSerializer):
         try:
             with transaction.atomic():
                 user = User.objects.create_user(**validated_data)
+                # Même transaction que le compte : pas de compte sans trace d'acceptation (ECA-04).
+                legal.record_acceptances(user, self._accepted_legal_versions)
         except IntegrityError:
             # Course sur un téléphone déjà pris : réponse neutre. (Un e-mail déjà pris est
             # signalé par l'UniqueValidator, dette tracée dans l'ADR 0002.)

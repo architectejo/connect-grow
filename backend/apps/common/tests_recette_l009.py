@@ -18,6 +18,7 @@ from apps.catalog.models import Category, City, Commune
 from apps.common.factories import make_test_image
 from apps.identity import services as identity_services
 from apps.identity.models import IdentitySettings, KycDocument, Membership, Organization, ProviderProfile, User
+from apps.identity.testing import LEGAL_ACCEPTANCE_PAYLOAD
 from apps.marketplace.models import Offer
 from apps.moderation.models import AuditLog, Sanction
 from apps.notifications.models import Notification
@@ -115,7 +116,8 @@ class IamScenarioTests(RecetteBase):
         with mock.patch('apps.identity.views.send_otp_sms') as sms:
             self.assertEqual(client.post('/api/v1/accounts/otp/request/', {'phone': phone, 'purpose': 'REGISTER'},
                                          format='json').status_code, 200)
-        body = {'full_name': 'Nouveau Compte', 'password': PASSWORD, 'phone': phone, 'otp_code': sms.call_args[0][1]}
+        body = {'full_name': 'Nouveau Compte', 'password': PASSWORD, 'phone': phone, 'otp_code': sms.call_args[0][1],
+                **LEGAL_ACCEPTANCE_PAYLOAD}
         before = Organization.objects.count()
         created = client.post('/api/v1/accounts/register/', body, format='json')
         self.assertEqual(created.status_code, 201, created.content)

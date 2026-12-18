@@ -210,6 +210,7 @@ REST_FRAMEWORK = {
         'contact_reveals_list': '120/hour',  # liste « qui a demandé mon numéro », par utilisateur
         'exchange': '10/hour',
         'features': '120/hour',  # configuration publique des fonctionnalités, par IP (anonymes)
+        'legal_text': '300/hour',  # versions et textes des CGU / politique de confidentialité, par IP (anonymes)
         'share': '30/hour',
         'message': '120/hour',
         'review': '10/hour',

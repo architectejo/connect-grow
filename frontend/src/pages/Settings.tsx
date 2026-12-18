@@ -26,6 +26,7 @@ import { ImageField } from "@/components/common/ImageField";
 import { CommuneSelect } from "@/components/common/CommuneSelect";
 import { errorProps, Field, fieldInputClass, FormAlert, PasswordInput, PhoneInput } from "@/components/auth/FormFields";
 import { CloseAccountSection } from "@/components/settings/CloseAccountSection";
+import { LegalAcceptancesSection } from "@/components/settings/LegalAcceptancesSection";
 import { ContactSettingsSection } from "@/components/settings/ContactSettingsSection";
 import { NotificationSettingsSection } from "@/components/settings/NotificationSettingsSection";
 import { GeoConsentSection } from "@/components/geo/GeoConsentSection";
@@ -346,6 +347,7 @@ function SecurityTab() {
           </AlertDialogContent>
         </AlertDialog>
       </div>
+      <LegalAcceptancesSection />
       <CloseAccountSection />
     </div>
   );

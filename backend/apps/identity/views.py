@@ -3,7 +3,7 @@ import logging
 
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.http import FileResponse
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import OpenApiParameter, extend_schema, inline_serializer
 from rest_framework import generics, permissions, serializers, status
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.response import Response
@@ -15,8 +15,10 @@ from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from apps.common.contexts import CONTEXT_ORGANIZATION
 from apps.common.exception_handler import CodedAPIException
+from apps.common.throttles import AnonymousScopedThrottle
 from apps.moderation.services import record_audit
 
+from . import legal
 from .identifiers import normalize_identifier
 from .kyc_files import EXTENSION_TO_CONTENT_TYPE
 from .models import KycDocument, OtpCode, User, phone_validator
@@ -120,6 +122,71 @@ class UserDetailView(generics.RetrieveUpdateAPIView):
 
     def get_object(self):
         return self.request.user
+
+
+_LEGAL_VERSIONS_SCHEMA = inline_serializer('LegalVersions', {
+    'cgu': serializers.CharField(), 'confidentialite': serializers.CharField(),
+})
+
+
+class LegalVersionsView(APIView):
+    """GET public : versions en vigueur des CGU et de la politique de confidentialité (ECA-04)."""
+
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [AnonymousScopedThrottle]
+    throttle_scope = 'legal_text'
+
+    @extend_schema(
+        operation_id='accounts_legal_versions',
+        description="Versions en vigueur des textes légaux : `{cgu, confidentialite}`.",
+        responses=_LEGAL_VERSIONS_SCHEMA,
+    )
+    def get(self, request):
+        return Response(legal.current_versions())
+
+
+class LegalTextView(APIView):
+    """GET public : texte légal en vigueur (`cgu` ou `confidentialite`), Markdown brut. Document inconnu : 404."""
+
+    permission_classes = [permissions.AllowAny]
+    throttle_classes = [AnonymousScopedThrottle]
+    throttle_scope = 'legal_text'
+
+    @extend_schema(
+        operation_id='accounts_legal_text',
+        description="Texte légal en vigueur : `{kind, version, body}` (Markdown brut). Document inconnu : 404.",
+        parameters=[OpenApiParameter('kind', str, OpenApiParameter.PATH, enum=['cgu', 'confidentialite'])],
+        responses=inline_serializer('LegalText', {
+            'kind': serializers.CharField(), 'version': serializers.CharField(), 'body': serializers.CharField(),
+        }),
+    )
+    def get(self, request, kind):
+        text = legal.get_legal_text(kind)
+        if text is None:
+            return Response({'detail': "Document introuvable."}, status=status.HTTP_404_NOT_FOUND)
+        return Response(text)
+
+
+class MyLegalAcceptancesView(APIView):
+    """GET : dernières acceptations des textes légaux par le compte connecté, versions en vigueur, « à jour »."""
+
+    permission_classes = [permissions.IsAuthenticated]
+
+    @extend_schema(
+        operation_id='accounts_me_legal',
+        description="Dernière acceptation par document, versions en vigueur, et `up_to_date` (versions en vigueur "
+                    "des deux documents acceptées).",
+        responses=inline_serializer('MyLegalAcceptances', {
+            'acceptances': inline_serializer('LegalAcceptanceItem', {
+                'document': serializers.CharField(), 'version': serializers.CharField(),
+                'accepted_at': serializers.DateTimeField(),
+            }, many=True),
+            'current': _LEGAL_VERSIONS_SCHEMA,
+            'up_to_date': serializers.BooleanField(),
+        }),
+    )
+    def get(self, request):
+        return Response(legal.get_acceptance_status(request.user))
 
 
 class ContextListView(APIView):

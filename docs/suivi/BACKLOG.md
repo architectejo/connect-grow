@@ -109,7 +109,9 @@ Priorités : P1 = à traiter avant la recette ou contraire au CDC / à la règle
 | ECA-01 | P1 — Campagnes ONG : validation par la modération avant publication absente (la suspension la remplace) ; exigence « ONG vérifiée » absente | dev-backend, auditeur-securite | À faire | §3.12 — NPO-002 |
 | ECA-02 | P1 — Appels d'offres : soumissions non chiffrées au repos (scellement logique seulement) | dev-backend, auditeur-securite | À faire | §4.2 |
 | ECA-03 | P1 — Quotas des plans non appliqués (offres actives, crédits de promotion, équipe) : le plan ne change rien | dev-backend | À faire | §3.5 — ENT-001/002 |
-| ECA-04 | P1 — CGU et politique de confidentialité : case à cocher sans page de texte ni trace serveur de l'acceptation | dev-backend, dev-frontend (texte : client et juriste) | À faire | §2.1 |
+| ECA-04 | P1 — CGU et politique de confidentialité : textes (projet à valider par un juriste), pages `/cgu` et `/confidentialite`, acceptation versionnée et tracée à l'inscription | dev-backend, dev-frontend (texte : client et juriste) | Fait (texte à valider) | §2.1 |
+| ECA-04b | Réacceptation d'une nouvelle version des CGU / confidentialité (comptes existants, `up_to_date`) ; consultation des anciennes versions | dev-backend, dev-frontend | À faire | §2.1 |
+| ECA-04c | Vérifier que la suppression admin d'un compte n'est pas bloquée par `ContactConsentAdmin` (même défaut que LegalAcceptance) | dev-backend | À faire | §2.1 |
 | ECA-05 | P2 — Billets : envoi par e-mail et PDF téléchargeable absents ; politique de remboursement non affichée à l'achat | dev-backend, dev-frontend | À faire | §3.10 — EVT-005/007, LEG-EVT-02 |
 | ECA-06 | P2 — Événements : catégories, lien en ligne, événement privé, vue semaine, mode réseau faible du check-in, membres désignés au contrôle (capacité `event.*` propre), corbeille | dev-backend, dev-frontend | À faire | §3.10 — EVT-001/002/006 |
 | ECA-07 | P2 — Page d'organisation : onglet Abonnements absent (aucun lien vers les formules) ; onglet Campagnes réservé ONG à vérifier | dev-frontend | À faire | §3.2, §3.11 |

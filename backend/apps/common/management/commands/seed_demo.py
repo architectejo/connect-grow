@@ -35,6 +35,7 @@ from apps.common import demo_data as data
 from apps.common.contexts import CONTEXT_ORGANIZATION, CONTEXT_PROVIDER, CONTEXT_USER
 from apps.events import services as events_services
 from apps.follows import services as follows_services
+from apps.identity import legal as identity_legal
 from apps.identity import services as identity_services
 from apps.marketplace import services as marketplace_services
 from apps.messaging import services as messaging_services
@@ -255,6 +256,8 @@ class Command(BaseCommand):
             elif password is not None:
                 user.set_password(password)
                 user.save(update_fields=['password'])
+            # Acceptation des textes légaux en vigueur, comme à l'inscription (ECA-04) ; sans doublon si relancée.
+            identity_legal.ensure_acceptances(user, identity_legal.current_versions(), source='seed')
             users[key] = user
         self.password_generated = generated
         return users, password

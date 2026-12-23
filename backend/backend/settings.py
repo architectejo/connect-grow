@@ -109,6 +109,7 @@ INSTALLED_APPS = [
     'apps.subscriptions',
     'apps.social',
     'apps.support',
+    'apps.home',
 ]
 
 MIDDLEWARE = [
@@ -214,6 +215,7 @@ REST_FRAMEWORK = {
         'share': '30/hour',
         'message': '120/hour',
         'review': '10/hour',
+        'home': '600/hour',  # accueil public agrégé (PERF-1b), par IP
         'offer_list': '600/hour',  # liste des annonces (tri par pertinence non indexé), par IP ou par utilisateur
         'review_eligibility': '120/hour',  # lecture du droit d'avis, par utilisateur
         'report': '10/hour',        # signalements, par utilisateur

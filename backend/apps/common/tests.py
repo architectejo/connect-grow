@@ -196,7 +196,7 @@ class PermissionDefaultsTests(TestCase):
 # doit être ajouté ici ; `test_every_installed_domain_is_covered` le rappelle.
 ALL_DOMAINS = {'catalog', 'identity', 'marketplace', 'visibility', 'reviews', 'messaging', 'notifications',
                'moderation', 'payments', 'platform_core', 'follows', 'events',
-               'jobs', 'tenders', 'campaigns', 'subscriptions', 'geo', 'social', 'support'}
+               'jobs', 'tenders', 'campaigns', 'subscriptions', 'geo', 'social', 'support', 'home'}
 DECOUPLED_APPS = tuple(sorted(ALL_DOMAINS))
 APPS_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 

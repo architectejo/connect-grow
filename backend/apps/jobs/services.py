@@ -408,3 +408,12 @@ def find_offer_id(organization_id, title):
 
 def has_application(user_id, offer_id) -> bool:
     return JobApplication.objects.filter(candidate_id=user_id, offer_id=offer_id).exists()
+
+
+# --- Accueil public agrégé (PERF-1b) -------------------------------------------------------------------------
+
+def public_home_offers(request, limit: int) -> list:
+    """Offres d'emploi ouvertes (même liste que `GET jobs/offers/`), cartes sérialisées par lot."""
+    from .views import serialize_offers
+
+    return serialize_offers(request, list(public_offers()[:limit]))

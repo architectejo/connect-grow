@@ -743,3 +743,14 @@ def open_closure_obligations(context_type, context_id) -> list:
         event__ends_at__gte=timezone.now(),
     ).exclude(event__status=Event.CANCELLED)
     return ['tickets_sold'] if held.exists() else []
+
+
+# --- Accueil public agrégé (PERF-1b) -------------------------------------------------------------------------
+
+def public_home_events(request, limit: int) -> list:
+    """Prochains événements publics (même filtre et même tri que `GET events/?when=upcoming`), cartes par lot."""
+    from .serializers import EventPresenter
+
+    events = list(public_queryset().filter(ends_at__gt=timezone.now()).order_by('starts_at', 'id')[:limit])
+    presenter = EventPresenter(request, events)
+    return [presenter.card(event) for event in events]

@@ -7,6 +7,7 @@ from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
 urlpatterns = [
     path('admin/', admin.site.urls),
+    path('api/v1/home/', include('apps.home.urls')),
     path('api/v1/jobs/', include('apps.jobs.urls')),
     path('api/v1/tenders/', include('apps.tenders.urls')),
     # Tout l'API est sous `api/v1/` (ADR 0007) ; l'ancien préfixe `api/` n'est plus servi.

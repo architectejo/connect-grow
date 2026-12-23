@@ -519,3 +519,14 @@ def open_closure_obligations(context_type, context_id) -> list:
     running = Campaign.objects.filter(
         organization_id=context_id, status__in=(Campaign.ACTIVE, Campaign.SUSPENDED))
     return ['campaigns_running'] if running.exists() else []
+
+
+# --- Accueil public agrégé (PERF-1b) -------------------------------------------------------------------------
+
+def public_home_campaigns(request, limit: int) -> list:
+    """Campagnes actives (même filtre et même tri que `GET campaigns/?status=active`), cartes par lot."""
+    from .serializers import CampaignPresenter
+
+    campaigns = list(public_queryset().filter(status=Campaign.ACTIVE).order_by('ends_at', 'id')[:limit])
+    presenter = CampaignPresenter(request, campaigns)
+    return [presenter.card(c) for c in campaigns]

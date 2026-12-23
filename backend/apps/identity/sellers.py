@@ -19,7 +19,7 @@ from apps.common.contexts import (
     CONTEXT_ORGANIZATION, CONTEXT_PROVIDER, CONTEXT_USER, DENY_OBJECT_STATE, DENY_SECURITY, ContextDenied,
 )
 from apps.common.exception_handler import CodedAPIException
-from apps.common.utils import parse_uuid
+from apps.common.utils import get_public_read_memo, parse_uuid
 from apps.moderation.services import get_restricted_user_ids
 from apps.platform_core.services import publish_event
 
@@ -84,7 +84,23 @@ def _first_category_ids(link_model, fk_name, ids) -> dict:
 
 def get_seller_summaries(contexts: Iterable) -> dict:
     """Fiches indexées par (type, id), par lot : une requête par type de contexte, plus trois pour les claims
-    des organisations. Un contexte inconnu n'apparaît pas dans le résultat."""
+    des organisations. Un contexte inconnu n'apparaît pas dans le résultat. Dans `public_read_memo()` (accueil
+    agrégé), une fiche déjà lue n'est pas relue."""
+    memo = get_public_read_memo()
+    if memo is None:
+        return _load_seller_summaries(contexts)
+    grouped = _pairs(contexts)
+    wanted = {(kind, pk) for kind, ids in grouped.items() for pk in ids}
+    store = memo.setdefault('seller_summaries', {})
+    missing = [key for key in wanted if key not in store]
+    if missing:
+        found = _load_seller_summaries(missing)
+        for key in missing:
+            store[key] = found.get(key)
+    return {key: store[key] for key in wanted if store[key] is not None}
+
+
+def _load_seller_summaries(contexts: Iterable) -> dict:
     grouped = _pairs(contexts)
     summaries = {}
 

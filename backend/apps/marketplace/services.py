@@ -1364,3 +1364,14 @@ def get_seller_share_meta(context_type, context_id) -> Optional[ShareMeta]:
         image_path=summary.photo, path=seller_canonical_path(summary.context_type, summary.context_id),
         extra={'org_type': summary.org_type},
     )
+
+
+# --- Accueil public agrégé (PERF-1b) -------------------------------------------------------------------------
+
+def public_home_posts(request, limit: int) -> list:
+    """Offres recommandées de l'accueil : classement organique `-visibility_score`, sans proximité ni favoris.
+    `request` doit être anonyme (la vue d'accueil n'authentifie pas) : aucune donnée personnalisée n'est calculée."""
+    from .serializers import OfferSerializer
+
+    queryset = order_by_relevance(public_offers().prefetch_related('images'), None)[:limit]
+    return OfferSerializer(list(queryset), many=True, context={'request': request}).data

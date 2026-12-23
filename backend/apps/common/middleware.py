@@ -61,6 +61,7 @@ class AdminAccessMiddleware:
 # Référentiels publics, identiques pour tous les visiteurs (PERF-1) : villes, communes, catégories. Cache court partagé.
 PUBLIC_REFERENCE_PREFIXES = (
     '/api/v1/marketplace/cities/', '/api/v1/marketplace/communes/', '/api/v1/marketplace/categories/',
+    '/api/v1/home/',  # accueil agrégé (PERF-1b) : identique pour tous, jamais personnalisé
 )
 PUBLIC_REFERENCE_MAX_AGE = 60
 

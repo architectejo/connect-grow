@@ -11,7 +11,7 @@ from typing import Iterable, Optional
 
 from django.db.models import Q
 
-from apps.common.utils import parse_uuid
+from apps.common.utils import get_public_read_memo, parse_uuid
 
 from .models import Category, City, Commune, ForbiddenItem, normalize_key
 
@@ -62,7 +62,15 @@ def get_cities_by_ids(ids: Iterable) -> dict:
     wanted = _valid_ids(ids)
     if not wanted:
         return {}
-    return {c.id: _city_info(c) for c in City.objects.filter(id__in=wanted)}
+    memo = get_public_read_memo()  # accueil agrégé : une ville lue n'est pas relue (PERF-1b)
+    if memo is None:
+        return {c.id: _city_info(c) for c in City.objects.filter(id__in=wanted)}
+    store = memo.setdefault('cities', {})
+    missing = [pk for pk in wanted if pk not in store]
+    if missing:
+        found = {c.id: _city_info(c) for c in City.objects.filter(id__in=missing)}
+        store.update({pk: found.get(pk) for pk in missing})
+    return {pk: store[pk] for pk in wanted if store[pk] is not None}
 
 
 def city_exists(city_id) -> bool:
@@ -81,7 +89,15 @@ def get_communes_by_ids(ids: Iterable) -> dict:
     wanted = _valid_ids(ids)
     if not wanted:
         return {}
-    return {c.id: _commune_info(c) for c in Commune.objects.select_related('city').filter(id__in=wanted)}
+    memo = get_public_read_memo()  # accueil agrégé : une commune lue n'est pas relue (PERF-1b)
+    if memo is None:
+        return {c.id: _commune_info(c) for c in Commune.objects.select_related('city').filter(id__in=wanted)}
+    store = memo.setdefault('communes', {})
+    missing = [pk for pk in wanted if pk not in store]
+    if missing:
+        found = {c.id: _commune_info(c) for c in Commune.objects.select_related('city').filter(id__in=missing)}
+        store.update({pk: found.get(pk) for pk in missing})
+    return {pk: store[pk] for pk in wanted if store[pk] is not None}
 
 
 def commune_exists(commune_id) -> bool:
@@ -158,3 +174,19 @@ def find_forbidden_keywords(text: str) -> list:
     """Mots-clés interdits présents dans `text`, sans tenir compte de la casse."""
     haystack = normalize_key(text)
     return [k for k in get_forbidden_keywords() if k in haystack]
+
+
+# --- Accueil public agrégé (PERF-1b) -------------------------------------------------------------------------
+
+def public_home_categories(request=None) -> list:
+    """Catégories telles que `GET marketplace/categories/` les renvoie (liste de dictionnaires JSON)."""
+    from .serializers import CategorySerializer
+
+    return CategorySerializer(Category.objects.all(), many=True, context={'request': request}).data
+
+
+def public_home_cities(request=None) -> list:
+    """Villes avec leurs communes imbriquées, telles que `GET marketplace/cities/` les renvoie."""
+    from .serializers import CitySerializer
+
+    return CitySerializer(City.objects.all().prefetch_related('communes'), many=True, context={'request': request}).data

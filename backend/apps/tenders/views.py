@@ -1,6 +1,8 @@
 """Vues des appels d'offres (DEMO-E). Fines : tout le métier, dont le scellement, est dans `services.py`."""
 from decimal import Decimal
 
+from django.utils.decorators import method_decorator
+from django.views.decorators.debug import sensitive_post_parameters
 from rest_framework import permissions, serializers, status
 from rest_framework.exceptions import NotAcceptable
 from rest_framework.negotiation import DefaultContentNegotiation
@@ -166,6 +168,7 @@ class PrivateView(APIView):
     acting_context_exempt = EXEMPT_ORG
 
 
+@method_decorator(sensitive_post_parameters('amount', 'currency', 'note'), name='dispatch')  # rapports d'erreur
 class SubmitView(ActingContextMixin, PrivateView):
     parser_classes = [MultiPartParser]
     throttle_classes = [UserRateThrottle, ScopedRateThrottle]

@@ -59,10 +59,13 @@ def private_pdf_response(field_file, download_name):
 
 
 def private_pdf_bytes_response(content: bytes, download_name):
-    """Même réponse que `private_pdf_response`, depuis des octets en mémoire (document déchiffré, jamais écrit)."""
+    """Même réponse que `private_pdf_response`, depuis des octets en mémoire (document déchiffré, jamais écrit).
+    `X-Accel-Buffering: no` : Nginx relaie la réponse sans la tamponner dans `proxy_temp_path` (pas de copie du PDF
+    déchiffré sur le disque du proxy ; voir backend/README.md)."""
     response = FileResponse(io.BytesIO(content), as_attachment=True, filename=download_name, content_type='application/pdf')
     response['Cache-Control'] = 'private, no-store'
     response['X-Content-Type-Options'] = 'nosniff'
+    response['X-Accel-Buffering'] = 'no'
     return response
 
 

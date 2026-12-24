@@ -19,12 +19,14 @@ from django.db.migrations.executor import MigrationExecutor
 from django.test import SimpleTestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
+from django.views.debug import SafeExceptionReporterFilter
+from rest_framework.response import Response
 
 from apps.common.exception_handler import CodedAPIException
 from apps.common.private_files import PrivateDocumentStorage
 from apps.moderation.models import AuditLog
 
-from . import checks, crypto, files, key_migration, services
+from . import checks, crypto, files, key_migration, services, views
 from .models import Tender, TenderSubmission
 from .tests import AMOUNT, NOTE, PDF, Base, pdf
 
@@ -316,6 +318,7 @@ class EncryptedSubmissionTests(Base):
         sub_id = self.submit().json()['id']
         download = self.as_user(self.bidder, self.bidder_org).get(reverse('tender_document', args=[sub_id]))
         self.assertEqual((download.status_code, b''.join(download.streaming_content)), (200, PDF))
+        self.assertEqual(download['X-Accel-Buffering'], 'no')  # pas de copie du PDF déchiffré dans proxy_temp_path
         entry = AuditLog.objects.get(action='TENDER_SUBMISSION_DOWNLOADED')
         self.assertEqual(entry.actor, self.bidder)
         own = self.as_user(self.bidder, self.bidder_org).get(reverse('tender_my_submission', args=[self.tender.pk]))
@@ -553,6 +556,39 @@ class EncryptedSubmissionTests(Base):
             broken = bidder.get(url, HTTP_ACCEPT=accept)
             self.assertEqual((broken.status_code, broken['Content-Type'], broken.json()['code']),
                              (503, 'application/json', 'submission_unreadable'), accept)
+
+    def test_submission_fields_are_hidden_from_error_reports(self):
+        seen = {}
+
+        def capture(view, request, tender_id):
+            seen['request'] = request._request
+            return Response(status=204)
+
+        with mock.patch.object(views.SubmitView, 'post', capture):
+            self.submit()
+        django_request = seen['request']
+        self.assertEqual(set(django_request.sensitive_post_parameters), {'amount', 'currency', 'note'})
+        report_filter = SafeExceptionReporterFilter()
+        cleansed = report_filter.get_post_parameters(django_request)
+        for field in ('amount', 'currency', 'note'):
+            self.assertEqual(cleansed[field], report_filter.cleansed_substitute)
+        self.assertNotIn(AMOUNT, str(dict(cleansed)))
+        self.assertNotIn(NOTE, str(dict(cleansed)))
+
+    def test_a_failing_audit_never_hides_the_original_error(self):
+        with override_settings(**ONLY_V1):
+            self.submit()
+            self.submit(self.provider_user, self.provider)
+        audit_down = mock.patch.object(key_migration, 'record_audit', side_effect=RuntimeError("Audit indisponible."))
+        with override_settings(**V2_ACTIVE), failing_on_call(key_migration, 'save_durably', 2), audit_down, \
+                self.assertLogs('apps.tenders.key_migration', level='ERROR') as logs:
+            with self.assertRaises(OSError):  # l'erreur de traitement, pas celle de l'audit
+                call_command('rotate_tender_keys', '--full', stdout=io.StringIO())
+        self.assertIn('TENDER_KEYS_ROTATED', logs.output[0])
+        # Sans erreur de traitement, l'échec de l'audit fait échouer la commande (pas de trace manquante silencieuse).
+        with override_settings(**V2_ACTIVE), audit_down, self.assertLogs('apps.tenders.key_migration', level='ERROR'):
+            with self.assertRaises(RuntimeError):
+                call_command('rotate_tender_keys', '--full', stdout=io.StringIO())
 
     def test_report_lists_unreferenced_bid_files(self):
         self.submit()
@@ -869,6 +905,23 @@ class LegacyMigrationTests(TransactionTestCase):
         with connection.cursor() as cursor:
             columns = {c.name for c in connection.introspection.get_table_description(cursor, 'tenders_tendersubmission')}
         self.assertFalse({'amount', 'currency', 'note'} & columns)
+
+    def test_reverse_of_0003_is_refused_while_encrypted_rows_remain_before_any_schema_change(self):
+        before_0003 = ('tenders', '0002_tender_lock_seq')
+        self.run_command()  # lignes chiffrées
+        with mock.patch.object(migrations.AlterField, 'database_backwards') as alter_back, \
+                mock.patch.object(migrations.AddField, 'database_backwards') as drop_column:
+            with self.assertRaises(RuntimeError) as caught:
+                self.migrate_to(before_0003)
+        self.assertIn('2 soumission(s) chiffrée(s)', str(caught.exception))
+        alter_back.assert_not_called()  # refus avant tout DDL (MySQL : DDL non transactionnel)
+        drop_column.assert_not_called()
+        self.assertIn(self.LEGACY, MigrationExecutor(connection).loader.applied_migrations)
+        # Après le retour en clair (dev/test), le retour arrière de 0003 passe.
+        call_command('encrypt_tender_submissions', '--reverse', '--yes', stdout=io.StringIO())
+        self.migrate_to(before_0003)
+        self.assertNotIn(self.LEGACY, MigrationExecutor(connection).loader.applied_migrations)
+        self.apps = self.migrate_to(self.LEGACY)
 
     def test_a_failed_deletion_of_the_old_pdf_never_removes_the_new_file(self):
         model = self.apps.get_model('tenders', 'TenderSubmission')

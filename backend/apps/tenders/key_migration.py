@@ -12,6 +12,7 @@ fichier ne couvre donc que les échecs AVANT validation : il ne peut jamais effa
 Journal : l'entrée d'audit d'un traitement de masse est écrite dans un `finally` dès qu'au moins une ligne a été
 traitée, même si une erreur interrompt la commande (détail `interrompue=oui`).
 """
+import logging
 import uuid
 from decimal import Decimal
 
@@ -28,6 +29,8 @@ from .models import TenderSubmission
 LEGACY_STATE = ('tenders', '0003_submission_encryption_fields')
 DROP_MIGRATION = ('tenders', '0004_drop_plaintext_bid_columns')
 BIDS_DIRECTORY = 'bids'
+
+logger = logging.getLogger(__name__)
 
 
 class MigrationToolError(Exception):
@@ -58,7 +61,17 @@ def _batches(items, size):
 
 
 def _audit_mass_operation(action, details, interrupted):
-    record_audit(None, action, details=details + (' interrompue=oui' if interrupted else ''))
+    """Écrit l'entrée d'audit d'un traitement de masse (appelé dans un `finally`). Si le traitement a été interrompu par
+    une erreur, un échec de l'audit est journalisé sans remplacer cette erreur d'origine ; sinon il remonte (la
+    commande échoue : une action sensible ne reste pas sans trace silencieusement). `details` : décomptes et versions
+    seulement, aucun contenu."""
+    details += ' interrompue=oui' if interrupted else ''
+    try:
+        record_audit(None, action, details=details)
+    except Exception:
+        logger.exception("Échec de l'écriture de l'audit %s (%s).", action, details)
+        if not interrupted:
+            raise
 
 
 def encrypt_existing(*, dry_run=False, batch=100) -> dict:

@@ -388,6 +388,9 @@ LOGGING = {
             'level': 'INFO' if DEBUG else 'WARNING',
             'propagate': False,
         },
+        # Échec d'un rappel transaction.on_commit(robust=True) (suppression d'un ancien fichier, ADR 0013) : journalisé
+        # par Django sur ce logger ; visible aussi avec DEBUG=False (le gestionnaire `console` n'est pas filtré).
+        'django.db.backends.base': {'handlers': ['console'], 'level': 'ERROR', 'propagate': False},
     },
 }
 

@@ -197,9 +197,11 @@ d'API inchangé). Mettre `ECA-02` à `En cours` puis `Fait` dans le backlog.
 - **`PRAGMA secure_delete = ON`** sur toutes les connexions SQLite (`apps/common/sqlite_pragmas.py`) : écrase le contenu
   supprimé ou remplacé, mais ni le journal de transaction, ni les sauvegardes, ni les blocs réalloués du support ;
   d'où `VACUUM` et purge des sauvegardes après 0004 et après `--full`.
-- Fenêtre de migration : tant que la commande 02c n'est pas exécutée, les anciennes lignes restent en clair ; ordre de
-  déploiement : 0003, commande, 0004 ; ne pas déployer le code de lecture sans avoir un repli sur les colonnes en clair
-  pendant la fenêtre (la lecture accepte `wrapped_dek` vide → colonnes anciennes, jusqu'à 0004).
+- Fenêtre de migration : tant que la commande 02c n'est pas exécutée, les anciennes lignes restent en clair en base.
+  Pendant la fenêtre 0003 → 0004, les anciennes lignes non encore traitées sont servies avec `unreadable: true` (503 au
+  téléchargement) ; il n'y a pas de repli sur les colonnes en clair. Enchaîner 0003, la commande
+  `encrypt_tender_submissions`, puis 0004 dans la même maintenance. Retour arrière de 0003 refusé tant qu'il reste des
+  lignes chiffrées (refus avant tout DDL).
 - Même clé `SECRET_KEY` que les JWT interdite : clé dédiée uniquement (contrôle de démarrage).
 - Dette signalée : `cryptography` non déclarée dans `requirements.txt` alors que `apps/social/crypto.py` l'importe ; la
   clé sociale dérivée par SHA-256 de `SECRET_KEY` n'est pas gérée avec versionnement (hors périmètre, suivi à créer).

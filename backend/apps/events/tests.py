@@ -677,6 +677,13 @@ class CancellationTests(EventsBase):
         ok = self.client_for(self.member('ADMIN')).post(url, {'message': 'x'}, format='json')
         self.assertEqual(ok.status_code, 200, ok.content)
 
+    def test_a_free_ticket_also_keeps_cancellation_from_editors(self):
+        self.assertEqual(self.buy(self.event.ticket_types.get(price=0)).status_code, 201)
+        denied = self.client_for(self.editor).post(
+            reverse('events-cancel', args=[self.event.pk]), {'message': 'x'}, format='json')
+        self.assertEqual((denied.status_code, denied.json()['code']), (403, 'DENY_PERMISSION'))
+        self.assertIn('dont des billets ont été émis', denied.content.decode())
+
     def test_an_editor_can_still_cancel_an_event_without_sold_tickets(self):
         response = self.client_for(self.editor).post(
             reverse('events-cancel', args=[self.event.pk]), {'message': 'x'}, format='json')
@@ -704,6 +711,101 @@ class CancellationTests(EventsBase):
         dispatch_outbox_now()
         self.assertEqual(Ticket.objects.count(), 0)
         self.assertEqual(Refund.objects.get().status, states.R_REQUESTED)
+
+
+class HolderNoticeTests(EventsBase):
+    """Texte de l'avis d'annulation ou de report : vrai pour ce que le détenteur possède réellement."""
+
+    CANCELLED = "L'événement « Concert de démonstration » est annulé. Votre billet n'est plus valable."
+    CANCELLED_WITH_REFUND = CANCELLED + (
+        " Une demande de remboursement a été ouverte pour la somme payée et pas encore remboursée ; elle doit encore "
+        "être traitée.")
+
+    def setUp(self):
+        super().setUp()
+        self.event = self.create_event()
+        self.add_type(self.event, price='10.00', quota=10)
+        self.add_type(self.event, price='0', quota=10, name='Gratuit')
+        self.paid, self.free = (self.event.ticket_types.get(price=price) for price in (10, 0))
+
+    def refunded_ticket(self):
+        order = self.paid_ticket(self.paid)
+        services.on_refund_changed({
+            'purpose_type': 'ticket', 'purpose_id': str(order.pk), 'refund_status': 'REFUNDED', 'is_full': True})
+        order.refresh_from_db()
+        self.assertEqual((order.status, order.status_reason), ('CANCELLED', 'refunded'))
+
+    def free_ticket(self, user=None):
+        self.assertEqual(self.buy(self.free, user=user).status_code, 201)
+
+    def cancel(self):
+        services.cancel(self.owner, self.event.pk)
+        dispatch_outbox_now()
+
+    def postpone(self):
+        """Reporte l'événement et rend le début attendu de l'avis."""
+        later = self.event.starts_at + timedelta(days=5)
+        services.postpone(self.owner, self.event.pk, later, later + timedelta(hours=3))
+        dispatch_outbox_now()
+        return f"L'événement « Concert de démonstration » est reporté au {timezone.localtime(later):%d/%m/%Y à %H:%M}."
+
+    def notices(self, user=None):
+        return list(Notification.objects.filter(
+            user=user or self.fan, link=f'/events/{self.event.pk}').values_list('content', flat=True))
+
+    def test_postponement_is_not_announced_to_a_refunded_buyer(self):
+        self.refunded_ticket()
+        self.free_ticket(self.fan2)
+        text = self.postpone()
+        self.assertEqual(self.notices(), [])
+        self.assertEqual(self.notices(self.fan2), [f'{text} Votre billet reste valable.'])
+
+    def test_postponement_with_a_refunded_order_and_a_valid_one(self):
+        self.refunded_ticket()
+        self.free_ticket()
+        text = self.postpone()
+        self.assertEqual(self.notices(), [f'{text} Votre billet reste valable.'])
+
+    def test_postponement_does_not_call_a_scanned_ticket_valid(self):
+        self.free_ticket()
+        Ticket.objects.filter(holder_id=self.fan.pk).update(status=Ticket.USED)
+        text = self.postpone()
+        self.assertEqual(self.notices(), [f"{text} Votre billet a déjà été scanné à l'entrée."])
+
+    def test_cancellation_is_not_announced_to_a_refunded_buyer(self):
+        self.refunded_ticket()
+        self.cancel()
+        self.assertEqual(self.notices(), [])
+
+    def test_cancellation_of_a_free_ticket_mentions_no_refund(self):
+        self.free_ticket()
+        self.cancel()
+        self.assertEqual(self.notices(), [self.CANCELLED])
+
+    def test_cancellation_of_a_paid_ticket_announces_the_refund_request(self):
+        self.paid_ticket(self.paid)
+        self.cancel()
+        self.assertEqual(self.notices(), [self.CANCELLED_WITH_REFUND])
+        self.assertEqual(Refund.objects.count(), 1)
+
+    def test_cancellation_with_a_refunded_order_and_a_free_ticket_mentions_no_refund(self):
+        self.refunded_ticket()
+        self.free_ticket()
+        self.cancel()
+        self.assertEqual(self.notices(), [self.CANCELLED])
+
+    def test_cancellation_with_a_refunded_order_and_a_paid_one_announces_one_request(self):
+        self.refunded_ticket()
+        self.paid_ticket(self.paid)
+        self.cancel()
+        self.assertEqual(self.notices(), [self.CANCELLED_WITH_REFUND])
+        self.assertEqual(TicketOrder.objects.filter(refund_requested_at__isnull=False).count(), 1)
+
+    def test_cancellation_with_a_free_and_a_paid_ticket_announces_the_refund_request(self):
+        self.free_ticket()
+        self.paid_ticket(self.paid)
+        self.cancel()
+        self.assertEqual(self.notices(), [self.CANCELLED_WITH_REFUND])
 
 
 class DeletedHolderTests(TransactionTestCase):
@@ -788,7 +890,8 @@ class DeletedHolderTests(TransactionTestCase):
         with mock.patch.object(subscribers, 'HOLDER_BATCH', 3), CaptureQueriesContext(connection) as queries:
             dispatch_outbox_now()
         self.assertCountEqual(self.notified('Événement reporté'), [u.pk for u in (self.present, *others)])
-        reads = [q for q in queries.captured_queries if 'FROM "identity_user"' in q['sql']]
+        table = connection.ops.quote_name('identity_user')
+        reads = [q for q in queries.captured_queries if f'FROM {table}' in q['sql']]
         self.assertEqual(len(reads), 2)  # 6 détenteurs, lots de 3
 
     def test_nothing_personal_is_logged(self):

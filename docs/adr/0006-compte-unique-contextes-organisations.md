@@ -779,7 +779,7 @@ Décideur : chef de projet ; rédaction : architecte-technique. Réf. : `docs/su
 - **S3 ne change aucun droit** : les cinq premières ont les rôles et le classement des capacités qu'elles remplacent. Un test de matrice, écrit et vert avant le renommage, puis inchangé, le prouve. Une capacité se déclare avec la story qui l'utilise, jamais avant.
 - `offer.*` reste en place pour les annonces.
 - Contextes `USER` et `PROVIDER` : `event.*` s'ajoute aux capacités « de contenu » du titulaire. Le contexte `USER` en a besoin : la commande d'un billet contrôle l'état du compte avec la capacité de lecture. Détenir la capacité ne suffit pas pour organiser : `events` n'accepte que `ORGANIZATION` et `PROVIDER`.
-- La règle propre à `events` demeure : un éditeur ne peut pas annuler un événement dont des billets sont vendus.
+- La règle propre à `events` demeure : un éditeur ne peut pas annuler un événement dont des billets, payés ou gratuits, ont été émis.
 
 ### 22.2 Déploiement : le serveur avant le front
 

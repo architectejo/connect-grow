@@ -30,32 +30,43 @@ def invalidate_tickets_on_refund(event):
     services.on_refund_changed(event.payload)
 
 
-def _notify_holders(domain_event, title, template):
+def _notify_holders(domain_event, title, holders_of, templates):
     """Notification personnelle à chaque détenteur (texte sans donnée personnelle).
+
+    `holders_of` rend `{détenteur: booléen}` et `templates` le texte de chaque cas : un avis n'annonce que ce qui est
+    vrai pour son destinataire.
 
     Un détenteur au compte supprimé est ignoré : `Notification.user` est une clé étrangère et la livraison est une
     seule transaction, un seul compte absent priverait tous les autres de l'avis."""
     event = Event.objects.filter(pk=parse_uuid(domain_event.payload.get('event_id'))).first()
     if event is None:
         return
-    content = template.format(title=event.title, date=f'{timezone.localtime(event.starts_at):%d/%m/%Y à %H:%M}')
-    holder_ids = services.holder_ids(event.pk)
+    date = f'{timezone.localtime(event.starts_at):%d/%m/%Y à %H:%M}'
+    contents = {case: template.format(title=event.title, date=date) for case, template in templates.items()}
+    holders = holders_of(event.pk)
+    holder_ids = list(holders)
     for start in range(0, len(holder_ids), HOLDER_BATCH):
         for holder_id in identity_services.get_full_names(holder_ids[start:start + HOLDER_BATCH]):  # comptes existants
             notifications_services.notify(
-                user_id=holder_id, notification_type=notifications_services.SYSTEM, title=title, content=content,
-                link=f'/events/{event.pk}',
+                user_id=holder_id, notification_type=notifications_services.SYSTEM, title=title,
+                content=contents[holders[holder_id]], link=f'/events/{event.pk}',
             )
 
 
 @subscribe('events.event_cancelled', name='events.notify_holders_of_cancellation')
 def notify_holders_of_cancellation(event):
-    _notify_holders(event, "Événement annulé",
-                    "L'événement « {title} » est annulé. Votre billet n'est plus valable. Pour un billet payé, une "
-                    "demande de remboursement a été ouverte ; elle doit encore être traitée.")
+    text = "L'événement « {title} » est annulé. Votre billet n'est plus valable."
+    _notify_holders(event, "Événement annulé", services.holders_after_cancellation, {
+        True: text + " Une demande de remboursement a été ouverte pour la somme payée et pas encore remboursée ; elle "
+                     "doit encore être traitée.",
+        False: text,
+    })
 
 
 @subscribe('events.event_postponed', name='events.notify_holders_of_postponement')
 def notify_holders_of_postponement(event):
-    _notify_holders(event, "Événement reporté",
-                    "L'événement « {title} » est reporté au {date}. Votre billet reste valable.")
+    text = "L'événement « {title} » est reporté au {date}."
+    _notify_holders(event, "Événement reporté", services.holders_after_postponement, {
+        True: text + " Votre billet reste valable.",
+        False: text + " Votre billet a déjà été scanné à l'entrée.",
+    })

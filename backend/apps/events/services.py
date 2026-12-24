@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from django.db import transaction
-from django.db.models import Count, Q, Sum
+from django.db.models import Count, Max, Q, Sum
 from django.utils import timezone
 from rest_framework.exceptions import NotFound, Throttled
 
@@ -319,10 +319,11 @@ def cancel(user, event_id, message='') -> Event:
             return event  # rejeu : sans effet
         if (ctx.type != CONTEXT_PROVIDER and ctx.role not in REVENUE_ROLES
                 and Ticket.objects.filter(event=event, status__in=HOLDING_STATUSES).exists()):
-            # Des billets sont vendus : l'annulation déclenche des remboursements, elle est réservée aux responsables
-            # (propriétaire, administrateur), pas aux éditeurs qui ont pourtant `event.cancel`.
+            # Des billets sont émis, payés ou gratuits : l'annulation prive des détenteurs et peut déclencher des
+            # remboursements ; elle est réservée aux responsables (propriétaire, administrateur), pas aux éditeurs qui
+            # ont pourtant `event.cancel`.
             raise CodedAPIException(
-                "Seul un propriétaire ou un administrateur peut annuler un événement dont des billets sont vendus.",
+                "Seul un propriétaire ou un administrateur peut annuler un événement dont des billets ont été émis.",
                 'DENY_PERMISSION', 403)
         if event.ends_at <= timezone.now():
             raise _error("Un événement terminé ne peut plus être annulé.", 'event_not_cancellable')
@@ -654,8 +655,17 @@ def tickets_of(user_id):
             .order_by('-created_at', 'order_id', 'sequence'))
 
 
-def holder_ids(event_id) -> list:
-    return list(Ticket.objects.filter(event_id=event_id).values_list('holder_id', flat=True).distinct())
+def holders_after_postponement(event_id) -> dict:
+    """`{détenteur: il lui reste un billet valide}` (sinon, déjà scanné). Un billet annulé ou remboursé ne compte pas."""
+    rows = Ticket.objects.filter(event_id=event_id, status__in=HOLDING_STATUSES).values_list('holder_id')
+    return {holder: valid > 0 for holder, valid in rows.annotate(n=Count('id', filter=Q(status=Ticket.VALID)))}
+
+
+def holders_after_cancellation(event_id) -> dict:
+    """`{détenteur: un remboursement a été demandé pour lui}`. Seules comptent les commandes closes par l'annulation :
+    une commande remboursée avant n'est plus concernée, un billet gratuit n'ouvre aucune demande."""
+    rows = Ticket.objects.filter(event_id=event_id, order__status_reason='event_cancelled').values_list('holder_id')
+    return {holder: asked is not None for holder, asked in rows.annotate(asked=Max('order__refund_requested_at'))}
 
 
 # --- Contrôle des entrées ----------------------------------------------------------------------------------------

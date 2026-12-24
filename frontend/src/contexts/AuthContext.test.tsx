@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, screen, waitFor } from "@testing-library/react";
 import axios from "axios";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -336,8 +336,12 @@ describe("un onglet, un compte (SEC-SESSION)", () => {
 
     act(wake);
 
-    expect(reload).toHaveBeenCalled();
     expect(document.body).not.toHaveTextContent("écran du compte");
+    expect(screen.getByRole("status")).toHaveTextContent("Un autre compte est connecté sur cet appareil. Rechargement…");
+    // Rechargement lent (réseau faible) : les réveils suivants ne le relancent pas
+    wakeAll();
+    wakeAll();
+    expect(reload).toHaveBeenCalledTimes(1);
     expect([tokenStorage.getAccess(), tokenStorage.getRefresh()]).toEqual([jwt("compte-B"), "refresh-B"]);
     expect(readInvitationToken()).toBeNull();
     expect(guestToken.get("t-1")).toBeNull();

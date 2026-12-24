@@ -4,6 +4,7 @@ import apiClient from "@/api/client";
 import type { LegalAcceptanceBody, LegalDocumentVersion, LegalKind, LegalVersionHistory, LegalVersions, MyLegalStatus } from "@/api/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { httpStatus } from "@/lib/errors";
+import { tokenAccount, tokenStorage } from "@/lib/tokens";
 import { parseApiErrors } from "@/lib/validation-core";
 
 export const LEGAL_KINDS: readonly LegalKind[] = ["cgu", "confidentialite"];
@@ -111,6 +112,11 @@ export function isOutdatedLegalVersion(error: unknown): boolean {
   return !!(fields.accepted_terms_version || fields.accepted_privacy_version);
 }
 
+interface AcceptingSession {
+  query: Query | undefined;
+  account: string | null;
+}
+
 /**
  * Enregistre l'acceptation des versions données. Un seul envoi à la fois dans toute l'application, même si
  * l'utilisateur change de page pendant l'envoi. `accept` renvoie false si rien n'est à confirmer à l'écran : envoi
@@ -120,37 +126,45 @@ export function isOutdatedLegalVersion(error: unknown): boolean {
 export function useAcceptLegal() {
   const queryClient = useQueryClient();
   const isSending = useIsMutating({ mutationKey: legalKeys.accept }) > 0;
-  // La déconnexion vide le cache : l'instance de la requête `mine` identifie donc la session qui a donné son accord.
-  // Une réponse tardive n'est jamais écrite dans l'état du compte connecté ensuite sur le même appareil.
-  const sessionQuery = () => queryClient.getQueryCache().find({ queryKey: legalKeys.mine });
+  // Session qui donne son accord : une réponse tardive n'est jamais écrite dans l'état du compte connecté ensuite sur le
+  // même appareil. Deux repères, car aucun ne suffit seul : la requête `mine` en cache (la déconnexion la supprime, mais une
+  // connexion par-dessus une autre session la conserve en la vidant) et le compte du jeton (inchangé quand il est renouvelé).
+  const currentSession = (): AcceptingSession => ({
+    query: queryClient.getQueryCache().find({ queryKey: legalKeys.mine }),
+    account: tokenAccount(tokenStorage.getAccess()),
+  });
+  const isStillOpen = (session: AcceptingSession) => {
+    const { query, account } = currentSession();
+    return query === session.query && account === session.account;
+  };
   const { mutateAsync } = useMutation({
     mutationKey: legalKeys.accept,
     networkMode: "always", // jamais en pause puis exécutée au retour du réseau (accord donné par l'utilisateur)
-    mutationFn: async ({ versions }: { versions: LegalVersions; session: Query }) => {
+    mutationFn: async ({ versions }: { versions: LegalVersions; session: AcceptingSession }) => {
       const body: LegalAcceptanceBody = { accepted_terms_version: versions.cgu, accepted_privacy_version: versions.confidentialite };
       return (await apiClient.post<MyLegalStatus>("accounts/me/legal/", body)).data;
     },
     onSuccess: async (status, { session }) => {
-      if (sessionQuery() !== session) return;
+      if (!isStillOpen(session)) return;
       // Une lecture partie avant l'accord ne doit pas remettre l'ancien état
       await queryClient.cancelQueries({ queryKey: legalKeys.mine });
       queryClient.setQueryData<MyLegalStatus>(legalKeys.mine, status);
     },
     onError: async (error, { session }) => {
-      if (isOutdatedLegalVersion(error) && sessionQuery() === session) await queryClient.invalidateQueries({ queryKey: legalKeys.all });
+      if (isOutdatedLegalVersion(error) && isStillOpen(session)) await queryClient.invalidateQueries({ queryKey: legalKeys.all });
     },
   });
 
   const accept = async (versions: LegalVersions): Promise<boolean> => {
-    const session = sessionQuery();
-    if (!session || queryClient.isMutating({ mutationKey: legalKeys.accept }) > 0) return false;
+    const session = currentSession();
+    if (!session.query || queryClient.isMutating({ mutationKey: legalKeys.accept }) > 0) return false;
     try {
       await mutateAsync({ versions, session });
     } catch (error) {
-      if (sessionQuery() !== session) return false;
+      if (!isStillOpen(session)) return false;
       throw error;
     }
-    return sessionQuery() === session;
+    return isStillOpen(session);
   };
 
   return { accept, isSending };

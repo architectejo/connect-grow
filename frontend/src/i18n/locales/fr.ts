@@ -527,6 +527,7 @@ const fr = {
     description: "Le lien est peut-être incorrect, ou la page a été déplacée.",
   },
   auth: {
+    accountReplaced: "Un autre compte est connecté sur cet appareil. Rechargement…",
     logoutAllFailed: "Déconnexion locale uniquement : les autres appareils n'ont pas pu être déconnectés.",
     refreshPaused: "Actualisation en pause : trop de requêtes, elle reprendra automatiquement.",
   },

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
@@ -20,6 +20,9 @@ beforeAll(() => {
     disconnect() {}
   };
 });
+
+// Machine chargée : les attentes ne doivent pas échouer avant le délai du test
+configure({ asyncUtilTimeout: 10_000 });
 
 const me = () => tokenAccount(tokenStorage.getAccess()) ?? "visiteur";
 

@@ -80,6 +80,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Jeton de la session affichée dans CET onglet. Le stockage, lui, est partagé : un autre onglet peut y ranger un autre compte.
   const tabToken = useRef(initialToken);
   const [isReplaced, setIsReplaced] = useState(false);
+  const isReloading = useRef(false);
 
   const meQuery = useQuery({
     queryKey: ME_QUERY_KEY,
@@ -156,12 +157,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const syncSession = () => {
       const current = tokenStorage.getAccess();
       const own = tabToken.current;
-      if (current === own) return;
+      if (current === own || isReloading.current) return; // un seul rechargement, même s'il tarde (réseau faible)
       if (!current) return closeTab(); // déconnexion : même purge qu'ici
       if (own && !sameAccount(current, own)) {
         // Un autre compte est connecté : rien de l'ancien ne doit rester, ni à l'écran ni en mémoire (saisies, profil,
         // connexions). Seul un rechargement le garantit ; l'écran est retiré avant, sinon une page avec une saisie en
         // cours pourrait proposer de rester. Pas de boucle : après le rechargement, l'onglet part du jeton courant.
+        isReloading.current = true;
         guestToken.clearAll();
         clearInvitationToken();
         flushSync(() => setIsReplaced(true));
@@ -224,7 +226,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [user, hasToken, isPending, login, logout, clearSession, refetch],
   );
 
-  return <AuthContext.Provider value={value}>{isReplaced ? null : children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={value}>
+      {isReplaced ? (
+        <p role="status" className="flex min-h-screen items-center justify-center p-6 text-center">
+          {i18n.t("auth.accountReplaced")}
+        </p>
+      ) : (
+        children
+      )}
+    </AuthContext.Provider>
+  );
 }
 
 export function useAuth() {

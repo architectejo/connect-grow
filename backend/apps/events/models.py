@@ -69,7 +69,12 @@ class EventsSettings(SingletonSettingsModel):
 
 
 def ticket_type_default_max_per_order():
-    """Défaut de `TicketType.max_per_order`, lu dans les réglages (la migration 0004 désigne cette fonction)."""
+    """Défaut de `TicketType.max_per_order`, lu dans les réglages.
+
+    Ne pas renommer ni supprimer : la migration 0004 désigne cette fonction. Une migration de données qui crée un
+    `TicketType` doit fournir `max_per_order` explicitement : `get_solo()` lit le modèle actuel, dont certaines
+    colonnes peuvent ne pas exister encore à ce stade des migrations.
+    """
     return EventsSettings.get_solo().effective_default_max_per_order
 
 

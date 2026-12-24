@@ -150,7 +150,7 @@ Réponse `201` (`200` avec `Idempotent-Replayed: true` au rejeu) : `Order`.
 | `POST manage/<id>/publish/` | | `ManagedEvent` |
 | `POST manage/<id>/postpone/` | `{"starts_at": "…", "ends_at": "…"}` | `ManagedEvent` `POSTPONED` ; détenteurs notifiés, billets conservés |
 | `POST manage/<id>/cancel/` | `{"message": "…"}` (public, 500 au plus) | `ManagedEvent` `CANCELLED` ; billets invalidés, demandes de remboursement ouvertes (aucun argent remboursé automatiquement) |
-| `POST manage/<id>/ticket-types/` | `name`, `description?`, `price`, `currency`, `quota`, `max_per_order?`, `sales_start?`, `sales_end?` | `201`, `ManagedEvent` |
+| `POST manage/<id>/ticket-types/` | `name`, `description?`, `price`, `currency`, `quota`, `max_per_order?` (absent : réglage `default_max_per_order`, ramené à `max_tickets_per_order` s'il le dépasse), `sales_start?`, `sales_end?` | `201`, `ManagedEvent` |
 | `PATCH manage/<id>/ticket-types/<type_id>/` | mêmes champs partiels, `is_active` ; `price` et `currency` figés dès la première commande | `ManagedEvent` |
 | `POST manage/<id>/check-in/` | `{"token": "<contenu du QR>"}` | voir §7 |
 | `GET manage/<id>/summary/` | | voir ci-dessous |
@@ -179,7 +179,7 @@ Erreurs : `403 organizer_context_required` (contexte personnel) ; `409` `organiz
 
 ## 8. Réglages (back-office)
 
-`EventsSettings` : `ticketing_enabled`, `reservation_minutes` (15), `max_tickets_per_order` (10), `max_pending_orders` (3), `max_ticket_types` (10). La vente payante exige aussi l'interrupteur `ticket` de `payments` (éteint par défaut, allumé par `seed_demo`) et un fournisseur capable de reverser directement au bénéficiaire (seul le faux fournisseur le simule aujourd'hui).
+`EventsSettings` : `ticketing_enabled`, `reservation_minutes` (15), `max_tickets_per_order` (10), `default_max_per_order` (5), `max_pending_orders` (3), `max_ticket_types` (10). La vente payante exige aussi l'interrupteur `ticket` de `payments` (éteint par défaut, allumé par `seed_demo`) et un fournisseur capable de reverser directement au bénéficiaire (seul le faux fournisseur le simule aujourd'hui).
 
 ## 9. Hors périmètre de cette démo
 

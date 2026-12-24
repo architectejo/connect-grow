@@ -1,13 +1,18 @@
+from datetime import timedelta
+
 from django.contrib import admin
 from django.contrib.auth.models import Group, Permission
 from django.core.management import call_command
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from apps.moderation.models import AuditLog
 
 from .admin import KycDocumentAdmin, OrganizationAdmin, UserAdmin
-from .models import KycDocument, Membership, Organization, User
+from .models import (
+    ContactConsent, KycDocument, LegalAcceptance, Membership, Organization, PrimaryAdminNomination, ProviderProfile, User,
+)
 
 
 def make_admin_user(email, *, superuser=False, perms=()):
@@ -113,6 +118,108 @@ class UserAdminHardeningTests(TestCase):
         self.assertFalse(User.objects.get(pk=moderator.pk).has_perm('identity.impose_organizationrestriction'))
         self.assertFalse(Permission.objects.filter(codename__endswith='businessprofile').exists())
         self.assertFalse(Permission.objects.filter(codename__endswith='businessprofilecategory').exists())
+
+
+class AccountDeletionCascadeTests(TestCase):
+    """Suppression d'un compte par l'admin quand des lignes en lecture seule partent avec lui (ECA-04c)."""
+
+    def setUp(self):
+        self.root = make_admin_user('root@example.com', superuser=True)
+        self.client.force_login(self.root)
+
+    def account(self, email='vendeur@example.com'):
+        user = User.objects.create_user(email=email, password='x', full_name='Vendeur')
+        ContactConsent.objects.create(
+            user=user, channel=ContactConsent.CHANNEL_CALL, is_granted=True, text_version='v1', phone_last4='0001',
+            granted_at=timezone.now(),
+        )
+        LegalAcceptance.objects.create(user=user, document='cgu', version='2026-12-v1')
+        return user
+
+    def delete_page(self, user):
+        return self.client.post(reverse('admin:identity_user_delete', args=[user.pk]), {'post': 'yes'})
+
+    def delete_selected(self, users):
+        return self.client.post(reverse('admin:identity_user_changelist'), {
+            'action': 'delete_selected', '_selected_action': [str(user.pk) for user in users], 'post': 'yes',
+        })
+
+    def test_page_deletes_an_account_with_contact_consents(self):
+        user = self.account()
+        confirmation = self.client.get(reverse('admin:identity_user_delete', args=[user.pk]))
+        self.assertEqual(confirmation.status_code, 200)
+        self.assertFalse(confirmation.context['perms_lacking'])
+        self.assertEqual(self.delete_page(user).status_code, 302)
+        self.assertFalse(User.objects.filter(pk=user.pk).exists())
+        self.assertFalse(ContactConsent.objects.exists())
+        self.assertEqual(AuditLog.objects.filter(action='USER_ADMIN_DELETED', actor=self.root).count(), 1)
+
+    def test_bulk_action_deletes_accounts_with_contact_consents(self):
+        users = [self.account(f'vendeur{i}@example.com') for i in range(2)]
+        self.assertEqual(self.delete_selected(users).status_code, 302)
+        self.assertFalse(User.objects.filter(pk__in=[user.pk for user in users]).exists())
+        self.assertFalse(ContactConsent.objects.exists())
+        self.assertEqual(AuditLog.objects.filter(action='USER_ADMIN_DELETED', actor=self.root).count(), 2)
+
+    def test_provider_profile_follows_its_account(self):
+        users = [self.account(f'prestataire{i}@example.com') for i in range(2)]
+        for user in users:
+            ProviderProfile.objects.create(user=user, display_name='Prestataire')
+        self.assertEqual(self.delete_page(users[0]).status_code, 302)
+        self.assertEqual(self.delete_selected(users[1:]).status_code, 302)
+        self.assertFalse(User.objects.filter(pk__in=[user.pk for user in users]).exists())
+        self.assertFalse(ProviderProfile.objects.exists())
+
+    def test_direct_deletion_of_a_consent_or_a_provider_profile_stays_refused(self):
+        user = self.account()
+        consent = user.contact_consents.get()
+        profile = ProviderProfile.objects.create(user=user, display_name='Prestataire')
+        for name, pk in (('contactconsent', consent.pk), ('providerprofile', profile.pk)):
+            response = self.client.post(reverse(f'admin:identity_{name}_delete', args=[pk]), {'post': 'yes'})
+            self.assertEqual(response.status_code, 403, name)
+        self.assertTrue(ContactConsent.objects.filter(pk=consent.pk).exists())
+        self.assertTrue(ProviderProfile.objects.filter(pk=profile.pk).exists())
+
+    def test_the_delete_permission_on_the_account_is_still_required(self):
+        user = self.account()
+        self.client.force_login(make_admin_user('lecteur@example.com', perms=['view_user', 'change_user']))
+        self.assertEqual(self.delete_page(user).status_code, 403)
+        self.delete_selected([user])
+        self.assertTrue(User.objects.filter(pk=user.pk).exists())
+        self.assertTrue(ContactConsent.objects.filter(user=user).exists())
+        self.client.force_login(make_admin_user('gestion@example.com', perms=['view_user', 'delete_user']))
+        self.assertEqual(self.delete_page(user).status_code, 302)
+        self.assertFalse(User.objects.filter(pk=user.pk).exists())
+
+    def test_account_guard_is_still_enforced(self):
+        """`assert_account_removable` : une sanction en cours interdit la suppression, à l'unité comme en masse."""
+        from apps.moderation.models import Sanction
+
+        user = self.account()
+        Sanction.objects.create(user=user, sanction_type='SUSPENSION_TEMPORAIRE', reason='x')
+        self.assertEqual(self.delete_page(user).status_code, 302)
+        self.delete_selected([user])
+        self.assertTrue(User.objects.filter(pk=user.pk).exists())
+        self.assertTrue(ContactConsent.objects.filter(user=user).exists())
+        self.assertFalse(AuditLog.objects.filter(action='USER_ADMIN_DELETED').exists())
+        self.assertTrue(AuditLog.objects.filter(action='USER_ADMIN_DELETE_REFUSED', details='code=blocking_sanction').exists())
+
+    def test_team_history_and_nominations_still_block_the_deletion(self):
+        """Volontaire : l'appartenance (historique d'équipe d'une organisation) et la nomination d'un administrateur
+        principal (décision de l'équipe Vérification) ne sont pas effacées par la suppression d'un compte."""
+        organization = Organization.objects.create(name='Ma Boutique', org_type='ENTREPRISE')
+        member, nominee = self.account('membre@example.com'), self.account('nomme@example.com')
+        Membership.objects.create(organization=organization, user=member, role='EDITOR')
+        PrimaryAdminNomination.objects.create(
+            organization=organization, target_user=nominee, kind=PrimaryAdminNomination.KIND_PROMOTE,
+            target_membership=Membership.objects.create(organization=organization, user=nominee, role='ADMIN'),
+            expires_at=timezone.now() + timedelta(days=7),
+        )
+        for user in (member, nominee):
+            self.assertEqual(self.delete_page(user).status_code, 403)
+        self.assertEqual(self.delete_selected([member, nominee]).status_code, 403)
+        self.assertEqual(Membership.objects.filter(user__in=[member, nominee]).count(), 2)
+        self.assertEqual(PrimaryAdminNomination.objects.count(), 1)
 
 
 class IdentitySettingsAuditTests(TestCase):

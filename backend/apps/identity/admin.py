@@ -74,12 +74,16 @@ class UserAdmin(admin.ModelAdmin):
                 details="Champs modifiés : " + ', '.join(sorted(form.changed_data)),
             )
 
+    # Données propres au compte, en lecture seule dans leur admin (aucune suppression directe) mais qui partent avec lui
+    # (CASCADE) : leur droit de suppression n'est pas exigé, sinon la suppression du compte serait refusée (403), même à
+    # un superutilisateur. Volontairement absents (la suppression reste refusée) : `Membership`, historique d'équipe
+    # d'une organisation (ADR 0006 §17.3), et `PrimaryAdminNomination`, décision de l'équipe Vérification.
+    CASCADE_WITH_ACCOUNT = (ContactConsent, LegalAcceptance, ProviderProfile)
+
     def get_deleted_objects(self, objs, request):
-        # Les acceptations des textes légaux sont en lecture seule dans leur propre admin (pas de suppression
-        # directe), mais elles suivent le compte supprimé (CASCADE) : leur droit de suppression n'est pas exigé ici,
-        # sinon toute suppression d'un compte inscrit serait refusée (403). Le droit sur `User` reste vérifié.
+        # Le droit sur `User` et `assert_account_removable` restent vérifiés.
         deleted, model_count, perms_needed, protected = super().get_deleted_objects(objs, request)
-        perms_needed.discard(LegalAcceptance._meta.verbose_name)
+        perms_needed.difference_update(model._meta.verbose_name for model in self.CASCADE_WITH_ACCOUNT)
         return deleted, model_count, perms_needed, protected
 
     def _audit_refusal(self, request, obj, exc):

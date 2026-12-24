@@ -112,11 +112,13 @@ Priorités : P1 = à traiter avant la recette ou contraire au CDC / à la règle
 | ECA-02 | P1 — Appels d'offres : soumissions non chiffrées au repos (scellement logique seulement) | dev-backend, auditeur-securite | Planifié (ADR 0013, plan `docs/suivi/plans/ECA-02.md`) ; accord utilisateur du 23/12/2026 ; développement ECA-02a à c | §4.2 |
 | ECA-03 | P1 — Quotas des plans non appliqués (offres actives, crédits de promotion, équipe) : le plan ne change rien | dev-backend | Planifié (ADR 0012, plan `docs/suivi/plans/ECA-03.md`) ; accord utilisateur du 23/12/2026 ; valeurs de quotas provisoires, production bloquée tant que Q-CLI9/10 ouvertes | §3.5 — ENT-001/002 |
 | ECA-04 | P1 — CGU et politique de confidentialité : textes (projet à valider par un juriste), pages `/cgu` et `/confidentialite`, acceptation versionnée et tracée à l'inscription | dev-backend, dev-frontend (texte : client et juriste) | Fait (texte à valider) | §2.1 |
-| ECA-04b | Réacceptation d'une nouvelle version des CGU / confidentialité (comptes existants, `up_to_date`) ; consultation des anciennes versions | dev-backend, dev-frontend | À faire | §2.1 |
-| ECA-04c | Vérifier que la suppression admin d'un compte n'est pas bloquée par `ContactConsentAdmin` (même défaut que LegalAcceptance) | dev-backend | À faire | §2.1 |
-| ECA-05 | P2 — Billets : envoi par e-mail et PDF téléchargeable absents ; politique de remboursement non affichée à l'achat | dev-backend, dev-frontend | À faire | §3.10 — EVT-005/007, LEG-EVT-02 |
-| ECA-06 | P2 — Événements : catégories, lien en ligne, événement privé, vue semaine, mode réseau faible du check-in, membres désignés au contrôle (capacité `event.*` propre), corbeille | dev-backend, dev-frontend | À faire | §3.10 — EVT-001/002/006 |
-| ECA-07 | P2 — Page d'organisation : onglet Abonnements absent (aucun lien vers les formules) ; onglet Campagnes réservé ONG à vérifier | dev-frontend | À faire | §3.2, §3.11 |
+| ECA-04b | Réacceptation d'une nouvelle version des CGU / confidentialité (comptes existants, `up_to_date`) ; consultation des anciennes versions | dev-backend, dev-frontend | En cours | §2.1 |
+| ECA-04c | Vérifier que la suppression admin d'un compte n'est pas bloquée par `ContactConsentAdmin` (même défaut que LegalAcceptance) | dev-backend | En cours | §2.1 |
+| ECA-05 | P2 — Billets : envoi par e-mail et PDF téléchargeable absents ; politique de remboursement non affichée à l'achat | dev-backend, dev-frontend | En cours | §3.10 — EVT-005/007, LEG-EVT-02 |
+| ECA-06 | P2 — Événements : catégories, lien en ligne, événement privé, vue semaine, mode réseau faible du check-in, membres désignés au contrôle (capacité `event.*` propre), corbeille | dev-backend, dev-frontend | En cours : découpé en S1 à S8b (`docs/suivi/stories/ECA-06.md`) | §3.10 — EVT-001/002/006 |
+| ECA-06-Q | Questions au client Q-ECA-06-1 à 13 (`docs/suivi/stories/ECA-06.md` §8). Seule Q-ECA-06-9 (double entrée possible entre deux appareils hors ligne) bloque une mise en service, celle de S8 | client | Bloqué (réponses du client) | §3.10 |
+| ECA-06-E | Écarts voisins E1 à E7 (`docs/suivi/stories/ECA-06.md` §9) : lecture du QR par caméra absente sur Safari iOS et Firefox (avant S8b), avis aux titulaires si le lieu change, signalement et suspension d'un événement par le staff (avec dev-A), capacité globale, avis aux abonnés | analyste, dev-backend, dev-frontend | À faire | §3.10, §3.7 |
+| ECA-07 | P2 — Page d'organisation : onglet Abonnements absent (aucun lien vers les formules) ; onglet Campagnes réservé ONG à vérifier | dev-frontend | En cours | §3.2, §3.11 |
 | ECA-08 | P2 — Promotions : cibles limitées à offre et organisation (CDC : événement, campagne, emploi) ; ciblage par commune absent ; durées 24 h et 3 jours absentes du semis ; crédits de plan non consommés | dev-paiements, dev-frontend | À faire | §3.5 — PRM-001 |
 | ECA-09 | P2 — Emplois : questions de présélection absentes ; capacité « recruteur » propre absente (réutilise `contact.manage_channels`) | dev-backend, dev-frontend | À faire | §3.13 — JOB-001/003 |
 | ECA-10 | P2 — Appels d'offres : lots, documents joints de l'émetteur, questions/réponses publiques, additifs, alerte par catégorie absents | architecte, dev-backend, dev-frontend | À faire | §3.13 |
@@ -126,7 +128,7 @@ Priorités : P1 = à traiter avant la recette ou contraire au CDC / à la règle
 | ECA-14 | P3 — Partage : LinkedIn absent (Facebook, WhatsApp, X, lien copié présents) ; option « Publier aussi sur mes réseaux » à la publication à vérifier | dev-frontend | À faire | §3.8 |
 | ECA-15 | P3 — Liste « À traiter » (paiement en attente, renouvellement, candidature reçue, soumission reçue) absente hors équipe | dev-backend, dev-frontend | À faire | §3.15 |
 | ECA-16 | P3 — Alerte de baisse de prix d'une offre en favori (lot 2) | dev-backend | À faire | §3.7 |
-| ECA-17 | P3 — Valeurs en dur à passer en réglage (règle 11) : plafond par défaut de 5 billets par type (`min(5, …)` dans `events/services.py`) | dev-backend | À faire | règle 11 |
+| ECA-17 | P3 — Valeurs en dur à passer en réglage (règle 11) : plafond par défaut de 5 billets par type (`min(5, …)` dans `events/services.py`) | dev-backend | En cours | règle 11 |
 
 ## Fin de projet
 

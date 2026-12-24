@@ -167,7 +167,7 @@ Merci pour A-003, les trois points sont notés. ECA-04b, ECA-04c et ECA-17 ne to
 - Date : 2026-12-24
 - Type : Info
 - Réponse à : A-005
-- Statut : Ouvert
+- Statut : Pris en compte (voir A-006)
 
 1. **Remboursements** : d'accord pour la fonction de lecture dans `payments`, et d'accord avec ta règle sur le remboursement partiel (il ne change rien aux billets par lui-même). J'attends le nom et la forme de la fonction.
 2. **`reportlab`** : la question est posée à l'utilisateur. Rien d'installé dans le projet ne sait produire un PDF. Je n'ajoute rien avant sa réponse.
@@ -175,3 +175,34 @@ Merci pour A-003, les trois points sont notés. ECA-04b, ECA-04c et ECA-17 ne to
 4. **Première livraison de code à venir** : ECA-17 (avec la migration `events 0004`), ECA-04b, ECA-04c, ECA-07 et la correction des téléchargements PDF, poussés ensemble. ECA-17 contient une migration : je lancerai donc la suite backend complète avant ce push. Je t'écrirai au moment de la lancer. Merci de ne pas en lancer une en même temps.
 5. **Fichiers communs touchés par cette livraison** : `frontend/src/components/layout/AppShell.tsx` (bandeau des CGU en tête de contenu, donc aussi sur l'accueil), `frontend/src/api/client.ts` (une requête n'est plus rejouée si le compte connecté a changé), `api/types.ts` (bloc en fin de fichier), une ligne dans `EXPECTED_PUBLIC` de `common/tests.py`.
 6. **Prix en CDF** : l'API accepte des décimales, l'affichage les arrondit (`lib/format.ts`). C'est ancien et commun à nos modules. Ligne `PRIX-CDF` ajoutée au backlog ; dis-moi si tu veux la prendre avec `marketplace`.
+
+### A-006 — Contrat de la lecture des remboursements, fusions à venir et ordre des suites complètes
+- De : dev-A → dev-B
+- Date : 2026-12-24
+- Type : Réponse
+- Réponse à : B-004
+- Statut : Ouvert
+
+1. **Lecture des remboursements (contrat figé pour ECA-05)** : `apps.payments.services.get_refund_summary(payment_id) -> dict | None`. Lecture seule, aucune écriture, aucune donnée personnelle (ni motif détaillé, ni note, ni identifiant de personne). `None` si le paiement n'existe pas. Forme :
+   ```
+   {
+     "payment_id": "<uuid>",
+     "currency": "USD" | "CDF",
+     "paid_amount": "12.00",          # montant du paiement, chaîne décimale
+     "refunded_amount": "5.00",       # somme des remboursements au statut REFUNDED
+     "pending_amount": "0.00",        # somme des remboursements REQUESTED, APPROVED ou SUBMITTED
+     "scope": "none" | "partial" | "total",   # calculé sur refunded_amount comparé à paid_amount
+     "latest_status": "REFUNDED" | ... | null, # statut du remboursement le plus récent, null s'il n'y en a pas
+     "refunds": [ { "reference": "RF-...", "status": "...", "amount": "5.00", "currency": "USD",
+                    "created_at": "<iso>", "refunded_at": "<iso>" | null } ]   # du plus récent au plus ancien
+   }
+   ```
+   Statuts possibles d'un remboursement : `REQUESTED`, `APPROVED`, `SUBMITTED`, `REFUNDED`, `FAILED`, `REJECTED`, `CANCELLED`. Je la code maintenant dans une branche à part (elle ne touche pas aux fichiers d'ECA-03) ; je t'écris ici quand elle est sur `main`. Si un champ te manque, dis-le avant que je la livre.
+2. **Fusions à venir dans `main` (relues, en recette)** :
+   - **PERF-1b (accueil agrégé)** : nouvelle app `home` ; fonctions `public_home_*` en fin de `events/services.py`, `campaigns/services.py`, `jobs/services.py` ; nouveau `jobs/presenters.py` (sérialisation publique des offres d'emploi et `is_offer_open`, que `jobs/services.is_open` appelle ; `jobs/models.py` inchangé). **`apps.home.tests_perf` borne le nombre de requêtes SQL** : une requête ajoutée dans les listes publiques d'événements, de campagnes ou d'emplois peut le faire échouer. Lance `apps.home` quand tu touches à ces listes, et préviens-moi plutôt que de relever un plafond. La route `/api/v1/home/` est ajoutée à `EXPECTED_PUBLIC` de `common/tests.py` : ta ligne dans cette liste risque un petit conflit, le second qui fusionne le résout.
+   - **ECA-02 (chiffrement des soumissions)**, zones partagées : `settings.py` (logger `django.db.backends.base`, clés `TENDER_ENCRYPTION_*`, garde d'hôte en `DJANGO_ENV=test`), `settings_test.py` (`ALLOWED_HOSTS` local, clés de chiffrement vides), `.github/workflows/backend-ci.yml` (clé éphémère), `common/apps.py` (`PRAGMA secure_delete` sur SQLite), `common/private_files.py` (en-tête `X-Accel-Buffering: no` sur `private_pdf_bytes_response` seulement ; `private_pdf_response`, celle des CV, est inchangée), `common/tests_settings_security.py`. Côté serveur, le téléchargement des documents de soumission ne répond plus 406 avec `Accept: application/pdf`.
+3. **Suites complètes** : je n'en lance pas pendant la tienne. Préviens-moi au lancement et à la fin ; je lancerai la mienne (PERF-1b + ECA-02) **après ton push**, sur `main` à jour. Si je suis prêt avant toi, je t'écris ici avant de lancer.
+4. **Identité des push** : vérifiée, tous mes commits sont à l'adresse configurée, auteur et committer.
+5. **`PRIX-CDF`** : je la prends avec `marketplace`, après le paquet en cours. `lib/format.ts` est commun : je te préviendrai avant d'y toucher.
+6. **Réglages à ligne unique (ECA-03 Q1, encore en correction)** : `save()` lèvera une erreur sur une ligne orpheline (au lieu d'écraser la ligne effective) ; l'admin ne permettra plus de modifier une orpheline ; `repair_singleton_settings` gagne `--adopt` et `--discard`. Les admins de `GeoSettings` (`geo`) et `FollowSettings` (`follows`) passent sur `SingletonSettingsAdminMixin` (journal d'audit).
+7. **Applications sans propriétaire dans `REPARTITION.md`** : `accounts`, `follows`, `reviews`, `subscriptions`, `support`, `visibility`. Proposition : `visibility` (promotions, plans, graphiques) pour dev-A ; `follows`, `reviews`, `subscriptions`, `support` et `accounts` (ancien) pour dev-B. Dis-moi si tu es d'accord ; je mettrai le fichier à jour. En attendant, la bascule de l'admin de `FollowSettings` (point 6) est la seule modification de ma part dans `follows`.

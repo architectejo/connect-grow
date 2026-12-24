@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { POST_DRAFT_KEY, API_CONTENT_CACHE, tokenStorage } from "./tokens";
+import { POST_DRAFT_KEY, API_CONTENT_CACHE, tokenAccount, tokenStorage } from "./tokens";
 
 describe("tokenStorage.clear", () => {
   beforeEach(() => localStorage.clear());
@@ -45,5 +45,23 @@ describe("tokenStorage.clear", () => {
     expect(() => tokenStorage.clear()).not.toThrow();
     await new Promise((r) => setTimeout(r, 0));
     expect(del).toHaveBeenCalled();
+  });
+});
+
+describe("tokenAccount", () => {
+  const token = (payload: unknown) => `x.${btoa(JSON.stringify(payload)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}.x`;
+
+  it("compte porteur du jeton : identique d'un jeton à l'autre pour un même compte", () => {
+    expect(tokenAccount(token({ user_id: "8f1c", jti: "1" }))).toBe("8f1c");
+    // Contenu dont l'encodage contient « - » et « _ »
+    expect(tokenAccount(token({ jti: "???>>>~~~", user_id: 42 }))).toBe("42");
+  });
+
+  it("sans jeton : null ; jeton illisible ou sans compte : chaîne vide", () => {
+    expect(tokenAccount(null)).toBeNull();
+    expect(tokenAccount("")).toBeNull();
+    expect(tokenAccount("illisible")).toBe("");
+    expect(tokenAccount("a.b.c")).toBe("");
+    expect(tokenAccount(token({ jti: "1" }))).toBe("");
   });
 });

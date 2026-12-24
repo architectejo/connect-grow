@@ -1,7 +1,7 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from "axios";
 import { API_URL } from "@/config/env";
 import { httpStatus, retryAfterSeconds } from "@/lib/errors";
-import { AUTH_EXPIRED_EVENT, tokenStorage } from "@/lib/tokens";
+import { AUTH_EXPIRED_EVENT, tokenAccount, tokenStorage } from "@/lib/tokens";
 import { CONTEXT_DENIED_EVENT, activeContextHeader, type ContextDeniedDetail } from "@/lib/active-context";
 import { CONTEXT_HEADER, isContextScopedRequest } from "@/lib/context-header";
 import { apiErrorCode } from "@/lib/errors";
@@ -64,7 +64,8 @@ const refreshAccessToken = async (): Promise<RefreshResult> => {
   if (refreshBlock && Date.now() < refreshBlock.until) return { kind: "failed", error: refreshBlock.error };
   try {
     const { data } = await axios.post(`${API_URL}accounts/token/refresh/`, { refresh });
-    tokenStorage.set(data.access, data.refresh);
+    // Session fermée ou remplacée pendant l'appel : ses jetons ne sont ni rétablis ni écrasés
+    if (tokenStorage.getRefresh() === refresh) tokenStorage.set(data.access, data.refresh);
     return { kind: "ok", access: data.access as string };
   } catch (error) {
     // Seul un refus d'authentification clôt la session ; un 429 ou une panne ne doit ni
@@ -93,6 +94,13 @@ export async function refreshSession(): Promise<string | null> {
 
 type RetriableConfig = InternalAxiosRequestConfig & { _retry?: boolean };
 
+/** Vrai si le compte connecté n'est plus celui dont la requête portait le jeton (appareil partagé). */
+function isOtherAccount(request: InternalAxiosRequestConfig): boolean {
+  const current = tokenStorage.getAccess();
+  const sent = String(request.headers?.Authorization ?? "").replace(/^Bearer /, "");
+  return !!current && tokenAccount(current) !== tokenAccount(sent);
+}
+
 apiClient.interceptors.response.use(
   (response) => response,
   async (error: AxiosError) => {
@@ -109,9 +117,13 @@ apiClient.interceptors.response.use(
     // Rejeu UNIQUE (`_retry`), et seulement après un 401 suivi d'un rafraîchissement du jeton. Le premier appel a été refusé
     // à l'authentification, avant tout traitement : le serveur n'a rien exécuté (ni essai de code compté, ni effet), donc
     // rien n'est exécuté deux fois. Aucun autre rejeu : un échec réseau ou un autre statut n'est jamais relancé ici.
+    // Jamais de rejeu si le compte connecté a changé depuis le départ : l'action d'un compte serait enregistrée au nom
+    // d'un autre. Vérifié avant et après le rafraîchissement, pendant lequel une session peut aussi se fermer ou s'ouvrir.
+    if (isOtherAccount(original)) return Promise.reject(error);
     original._retry = true;
 
     const result = await sharedRefresh();
+    if (isOtherAccount(original) || (result.kind === "ok" && !tokenStorage.getAccess())) return Promise.reject(error);
 
     if (result.kind === "failed") return Promise.reject(result.error);
 

@@ -35,6 +35,20 @@ const safeGet = (key: string) => {
   }
 };
 
+/**
+ * Compte porteur d'un jeton (`user_id` du JWT) : null sans jeton, chaîne vide si le jeton est illisible.
+ * La signature n'est pas vérifiée : cela ne sert qu'à comparer deux jetons, jamais à autoriser quoi que ce soit.
+ */
+export function tokenAccount(token: string | null | undefined): string | null {
+  if (!token) return null;
+  try {
+    const payload = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))) as { user_id?: unknown };
+    return String(payload.user_id ?? "");
+  } catch {
+    return "";
+  }
+}
+
 export const tokenStorage = {
   getAccess: () => safeGet(ACCESS_KEY),
   getRefresh: () => safeGet(REFRESH_KEY),

@@ -26,6 +26,13 @@ _FORCED_ENV = {
     'SECRET_KEY': 'test-only-secret-key-not-for-production',
     'DEBUG': 'False',
     'DJANGO_ENV': 'test',
+    # DJANGO_ENV=test refuse un hôte non local (settings.py) : un ALLOWED_HOSTS public d'un .env local ne doit pas
+    # empêcher la suite de démarrer.
+    'ALLOWED_HOSTS': 'localhost,127.0.0.1',
+    # Chiffrement des soumissions : clé dérivée de SECRET_KEY en test (version « dev »), même si la CI ou un .env
+    # définit des clés (les tests fixent les leurs par override_settings).
+    'TENDER_ENCRYPTION_KEYS': '',
+    'TENDER_ENCRYPTION_ACTIVE': '',
     'DB_ENGINE': 'sqlite',
     'BEHIND_PROXY': 'False',
     'NUM_PROXIES': '0',

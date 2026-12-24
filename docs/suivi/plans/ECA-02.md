@@ -23,7 +23,9 @@ l'émetteur se fait en mémoire après ouverture.
 - **AES-256-GCM** (`AESGCM`), nonce de 12 octets aléatoire par chiffrement, **chiffrement par enveloppe** :
   - une DEK de 32 octets aléatoire par soumission (régénérée à chaque remplacement du dépôt) ;
   - la DEK est enveloppée (AES-GCM, AAD `b"dek|" + submission_id`) par la KEK de version `key_version` ;
-  - le blob et le fichier sont chiffrés par la DEK avec AAD = `submission_id|tender_id|<champ>` (`payload` ou `document`).
+  - le blob et le fichier sont chiffrés par la DEK avec AAD = `submission_id|tender_id|<TYPE:id du soumissionnaire>|<champ>`
+    (`payload` ou `document`) ; identifiants sous forme canonique (`str(uuid.UUID(...))`). Un chiffré recopié sur une
+    autre ligne, ou rattaché à un autre contexte soumissionnaire, ne se déchiffre pas.
 - Format d'un chiffré : `0x01` (version de format) ‖ nonce(12) ‖ texte chiffré ‖ étiquette(16). Les champs texte sont
   encodés en base64 URL-safe ; le fichier est écrit en binaire.
 - Le fichier est chiffré en une fois en mémoire (≤ 20 Mo, `document_max_mb` plafonné à 20 par validateur). Si ce plafond
@@ -35,21 +37,35 @@ l'émetteur se fait en mémoire après ouverture.
   réglage `TENDER_ENCRYPTION_ACTIVE` (ex. `v2`). Générer : `python -c "import os,base64;print(base64.b64encode(os.urandom(32)).decode())"`.
 - Analyse au chargement des réglages dans `settings.py` (format uniquement), contrôle `tenders.E001` dans
   `apps/tenders/checks.py` (importé par `apps.py`, comme `events`) : hors `dev`/`test`, erreur si la liste est absente,
-  si une clé ne décode pas en 32 octets exactement, si la version active est inconnue, si une clé égale `SECRET_KEY`.
+  si une clé ne décode pas en 32 octets exactement, si la version active est implicite ou inconnue, si une clé a moins
+  de 20 octets distincts, si ses 32 octets sont tous des caractères ASCII imprimables (phrase de passe), si deux
+  versions ont les mêmes octets, si une clé reprend `SECRET_KEY`, `SOCIAL_TOKEN_KEY` ou `EVENTS_TICKET_SECRET` (valeur
+  brute, décodée en base64 standard ou URL, ou leur SHA-256).
   En `dev`/`test` : clé dérivée par HKDF-SHA256 de `SECRET_KEY` avec une étiquette `tenders-dev`, jamais en production.
   Ajouter la variable à `.env.example` (sans valeur réelle) et au CI (secret de test dédié, cf. commit c3735cd).
 - **Rotation** : ajouter une nouvelle version, la déclarer active ; les nouvelles soumissions l'utilisent. Commande
   `rotate_tender_keys [--dry-run] [--batch 200]` : pour chaque soumission dont `key_version` n'est pas l'active,
   déchiffre la DEK avec l'ancienne KEK, la réenveloppe avec la nouvelle, met à jour `wrapped_dek` et `key_version` ; les
   fichiers et blobs ne sont pas réécrits. Idempotente, reprenable. La commande `--report` donne le décompte par version ;
-  une ancienne clé ne se retire de l'environnement que si le décompte est nul. Journal : `TENDER_KEYS_ROTATED`
-  (acteur nul, détails : version source, version cible, nombre).
+  une ancienne clé ne se retire de l'environnement que si le décompte est nul ; elle liste aussi les fichiers de `bids/`
+  qu'aucune ligne ne référence. Journal : `TENDER_KEYS_ROTATED` (acteur nul, détails : version source, version cible,
+  nombre), écrit dans un `finally` dès qu'une ligne a été traitée (`interrompue=oui` si la commande a échoué).
+- **Rotation complète** `rotate_tender_keys --full [--batch 200]` (ancienne clé maître compromise) : nouvelle DEK par
+  soumission, blob et fichier réécrits sous la clé active. Une ligne modifiée entre la lecture et la mise à jour (dépôt
+  remplacé) est laissée telle quelle et comptée « modifiée pendant la rotation ». Procédure : déployer la nouvelle clé
+  sur le web ET le cron → `--full` → `VACUUM` application arrêtée → purge des sauvegardes antérieures → suppression des
+  `.enc` non référencés (`--report`) → retrait de l'ancienne clé quand `--report` affiche 0 (README backend).
 - **Perte de clé** : irrécupérable, par conception (pas de séquestre applicatif). Conséquences : soumissions non ouvertes
   à redéposer par les soumissionnaires (prolonger `closes_at`, seul champ modifiable avec dépôts) ; ouvertes ou
   attribuées perdues. Mesure d'exploitation (devops) : copie de la liste de clés dans un coffre séparé des sauvegardes de
   base et du disque, restauration testée. Une KEK compromise : rotation immédiate, puis réenveloppement.
-- Déchiffrement impossible (clé inconnue, étiquette invalide) : erreur `submission_unreadable` (HTTP 503), entrée
-  d'audit `TENDER_DECRYPT_FAILED` (sans contenu), jamais de trace de pile avec des données.
+- Déchiffrement impossible (ligne non chiffrée, clé inconnue, étiquette invalide) : les listes et la consultation d'une
+  soumission répondent 200 avec `amount`, `currency`, `note` à `null` et `unreadable: true` (`false` sur les lignes
+  saines) ; le téléchargement répond 503 `submission_unreadable` (négociation de contenu propre à la vue : `Accept:
+  application/pdf` seul n'entraîne jamais de 406, les erreurs restent en JSON). Audit `TENDER_DECRYPT_FAILED_OWN|_RECEIVED|_DOCUMENT`
+  (une action par usage) avec l'acteur et `usage=… cause=legacy|cle|etiquette` (la cause n'est jamais dans l'API) ; une
+  entrée au plus par (acteur, soumission, usage) et par minute. Jamais de trace de pile avec des données. Le front sera
+  aligné sur `unreadable` dans une tâche séparée.
 
 ## 4. Moment et acteurs du déchiffrement
 
@@ -64,7 +80,8 @@ Le chiffrement se fait au dépôt (`services.submit`) ; la clé est dans l'appli
 | Tâche `open_tender_submissions` | n'ouvre qu'un état (`opened_at`) et journalise ; **ne déchiffre rien** | inchangé |
 | Back-office / administration | aucun accès (le modèle n'est pas enregistré dans l'admin) | — |
 
-Le déchiffrement est paresseux (à la lecture) : aucune copie en clair n'est écrite en base ni sur disque. La réponse de
+Le déchiffrement est paresseux (à la lecture) : aucune copie en clair n'est écrite en base ni dans le stockage privé.
+Au dépôt, le PDF reçu peut en revanche transiter par un fichier temporaire hors de l'application (voir §10). La réponse de
 téléchargement sert un flux mémoire (`private_pdf_bytes_response` à ajouter dans `apps/common/private_files.py`, mêmes
 en-têtes `Cache-Control: private, no-store`, `nosniff`). Les données en clair ne passent ni dans les journaux ni dans les
 événements outbox (l'événement `tenders.submissions_opened` ne contient déjà que des identifiants).
@@ -90,7 +107,10 @@ Champs ajoutés à `TenderSubmission` :
    colonnes en clair, utilisée pour tester le retour arrière de la migration 0004.
 4. `0004_drop_plaintext_bid_columns` : supprime `amount` et `note` (et `currency`, intégré au blob). Pré-condition vérifiée par
    un `RunPython` de garde qui échoue s'il reste une ligne sans `wrapped_dek` (message clair : lancer la commande 2).
-   Inverse : recrée les colonnes nullables ; le retour aux valeurs passe par `--reverse` avant la migration inverse.
+   Inverse : recrée les colonnes nullables ; le retour aux valeurs passe par `--reverse` après la migration inverse.
+   **Retour arrière limité à dev/test** : la garde `refuse_reverse_in_production` est l'inverse de la première ET de la
+   dernière opération ; l'inverse de la dernière s'exécute en premier, donc le refus intervient avant tout DDL (MySQL
+   n'a pas de DDL transactionnel). La garde aller distingue « ligne non chiffrée » et « contenu chiffré vide avec clé ».
 5. Alternative légitime, si l'accord ADR 0002 est donné (réinitialisation avant production) : réinitialiser la base de
    démonstration à la place des étapes 2 à 4. À trancher par l'utilisateur.
 
@@ -133,6 +153,9 @@ soumissions, `makemigrations --check --dry-run`. Aucune contrainte conditionnell
   `TENDER_SUBMISSIONS_READ` ; le soumissionnaire lit sa propre soumission avant clôture.
 - Aucun clair dans l'audit, les événements outbox, les messages d'erreur ni les journaux (`assertLogs`).
 - Remplacement d'un dépôt : nouvelle DEK, ancien fichier supprimé ; retrait : ligne et fichier supprimés.
+- Écriture des fichiers : nom renvoyé par `storage.save`, `fsync` et relecture ; un échec de suppression de l'ancien
+  fichier après validation (rappel `on_commit` robuste) ne fait jamais effacer le nouveau (commande de chiffrement,
+  `--reverse`, `--full`) ; concurrence de `--full` avec un dépôt remplacé.
 - Rotation : après `rotate_tender_keys`, toutes les lignes en `v2`, contenu lisible, fichiers non modifiés (mtime) ; la
   commande est idempotente ; `--report` ; retrait d'une ancienne clé encore utilisée refusé par le contrôle.
 - Clé absente/mal formée : `tenders.E001` en production simulée (modèle : `events` tests), silence en `dev`/`test`.
@@ -168,6 +191,12 @@ d'API inchangé). Mettre `ECA-02` à `En cours` puis `Fait` dans le backlog.
 - Perte d'intégrité du fichier chiffré (disque corrompu) : l'étiquette GCM détecte, mais ne répare pas ; la sauvegarde des
   fichiers reste nécessaire.
 - Déchiffrement mémoire : 20 Mo par requête de téléchargement ; limiter par le débit (throttle) existant ; surveillance.
+- **Copies temporaires en clair au dépôt** : au-delà de 2,5 Mo (`FILE_UPLOAD_MAX_MEMORY_SIZE`, non modifié), Django écrit
+  le PDF reçu dans un fichier temporaire (`TemporaryFileUploadHandler`), et Nginx peut tamponner le corps sur disque.
+  Consigne d'exploitation : `TMPDIR` de Daphne (ou `FILE_UPLOAD_TEMP_DIR`) et `client_body_temp_path` sur tmpfs.
+- **`PRAGMA secure_delete = ON`** sur toutes les connexions SQLite (`apps/common/sqlite_pragmas.py`) : écrase le contenu
+  supprimé ou remplacé, mais ni le journal de transaction, ni les sauvegardes, ni les blocs réalloués du support ;
+  d'où `VACUUM` et purge des sauvegardes après 0004 et après `--full`.
 - Fenêtre de migration : tant que la commande 02c n'est pas exécutée, les anciennes lignes restent en clair ; ordre de
   déploiement : 0003, commande, 0004 ; ne pas déployer le code de lecture sans avoir un repli sur les colonnes en clair
   pendant la fenêtre (la lecture accepte `wrapped_dek` vide → colonnes anciennes, jusqu'à 0004).

@@ -2,7 +2,10 @@
 from decimal import Decimal
 
 from rest_framework import permissions, serializers, status
+from rest_framework.exceptions import NotAcceptable
+from rest_framework.negotiation import DefaultContentNegotiation
 from rest_framework.parsers import MultiPartParser
+from rest_framework.renderers import JSONRenderer
 from rest_framework.response import Response
 from rest_framework.throttling import ScopedRateThrottle, UserRateThrottle
 from rest_framework.views import APIView
@@ -82,7 +85,7 @@ def _content_fields(content):
 def serialize_own_submissions(request, submissions):
     """Vue du soumissionnaire (accusé de réception)."""
     organizations = organization_cards(request, [s.tender.organization_id for s in submissions])
-    contents = services.own_contents(submissions)
+    contents = services.own_contents(request.user, submissions)
     return [{
         'id': str(s.pk), 'receipt_reference': s.receipt_reference,
         'tender': {
@@ -200,7 +203,22 @@ class MySubmissionsView(ActingContextMixin, PrivateView):
         ))
 
 
+class DocumentContentNegotiation(DefaultContentNegotiation):
+    """Le document est servi par une réponse Django (PDF), hors du rendu DRF ; seules les erreurs passent par un rendu
+    (JSON). Un client qui n'accepte que `application/pdf` ne doit pas recevoir 406 avant l'exécution de la vue : sans
+    rendu correspondant, repli sur JSON pour les erreurs."""
+
+    def select_renderer(self, request, renderers, format_suffix=None):
+        try:
+            return super().select_renderer(request, renderers, format_suffix)
+        except NotAcceptable:
+            return renderers[0], renderers[0].media_type
+
+
 class DocumentDownloadView(PrivateView):
+    renderer_classes = [JSONRenderer]  # erreurs (401, 403, 404, 503) toujours en JSON
+    content_negotiation_class = DocumentContentNegotiation
+
     def get(self, request, submission_id):
         try:
             submission, content = services.download_document(request.user, submission_id)

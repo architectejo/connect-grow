@@ -6,7 +6,6 @@ peut qu'être repoussée, tant que l'appel est ouvert : on ne l'avance jamais po
 import secrets
 from datetime import timedelta
 
-from django.core.files.base import ContentFile
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
 from django.utils import timezone
@@ -17,16 +16,19 @@ from apps.common.contexts import CONTEXT_ORGANIZATION, CONTEXT_PROVIDER, Context
 from apps.common.exception_handler import CodedAPIException
 from apps.common.locking import LockTargetMissing, lock_row
 from apps.common.presentation import iso, public_organization_ids
-from apps.common.private_files import delete_file_after_commit, validate_pdf
+from apps.common.private_files import validate_pdf
 from apps.common.utils import parse_uuid
 from apps.identity import services as identity_services
 from apps.moderation.services import has_audit_since, record_audit
 from apps.platform_core.services import publish_event
 
 from . import crypto
+from .files import delete_after_commit, save_durably
 from .models import Tender, TenderSettings, TenderSubmission
 
 DECRYPT_FAILED_AUDIT_WINDOW_SECONDS = 60
+SUBMISSION_UNREADABLE = 'submission_unreadable'
+
 CAP_LIST = 'offer.view_internal'
 CAP_MANAGE = 'contact.manage_channels'  # administrateurs seulement (engagement de l'organisation)
 
@@ -56,7 +58,7 @@ def _conflict(message, code):
 def submission_unreadable():
     return CodedAPIException(
         "Cette soumission est momentanément illisible. Réessayez plus tard ou contactez le support.",
-        'submission_unreadable', status.HTTP_503_SERVICE_UNAVAILABLE,
+        SUBMISSION_UNREADABLE, status.HTTP_503_SERVICE_UNAVAILABLE,
     )
 
 
@@ -413,7 +415,14 @@ def bidder_of(submission) -> str:
 
 def _seal_into(submission, amount, currency, note, document) -> str:
     """Chiffre le contenu et le PDF de `submission` (nouvelle clé de données à chaque dépôt) ; renvoie le nom du
-    fichier chiffré écrit. Rien n'est écrit en clair, ni en base ni sur le disque."""
+    fichier chiffré écrit (nom renvoyé par le stockage, fichier forcé sur disque et relu avant que la ligne ne le
+    référence).
+
+    La base et le stockage privé ne reçoivent jamais le clair. En revanche, le PDF reçu transite en clair hors de
+    l'application avant d'arriver ici : au-delà de `FILE_UPLOAD_MAX_MEMORY_SIZE` (2,5 Mo par défaut), Django l'écrit
+    dans un fichier temporaire (`TemporaryFileUploadHandler`, répertoire `FILE_UPLOAD_TEMP_DIR` ou celui du système),
+    effacé en fin de requête sans réécriture ; Nginx peut aussi tamponner le corps de la requête sur disque
+    (`client_body_temp_path`). Consigne d'exploitation (ADR 0013, Limites) : ces répertoires sur tmpfs."""
     document.seek(0)
     pdf_bytes = document.read()
     dek = crypto.new_dek()
@@ -423,72 +432,96 @@ def _seal_into(submission, amount, currency, note, document) -> str:
         dek, submission.pk, submission.tender_id, bidder, amount=amount, currency=currency, note=note,
     )
     encrypted = crypto.seal_file(dek, submission.pk, submission.tender_id, bidder, pdf_bytes)
-    submission.document.save('offre.enc', ContentFile(encrypted), save=False)  # nom généré par `bid_upload_to`
-    return submission.document.name
+    field = submission._meta.get_field('document')
+    saved = save_durably(
+        field.storage, field.generate_filename(submission, 'offre.enc'), encrypted, max_length=field.max_length,
+    )  # nom généré par `bid_upload_to`, éventuellement modifié par le stockage
+    submission.document = saved
+    return saved
 
 
-def _decryption_failed(submission, purpose):
-    """Une entrée d'audit au plus par soumission et par minute (évite le bruit d'une page rechargée)."""
+# Échecs de déchiffrement : une action d'audit par usage, pour dédoublonner sur (acteur, cible, usage) avec
+# `has_audit_since`. Le détail porte l'usage et la CAUSE (`legacy` : ligne non chiffrée ; `cle` : la clé de données ne
+# se désenveloppe pas : clé maître absente, inconnue ou différente, enveloppe altérée ou recopiée d'une autre ligne ;
+# `etiquette` : contenu ou fichier altéré, ou lié à une autre ligne). La cause ne figure que dans l'audit : l'API répond
+# toujours le même `submission_unreadable`, sans détail.
+DECRYPT_FAILED_ACTIONS = {
+    'own': 'TENDER_DECRYPT_FAILED_OWN',
+    'received': 'TENDER_DECRYPT_FAILED_RECEIVED',
+    'document': 'TENDER_DECRYPT_FAILED_DOCUMENT',
+}
+CAUSE_LEGACY, CAUSE_KEY, CAUSE_TAG = 'legacy', 'cle', 'etiquette'
+
+
+def _decryption_failed(submission, purpose, actor, cause):
+    """Une entrée d'audit au plus par (acteur, soumission, usage) et par minute (évite le bruit d'une page rechargée,
+    sans masquer l'échec d'un autre lecteur ou d'un autre usage)."""
+    action = DECRYPT_FAILED_ACTIONS[purpose]
+    actor_id = actor.pk if actor is not None else None
     since = timezone.now() - timedelta(seconds=DECRYPT_FAILED_AUDIT_WINDOW_SECONDS)
-    if not has_audit_since(None, 'TENDER_DECRYPT_FAILED', submission.pk, since):
-        record_audit(None, 'TENDER_DECRYPT_FAILED', target=submission, details=f'usage={purpose}')
+    if not has_audit_since(actor_id, action, submission.pk, since):
+        record_audit(actor, action, target=submission, details=f'usage={purpose} cause={cause}')
     return submission_unreadable()
 
 
-def _data_key(submission, purpose) -> bytes:
-    if not submission.wrapped_dek:
-        raise _decryption_failed(submission, purpose)  # ligne non chiffrée : encrypt_tender_submissions à lancer
+def _data_key(submission, purpose, actor) -> bytes:
+    if not submission.wrapped_dek:  # ligne non chiffrée : encrypt_tender_submissions à lancer
+        raise _decryption_failed(submission, purpose, actor, CAUSE_LEGACY)
     try:
         return crypto.unwrap_dek(submission.wrapped_dek, submission.key_version, submission.pk)
     except (crypto.DecryptionError, crypto.EncryptionConfigError):
-        raise _decryption_failed(submission, purpose) from None
+        raise _decryption_failed(submission, purpose, actor, CAUSE_KEY) from None
 
 
 CONTENT_PURPOSES = ('own', 'received')
 
 
-def read_submission_content(submission, purpose) -> dict:
+def read_submission_content(submission, purpose, actor=None) -> dict:
     """POINT D'ENTRÉE UNIQUE du déchiffrement du contenu : `{amount (Decimal), currency, note}`. À n'appeler qu'après
-    les contrôles de scellement. Échec : audit `TENDER_DECRYPT_FAILED` (sans contenu) et 503 `submission_unreadable`."""
+    les contrôles de scellement. `actor` : utilisateur lecteur (nul : traitement système). Échec : audit
+    `TENDER_DECRYPT_FAILED_<USAGE>` (sans contenu) et 503 `submission_unreadable`."""
     if purpose not in CONTENT_PURPOSES:
         raise ValueError("Usage de lecture inconnu.")
-    dek = _data_key(submission, purpose)
+    dek = _data_key(submission, purpose, actor)
     try:
         return crypto.open_payload(dek, submission.pk, submission.tender_id, bidder_of(submission), submission.payload_enc)
     except crypto.DecryptionError:
-        raise _decryption_failed(submission, purpose) from None
+        raise _decryption_failed(submission, purpose, actor, CAUSE_TAG) from None
 
 
-def open_document(submission) -> bytes:
+def open_document(submission, actor=None) -> bytes:
     """Octets du PDF déchiffré (mémoire seulement). `FileNotFoundError` si le fichier manque. Même réserve que
     `read_submission_content` : après les contrôles d'accès."""
-    dek = _data_key(submission, 'document')
+    dek = _data_key(submission, 'document', actor)
     with submission.document.storage.open(submission.document.name, 'rb') as handle:
         blob = handle.read()
     try:
         return crypto.open_file(dek, submission.pk, submission.tender_id, bidder_of(submission), blob)
     except crypto.DecryptionError:
-        raise _decryption_failed(submission, 'document') from None
+        raise _decryption_failed(submission, 'document', actor, CAUSE_TAG) from None
 
 
-def _read_or_none(submission, purpose):
-    """Contenu, ou `None` si la soumission est illisible (l'échec est journalisé par ligne)."""
+def _read_or_none(submission, purpose, actor):
+    """Contenu, ou `None` si la soumission est illisible (l'échec est journalisé par ligne). Toute autre erreur
+    remonte : seule `submission_unreadable` dégrade la ligne."""
     try:
-        return read_submission_content(submission, purpose)
-    except CodedAPIException:  # seul `submission_unreadable` est levé par `read_submission_content`
+        return read_submission_content(submission, purpose, actor)
+    except CodedAPIException as exc:
+        if exc.get_codes() != SUBMISSION_UNREADABLE:
+            raise
         return None
 
 
-def own_contents(submissions) -> dict:
+def own_contents(user, submissions) -> dict:
     """Contenus déchiffrés des soumissions du soumissionnaire (accusé de réception), par identifiant ; `None` pour une
     soumission illisible (la liste n'échoue pas)."""
-    return {s.pk: _read_or_none(s, 'own') for s in submissions}
+    return {s.pk: _read_or_none(s, 'own', user) for s in submissions}
 
 
 def received_contents(user, tender, submissions) -> dict:
     """Contenus déchiffrés pour l'émetteur (après la clôture, contrôle fait par `received_submissions`) ; journalisé.
     `None` pour une soumission illisible."""
-    contents = {s.pk: _read_or_none(s, 'received') for s in submissions}
+    contents = {s.pk: _read_or_none(s, 'received', user) for s in submissions}
     readable = sum(1 for content in contents.values() if content is not None)
     if readable:
         record_audit(
@@ -529,8 +562,8 @@ def submit(user, ctx, tender_id, *, amount, currency, document, note=''):
                     tender=tender, bidder_context_type=ctx.type, bidder_context_id=ctx.id,
                     receipt_reference=f'SOU-{secrets.token_hex(5).upper()}',
                 )
-            else:
-                delete_file_after_commit(submission.document)
+            else:  # ancien fichier effacé après validation, sans faire échouer un dépôt déjà enregistré
+                delete_after_commit(submission.document.storage, submission.document.name)
             submission.submitted_by_id = user.pk
             submission.document_sha256 = digest
             submission.submitted_at = timezone.now()
@@ -579,9 +612,9 @@ def _authorize_download(user, submission_id):
 
 def download_document(user, submission_id):
     """`(soumission, octets du PDF déchiffré)`. `TENDER_SUBMISSION_DOWNLOADED` n'est écrit qu'après un déchiffrement
-    réussi (un échec laisse `TENDER_DECRYPT_FAILED`)."""
+    réussi (un échec laisse `TENDER_DECRYPT_FAILED_DOCUMENT`)."""
     submission, context = _authorize_download(user, submission_id)
-    content = open_document(submission)
+    content = open_document(submission, actor=user)
     record_audit(user, 'TENDER_SUBMISSION_DOWNLOADED', target=submission, context=context)
     return submission, content
 

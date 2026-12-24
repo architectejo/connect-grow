@@ -27,6 +27,12 @@ class EnvironmentCoherenceTests(SimpleTestCase):
         self.assertNotEqual(code, 0)
         self.assertIn('DJANGO_ENV=dev', err)
 
+    def test_test_with_a_public_host_is_refused(self):
+        code, err = load_settings(DJANGO_ENV='test', DEBUG='False', ALLOWED_HOSTS='localhost,api.connecteplus.cd')
+        self.assertNotEqual(code, 0)
+        self.assertIn('DJANGO_ENV=test', err)
+        self.assertEqual(load_settings(DJANGO_ENV='test', DEBUG='False', ALLOWED_HOSTS='localhost,127.0.0.1')[0], 0)
+
     def test_debug_with_production_is_refused(self):
         code, err = load_settings(DJANGO_ENV='production', DEBUG='True', ALLOWED_HOSTS='api.connecteplus.cd')
         self.assertNotEqual(code, 0)

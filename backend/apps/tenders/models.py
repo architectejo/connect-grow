@@ -11,7 +11,9 @@ from django.dispatch import receiver
 
 from apps.common.contexts import CONTEXT_ORGANIZATION, CONTEXT_PROVIDER
 from apps.common.models import BaseModel, SingletonSettingsModel
-from apps.common.private_files import PrivateDocumentStorage, bid_upload_to, delete_file_after_commit
+from apps.common.private_files import PrivateDocumentStorage, bid_upload_to
+
+from .files import delete_after_commit
 
 
 class TenderSettings(SingletonSettingsModel):
@@ -116,4 +118,4 @@ class TenderSubmission(BaseModel):
 
 @receiver(post_delete, sender=TenderSubmission)
 def _delete_document_file(sender, instance, **kwargs):
-    delete_file_after_commit(instance.document)
+    delete_after_commit(instance.document.storage, instance.document.name)  # robuste : n'annule pas un retrait validé

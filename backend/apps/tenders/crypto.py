@@ -14,6 +14,7 @@ import binascii
 import json
 import os
 import re
+import uuid
 from decimal import Decimal
 
 from cryptography.exceptions import InvalidTag
@@ -112,17 +113,23 @@ def _open(key: bytes, blob: bytes, aad: bytes) -> bytes:
         raise DecryptionError("Chiffré invalide ou altéré.") from None
 
 
+def _uuid_text(value) -> str:
+    """Forme canonique d'un identifiant (minuscules, tirets) : une AAD ne doit pas dépendre de la façon dont l'appelant
+    a obtenu l'identifiant (objet UUID, chaîne en majuscules, sans tirets)."""
+    return str(uuid.UUID(str(value)))
+
+
 def _aad(submission_id, tender_id, bidder: str, field: str) -> bytes:
     """`bidder` : `TYPE:id` du contexte soumissionnaire (`bidder_label`)."""
-    return f'{submission_id}|{tender_id}|{bidder}|{field}'.encode('ascii')
+    return f'{_uuid_text(submission_id)}|{_uuid_text(tender_id)}|{bidder}|{field}'.encode('ascii')
 
 
 def bidder_label(context_type, context_id) -> str:
-    return f'{context_type}:{context_id}'
+    return f'{context_type}:{_uuid_text(context_id)}'
 
 
 def _dek_aad(submission_id) -> bytes:
-    return b'dek|' + str(submission_id).encode('ascii')
+    return b'dek|' + _uuid_text(submission_id).encode('ascii')
 
 
 def _b64(data: bytes) -> str:

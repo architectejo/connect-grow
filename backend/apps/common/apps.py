@@ -7,4 +7,4 @@ class CommonConfig(AppConfig):
     label = 'common'
 
     def ready(self):
-        from . import checks  # noqa: F401  (enregistre les contrôles)
+        from . import checks, sqlite_pragmas  # noqa: F401  (contrôles ; PRAGMA secure_delete des connexions SQLite)

@@ -53,12 +53,13 @@ ALLOWED_HOSTS = [h.strip() for h in os.getenv('ALLOWED_HOSTS', 'localhost,127.0.
 # Cohérence d'environnement au démarrage (S-DONNÉES-1) : un mode « dev » exposé sur un hôte public, ou DEBUG en
 # production, sont des erreurs de configuration, pas des choix.
 _LOCAL_HOSTS = {'localhost', '127.0.0.1', '::1', '[::1]', 'testserver'}
-if DJANGO_ENV == 'dev':
+# `test` comme `dev` : les deux ouvrent des replis de mise au point (clés dérivées de SECRET_KEY, faux fournisseurs).
+if DJANGO_ENV in ('dev', 'test'):
     _public_hosts = [h for h in ALLOWED_HOSTS if h not in _LOCAL_HOSTS and not h.endswith('.localhost')]
     if _public_hosts:
         raise ImproperlyConfigured(
-            "DJANGO_ENV=dev est refusé avec un hôte non local dans ALLOWED_HOSTS : utilisez DJANGO_ENV=production "
-            "(voir .env.production.example)."
+            f"DJANGO_ENV={DJANGO_ENV} est refusé avec un hôte non local dans ALLOWED_HOSTS : utilisez "
+            "DJANGO_ENV=production (voir .env.production.example)."
         )
 if DJANGO_ENV == 'production' and DEBUG:
     raise ImproperlyConfigured("DEBUG=True est interdit avec DJANGO_ENV=production.")

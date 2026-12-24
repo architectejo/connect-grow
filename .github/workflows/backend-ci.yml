@@ -25,6 +25,7 @@ jobs:
       SECRET_KEY: ci-only-not-a-secret
       NUM_PROXIES: "1"  # exigé hors DEBUG par le contrôle common.E001
       EVENTS_TICKET_SECRET: ci-only-ticket-secret  # exigé hors DEBUG par le contrôle events.E001
+      TENDER_ENCRYPTION_ACTIVE: ci  # clé générée à chaque exécution (étape ci-dessous), contrôle tenders.E001
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -33,6 +34,8 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements.txt
       - run: pip install -r requirements.txt
+      - name: Clé de chiffrement des soumissions, éphémère (ADR 0013)
+        run: echo "TENDER_ENCRYPTION_KEYS=ci:$(python -c 'import os,base64;print(base64.b64encode(os.urandom(32)).decode())')" >> "$GITHUB_ENV"
       - name: Migrations oubliées
         run: python manage.py makemigrations --check --dry-run
       - name: Migrations sur base vierge

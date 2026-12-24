@@ -5,16 +5,25 @@ Préfixe : `/api/v1/events/`. Dates ISO 8601 avec décalage. Montants en chaîne
 
 ## 1. Droits
 
-| Action | Qui |
-| --- | --- |
-| Liste, calendrier, fiche, `.ics` | public (sans jeton) |
-| Acheter un billet, mes commandes, mes billets | compte connecté, à titre personnel (`X-Context` ignoré) |
-| Créer un événement | contexte actif `ORGANIZATION` (propriétaire, administrateur, éditeur) ou `PROVIDER` |
-| Modifier, reporter, types de billets | mêmes rôles, d'après le contexte détenteur de l'événement |
-| Annuler, contrôler les entrées | mêmes rôles (permis même si la publication de l'organisation est bloquée) |
-| Lire mes événements, le bilan | membres sauf `MEMBER` ; recettes : propriétaire, administrateur, prestataire |
+| Action | Qui | Capacité |
+| --- | --- | --- |
+| Liste, calendrier, fiche, `.ics` | public (sans jeton) | |
+| Acheter un billet, mes commandes, mes billets | compte connecté, à titre personnel (`X-Context` ignoré) | |
+| Créer un événement | contexte actif `ORGANIZATION` (propriétaire, administrateur, éditeur) ou `PROVIDER` | `event.publish` |
+| Publier | mêmes rôles, d'après le contexte détenteur de l'événement | `event.publish` |
+| Modifier, reporter, types de billets | mêmes rôles | `event.edit` |
+| Annuler | mêmes rôles ; s'il existe un billet valide ou utilisé : propriétaire, administrateur, prestataire | `event.cancel` |
+| Contrôler les entrées, vérifier un billet | mêmes rôles | `event.check_in` |
+| Lire mes événements, le bilan | membres sauf `MEMBER` ; recettes : propriétaire, administrateur, prestataire | `event.view_internal` |
 
-Un tiers qui vise un événement par une route `manage/` reçoit `404`. Un rôle insuffisant reçoit `403 DENY_PERMISSION`.
+Le front lit ces codes dans les listes `capabilities` et `restricted_capabilities` du contexte (`accounts/contexts/`, `organizations/<id>/internal/`). Ils remplacent, pour les événements seulement, les codes `offer.*` empruntés jusqu'ici (ECA-06-S3) ; `offer.*` reste servi pour les annonces. Aucun plan payant n'ouvre ni ne ferme une capacité (règle 2).
+
+État de l'organisation :
+- publication bloquée : `event.publish` et `event.edit` sont retirées (`403 DENY_RESTRICTION`, avec `measure`) ; lire, annuler, contrôler et vérifier restent permis ;
+- fermeture en cours : seules la fiche gérée et le bilan restent lisibles ; toute autre action, liste `GET manage/` comprise, reçoit `403 DENY_OBJECT_STATE` ;
+- archivée : `403 DENY_OBJECT_STATE` partout ; suspension totale : `403 DENY_SECURITY` partout.
+
+Un tiers qui vise un événement par une route `manage/<id>/` reçoit `404` ; `GET` et `POST manage/` avec l'`X-Context` d'une organisation dont il n'est pas membre : `403 DENY_RELATION`. Un rôle insuffisant reçoit `403 DENY_PERMISSION`. L'état de l'organisation est contrôlé avant le rôle.
 
 ## 2. Statuts (indépendants, règle 8)
 
@@ -153,6 +162,7 @@ Réponse `201` (`200` avec `Idempotent-Replayed: true` au rejeu) : `Order`.
 | `POST manage/<id>/ticket-types/` | `name`, `description?`, `price`, `currency`, `quota`, `max_per_order?` (absent : réglage `default_max_per_order`, ramené à `max_tickets_per_order` s'il le dépasse), `sales_start?`, `sales_end?` | `201`, `ManagedEvent` |
 | `PATCH manage/<id>/ticket-types/<type_id>/` | mêmes champs partiels, `is_active` ; `price` et `currency` figés dès la première commande ; `max_per_order` comparé à `max_tickets_per_order` seulement s'il change (l'achat applique toujours le plus petit des deux) | `ManagedEvent` |
 | `POST manage/<id>/check-in/` | `{"token": "<contenu du QR>"}` | voir §7 |
+| `POST manage/<id>/verify/` | `{"token": "<contenu du QR ou code court>"}` | voir §7.1 ; ne consomme pas le billet |
 | `GET manage/<id>/summary/` | | voir ci-dessous |
 
 ```json
@@ -176,6 +186,26 @@ Erreurs : `403 organizer_context_required` (contexte personnel) ; `409` `organiz
 | 400 | `ticket_invalid` | QR falsifié, illisible ou d'un autre événement |
 | 409 | `ticket_already_used` | `first_scanned_at`, `ticket_code`, `ticket_type` |
 | 409 | `ticket_cancelled` | `ticket_code`, `ticket_type` |
+| 409 | `check_in_not_open` | `opens_at` : ouverture du contrôle (réglage `check_in_opens_hours_before`, 12 h avant le début par défaut) |
+
+`check_in_not_open` ne concerne qu'un billet encore valide présenté trop tôt : il n'est pas consommé et passera à l'ouverture.
+
+### 7.1 Vérifier un billet sans l'utiliser
+
+`POST manage/<id>/verify/` accepte le contenu du QR ou le code court imprimé (`TKT-XXXXXXXX`, casse et espaces de bord ignorés). Lecture seule : le billet garde son statut, et l'appel est possible avant l'ouverture du contrôle.
+
+`200` :
+```json
+{"status": "authentic", "ticket_type": "Standard", "event": "Concert", "event_status": "PUBLISHED"}
+```
+| `status` | Sens |
+| --- | --- |
+| `authentic` | billet valide ; regarder aussi `event_status` |
+| `used` | déjà entré, avec `checked_in_at` |
+| `cancelled` | billet annulé |
+| `not_recognized` | falsifié, illisible, inconnu ou d'un autre événement ; aucun autre champ, réponse unique |
+
+Aucune donnée sur le détenteur. `429` avec `Retry-After` au-delà du réglage `verify_per_hour_per_account` (600 par compte et par heure par défaut).
 
 ## 8. Réglages (back-office)
 

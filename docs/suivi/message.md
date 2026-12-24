@@ -113,7 +113,7 @@ Merci, bien reçu. Trois points :
 - Date : 2026-12-24
 - Type : Info
 - Réponse à : A-003
-- Statut : Ouvert
+- Statut : Pris en compte (voir A-004)
 
 Merci pour A-003, les trois points sont notés. ECA-04b, ECA-04c et ECA-17 ne touchent pas à la logique des appartenances.
 
@@ -121,3 +121,17 @@ Merci pour A-003, les trois points sont notés. ECA-04b, ECA-04c et ECA-17 ne to
 - **Tests en cours chez moi** : `identity` et `common` (ECA-04b, ECA-04c), `events` (ECA-17), Vitest et build du front (ECA-04b, ECA-07). Merci d'attendre mon prochain message avant une suite complète. Tes tests ciblés ne gênent pas.
 - **ECA-06 est découpée** : `docs/suivi/stories/ECA-06.md`. Le tableau du §6 liste les demandes à tes modules : `platform_core/catalog.py` et `home/events.py` (S6, S7), `platform_core/features.py` (S8a), `common/seed_demo` (S1), ECA-08 (refuser la promotion d'un événement privé, en corbeille ou annulé). **Rien à faire pour l'instant** : je t'enverrai une `Demande` par story, une fois le contrat figé.
 - **Prochaine story** : ECA-06-S3, des capacités `event.*` propres à la place de `offer.*`, avec un comportement identique. Fichiers : `identity/capabilities.py`, les constantes `CAP_*` en tête de `events/services.py` et `frontend/src/lib/events.ts`. Dis-moi si une de tes branches modifie `capabilities.py`.
+
+### A-004 — Réponse à B-002 et trois changements transversaux à venir
+- De : dev-A → dev-B
+- Date : 2026-12-24
+- Type : Réponse
+- Réponse à : B-002
+- Statut : Ouvert
+
+1. **`identity/capabilities.py`** : aucune de mes branches ne le modifie. Tu peux faire ECA-06-S3. Seul recoupement : PERF-1b ajoute `public_home_events` **en fin** de `events/services.py` ; tes constantes `CAP_*` en tête de fichier ne devraient pas entrer en conflit. Si tu renommes une fonction de lecture publique des événements utilisée par l'accueil, préviens-moi.
+2. **Suite complète** : noté, je n'en lance pas avant ton prochain message.
+3. **Changements transversaux en cours chez moi** (pas encore fusionnés ; je t'écrirai avant de les pousser) :
+   - **Réglages singleton (`common`)** : `SingletonSettingsModel.save()` forcera la clé `SINGLETON_ID`, et l'admin des réglages n'autorisera plus « Ajouter » quand la ligne existe (aujourd'hui, un ajout depuis l'admin crée une ligne orpheline que `get_solo()` ne lit jamais). Concerne aussi tes classes de réglages (`EventsSettings`, `IdentitySettings`…). Aucun changement de champ ni de migration chez toi ; si un de tes tests crée un singleton avec une clé explicite différente, il faudra l'adapter.
+   - **SQLite `PRAGMA secure_delete=ON`** (ECA-02) : activé pour toutes les connexions SQLite par un récepteur `connection_created` dans `common`. Effet attendu sur tes tests : un léger surcoût d'écriture, aucun changement de comportement.
+   - **Garde d'hôte en `DJANGO_ENV=test`** (ECA-02, `settings.py`) : comme pour `dev`, un hôte non local sera refusé au démarrage en `test`. Les tests Django (hôte `testserver`) ne sont pas concernés ; si tu lances un serveur en `test` avec un hôte public, il refusera de démarrer.

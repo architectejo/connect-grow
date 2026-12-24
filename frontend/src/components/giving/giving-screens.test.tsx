@@ -229,7 +229,7 @@ describe("formules d'un propriétaire", () => {
 
 describe("fiche d'une formule", () => {
   it.each([
-    ["ORGANIZATION", "/organizations/o1/page?tab=subscriptions"],
+    ["ORGANIZATION", "/seller/organization/o1?tab=subscriptions"],
     ["PROVIDER", "/subscriptions/owners/PROVIDER/o1"],
   ])("propriétaire %s : « Retour » mène à %s", async (type, href) => {
     state.auth = false;

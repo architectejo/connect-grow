@@ -66,6 +66,7 @@ beforeEach(() => {
   activeState.active = { type: "USER", id: "u" };
   switchToPersonal.mockReset();
   vi.mocked(toast.success).mockClear();
+  vi.spyOn(window, "scrollTo").mockImplementation(() => undefined);
   vi.spyOn(apiClient, "get").mockResolvedValue({ data: { closure_delay_days: 7, max_categories_per_context: 3, name_min_length: 2, name_max_length: 80, description_max_length: 500 } });
 });
 afterEach(() => vi.restoreAllMocks());
@@ -109,7 +110,7 @@ describe("CloseOrganizationDialog (E22, contrat §3.1)", () => {
     expect(within(await open()).getByText(fr.org.closure.suspendedNote)).toBeInTheDocument();
   });
 
-  it("200 ARCHIVED : POST avec motif et mot de passe, toast, navigation vers la vue d'état, retour silencieux au profil personnel, aucune alerte de perte", async () => {
+  it("200 ARCHIVED : POST avec motif et mot de passe, toast, navigation vers la vue d'état lue depuis le haut, retour silencieux au profil personnel, aucune alerte de perte", async () => {
     activeState.active = { type: "ORGANIZATION", id: ORG.id };
     const post = vi.spyOn(apiClient, "post").mockResolvedValue({ data: fixture.closure_archived });
     renderUi(<CloseOrganizationCard org={ORG} />);
@@ -118,6 +119,7 @@ describe("CloseOrganizationDialog (E22, contrat §3.1)", () => {
     fireEvent.click(submitButton(dialog));
     expect(await screen.findByText(/Vue d'état · ARCHIVED/)).toBeInTheDocument();
     expect(post).toHaveBeenCalledWith(`accounts/organizations/${ORG.id}/closure/`, { confirm: true, password: "motdepasse", reason_code: "duplicate" });
+    expect(window.scrollTo).toHaveBeenCalledWith(0, 0);
     expect(toast.success).toHaveBeenCalledWith(fr.org.closure.doneArchived);
     expect(switchToPersonal).toHaveBeenCalledTimes(1);
   });
@@ -142,6 +144,7 @@ describe("CloseOrganizationDialog (E22, contrat §3.1)", () => {
     expect(await within(dialog).findByText(fr.errors.code.reauthentication_failed)).toBeInTheDocument();
     const password = within(dialog).getByLabelText(fr.team.passwordLabel) as HTMLInputElement;
     expect(password.value).toBe("");
+    expect(window.scrollTo).not.toHaveBeenCalled();
     await waitFor(() => expect(password).toHaveFocus());
     expect(within(dialog).getByRole("radio", { name: fr.org.closure.reason.other })).toBeChecked();
     expect(within(dialog).getByRole("checkbox", { name: fr.org.closure.confirmLabel })).toBeChecked();

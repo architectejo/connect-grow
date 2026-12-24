@@ -60,6 +60,7 @@ export function CloseOrganizationDialog({ org, onClose }: CloseOrganizationDialo
     onClose();
     void invalidateContexts(queryClient);
     navigate(`/organizations/${org.id}`, { replace: true, state: response ? { closure: response } : undefined });
+    window.scrollTo(0, 0); // même adresse, écran entièrement différent : la vue d'état se lit depuis le haut
   };
 
   const submit = async (event?: FormEvent) => {

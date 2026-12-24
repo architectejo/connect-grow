@@ -43,11 +43,12 @@ const ServicePlanPage = () => {
 
   if (isError && httpStatus(error) === 404) return <NotFound />;
 
-  // Une organisation présente ses formules dans l'onglet Abonnements de sa page ; un prestataire, sur leur liste dédiée.
+  // Organisation : onglet Abonnements de sa page, par l'adresse du vendeur qui se replie sur le profil quand la page n'est pas
+  // publique (organisation dormante). Prestataire : liste dédiée de ses formules.
   const backPath = !plan
     ? "/subscriptions"
     : plan.owner.type === "ORGANIZATION"
-      ? `/organizations/${plan.owner.id}/page?tab=subscriptions`
+      ? `${sellerPath("ORGANIZATION", plan.owner.id)}?tab=subscriptions`
       : ownerPlansPath(plan.owner.type, plan.owner.id);
 
   return (

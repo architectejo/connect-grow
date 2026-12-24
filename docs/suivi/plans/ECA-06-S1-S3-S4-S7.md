@@ -15,7 +15,7 @@ Contrat existant complété : `docs/specs/DEMO-D-contrat-api.md`. Préfixe de to
 
 - Numéro de migration : le suivant au moment du `git pull --rebase`. Une seule story backend à la fois sur `events` ; ECA-05 s'insère entre deux stories.
 - Règles communes aux nouvelles vues : `acting_context_exempt` renseigné (sinon `identity/tests_route_guard.py` échoue), `no_store` sur tout ce qui n'est pas public, `lock_row` en **première instruction** de la transaction, autorisation refaite sous le verrou.
-- Chaque story met à jour `DEMO-D-contrat-api.md` (routes, champs, §9 « Hors périmètre »). S3 y ajoute ce qui manque déjà : `POST manage/<id>/verify/` et le code `check_in_not_open`.
+- Chaque story met à jour `DEMO-D-contrat-api.md` (routes, champs, réglages du §8, §9 « Hors périmètre »). S3 y ajoute ce qui manque déjà : `POST manage/<id>/verify/` et le code `check_in_not_open`.
 - `ManagedEvent`, `EventCard`, `EventBrief` désignent les objets de DEMO-D (`EventBrief` = `event_brief()`). Toutes les évolutions JSON sont additives.
 
 ---
@@ -245,6 +245,15 @@ Ordre à la restauration : `event.delete`, présence en corbeille, `event.publis
 - Index `event_staff_user` sur (`user_id`, `status`) pour « Mes contrôles ».
 - `CASCADE` : la suppression définitive de S7 emporte les désignations sans code de plus (compléter le test S7 CA-7).
 
+Même migration, deux réglages dans `EventsSettings` (règle 11), modifiés et journalisés par l'administration existante :
+
+| Réglage | Type | Défaut | Bornes | Effet |
+|---|---|---|---|---|
+| `max_staff_per_event` | `PositiveSmallIntegerField` | 20 | 1 à 100 | Désignations **valables** (§4.2) par événement |
+| `check_in_listed_hours_after` | `PositiveSmallIntegerField` | 12 | 1 à 72 | Temps pendant lequel « Mes contrôles » garde un événement terminé. **Sans effet sur le scan** |
+
+Défauts : 20 couvre plusieurs portes et une relève ; 12 h est le pendant de `check_in_opens_hours_before` et couvre une soirée qui déborde. Le plafond est le même pour tous et ne dépend d'aucun plan (règle 2, S4 CA-12). Le baisser ne révoque personne : il bloque seulement les ajouts.
+
 ### 4.2 Fin d'appartenance : contrôle à la lecture
 
 Choix : **le droit est recalculé à chaque scan**, pas retiré par un abonné à `identity.membership_changed`. L'outbox est diffusée par cron (une minute ou plus, ou échec définitif) : une personne retirée pourrait encore scanner, ce que S4 CA-5 interdit.
@@ -268,7 +277,10 @@ Appelée par `check_in()` (avant **et** après l'écriture, dans la transaction 
 
 ### 4.4 Capacité et lectures d'`identity`
 
-- `event.manage_staff` = `_OWNER_ADMIN`, refusée en `CLOSING`, retirée par `TEAM_CHANGES_BLOCK` (désigner donne un droit à une personne). **La révocation reste permise** sous cette mesure (`ignore_restrictions=True` : elle réduit l'exposition).
+- `event.manage_staff` = `_OWNER_ADMIN`, refusée en `CLOSING`, retirée par `TEAM_CHANGES_BLOCK` (désigner donne un droit à une personne). Sous cette mesure, **seul l'ajout est refusé** ; la liste et la révocation restent permises, car sans la liste l'écran n'a pas l'`assignment_id` à révoquer.
+  - `get_managed_event()` et `_locked_managed_event()` reçoivent un paramètre nommé `ignore_restrictions=False`, transmis à `authorize_on`. Deux appels seulement le mettent à `True` : lire la liste et révoquer. C'est l'usage prévu par `authorize()` (lire sans agir, réduire l'exposition).
+  - Il ne saute que le contrôle des mesures **ciblées**, le dernier de l'ordre. Suspension totale, cycle de vie, état du compte et rôle sont contrôlés avant. En suspension totale, en fermeture ou archivée, liste et révocation sont donc refusées, mais le scan aussi.
+  - Rien de nouveau n'est exposé : `GET members/` (`org.view_internal`) reste lisible sous cette mesure et donne déjà ces champs.
 - `identity/context_reads.py`, exporté par `services.py`, sans téléphone ni e-mail :
   - `get_active_members(organization_id, *, membership_ids=None, user_ids=None)` → `MemberInfo(membership_id, user_id, display_name, role, joined_at)`, une requête, comptes inactifs exclus ; `display_name` = `public_display_name()` ;
   - `get_member_since_by_organization(user_id, capability)` → `{organization_id: joined_at}`, organisations dont l'état permet la capacité ; vide si le compte est inutilisable.
@@ -279,44 +291,70 @@ Appelée par `check_in()` (avant **et** après l'écriture, dans la transaction 
 
 | Route | Droit | Réponse |
 |---|---|---|
-| `GET manage/<id>/staff/` | `event.manage_staff` | page de `StaffAssignment`, désignations valables seulement |
+| `GET manage/<id>/staff/` | `event.manage_staff`, même sous `TEAM_CHANGES_BLOCK` | page de `StaffAssignment`, désignations valables seulement, tri `assigned_at`, `id` |
 | `POST manage/<id>/staff/` corps `{"membership_id": "uuid"}` | `event.manage_staff` | `201 StaffAssignment` ; déjà désigné : `200`, sans nouvel audit |
-| `DELETE manage/<id>/staff/<assignment_id>/` | `event.manage_staff` | `204` ; déjà révoquée : `204` sans nouvel audit |
+| `DELETE manage/<id>/staff/<assignment_id>/` | `event.manage_staff`, même sous `TEAM_CHANGES_BLOCK` | `204` ; déjà révoquée : `204` sans nouvel audit |
 | `GET manage/<id>/check-in/` | `authorize_check_in` | `CheckInInfo` |
 | `POST manage/<id>/check-in/`, `POST manage/<id>/verify/` | `authorize_check_in` | corps et réponses inchangés |
 | `GET my-check-ins/` | compte connecté, `X-Context` ignoré | page de `MyCheckIn`, tri `starts_at`, `id` |
 
 ```text
-StaffAssignment: {"id": "uuid", "membership_id": "uuid", "display_name": "Marie K.", "role": "MEMBER", "assigned_at": "…"}
+StaffAssignment: {"id": "uuid", "membership_id": "uuid", "display_name": "Marie K.", "role": "MEMBER", "joined_at": "…", "assigned_at": "…"}
 CheckInInfo:     {"event": "EventBrief", "check_in_opens_at": "…", "checked_in": 12}
 MyCheckIn:       {"event": "EventBrief", "organizer": {"id": "uuid", "display_name": "…"}, "check_in_opens_at": "…"}
 ```
 
 `membership_id` vient de `GET accounts/organizations/<id>/members/`, déjà livré.
 
+**Homonymes** : `joined_at` (arrivée dans l'équipe) distingue deux « Marie K. ». `Member` l'expose déjà à tout membre, et `MemberInfo` le lit sans requête de plus. Ni e-mail ni téléphone ne sont ajoutés (règle 10). Dette acceptée : même nom abrégé, même rôle et même jour d'arrivée restent indiscernables.
+
 | Statut | `code` ou champ | Cas |
 |---|---|---|
 | 400 | `membership_id` : « Ce membre ne peut pas être désigné. » | inconnu, autre organisation, ancien membre, compte inactif : **même réponse** (S4 CA-8) |
-| 403 | `DENY_PERMISSION`, `DENY_RESTRICTION` | éditeur, analyste, membre ; `TEAM_CHANGES_BLOCK` |
+| 403 | `DENY_PERMISSION` | éditeur, analyste, membre |
+| 403 | `DENY_RESTRICTION` (`measure`) | **ajout** sous `TEAM_CHANGES_BLOCK` ; jamais la liste ni la révocation |
+| 403 | `DENY_SECURITY`, `DENY_OBJECT_STATE` | suspension totale ou compte sanctionné ; fermeture ou archivée |
 | 404 | `not_found` | étranger, événement en corbeille, désignation d'un autre événement |
 | 409 | `event_staff_not_supported` | événement d'un prestataire, après l'autorisation |
 | 409 | `event_not_editable` | désignation sur un événement annulé ou terminé |
+| 409 | `event_staff_limit_reached`, avec `limit` (entier) | ajout au-delà de `max_staff_per_event`. Même statut que `ticket_type_limit_reached` |
+
+Ordre à l'ajout : autorisation, `event_staff_not_supported`, `event_not_editable`, `membership_id`, déjà désigné (`200`, même au plafond), puis plafond. Le compte se fait sous le verrou de l'événement, sur les désignations valables : une personne partie de l'équipe n'occupe pas de place.
 
 - `CheckInInfo` ne contient ni billets émis, ni recettes, ni détenteur : `checked_in` est le seul nombre (S4 CA-4).
-- `my-check-ins/` : désignations valables, événements `PUBLISHED` ou `POSTPONED`, non terminés, vivants. Nombre de requêtes constant.
+- `my-check-ins/` : désignations valables, événements vivants, `PUBLISHED` ou `POSTPONED`, avec `ends_at` postérieur à maintenant moins `check_in_listed_hours_after`. Nombre de requêtes constant.
+- **La liste n'est pas la règle de scan.** `check_in()` et `verify_ticket()` ne lisent pas `ends_at` : un billet valide est accepté sans limite de temps après la fin. Cela ne change pas. Une fois l'événement sorti de la liste, l'adresse directe `manage/<id>/check-in/` répond encore.
+- S4 CA-13 (« un terminé » absent de la liste) se lit : terminé depuis plus longtemps que ce délai.
 - Audit `EVENT_STAFF_ASSIGNED`, `EVENT_STAFF_REVOKED` : cible = l'événement ; détails = `assignment=<uuid>; user=<uuid>`.
 - Désignation et révocation se font sous `lock_row(Event)` : deux envois simultanés donnent une ligne et un audit (S4 CA-10).
 
+**Fonctions coupées : comportement actuel, conservé** (Q-ECA-06-13). `FeatureSwitchMiddleware` ne refuse que les écritures ; toute lecture reste ouverte.
+
+| Appel | Interrupteur `ticketing` coupé | Interrupteur `events` coupé |
+|---|---|---|
+| `GET check-in/`, `GET my-check-ins/`, `GET staff/` | 200 | 200 |
+| `POST check-in/` | `403 feature_disabled`, billet non consommé | `403 feature_disabled` |
+| `POST verify/` | permis | `403 feature_disabled` |
+| `POST staff/`, `DELETE staff/…` | permis | `403 feature_disabled` (le scan l'est aussi) |
+
+`EventsSettings.ticketing_enabled` est un autre réglage : coupé, il n'arrête que les nouvelles commandes, jamais le scan.
+
 ### 4.6 Front
 
+`docs/specs/ECA-06-S4-ecrans-controle.md` fait foi pour les écrans.
+
 - `EventCheckIn.tsx` : l'accès dépend de la réponse de `GET check-in/`, plus du profil actif. Le bilan (compteur « entrées / émis ») n'est lu que si le profil actif a `event.view_internal`.
-- Fiche gérée : panneau « Équipe de contrôle » si `event.manage_staff` **et** `organizer.type === "ORGANIZATION"` (un prestataire a la capacité dans sa liste, mais la route répond 409).
-- Page neuve « Mes contrôles » et son entrée de menu (spécification d'écran à demander au designer).
+- Fiche gérée : panneau « Équipe de contrôle » si `event.manage_staff` est dans `capabilities` **ou** `restricted_capabilities`, **et** `organizer.type === "ORGANIZATION"` (un prestataire a la capacité dans sa liste, mais la route répond 409).
+- Page neuve « Mes contrôles » et son entrée de menu.
 - `lib/cache-rules.ts` : ajouter `my-check-ins` à `isTicketingPrivateRequest`, avec son test.
 
 ### 4.7 Tests et sécurité
 
 - `events/tests_staff.py` : S4 CA-1 à CA-13, plus : retrait puis réinvitation ; promotion puis retour au rôle `MEMBER` ; organisation suspendue ou en fermeture ; compte sanctionné ; révocation entre la lecture et l'écriture (substituer `authorize_check_in` au second appel) ; désignation d'un autre événement passée à `DELETE`.
+- `TEAM_CHANGES_BLOCK` : liste `200`, révocation `204`, ajout `403 DENY_RESTRICTION`. Avec une suspension totale en plus, les trois donnent `DENY_SECURITY` ; éditeur et étranger toujours refusés. Test statique : `ignore_restrictions=True` n'apparaît que dans ces deux appels d'`events`.
+- Plafond : dernier ajout permis, suivant `409` avec `limit` ; renvoi d'un membre déjà désigné `200` au plafond ; une révocation ou un départ libère une place ; réglage baissé sous le nombre actuel : personne n'est révoqué.
+- « Mes contrôles » : événement terminé dans le délai (présent), au-delà (absent), délai modifié ; scan accepté dans tous les cas.
+- `ticketing` coupé : le tableau de §4.5, et le billet reste `VALID` après le refus.
 - Recherche du nom, de l'e-mail et des montants dans **chaque** réponse servie au contrôleur.
 - `identity` : tests des deux lectures (membre retiré, compte inactif, autre organisation, nombre de requêtes).
 
@@ -325,6 +363,7 @@ MyCheckIn:       {"event": "EventBrief", "organizer": {"id": "uuid", "display_na
 | Seconde source de droit oubliée ou élargie | `authorize_check_in` seul lecteur des désignations ; test statique |
 | Droit conservé après un départ | contrôle à la lecture, `assigned_at >= joined_at` |
 | Découverte de comptes ou d'événements | 400 unique, 404 neutre |
+| Mesure d'équipe contournée | l'ajout ne reçoit jamais `ignore_restrictions` ; test statique |
 | Contrôleur qui déduit les ventes | ni `issued` ni bilan dans `CheckInInfo` ; `verify` garde son quota horaire |
 
 ---
@@ -340,7 +379,7 @@ MyCheckIn:       {"event": "EventBrief", "organizer": {"id": "uuid", "display_na
 Sans D2, S7 se livre sans émettre l'événement : l'accueil se met à jour à l'expiration de son cache (60 s).
 
 **D3 — Informations, sans action**
-> (a) `EventCard`, donc le bloc événements de l'accueil, gagne `category` (objet ou `null`). (b) `events` utilise `catalog.services.normalize_key` : merci de la garder accessible. (c) `common/tests.py` reçoit une ligne `EXPECTED_PUBLIC` pour `events/categories/`. (d) ECA-08 : `events.services.get_public_event()` refuse un événement en corbeille ; elle accepte un événement **annulé**, à refuser de ton côté. (e) `capabilities`, `restricted_capabilities` et l'aperçu d'invitation contiennent des codes `event.*`.
+> (a) `EventCard`, donc le bloc événements de l'accueil, gagne `category` (objet ou `null`). (b) `events` utilise `catalog.services.normalize_key` : merci de la garder accessible. (c) `common/tests.py` reçoit une ligne `EXPECTED_PUBLIC` pour `events/categories/`. (d) ECA-08 : `events.services.get_public_event()` refuse un événement en corbeille ; elle accepte un événement **annulé**, à refuser de ton côté. (e) `capabilities`, `restricted_capabilities` et l'aperçu d'invitation contiennent des codes `event.*`. (f) `platform_core` : S4 ajoute `GET events/manage/<id>/check-in/`, dont le chemin correspond au motif `ticketing`. Le middleware ne bloquant que les écritures, cette lecture reste ouverte, et S4 compte dessus. Merci de me prévenir avant de fermer des lectures ou d'ajouter `verify/` à ce motif : Q-ECA-06-13 n'est pas tranchée.
 
 ## 6. Tâches
 
@@ -354,7 +393,7 @@ Sans D2, S7 se livre sans émettre l'événement : l'accueil se met à jour à l
 | S1-B2 | S1b | dev-backend | D1 traité | — |
 | S7-B | Corbeille, purge | dev-backend | S1-B1 | S7-F |
 | S7-F | Actions, page Corbeille | dev-frontend | S1-F | S7-B |
-| S4-U | Écrans « Équipe de contrôle » et « Mes contrôles » | designer-ux | ce plan | S1, S7 |
+| S4-U | Écrans « Équipe de contrôle » et « Mes contrôles » : **livrés**, `docs/specs/ECA-06-S4-ecrans-controle.md` | designer-ux | ce plan | S1, S7 |
 | S4-B | Désignation, contrôle, lectures d'`identity` | dev-backend | S7-B | S4-F |
 | S4-F | Panneau, page, écran de scan | dev-frontend | S4-U, S7-F | S4-B |
 
@@ -367,8 +406,11 @@ Aucune décision ne contredit un ADR. Deux amendements courts sont à prévoir, 
 - **ADR 0006 §5 et ADR 0011 §4.2** : leurs tables sont dites figées. Y ajouter les sept capacités `event.*` et leur classement.
 - **ADR 0006 §6.4** : l'autorisation par objet vient du rôle réel. S4 ajoute une seconde source, limitée au scan d'un événement. À écrire **avant S4-B**. La table `RoleAssignment` (ADR 0010 §4.8) reste non livrée.
 
-À confirmer par le chef de projet ; les valeurs du plan s'appliquent sans réponse :
+Tranché par le chef de projet le 24/12/2026 (§4 amendé en conséquence) :
 
-1. `event.manage_staff` retirée sous `TEAM_CHANGES_BLOCK`, révocation permise (§4.4).
+1. `event.manage_staff` retirée sous `TEAM_CHANGES_BLOCK` ; liste lisible et révocation permise (§4.4).
 2. `MEMBER` non désigné : 404 au scan, au lieu de 403 (§4.3).
-3. La personne désignée n'est pas notifiée : la story ne le demande pas. « Mes contrôles » suffit en V1.
+3. La personne désignée n'est pas notifiée. « Mes contrôles » suffit en V1.
+4. Plafond de désignations et durée d'affichage après la fin : réglages d'`EventsSettings` (§4.1).
+
+Toujours ouvertes : Q-ECA-06-8 (contrôleurs extérieurs) et Q-ECA-06-13 (scan quand la vente est coupée, en fermeture ou en suspension).

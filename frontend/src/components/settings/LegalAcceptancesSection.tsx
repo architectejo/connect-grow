@@ -64,7 +64,7 @@ export function LegalAcceptancesSection() {
               })}
             </ul>
           )}
-          {!query.data.up_to_date && <LegalReacceptance status={query.data} onAccepted={() => titleRef.current?.focus({ preventScroll: true })} />}
+          {!query.data.up_to_date && <LegalReacceptance status={query.data} focusAfter={titleRef} />}
         </>
       )}
     </section>

@@ -27,18 +27,20 @@ const Page = ({ name, bare }: { name: string; bare?: boolean }) => (
     <h1>{name}</h1>
     <Link to="/">vers accueil</Link>
     <Link to="/marketplace">vers marketplace</Link>
+    <input aria-label="champ de la page" />
   </AppShell>
 );
 
+// `key` : comme dans l'application, chaque page remonte son propre AppShell
 const renderAt = (path: string) =>
   render(
     <MemoryRouter initialEntries={[path]}>
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <Routes>
-          <Route path="/" element={<Page name="accueil" bare />} />
-          <Route path="/marketplace" element={<Page name="marketplace" />} />
-          <Route path="/cgu" element={<Page name="cgu" />} />
-          <Route path="/confidentialite" element={<Page name="confidentialite" />} />
+          <Route path="/" element={<Page key="accueil" name="accueil" bare />} />
+          <Route path="/marketplace" element={<Page key="marketplace" name="marketplace" />} />
+          <Route path="/cgu" element={<Page key="cgu" name="cgu" />} />
+          <Route path="/confidentialite" element={<Page key="confidentialite" name="confidentialite" />} />
           <Route path="/settings" element={<AppShell><LegalAcceptancesSection /></AppShell>} />
         </Routes>
       </QueryClientProvider>
@@ -79,6 +81,14 @@ describe("AppShell : bandeau de réacceptation (ECA-04b)", () => {
     expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   });
 
+  it("compte à jour après un retour à une version antérieure : seul up_to_date compte, pas les versions", async () => {
+    const get = vi.spyOn(apiClient, "get").mockResolvedValue({ data: { ...outdated, up_to_date: true } });
+    renderAt("/marketplace");
+    await waitFor(() => expect(get).toHaveBeenCalledOnce());
+    await settle();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  });
+
   it("visiteur : aucune lecture, aucun bandeau", async () => {
     session.isAuthenticated = false;
     const get = vi.spyOn(apiClient, "get").mockResolvedValue({ data: outdated });
@@ -105,6 +115,30 @@ describe("AppShell : bandeau de réacceptation (ECA-04b)", () => {
     await settle();
     expect(screen.getByRole("heading", { name: "accueil" })).toBeInTheDocument();
     expect(get).toHaveBeenCalledOnce();
+
+    // Au bout de 15 minutes, le changement de page suivant relit : le bandeau n'est pas perdu pour la session
+    const later = Date.now() + 15 * 60 * 1000 + 1000;
+    vi.spyOn(Date, "now").mockImplementation(() => later);
+    get.mockResolvedValue({ data: outdated });
+    fireEvent.click(screen.getByRole("link", { name: "vers marketplace" }));
+    expect(await screen.findByRole("region", { name: "Nos textes ont changé" })).toBeInTheDocument();
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
+  it("sous 640 px : replié par défaut (titre et bouton), déplié sur demande ; complet au-delà", async () => {
+    vi.spyOn(apiClient, "get").mockResolvedValue({ data: outdated });
+    renderAt("/marketplace");
+    const toggle = await screen.findByRole("button", { name: "Lire et accepter" });
+    const details = document.getElementById(toggle.getAttribute("aria-controls")!)!;
+    expect(details).toContainElement(screen.getByRole("checkbox"));
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(toggle).toHaveClass("sm:hidden", "min-h-11");
+    expect(details).toHaveClass("hidden", "sm:block");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(details).not.toHaveClass("hidden");
+    fireEvent.click(toggle);
+    expect(details).toHaveClass("hidden");
   });
 
   it("changement de page : bandeau immédiat, sans nouvelle lecture", async () => {
@@ -133,6 +167,8 @@ describe("AppShell : bandeau de réacceptation (ECA-04b)", () => {
     await settle();
     expect(screen.getAllByRole("checkbox")).toHaveLength(1);
     expect(screen.getByRole("region", { name: "Documents acceptés" })).toContainElement(region);
+    // Dans les paramètres, la demande est toujours dépliée
+    expect(screen.queryByRole("button", { name: "Lire et accepter" })).not.toBeInTheDocument();
   });
 
   it("accord enregistré : bandeau retiré, focus replacé sur le contenu", async () => {
@@ -143,5 +179,20 @@ describe("AppShell : bandeau de réacceptation (ECA-04b)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Accepter" }));
     await waitFor(() => expect(banner()).not.toBeInTheDocument());
     expect(screen.getByRole("main")).toHaveFocus();
+  });
+
+  it("accord enregistré pendant que l'utilisateur écrit dans la page : le focus reste dans son champ", async () => {
+    let resolve!: (value: { data: MyLegalStatus }) => void;
+    vi.spyOn(apiClient, "get").mockResolvedValue({ data: outdated });
+    vi.spyOn(apiClient, "post").mockReturnValue(new Promise((done) => (resolve = done)) as never);
+    renderAt("/marketplace");
+    fireEvent.click(await screen.findByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: "Accepter" }));
+    const field = screen.getByLabelText("champ de la page");
+    field.focus();
+    await settle();
+    await act(async () => resolve({ data: upToDate }));
+    await waitFor(() => expect(banner()).not.toBeInTheDocument());
+    expect(field).toHaveFocus();
   });
 });

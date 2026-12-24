@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
@@ -13,6 +13,7 @@ const renderSection = () =>
     <MemoryRouter>
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <LegalAcceptancesSection />
+        <input aria-label="champ de la page" />
       </QueryClientProvider>
     </MemoryRouter>,
   );
@@ -56,6 +57,15 @@ describe("LegalAcceptancesSection (ECA-04)", () => {
     expect(screen.getByRole("button", { name: "Accepter" })).toBeDisabled();
   });
 
+  it("compte à jour avec une version acceptée différente de celle en vigueur : aucune demande d'accord", async () => {
+    vi.spyOn(apiClient, "get").mockResolvedValue({
+      data: { acceptances: [{ document: "cgu", version: "2027-01-v2", accepted_at: "2027-01-05T10:00:00Z" }], current, up_to_date: true },
+    });
+    renderSection();
+    expect(await screen.findByRole("link", { name: /version 2027-01-v2/ })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  });
+
   it("accepter depuis la section : la liste montre la nouvelle acceptation, la demande disparaît, focus sur le titre", async () => {
     vi.spyOn(apiClient, "get").mockResolvedValue({
       data: { acceptances: [{ document: "cgu", version: "2026-11-v0", accepted_at: "2026-11-01T10:00:00Z" }], current, up_to_date: false },
@@ -70,6 +80,21 @@ describe("LegalAcceptancesSection (ECA-04)", () => {
     await waitFor(() => expect(screen.queryByRole("checkbox")).not.toBeInTheDocument());
     expect(post).toHaveBeenCalledExactlyOnceWith("accounts/me/legal/", { accepted_terms_version: "2026-12-v1", accepted_privacy_version: "2026-12-v1" });
     expect(screen.getByRole("heading", { name: "Documents acceptés" })).toHaveFocus();
+  });
+
+  it("accord enregistré pendant une saisie ailleurs : le focus n'est pas repris", async () => {
+    let resolve!: (value: unknown) => void;
+    vi.spyOn(apiClient, "get").mockResolvedValue({ data: { acceptances: [], current, up_to_date: false } });
+    const post = vi.spyOn(apiClient, "post").mockReturnValue(new Promise((done) => (resolve = done)) as never);
+    renderSection();
+    fireEvent.click(await screen.findByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: "Accepter" }));
+    const field = screen.getByLabelText("champ de la page");
+    field.focus();
+    await waitFor(() => expect(post).toHaveBeenCalledOnce());
+    await act(async () => resolve({ data: { acceptances: [], current, up_to_date: true } }));
+    await waitFor(() => expect(screen.queryByRole("checkbox")).not.toBeInTheDocument());
+    expect(field).toHaveFocus();
   });
 
   it("aucune acceptation (compte antérieur) : message neutre et demande d'accord, pas d'annonce de nouvelle version", async () => {

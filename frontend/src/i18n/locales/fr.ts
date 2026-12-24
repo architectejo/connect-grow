@@ -2780,7 +2780,6 @@ const fr = {
       acceptedOn: "Version {{version}}, acceptée le {{date}}",
       read: "Lire",
       readAria: "Lire : {{document}}",
-      outdated: "Une nouvelle version de ces documents est en vigueur. Vous pouvez la consulter à tout moment.",
     },
   },
   legalUpdate,

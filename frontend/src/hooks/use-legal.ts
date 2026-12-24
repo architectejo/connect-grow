@@ -1,4 +1,4 @@
-import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useMutation, useQuery, useQueryClient, type Query } from "@tanstack/react-query";
 import { useLocation } from "react-router-dom";
 import apiClient from "@/api/client";
 import type { LegalAcceptanceBody, LegalDocumentVersion, LegalKind, LegalVersionHistory, LegalVersions, MyLegalStatus } from "@/api/types";
@@ -59,19 +59,25 @@ export function useLegalHistory(kind: LegalKind) {
   });
 }
 
+/** Durée pendant laquelle l'état du compte est repris tel quel, et délai avant de relire après un échec. */
+const MY_LEGAL_INTERVAL_MS = 15 * 60 * 1000;
+
 /**
  * Documents acceptés par l'utilisateur connecté.
- * Le bandeau commun lit cet état sur toutes les pages : il reste frais 15 minutes, et `retryOnMount: false`
- * évite de relancer une lecture en échec à chaque changement de page.
+ * `spaced` (bandeau commun, présent sur toutes les pages) : après un échec, un changement de page ne relance la
+ * lecture qu'au bout de 15 minutes ; elle reprend aussi au retour du réseau.
  */
-export function useMyLegal({ retryOnMount = true }: { retryOnMount?: boolean } = {}) {
+export function useMyLegal({ spaced = false }: { spaced?: boolean } = {}) {
   const { isAuthenticated } = useAuth();
+  const previous = useQueryClient().getQueryState(legalKeys.mine);
+  const waiting = spaced && previous?.status === "error" && Date.now() - previous.errorUpdatedAt < MY_LEGAL_INTERVAL_MS;
   return useQuery({
     queryKey: legalKeys.mine,
     queryFn: async () => (await apiClient.get<MyLegalStatus>("accounts/me/legal/")).data,
     enabled: isAuthenticated,
-    staleTime: 15 * 60 * 1000,
-    retryOnMount,
+    staleTime: MY_LEGAL_INTERVAL_MS,
+    retryOnMount: !waiting,
+    refetchOnMount: !waiting,
   });
 }
 
@@ -87,12 +93,13 @@ export function hidesLegalNotice(pathname: string, search: string): boolean {
 
 /**
  * État à présenter dans le bandeau commun, ou null : visiteur, chargement, lecture en échec, acceptation à jour,
- * ou écran exclu (`hidesLegalNotice`).
+ * ou écran exclu (`hidesLegalNotice`). Seul `up_to_date` fait foi : après un retour à une version antérieure déjà
+ * acceptée, `acceptances` et `current` peuvent différer alors que le compte est à jour.
  */
 export function useLegalNotice(): MyLegalStatus | null {
   const { isAuthenticated } = useAuth();
   const { pathname, search } = useLocation();
-  const { data } = useMyLegal({ retryOnMount: false });
+  const { data } = useMyLegal({ spaced: true });
   if (!isAuthenticated || data?.up_to_date !== false || hidesLegalNotice(pathname, search)) return null;
   return data;
 }
@@ -105,35 +112,45 @@ export function isOutdatedLegalVersion(error: unknown): boolean {
 }
 
 /**
- * Enregistre l'acceptation des versions en vigueur. Un seul envoi à la fois dans toute l'application, même si
- * l'utilisateur change de page pendant l'envoi : `accept` renvoie alors false sans rien envoyer.
+ * Enregistre l'acceptation des versions données. Un seul envoi à la fois dans toute l'application, même si
+ * l'utilisateur change de page pendant l'envoi. `accept` renvoie false si rien n'est à confirmer à l'écran : envoi
+ * déjà en cours, ou session fermée entre-temps.
  * Sur un refus de version, l'état et les textes sont rechargés avant que l'erreur ne remonte.
  */
 export function useAcceptLegal() {
   const queryClient = useQueryClient();
   const isSending = useIsMutating({ mutationKey: legalKeys.accept }) > 0;
+  // La déconnexion vide le cache : l'instance de la requête `mine` identifie donc la session qui a donné son accord.
+  // Une réponse tardive n'est jamais écrite dans l'état du compte connecté ensuite sur le même appareil.
+  const sessionQuery = () => queryClient.getQueryCache().find({ queryKey: legalKeys.mine });
   const { mutateAsync } = useMutation({
     mutationKey: legalKeys.accept,
     networkMode: "always", // jamais en pause puis exécutée au retour du réseau (accord donné par l'utilisateur)
-    mutationFn: async (versions: LegalVersions) => {
+    mutationFn: async ({ versions }: { versions: LegalVersions; session: Query }) => {
       const body: LegalAcceptanceBody = { accepted_terms_version: versions.cgu, accepted_privacy_version: versions.confidentialite };
       return (await apiClient.post<MyLegalStatus>("accounts/me/legal/", body)).data;
     },
-    // Une lecture en cours ne doit pas réécrire l'ancien état par-dessus la réponse
-    onMutate: () => queryClient.cancelQueries({ queryKey: legalKeys.mine }),
-    // Cache vidé entre-temps (déconnexion) : rien n'est réécrit pour le compte suivant
-    onSuccess: (status) => {
-      queryClient.setQueryData<MyLegalStatus>(legalKeys.mine, (previous) => previous && status);
+    onSuccess: async (status, { session }) => {
+      if (sessionQuery() !== session) return;
+      // Une lecture partie avant l'accord ne doit pas remettre l'ancien état
+      await queryClient.cancelQueries({ queryKey: legalKeys.mine });
+      queryClient.setQueryData<MyLegalStatus>(legalKeys.mine, status);
     },
-    onError: async (error) => {
-      if (isOutdatedLegalVersion(error)) await queryClient.invalidateQueries({ queryKey: legalKeys.all });
+    onError: async (error, { session }) => {
+      if (isOutdatedLegalVersion(error) && sessionQuery() === session) await queryClient.invalidateQueries({ queryKey: legalKeys.all });
     },
   });
 
   const accept = async (versions: LegalVersions): Promise<boolean> => {
-    if (queryClient.isMutating({ mutationKey: legalKeys.accept }) > 0) return false;
-    await mutateAsync(versions);
-    return true;
+    const session = sessionQuery();
+    if (!session || queryClient.isMutating({ mutationKey: legalKeys.accept }) > 0) return false;
+    try {
+      await mutateAsync({ versions, session });
+    } catch (error) {
+      if (sessionQuery() !== session) return false;
+      throw error;
+    }
+    return sessionQuery() === session;
   };
 
   return { accept, isSending };

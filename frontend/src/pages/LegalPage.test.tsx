@@ -91,6 +91,14 @@ describe("LegalPage : anciennes versions (ECA-04b)", () => {
     expect(screen.queryByRole("note")).not.toBeInTheDocument();
   });
 
+  it.each(["?version=", "?version=%20"])("paramètre vide (%s) : version en vigueur, sans envoyer de version vide", async (search) => {
+    const get = mockApi([CURRENT, OLD]);
+    renderPage("cgu", search);
+    expect(await screen.findByRole("heading", { level: 2, name: "1. Qui sommes-nous" })).toBeInTheDocument();
+    expect(get).toHaveBeenCalledWith("accounts/legal/cgu/");
+    expect(get.mock.calls.every(([, config]) => config === undefined)).toBe(true);
+  });
+
   it("une seule version publiée : pas de liste", async () => {
     const get = mockApi([CURRENT]);
     renderPage();

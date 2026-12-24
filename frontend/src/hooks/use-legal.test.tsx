@@ -11,6 +11,9 @@ vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ isAuthenticated: tr
 
 const versions = { cgu: "2026-12-v1", confidentialite: "2026-12-v1" };
 const upToDate: MyLegalStatus = { acceptances: [], current: versions, up_to_date: true };
+const outdated: MyLegalStatus = { ...upToDate, up_to_date: false };
+/** État du compte connecté ensuite sur le même appareil. */
+const stateB: MyLegalStatus = { acceptances: [{ document: "cgu", version: "2026-11-v0", accepted_at: "2026-11-01T10:00:00Z" }], current: versions, up_to_date: false };
 
 const setup = () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -28,6 +31,8 @@ describe("legalVersionPath", () => {
     expect(legalVersionPath("cgu", "2026-12-v1")).toBe("/cgu?version=2026-12-v1");
     expect(legalVersionPath("confidentialite", "v 1&x")).toBe("/confidentialite?version=v%201%26x");
     expect(legalVersionPath("confidentialite")).toBe("/confidentialite");
+    // Jamais de paramètre vide : le serveur répondrait 404
+    expect(legalVersionPath("cgu", "")).toBe("/cgu");
   });
 });
 
@@ -57,7 +62,8 @@ describe("isOutdatedLegalVersion", () => {
 describe("useAcceptLegal", () => {
   it("hors ligne : l'appel part et échoue tout de suite, jamais mis en attente du réseau", async () => {
     const post = vi.spyOn(apiClient, "post").mockRejectedValue({ isAxiosError: true, message: "Network Error" });
-    const { result } = setup();
+    const { client, result } = setup();
+    client.setQueryData(legalKeys.mine, outdated);
     act(() => onlineManager.setOnline(false));
     await act(async () => {
       await expect(result.current.accept(versions)).rejects.toMatchObject({ message: "Network Error" });
@@ -67,7 +73,7 @@ describe("useAcceptLegal", () => {
 
   it("cache vidé pendant l'envoi (déconnexion) : la réponse n'est pas réécrite", async () => {
     const { client, result } = setup();
-    client.setQueryData(legalKeys.mine, { ...upToDate, up_to_date: false });
+    client.setQueryData(legalKeys.mine, outdated);
     vi.spyOn(apiClient, "post").mockImplementation(async () => {
       client.clear();
       return { data: upToDate };
@@ -76,5 +82,39 @@ describe("useAcceptLegal", () => {
       await result.current.accept(versions);
     });
     expect(client.getQueryData(legalKeys.mine)).toBeUndefined();
+  });
+
+  it("un autre compte s'est connecté pendant l'envoi : son état n'est pas écrasé et accept renvoie false", async () => {
+    const { client, result } = setup();
+    client.setQueryData(legalKeys.mine, outdated);
+    vi.spyOn(apiClient, "post").mockImplementation(async () => {
+      client.clear();
+      client.setQueryData(legalKeys.mine, stateB);
+      return { data: upToDate };
+    });
+    let accepted: boolean | undefined;
+    await act(async () => {
+      accepted = await result.current.accept(versions);
+    });
+    expect(client.getQueryData(legalKeys.mine)).toEqual(stateB);
+    expect(accepted).toBe(false);
+  });
+
+  it("échec reçu après un changement de compte : accept renvoie false, sans erreur à afficher ni relecture", async () => {
+    const { client, result } = setup();
+    client.setQueryData(legalKeys.mine, outdated);
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    vi.spyOn(apiClient, "post").mockImplementation(async () => {
+      client.clear();
+      client.setQueryData(legalKeys.mine, stateB);
+      throw { isAxiosError: true, response: { status: 400, data: { accepted_terms_version: ["Version périmée."] } } };
+    });
+    let accepted: boolean | undefined;
+    await act(async () => {
+      accepted = await result.current.accept(versions);
+    });
+    expect(accepted).toBe(false);
+    expect(invalidate).not.toHaveBeenCalled();
+    expect(client.getQueryData(legalKeys.mine)).toEqual(stateB);
   });
 });

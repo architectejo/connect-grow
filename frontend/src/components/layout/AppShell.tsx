@@ -35,7 +35,7 @@ export function AppShell({ children, withFooter = true, bare = false, className 
     <>
       <ContextLostAlertHost />
       {legalNotice && (
-        <LegalReacceptance status={legalNotice} onAccepted={() => mainRef.current?.focus({ preventScroll: true })} className="mb-6" />
+        <LegalReacceptance status={legalNotice} collapsible focusAfter={mainRef} className="mb-6" />
       )}
     </>
   );

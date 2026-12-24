@@ -93,6 +93,13 @@ export function LegalReacceptance({ status, collapsible = false, focusAfter, cla
         )}
       </div>
 
+      {/* Hors de la partie repliable : un échec reste affiché et annoncé si le bandeau a été replié entre-temps */}
+      {message && (
+        <p role="alert" className="mt-2 rounded-xl border border-destructive/30 bg-destructive/10 p-3 font-medium text-destructive">
+          {message}
+        </p>
+      )}
+
       {/* Repli en CSS seulement : aucun saut au premier affichage, rien à relire quand la largeur change */}
       <div id={`${id}-details`} className={cn(collapsible && !open && "hidden sm:block")}>
         <p className="mt-1">{t(neverAccepted ? "legalUpdate.missingText" : "legalUpdate.changedText")}</p>
@@ -113,12 +120,6 @@ export function LegalReacceptance({ status, collapsible = false, focusAfter, cla
             </li>
           ))}
         </ul>
-
-        {message && (
-          <p role="alert" className="mt-1 rounded-xl border border-destructive/30 bg-destructive/10 p-3 font-medium text-destructive">
-            {message}
-          </p>
-        )}
 
         <div className="mt-1 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
           {/* Toute la ligne coche la case : cible tactile d'au moins 44 px */}

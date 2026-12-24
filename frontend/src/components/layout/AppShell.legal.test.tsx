@@ -141,6 +141,25 @@ describe("AppShell : bandeau de réacceptation (ECA-04b)", () => {
     expect(details).toHaveClass("hidden");
   });
 
+  it("bandeau replié pendant l'envoi : l'échec reste affiché et annoncé, hors de la partie repliée", async () => {
+    let reject!: (error: unknown) => void;
+    vi.spyOn(apiClient, "get").mockResolvedValue({ data: outdated });
+    vi.spyOn(apiClient, "post").mockReturnValue(new Promise((_done, fail) => (reject = fail)) as never);
+    renderAt("/marketplace");
+    const toggle = await screen.findByRole("button", { name: "Lire et accepter" });
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: "Accepter" }));
+    fireEvent.click(toggle);
+    await settle();
+    await act(async () => reject({ isAxiosError: true, message: "Network Error" }));
+    const alert = await screen.findByRole("alert");
+    const details = document.getElementById(toggle.getAttribute("aria-controls")!)!;
+    expect(details).toHaveClass("hidden");
+    expect(details).not.toContainElement(alert);
+    expect(banner()).toContainElement(alert);
+  });
+
   it("changement de page : bandeau immédiat, sans nouvelle lecture", async () => {
     const get = vi.spyOn(apiClient, "get").mockResolvedValue({ data: outdated });
     renderAt("/marketplace");

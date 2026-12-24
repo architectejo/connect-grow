@@ -10,17 +10,15 @@ import DiscoverSections from "@/components/landing/DiscoverSections";
 import FeaturesSection from "@/components/landing/FeaturesSection";
 import HowItWorksSection from "@/components/landing/HowItWorksSection";
 import SellCtaSection from "@/components/landing/SellCtaSection";
-import { usePosts, useToggleFavorite } from "@/hooks/use-marketplace";
+import { useHomeBlock } from "@/hooks/use-home";
+import { useToggleFavorite } from "@/hooks/use-marketplace";
 
 const RECOMMENDED_COUNT = 8;
 
 /** Annonces les mieux classées par le classement organique (engagement, récence, proximité). */
 const RecommendedPosts = () => {
   const { t } = useTranslation();
-  const { data: posts = [], isLoading, isError, refetch, isRefetching } = usePosts(
-    { ordering: "-visibility_score" },
-    RECOMMENDED_COUNT,
-  );
+  const { items: posts, isLoading, isError, errorMessage, refetch, isRefetching } = useHomeBlock("posts");
   const toggleFavorite = useToggleFavorite();
 
   return (
@@ -42,7 +40,7 @@ const RecommendedPosts = () => {
         {isLoading ? (
           <PostGridSkeleton count={RECOMMENDED_COUNT} />
         ) : isError ? (
-          <ErrorState onRetry={() => refetch()} isRetrying={isRefetching} />
+          <ErrorState description={errorMessage} onRetry={() => refetch()} isRetrying={isRefetching} />
         ) : posts.length === 0 ? (
           <EmptyState
             icon={ShoppingBag}

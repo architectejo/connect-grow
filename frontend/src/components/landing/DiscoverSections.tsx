@@ -7,13 +7,9 @@ import { CampaignCardItem } from "@/components/giving/CampaignCardItem";
 import { JobCard } from "@/components/jobs/JobCard";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useCampaigns } from "@/hooks/use-campaigns";
-import { useEvents } from "@/hooks/use-events";
-import { useJobOffers } from "@/hooks/use-jobs";
+import { useHomeBlock } from "@/hooks/use-home";
 
 const MAX_ITEMS = 3;
-const UPCOMING = { when: "upcoming" } as const;
-const NO_FILTER = {};
 
 interface SectionProps {
   title: string;
@@ -55,9 +51,9 @@ function HomeSection({ title, seeAllLabel, to, isLoading, isError, items }: Sect
 /** Raccourcis de l'accueil vers les événements à venir, les campagnes en cours et les emplois récents. */
 const DiscoverSections = () => {
   const { t } = useTranslation();
-  const events = useEvents(UPCOMING);
-  const campaigns = useCampaigns("active");
-  const jobs = useJobOffers(NO_FILTER);
+  const events = useHomeBlock("events");
+  const campaigns = useHomeBlock("campaigns");
+  const jobs = useHomeBlock("jobs");
 
   return (
     <>
@@ -67,7 +63,7 @@ const DiscoverSections = () => {
         to="/events"
         isLoading={events.isLoading}
         isError={events.isError}
-        items={(events.data?.events ?? []).slice(0, MAX_ITEMS).map((event) => (
+        items={events.items.slice(0, MAX_ITEMS).map((event) => (
           <li key={event.id}>
             <EventCardItem event={event} />
           </li>
@@ -79,7 +75,7 @@ const DiscoverSections = () => {
         to="/campaigns"
         isLoading={campaigns.isLoading}
         isError={campaigns.isError}
-        items={(campaigns.data?.campaigns ?? []).slice(0, MAX_ITEMS).map((campaign) => (
+        items={campaigns.items.slice(0, MAX_ITEMS).map((campaign) => (
           <li key={campaign.id}>
             <CampaignCardItem campaign={campaign} />
           </li>
@@ -91,7 +87,7 @@ const DiscoverSections = () => {
         to="/jobs"
         isLoading={jobs.isLoading}
         isError={jobs.isError}
-        items={(jobs.data?.offers ?? []).slice(0, MAX_ITEMS).map((offer) => (
+        items={jobs.items.slice(0, MAX_ITEMS).map((offer) => (
           <JobCard key={offer.id} offer={offer} />
         ))}
       />

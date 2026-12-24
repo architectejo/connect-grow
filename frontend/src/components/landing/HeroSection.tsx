@@ -3,8 +3,8 @@ import { Link, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { BadgeCheck, MessageCircleHeart, Search, ShieldCheck, Sparkles, Star } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { CommuneSelect } from "@/components/common/CommuneSelect";
-import { useCategories } from "@/hooks/use-marketplace";
+import { CommuneSelectView } from "@/components/common/CommuneSelect";
+import { useHomeBlock } from "@/hooks/use-home";
 
 const promises = [
   { icon: Star, labelKey: "landing.hero.promiseRated" },
@@ -59,7 +59,8 @@ const ReviewIllustration = () => {
 const HeroSection = () => {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { data: categories = [] } = useCategories();
+  const { items: categories } = useHomeBlock("categories");
+  const cities = useHomeBlock("cities");
   const [search, setSearch] = useState("");
   const [commune, setCommune] = useState("");
 
@@ -118,7 +119,9 @@ const HeroSection = () => {
                 enterKeyHint="search"
               />
             </label>
-            <CommuneSelect
+            <CommuneSelectView
+              cities={cities.items}
+              isLoading={cities.isLoading}
               value={commune}
               onChange={setCommune}
               placeholder={t("landing.hero.allCity")}

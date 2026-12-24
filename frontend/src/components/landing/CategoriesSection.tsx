@@ -2,13 +2,13 @@ import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ArrowRight } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useCategories } from "@/hooks/use-marketplace";
+import { useHomeBlock } from "@/hooks/use-home";
 import { categoryIcon } from "@/lib/category-icons";
 
 /** Accès direct aux catégories gérées dans le back-office. */
 const CategoriesSection = () => {
   const { t } = useTranslation();
-  const { data: categories = [], isLoading, isError } = useCategories();
+  const { items: categories, isLoading, isError } = useHomeBlock("categories");
 
   if (isError || (!isLoading && categories.length === 0)) return null;
 

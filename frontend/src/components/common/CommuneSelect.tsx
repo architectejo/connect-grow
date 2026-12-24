@@ -1,6 +1,7 @@
 import { MapPin } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from "@/components/ui/select";
+import type { City } from "@/api/types";
 import { useCities } from "@/hooks/use-marketplace";
 import { cn } from "@/lib/utils";
 
@@ -22,8 +23,22 @@ interface CommuneSelectProps {
   "aria-label"?: string;
 }
 
+interface CommuneSelectViewProps extends CommuneSelectProps {
+  /** Villes déjà chargées par l'appelant (ex. accueil : bloc `cities` de `home/`) ; aucun appel réseau ici. */
+  cities: City[];
+  isLoading: boolean;
+}
+
 /** Choix d'une commune, regroupées par ville (Kinshasa et ses 24 communes au lancement). */
-export function CommuneSelect({
+export function CommuneSelect(props: CommuneSelectProps) {
+  const { data = [], isLoading } = useCities();
+  return <CommuneSelectView {...props} cities={data} isLoading={isLoading} />;
+}
+
+/** Version sans requête : les villes sont fournies par l'appelant. */
+export function CommuneSelectView({
+  cities: allCities,
+  isLoading,
   value,
   onChange,
   placeholder: placeholderProp,
@@ -33,10 +48,9 @@ export function CommuneSelect({
   invalid,
   cityId,
   "aria-label": ariaLabel,
-}: CommuneSelectProps) {
+}: CommuneSelectViewProps) {
   const { t } = useTranslation();
   const placeholder = placeholderProp ?? t("common.allCommunes");
-  const { data: allCities = [], isLoading } = useCities();
   const cities = cityId ? allCities.filter((city) => city.id === cityId) : allCities;
 
   return (

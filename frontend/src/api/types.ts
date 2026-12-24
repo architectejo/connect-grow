@@ -193,6 +193,8 @@ export interface Paginated<T> {
 }
 
 export interface PostFilters {
+    /** Taille de page demandée au serveur (accueil connecté : 8 offres au lieu de la liste entière). */
+    page_size?: number;
     search?: string;
     category?: string;
     city?: string;
@@ -2075,4 +2077,28 @@ export interface LegalVersionHistory {
 export interface LegalAcceptanceBody {
   accepted_terms_version: string;
   accepted_privacy_version: string;
+}
+
+// --- Accueil agrégé : GET /api/v1/home/ (PERF-1b) ---
+
+export type HomeBlockName = "categories" | "cities" | "posts" | "events" | "campaigns" | "jobs";
+
+export interface HomeBlock<T> {
+    status: "ok" | "error";
+    count: number;
+    results: T[];
+    /** `block_unavailable` quand le bloc a échoué ; les autres blocs restent valides. */
+    code?: string;
+}
+
+export interface HomeResponse {
+    generated_at: string;
+    blocks: {
+        categories?: HomeBlock<Category>;
+        cities?: HomeBlock<City>;
+        posts?: HomeBlock<Post>;
+        events?: HomeBlock<EventCard>;
+        campaigns?: HomeBlock<CampaignCard>;
+        jobs?: HomeBlock<JobOfferCard>;
+    };
 }

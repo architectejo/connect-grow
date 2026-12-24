@@ -3,6 +3,7 @@
 import events from "./fr-events";
 import { geo } from "./fr-geo";
 import { campaigns, giving, subscriptions } from "./fr-giving";
+import { legalUpdate, legalVersions } from "./fr-legal";
 import { nameChange } from "./fr-name-change";
 import { pushSettings } from "./fr-push";
 import { backoffice } from "./fr-backoffice";
@@ -2782,6 +2783,8 @@ const fr = {
       outdated: "Une nouvelle version de ces documents est en vigueur. Vous pouvez la consulter à tout moment.",
     },
   },
+  legalUpdate,
+  legalVersions,
   markdown: {
     tableRegion: "Tableau, faites défiler horizontalement pour tout voir",
   },

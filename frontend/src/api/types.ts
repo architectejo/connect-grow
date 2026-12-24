@@ -2055,3 +2055,24 @@ export interface MyLegalStatus {
   current: LegalVersions;
   up_to_date: boolean;
 }
+
+// --- Réacceptation et anciennes versions des textes légaux (ECA-04b) ---
+
+/** `GET accounts/legal/<kind>/?version=<v>` : `is_current` vaut false pour une version archivée (404 si la version est inconnue). */
+export interface LegalDocumentVersion extends LegalDocument {
+  /** Absent d'une lecture sans `?version=` sur un serveur antérieur : le document est alors celui en vigueur. */
+  is_current?: boolean;
+}
+
+/** `GET accounts/legal/<kind>/versions/` (public) : de la plus récente à la plus ancienne. */
+export interface LegalVersionHistory {
+  kind: LegalKind;
+  current: string;
+  versions: string[];
+}
+
+/** Corps de `POST accounts/me/legal/` : versions prises dans `MyLegalStatus.current`. Réponse : `MyLegalStatus`. */
+export interface LegalAcceptanceBody {
+  accepted_terms_version: string;
+  accepted_privacy_version: string;
+}

@@ -23,7 +23,8 @@ from .testing import LEGAL_ACCEPTANCE_PAYLOAD
 REGISTER = '/api/v1/accounts/register/'
 LEGAL = '/api/v1/accounts/legal/'
 MY_LEGAL = '/api/v1/accounts/me/legal/'
-VERSION = '2026-12-v1'
+# Versions en vigueur, par document : elles évoluent séparément.
+TERMS, PRIVACY = LEGAL_TEXT_VERSIONS['cgu'], LEGAL_TEXT_VERSIONS['confidentialite']
 
 
 class LegalTextsApiTests(TestCase):
@@ -34,7 +35,7 @@ class LegalTextsApiTests(TestCase):
     def test_versions_are_public(self):
         response = self.client.get(LEGAL)
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json(), {'cgu': VERSION, 'confidentialite': VERSION})
+        self.assertEqual(response.json(), {'cgu': TERMS, 'confidentialite': PRIVACY})
 
     def test_each_text_is_served_raw_with_its_version(self):
         for kind, title in (('cgu', "Conditions générales d'utilisation"), ('confidentialite', 'Politique de confidentialité')):
@@ -42,7 +43,7 @@ class LegalTextsApiTests(TestCase):
             self.assertEqual(response.status_code, 200, kind)
             body = response.json()
             self.assertEqual(set(body), {'kind', 'version', 'body', 'is_current'})
-            self.assertEqual((body['kind'], body['version'], body['is_current']), (kind, VERSION, True))
+            self.assertEqual((body['kind'], body['version'], body['is_current']), (kind, LEGAL_TEXT_VERSIONS[kind], True))
             self.assertTrue(body['body'].startswith(f'# {title}'), kind)
 
     def test_unknown_kind_is_404(self):
@@ -80,7 +81,7 @@ class LegalArchiveRegistryTests(SimpleTestCase):
     def test_registry_and_files_match(self):
         self.assertEqual(set(legal.LEGAL_TEXT_ARCHIVES), set(legal.LEGAL_TEXT_FILES))
         max_length = LegalAcceptance._meta.get_field('version').max_length
-        registered = []
+        registered, published = [], set()
         for kind, archives in legal.LEGAL_TEXT_ARCHIVES.items():
             versions = [LEGAL_TEXT_VERSIONS[kind], *(version for version, _ in archives)]
             # Du plus récent au plus ancien, sans doublon ; la version en vigueur n'est pas aussi archivée.
@@ -91,9 +92,28 @@ class LegalArchiveRegistryTests(SimpleTestCase):
                 self.assertEqual(path.parent, legal.LEGAL_ARCHIVE_DIR, path.name)
                 self.assertIn(f'Version {version}', path.read_text(encoding='utf-8').splitlines()[2], path.name)
                 registered.append(path.name)
+            # Un texte publié ne change pas : des comptes ont accepté exactement celui-ci.
+            for version, path in [(LEGAL_TEXT_VERSIONS[kind], legal.LEGAL_TEXT_FILES[kind]), *archives]:
+                published.add((kind, version))
+                self.assertEqual(
+                    legal.LEGAL_TEXT_FINGERPRINTS.get((kind, version)), legal.text_fingerprint(path),
+                    f"{path.name} : le texte publié sous la version {version} a changé, ou son empreinte manque. "
+                    "Publiez une nouvelle version (marche à suivre en tête de legal.py).",
+                )
+        self.assertEqual(set(legal.LEGAL_TEXT_FINGERPRINTS), published)
         # Aucun fichier oublié dans le dossier, aucun fichier partagé par deux versions.
         on_disk = sorted(path.name for path in legal.LEGAL_ARCHIVE_DIR.iterdir() if path.name != '.gitkeep')
         self.assertEqual(sorted(registered), on_disk)
+
+    def test_fingerprint_ignores_line_endings_and_nothing_else(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'texte.md'
+            fingerprints = []
+            for content in (b'# Titre\n\nUn mot.\n', b'# Titre\r\n\r\nUn mot.\r\n', b'# Titre\n\nUn mot !\n'):
+                path.write_bytes(content)
+                fingerprints.append(legal.text_fingerprint(path))
+        self.assertEqual(fingerprints[0], fingerprints[1])
+        self.assertNotEqual(fingerprints[0], fingerprints[2])
 
 
 class LegalOldVersionsApiTests(TestCase):
@@ -111,7 +131,7 @@ class LegalOldVersionsApiTests(TestCase):
             path = Path(folder.name) / f'cgu-{version}.md'
             path.write_text(f'# Anciennes CGU\n\nVersion {version}\n', encoding='utf-8')
             archives.append((version, path))
-        patcher = mock.patch.dict(legal.LEGAL_TEXT_ARCHIVES, {'cgu': tuple(archives)})
+        patcher = mock.patch.dict(legal.LEGAL_TEXT_ARCHIVES, {'cgu': tuple(archives), 'confidentialite': ()})
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -119,12 +139,12 @@ class LegalOldVersionsApiTests(TestCase):
         response = self.client.get(f'{LEGAL}cgu/versions/')
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {
-            'kind': 'cgu', 'current': VERSION, 'versions': [VERSION, self.OLDER, self.OLDEST],
+            'kind': 'cgu', 'current': TERMS, 'versions': [TERMS, self.OLDER, self.OLDEST],
         })
 
     def test_document_without_archive_lists_only_the_version_in_force(self):
         self.assertEqual(self.client.get(f'{LEGAL}confidentialite/versions/').json(), {
-            'kind': 'confidentialite', 'current': VERSION, 'versions': [VERSION],
+            'kind': 'confidentialite', 'current': PRIVACY, 'versions': [PRIVACY],
         })
 
     def test_an_old_version_is_served_and_marked_as_not_current(self):
@@ -137,8 +157,8 @@ class LegalOldVersionsApiTests(TestCase):
 
     def test_the_version_in_force_is_the_default(self):
         default = self.client.get(f'{LEGAL}cgu/').json()
-        self.assertEqual((default['version'], default['is_current']), (VERSION, True))
-        self.assertEqual(self.client.get(f'{LEGAL}cgu/', {'version': VERSION}).json(), default)
+        self.assertEqual((default['version'], default['is_current']), (TERMS, True))
+        self.assertEqual(self.client.get(f'{LEGAL}cgu/', {'version': TERMS}).json(), default)
 
     def test_unknown_version_is_404(self):
         for version in ('', '2025-01-v1', '2026-01-V1', f'cgu-{self.OLDEST}.md', '../cgu.md', 'archive/.gitkeep'):
@@ -168,17 +188,17 @@ class RegistrationLegalAcceptanceTests(TestCase):
         self.assertFalse(LegalAcceptance.objects.exists())
 
     def test_outdated_or_blank_version_is_refused(self):
-        response = self.register(accepted_terms_version='2025-01-v1', accepted_privacy_version=VERSION)
+        response = self.register(accepted_terms_version='2025-01-v1', accepted_privacy_version=PRIVACY)
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json(), {'accepted_terms_version': [TERMS_NOT_ACCEPTED]})
-        response = self.register(accepted_terms_version=VERSION, accepted_privacy_version='')
+        response = self.register(accepted_terms_version=TERMS, accepted_privacy_version='')
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json(), {'accepted_privacy_version': [PRIVACY_NOT_ACCEPTED]})
         self.assertFalse(User.objects.exists())
         self.assertFalse(LegalAcceptance.objects.exists())
 
     def test_null_version_is_a_clean_400(self):
-        response = self.register(accepted_terms_version=None, accepted_privacy_version=VERSION)
+        response = self.register(accepted_terms_version=None, accepted_privacy_version=PRIVACY)
         self.assertEqual(response.status_code, 400)
         self.assertEqual(list(response.json()), ['accepted_terms_version'])
         self.assertFalse(User.objects.exists())
@@ -214,15 +234,15 @@ class RegistrationLegalAcceptanceTests(TestCase):
         user = User.objects.get(email='nouvelle@example.com')
         rows = {a.document: a for a in user.legal_acceptances.all()}
         self.assertEqual(set(rows), {'cgu', 'confidentialite'})
-        for row in rows.values():
-            self.assertEqual((row.version, row.source), (VERSION, 'register'))
+        for document, row in rows.items():
+            self.assertEqual((row.version, row.source), (LEGAL_TEXT_VERSIONS[document], 'register'))
             self.assertTrue(before <= row.accepted_at <= timezone.now())
 
     def test_patch_me_ignores_the_acceptance_fields(self):
         user = User.objects.create_user(email='moi@example.com', password='x', full_name='Moi')
         self.client.force_authenticate(user)
         response = self.client.patch('/api/v1/accounts/me/', {
-            'full_name': 'Moi Renommé', 'accepted_terms_version': 'autre', 'accepted_privacy_version': VERSION,
+            'full_name': 'Moi Renommé', 'accepted_terms_version': 'autre', 'accepted_privacy_version': PRIVACY,
         }, format='json')
         self.assertEqual(response.status_code, 200, response.content)
         self.assertEqual(response.json()['full_name'], 'Moi Renommé')
@@ -243,7 +263,7 @@ class MyLegalAcceptancesTests(TestCase):
         response = self.client.get(MY_LEGAL)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json(), {
-            'acceptances': [], 'current': {'cgu': VERSION, 'confidentialite': VERSION}, 'up_to_date': False,
+            'acceptances': [], 'current': {'cgu': TERMS, 'confidentialite': PRIVACY}, 'up_to_date': False,
         })
 
     def test_registered_account_is_up_to_date_and_only_the_latest_acceptance_is_listed(self):
@@ -254,11 +274,11 @@ class MyLegalAcceptancesTests(TestCase):
         body = self.client.get(MY_LEGAL).json()
         self.assertTrue(body['up_to_date'])
         self.assertEqual([(a['document'], a['version']) for a in body['acceptances']],
-                         [('cgu', VERSION), ('confidentialite', VERSION)])
+                         [('cgu', TERMS), ('confidentialite', PRIVACY)])
         self.assertTrue(all(a['accepted_at'] for a in body['acceptances']))
 
     def test_outdated_acceptance_is_not_up_to_date(self):
-        LegalAcceptance.objects.create(user=self.user, document='cgu', version=VERSION)
+        LegalAcceptance.objects.create(user=self.user, document='cgu', version=TERMS)
         LegalAcceptance.objects.create(user=self.user, document='confidentialite', version='2026-01-v1')
         self.client.force_authenticate(self.user)
         body = self.client.get(MY_LEGAL).json()
@@ -305,10 +325,10 @@ class ReacceptanceTests(TestCase):
         self.assertEqual(response.json(), self.client.get(MY_LEGAL).json())
         self.assertTrue(response.json()['up_to_date'])
         self.assertEqual([(a['document'], a['version']) for a in response.json()['acceptances']],
-                         [('cgu', VERSION), ('confidentialite', VERSION)])
+                         [('cgu', TERMS), ('confidentialite', PRIVACY)])
         self.assertEqual(self.user.legal_acceptances.filter(version='2026-01-v1').count(), 2)  # historique conservé
         rows = self.user.legal_acceptances.filter(source='reaccept')
-        self.assertEqual({(row.document, row.version) for row in rows}, {('cgu', VERSION), ('confidentialite', VERSION)})
+        self.assertEqual({(row.document, row.version) for row in rows}, {('cgu', TERMS), ('confidentialite', PRIVACY)})
         self.assertTrue(all(before <= row.accepted_at <= timezone.now() for row in rows))
 
     def test_repeated_submission_adds_nothing(self):
@@ -319,7 +339,7 @@ class ReacceptanceTests(TestCase):
         self.assertEqual(LegalAcceptance.objects.count(), 2)
 
     def test_only_the_missing_document_is_recorded(self):
-        kept = self.accept_old('cgu', VERSION)
+        kept = self.accept_old('cgu', TERMS)
         self.assertEqual(self.post(**LEGAL_ACCEPTANCE_PAYLOAD).status_code, 200)
         self.assertEqual(self.user.legal_acceptances.get(document='cgu').pk, kept.pk)
         self.assertEqual(self.user.legal_acceptances.get(document='confidentialite').source, 'reaccept')
@@ -330,12 +350,21 @@ class ReacceptanceTests(TestCase):
         with CaptureQueriesContext(connection) as queries:
             legal.reaccept(self.user, legal.current_versions())
         statements = [query['sql'] for query in queries if 'SAVEPOINT' not in query['sql']]
-        self.assertTrue(statements[0].startswith('UPDATE "identity_user"'), statements[0])
+        user_table = connection.ops.quote_name(User._meta.db_table)
+        self.assertTrue(statements[0].startswith(f'UPDATE {user_table}'), statements[0])
         self.assertTrue(statements[1].startswith('SELECT') and 'identity_legalacceptance' in statements[1], statements[1])
         self.assertEqual(User.objects.get(pk=self.user.pk).updated_at, updated_at)
 
+    def test_account_deleted_meanwhile_is_a_clean_401(self):
+        """Compte supprimé entre l'authentification et le verrou : 401, comme pour tout jeton d'un compte disparu."""
+        User.objects.filter(pk=self.user.pk).delete()
+        response = self.post(**LEGAL_ACCEPTANCE_PAYLOAD)
+        self.assertEqual(response.status_code, 401, response.content)
+        self.assertEqual(response.json(), {'detail': "Ce compte n'existe plus.", 'code': 'user_not_found'})
+        self.assertFalse(LegalAcceptance.objects.exists())
+
     def test_missing_or_outdated_version_is_refused_without_any_write(self):
-        terms, privacy = {'accepted_terms_version': VERSION}, {'accepted_privacy_version': VERSION}
+        terms, privacy = {'accepted_terms_version': TERMS}, {'accepted_privacy_version': PRIVACY}
         cases = (
             ({}, {'accepted_terms_version': [TERMS_NOT_ACCEPTED], 'accepted_privacy_version': [PRIVACY_NOT_ACCEPTED]}),
             (terms, {'accepted_privacy_version': [PRIVACY_NOT_ACCEPTED]}),
@@ -358,18 +387,21 @@ class ReacceptanceTests(TestCase):
         self.assertFalse(LegalAcceptance.objects.exists())
 
     def test_new_version_published_after_registration(self):
-        self.accept_old('cgu', VERSION)
-        self.accept_old('confidentialite', VERSION)
+        self.accept_old('cgu', TERMS)
+        self.accept_old('confidentialite', PRIVACY)
         self.assertTrue(self.client.get(MY_LEGAL).json()['up_to_date'])
         with mock.patch.dict(LEGAL_TEXT_VERSIONS, {'cgu': '2027-06-v2'}):
             self.assertFalse(self.client.get(MY_LEGAL).json()['up_to_date'])
             self.assertEqual(self.post(**LEGAL_ACCEPTANCE_PAYLOAD).json(), {'accepted_terms_version': [TERMS_NOT_ACCEPTED]})
-            response = self.post(accepted_terms_version='2027-06-v2', accepted_privacy_version=VERSION)
+            response = self.post(accepted_terms_version='2027-06-v2', accepted_privacy_version=PRIVACY)
             self.assertEqual(response.status_code, 200, response.content)
             self.assertTrue(response.json()['up_to_date'])
             self.assertEqual(self.user.legal_acceptances.count(), 3)
-        # Retour à une version déjà acceptée : jamais redemandée, donc jamais bloquée « non à jour ».
-        self.assertTrue(self.post(**LEGAL_ACCEPTANCE_PAYLOAD).json()['up_to_date'])
+        # Retour à une version déjà acceptée : jamais redemandée, donc jamais bloquée « non à jour », même si la dernière
+        # acceptation porte une autre version que celle en vigueur.
+        body = self.post(**LEGAL_ACCEPTANCE_PAYLOAD).json()
+        self.assertTrue(body['up_to_date'])
+        self.assertEqual((body['acceptances'][0]['version'], body['current']['cgu']), ('2027-06-v2', TERMS))
         self.assertEqual(self.user.legal_acceptances.count(), 3)
 
     def test_only_the_connected_account_is_concerned(self):

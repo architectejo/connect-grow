@@ -109,7 +109,8 @@ class RegisterIpThrottle(IpThrottle):
 
 
 class ProfileWriteThrottle(UserWriteThrottle):
-    """Écritures du profil (PATCH /me/) : par utilisateur et par IP."""
+    """Écritures du profil (`PATCH me/`) et réacceptation des textes légaux (`POST me/legal/`) : quota commun, par
+    utilisateur. Le profil est aussi limité par IP (`ProfileWriteIpThrottle`), pas la réacceptation."""
 
     scope = 'profile_write'
 

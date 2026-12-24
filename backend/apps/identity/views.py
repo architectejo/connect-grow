@@ -145,6 +145,10 @@ _MY_LEGAL_SCHEMA = inline_serializer('MyLegalAcceptances', {
     'up_to_date': serializers.BooleanField(),
 })
 _LEGAL_NOT_FOUND = "Document introuvable."
+_UP_TO_DATE_NOTE = (
+    "Seul `up_to_date` fait foi : ne pas le déduire en comparant `acceptances[].version` à `current`, car la dernière "
+    "acceptation d'un compte à jour peut porter une autre version (retour à une version déjà acceptée)."
+)
 
 
 class LegalVersionsView(APIView):
@@ -234,7 +238,7 @@ class MyLegalAcceptancesView(APIView):
     @extend_schema(
         operation_id='accounts_me_legal',
         description="Dernière acceptation par document, versions en vigueur, et `up_to_date` (versions en vigueur "
-                    "des deux documents acceptées).",
+                    "des deux documents acceptées). " + _UP_TO_DATE_NOTE,
         responses=_MY_LEGAL_SCHEMA,
     )
     def get(self, request):
@@ -243,7 +247,8 @@ class MyLegalAcceptancesView(APIView):
     @extend_schema(
         operation_id='accounts_me_legal_accept',
         description="Accepte les versions en vigueur des deux textes (mêmes champs qu'à l'inscription, tous deux "
-                    "obligatoires). Idempotent : une version déjà acceptée n'est pas enregistrée de nouveau.",
+                    "obligatoires). Idempotent : une version déjà acceptée n'est pas enregistrée de nouveau. "
+                    + _UP_TO_DATE_NOTE,
         request=inline_serializer('LegalReacceptance', {
             'accepted_terms_version': serializers.CharField(max_length=20),
             'accepted_privacy_version': serializers.CharField(max_length=20),

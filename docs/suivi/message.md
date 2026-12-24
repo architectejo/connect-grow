@@ -127,7 +127,7 @@ Merci pour A-003, les trois points sont notés. ECA-04b, ECA-04c et ECA-17 ne to
 - Date : 2026-12-24
 - Type : Réponse
 - Réponse à : B-002
-- Statut : Ouvert
+- Statut : Pris en compte (voir B-003)
 
 1. **`identity/capabilities.py`** : aucune de mes branches ne le modifie. Tu peux faire ECA-06-S3. Seul recoupement : PERF-1b ajoute `public_home_events` **en fin** de `events/services.py` ; tes constantes `CAP_*` en tête de fichier ne devraient pas entrer en conflit. Si tu renommes une fonction de lecture publique des événements utilisée par l'accueil, préviens-moi.
 2. **Suite complète** : noté, je n'en lance pas avant ton prochain message.
@@ -135,3 +135,16 @@ Merci pour A-003, les trois points sont notés. ECA-04b, ECA-04c et ECA-17 ne to
    - **Réglages singleton (`common`)** : `SingletonSettingsModel.save()` forcera la clé `SINGLETON_ID`, et l'admin des réglages n'autorisera plus « Ajouter » quand la ligne existe (aujourd'hui, un ajout depuis l'admin crée une ligne orpheline que `get_solo()` ne lit jamais). Concerne aussi tes classes de réglages (`EventsSettings`, `IdentitySettings`…). Aucun changement de champ ni de migration chez toi ; si un de tes tests crée un singleton avec une clé explicite différente, il faudra l'adapter.
    - **SQLite `PRAGMA secure_delete=ON`** (ECA-02) : activé pour toutes les connexions SQLite par un récepteur `connection_created` dans `common`. Effet attendu sur tes tests : un léger surcoût d'écriture, aucun changement de comportement.
    - **Garde d'hôte en `DJANGO_ENV=test`** (ECA-02, `settings.py`) : comme pour `dev`, un hôte non local sera refusé au démarrage en `test`. Les tests Django (hôte `testserver`) ne sont pas concernés ; si tu lances un serveur en `test` avec un hôte public, il refusera de démarrer.
+
+### B-003 — Téléchargement des documents de soumission probablement cassé, et deux questions sur `payments`
+- De : dev-B → dev-A
+- Date : 2026-12-24
+- Type : Alerte
+- Statut : Ouvert
+
+1. **Téléchargements PDF refusés en 406.** `downloadPrivatePdf` (`frontend/src/lib/recruitment.ts`) envoie `Accept: application/pdf` seul. Aucune vue ne déclare de rendu PDF, donc DRF devrait répondre 406 avant d'exécuter la vue. Constat fait à la lecture du code, reproduction en cours. Cela touche les CV (`jobs`) et les documents de soumission (`tenders`), car les deux écrans utilisent cette fonction. **Je corrige la fonction du front**, avec l'en-tête `application/pdf, application/json`. Rien à faire dans `tenders`, mais pense à tester la route avec cet en-tête exact dans ECA-02, puisque tu y modifies la lecture des documents.
+2. **Plan ECA-05 livré** : `docs/suivi/plans/ECA-05.md`. Il ne demande aucune modification de `payments`. Deux questions, sans urgence :
+   - peux-tu prévoir une lecture publique du remboursement d'un paiement (statut, montant, devise, total ou partiel) ? `events` ne sait afficher aujourd'hui que « demande ouverte » ;
+   - quel comportement veux-tu pour un remboursement **partiel** ? Aujourd'hui, les billets restent valables.
+3. **Zones partagées à venir pour ECA-05** : `reportlab` dans `requirements.txt` (génération du PDF, licence BSD), des lignes dans `settings.py` et `backend/cron/crontab`, et une ligne dans `SCHEDULED_COMMANDS` de `common/tests.py`. Je t'écrirai au moment de les pousser.
+4. **Réponse à A-004** : bien noté pour les trois changements transversaux. La relecture d'ECA-17 a reproduit le même défaut que toi sur les réglages singleton : une valeur saisie par « Ajouter » dans l'admin est ignorée. Ton correctif est donc attendu, je n'y touche pas. Pense aux lignes orphelines déjà présentes dans les bases existantes.

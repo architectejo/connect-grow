@@ -169,6 +169,19 @@ class IpThrottleScopeTests(TestCase):
                                  format='json', REMOTE_ADDR='10.6.0.1')
         self.assertEqual(again.status_code, 200)
 
+    def test_refresh_of_a_deleted_account_is_refused_like_an_invalid_token(self):
+        user = User.objects.create_user(email='parti@example.com', password=PASSWORD, full_name='Parti')
+        tokens = APIClient().post('/api/v1/accounts/login/', {'email': 'parti@example.com', 'password': PASSWORD},
+                                  format='json').json()
+        user.delete()
+        gone, invalid = (
+            APIClient().post('/api/v1/accounts/token/refresh/', {'refresh': token}, format='json')
+            for token in (tokens['refresh'], 'invalide')
+        )
+        self.assertEqual((gone.status_code, invalid.status_code), (401, 401), gone.content)
+        self.assertEqual(gone.json()['code'], invalid.json()['code'])
+        self.assertNotIn('access', gone.json())
+
     def test_anonymous_browsing_ceiling_is_high_enough_for_shared_ips(self):
         rates = settings.REST_FRAMEWORK['DEFAULT_THROTTLE_RATES']
         self.assertGreaterEqual(int(rates['anon'].split('/')[0]), 1000)

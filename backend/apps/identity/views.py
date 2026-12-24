@@ -8,7 +8,7 @@ from rest_framework import generics, permissions, serializers, status
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.exceptions import InvalidToken, TokenError
 from rest_framework_simplejwt.settings import api_settings
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
@@ -107,6 +107,14 @@ class RefreshView(TokenRefreshView):
 
     permission_classes = [permissions.AllowAny]
     throttle_classes = [RefreshIpThrottle]
+
+    def post(self, request, *args, **kwargs):
+        try:
+            return super().post(request, *args, **kwargs)
+        except User.DoesNotExist:
+            # Compte supprimé alors que son jeton est encore signé et valide : simplejwt laisse passer l'exception (500).
+            # Même réponse que pour un jeton invalide.
+            raise InvalidToken()
 
 
 class RegisterView(generics.CreateAPIView):

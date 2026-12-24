@@ -14,7 +14,7 @@
 - **Ordre des contrôles d'une route d'organisation (remplace L1-01 §0) :**
   1. non-membre ou organisation inexistante ou `ERASED` : `403 DENY_RELATION` ;
   2. suspension totale (`FULL_SUSPENSION` active) : `403 DENY_SECURITY`, sauf capacités `org.leave`, `org.view_restrictions`, `org.archive` ;
-  3. cycle de vie `CLOSING` : `403 DENY_OBJECT_STATE`, sauf `org.view_internal`, `org.leave`, `org.archive`, `org.view_restrictions`, `offer.view_internal`, `stats.view` ; `ARCHIVED` : `403 DENY_OBJECT_STATE`, sauf `org.leave`, `org.view_restrictions` ;
+  3. cycle de vie `CLOSING` : `403 DENY_OBJECT_STATE`, sauf `org.view_internal`, `org.leave`, `org.archive`, `org.view_restrictions`, `offer.view_internal`, `event.view_internal` (ADR 0011 §18), `stats.view` ; `ARCHIVED` : `403 DENY_OBJECT_STATE`, sauf `org.leave`, `org.view_restrictions` ;
   4. compte désactivé ou restreint : `403 DENY_SECURITY` (sauf `org.leave`) ;
   5. capacité du rôle ou périmètre : `403 DENY_PERMISSION` ;
   6. **restriction ciblée** : `403 DENY_RESTRICTION` ;

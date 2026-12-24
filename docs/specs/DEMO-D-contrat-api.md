@@ -16,14 +16,14 @@ Préfixe : `/api/v1/events/`. Dates ISO 8601 avec décalage. Montants en chaîne
 | Contrôler les entrées, vérifier un billet | mêmes rôles | `event.check_in` |
 | Lire mes événements, le bilan | membres sauf `MEMBER` ; recettes : propriétaire, administrateur, prestataire | `event.view_internal` |
 
-Le front lit ces codes dans les listes `capabilities` et `restricted_capabilities` du contexte (`accounts/contexts/`, `organizations/<id>/internal/`). Ils remplacent, pour les événements seulement, les codes `offer.*` empruntés jusqu'ici (ECA-06-S3) ; `offer.*` reste servi pour les annonces. Aucun plan payant n'ouvre ni ne ferme une capacité (règle 2).
+Le front lit ces codes dans les listes `capabilities` et `restricted_capabilities` de `accounts/contexts/`, seule source des capacités exerçables. Dans `organizations/<id>/internal/`, `capabilities` est la liste brute du rôle : retirer `restricted_capabilities` avant d'afficher une action. Ils remplacent, pour les événements seulement, les codes `offer.*` empruntés jusqu'ici (ECA-06-S3) ; `offer.*` reste servi pour les annonces. Aucun plan payant n'ouvre ni ne ferme une capacité (règle 2).
 
 État de l'organisation :
 - publication bloquée : `event.publish` et `event.edit` sont retirées (`403 DENY_RESTRICTION`, avec `measure`) ; lire, annuler, contrôler et vérifier restent permis ;
 - fermeture en cours : seules la fiche gérée et le bilan restent lisibles ; toute autre action, liste `GET manage/` comprise, reçoit `403 DENY_OBJECT_STATE` ;
 - archivée : `403 DENY_OBJECT_STATE` partout ; suspension totale : `403 DENY_SECURITY` partout.
 
-Un tiers qui vise un événement par une route `manage/<id>/` reçoit `404` ; `GET` et `POST manage/` avec l'`X-Context` d'une organisation dont il n'est pas membre : `403 DENY_RELATION`. Un rôle insuffisant reçoit `403 DENY_PERMISSION`. L'état de l'organisation est contrôlé avant le rôle.
+Un tiers qui vise un événement par une route `manage/<id>/` reçoit `404` ; `GET` et `POST manage/` avec l'`X-Context` d'une organisation dont il n'est pas membre : `403 DENY_RELATION`. Un rôle insuffisant reçoit `403 DENY_PERMISSION`. Suspension, fermeture et archivage sont contrôlés avant le rôle ; la publication bloquée, après.
 
 ## 2. Statuts (indépendants, règle 8)
 
@@ -205,11 +205,11 @@ Erreurs : `403 organizer_context_required` (contexte personnel) ; `409` `organiz
 | `cancelled` | billet annulé |
 | `not_recognized` | falsifié, illisible, inconnu ou d'un autre événement ; aucun autre champ, réponse unique |
 
-Aucune donnée sur le détenteur. `429` avec `Retry-After` au-delà du réglage `verify_per_hour_per_account` (600 par compte et par heure par défaut).
+Aucune donnée sur le détenteur. `429` (code `throttled`) avec `Retry-After`, arrondi à la minute supérieure, au-delà du réglage `verify_per_hour_per_account` (600 par compte et par heure par défaut).
 
 ## 8. Réglages (back-office)
 
-`EventsSettings` : `ticketing_enabled`, `reservation_minutes` (15), `max_tickets_per_order` (10), `default_max_per_order` (5), `max_pending_orders` (3), `max_ticket_types` (10). La vente payante exige aussi l'interrupteur `ticket` de `payments` (éteint par défaut, allumé par `seed_demo`) et un fournisseur capable de reverser directement au bénéficiaire (seul le faux fournisseur le simule aujourd'hui).
+`EventsSettings` : `ticketing_enabled`, `reservation_minutes` (15), `max_tickets_per_order` (10), `default_max_per_order` (5), `max_pending_orders` (3), `max_ticket_types` (10), `check_in_opens_hours_before` (12, de 1 à 72), `verify_per_hour_per_account` (600). La vente payante exige aussi l'interrupteur `ticket` de `payments` (éteint par défaut, allumé par `seed_demo`) et un fournisseur capable de reverser directement au bénéficiaire (seul le faux fournisseur le simule aujourd'hui).
 
 ## 9. Hors périmètre de cette démo
 

@@ -28,7 +28,7 @@ from .tests_organizations import ADMIN, ANALYST, EDITOR, OWNER, TeamTestBase, ma
 
 ORGS = '/api/v1/accounts/organizations/'
 
-# Table de l'ADR 0011 §4.2 recopiée telle quelle : capacités retirées aux MEMBRES par chaque mesure ciblée.
+# Table de l'ADR 0011 §4.2, complétée par son §18 (`event.*`) : capacités retirées aux MEMBRES par chaque mesure ciblée.
 BLOCKED = {
     'PUBLICATION_BLOCK': {'offer.publish', 'offer.edit', 'event.publish', 'event.edit'},
     'PUBLIC_VISIBILITY_HIDDEN': set(),

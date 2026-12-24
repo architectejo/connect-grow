@@ -49,6 +49,12 @@ export function tokenAccount(token: string | null | undefined): string | null {
   }
 }
 
+/** Deux jetons d'un même compte ? Un jeton illisible n'est celui de personne : dans le doute, ce sont deux comptes. */
+export function sameAccount(a: string | null | undefined, b: string | null | undefined): boolean {
+  const account = tokenAccount(a);
+  return !!account && account === tokenAccount(b);
+}
+
 export const tokenStorage = {
   getAccess: () => safeGet(ACCESS_KEY),
   getRefresh: () => safeGet(REFRESH_KEY),
@@ -64,6 +70,14 @@ export const tokenStorage = {
     try {
       localStorage.removeItem(ACCESS_KEY);
       localStorage.removeItem(REFRESH_KEY);
+    } catch {
+      /* rien à nettoyer */
+    }
+    tokenStorage.clearSessionData();
+  },
+  /** Restes de la session, sans toucher aux jetons : ils sont partagés par tous les onglets et peuvent être ceux d'un autre compte. */
+  clearSessionData() {
+    try {
       // Anciennes clés (héritage, plus écrites) : à retirer après quelques versions
       localStorage.removeItem("user_full_name");
       localStorage.removeItem("user_id");

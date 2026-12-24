@@ -1,7 +1,7 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from "axios";
 import { API_URL } from "@/config/env";
 import { httpStatus, retryAfterSeconds } from "@/lib/errors";
-import { AUTH_EXPIRED_EVENT, tokenAccount, tokenStorage } from "@/lib/tokens";
+import { AUTH_EXPIRED_EVENT, sameAccount, tokenStorage } from "@/lib/tokens";
 import { CONTEXT_DENIED_EVENT, activeContextHeader, type ContextDeniedDetail } from "@/lib/active-context";
 import { CONTEXT_HEADER, isContextScopedRequest } from "@/lib/context-header";
 import { apiErrorCode } from "@/lib/errors";
@@ -19,10 +19,10 @@ const apiClient = axios.create({
   },
 });
 
-// Ajoute le jeton JWT à chaque requête
+// Ajoute le jeton JWT à chaque requête, sauf si l'appelant a fixé l'en-tête (déconnexion : jeton lu avant la purge)
 apiClient.interceptors.request.use((config) => {
   const token = tokenStorage.getAccess();
-  if (token && !isPublicAuthEndpoint(config.url)) {
+  if (token && !isPublicAuthEndpoint(config.url) && !config.headers.has("Authorization")) {
     config.headers.Authorization = `Bearer ${token}`;
   }
   // Profil actif (ADR 0006 §6.4) : l'en-tête n'accompagne que les appels « de mon profil » de la liste blanche,
@@ -74,7 +74,13 @@ const refreshAccessToken = async (): Promise<RefreshResult> => {
     if (status === 429) {
       refreshBlock = { until: Date.now() + (retryAfterSeconds(error) ?? DEFAULT_REFRESH_BLOCK_SECONDS) * 1000, error };
     }
-    return status === 400 || status === 401 || status === 403 ? { kind: "expired" } : { kind: "failed", error };
+    if (status !== 400 && status !== 401 && status !== 403) return { kind: "failed", error };
+    // Le jeton refusé n'est plus celui de la session : un autre onglet l'a déjà renouvelé (chaque jeton ne sert qu'une
+    // fois) ou un autre compte s'est connecté. Dans les deux cas, la session en cours n'est pas à fermer.
+    const renewed = tokenStorage.getRefresh();
+    if (!renewed || renewed === refresh) return { kind: "expired" };
+    const access = tokenStorage.getAccess();
+    return access && sameAccount(renewed, refresh) ? { kind: "ok", access } : { kind: "failed", error };
   }
 };
 
@@ -94,11 +100,13 @@ export async function refreshSession(): Promise<string | null> {
 
 type RetriableConfig = InternalAxiosRequestConfig & { _retry?: boolean };
 
+const sentToken = (request: InternalAxiosRequestConfig) => String(request.headers?.Authorization ?? "").replace(/^Bearer /, "");
+
 /** Vrai si le compte connecté n'est plus celui dont la requête portait le jeton (appareil partagé). */
 function isOtherAccount(request: InternalAxiosRequestConfig): boolean {
   const current = tokenStorage.getAccess();
-  const sent = String(request.headers?.Authorization ?? "").replace(/^Bearer /, "");
-  return !!current && tokenAccount(current) !== tokenAccount(sent);
+  const sent = sentToken(request);
+  return !!current && current !== sent && !sameAccount(current, sent);
 }
 
 apiClient.interceptors.response.use(
@@ -123,7 +131,9 @@ apiClient.interceptors.response.use(
     original._retry = true;
 
     const result = await sharedRefresh();
-    if (isOtherAccount(original) || (result.kind === "ok" && !tokenStorage.getAccess())) return Promise.reject(error);
+    if (isOtherAccount(original)) return Promise.reject(error);
+    // Le rafraîchissement partagé a pu être lancé par la session précédente : son jeton ne sert jamais à un autre compte
+    if (result.kind === "ok" && (!tokenStorage.getAccess() || !sameAccount(result.access, sentToken(original)))) return Promise.reject(error);
 
     if (result.kind === "failed") return Promise.reject(result.error);
 

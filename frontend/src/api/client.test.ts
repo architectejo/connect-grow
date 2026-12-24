@@ -1,6 +1,7 @@
 import axios, { AxiosError, type AxiosAdapter, type AxiosResponse, type InternalAxiosRequestConfig } from "axios";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AUTH_EXPIRED_EVENT, tokenStorage } from "@/lib/tokens";
+import { jwt } from "@/test/jwt";
 import apiClient, { resetRefreshState } from "./client";
 
 const reply = (config: InternalAxiosRequestConfig, status: number, data: unknown = {}, headers = {}): Promise<AxiosResponse> => {
@@ -9,6 +10,10 @@ const reply = (config: InternalAxiosRequestConfig, status: number, data: unknown
     ? Promise.resolve(response)
     : Promise.reject(new AxiosError(`HTTP ${status}`, String(status), config, null, response));
 };
+
+/** Jeton d'accès périmé, puis rafraîchi, d'un même compte. */
+const EXPIRED = jwt("compte-A", 10);
+const FRESH = jwt("compte-A", 11);
 
 describe("intercepteur de rafraîchissement du jeton", () => {
   let seen: { url?: string; auth?: string }[];
@@ -23,7 +28,7 @@ describe("intercepteur de rafraîchissement du jeton", () => {
       seen.push({ url: config.url, auth: config.headers.Authorization as string | undefined });
       return respond(config);
     }) as AxiosAdapter;
-    tokenStorage.set("vieux-acces", "refresh-1");
+    tokenStorage.set(EXPIRED, "refresh-1");
   });
 
   afterEach(() => {
@@ -32,8 +37,8 @@ describe("intercepteur de rafraîchissement du jeton", () => {
   });
 
   it("rafraîchit puis rejoue la requête après un 401", async () => {
-    vi.spyOn(axios, "post").mockResolvedValue({ data: { access: "nouvel-acces", refresh: "refresh-2" } });
-    respond = (config) => (config.headers.Authorization === "Bearer nouvel-acces" ? reply(config, 200, { ok: true }) : reply(config, 401));
+    vi.spyOn(axios, "post").mockResolvedValue({ data: { access: FRESH, refresh: "refresh-2" } });
+    respond = (config) => (config.headers.Authorization === `Bearer ${FRESH}` ? reply(config, 200, { ok: true }) : reply(config, 401));
 
     const { data } = await apiClient.get("accounts/me/");
 
@@ -105,8 +110,8 @@ describe("intercepteur de rafraîchissement du jeton", () => {
 
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(Date.now() + 61_000);
-    post.mockResolvedValue({ data: { access: "neuf", refresh: "r2" } });
-    respond = (config) => (config.headers.Authorization === "Bearer neuf" ? reply(config, 200, {}) : reply(config, 401));
+    post.mockResolvedValue({ data: { access: FRESH, refresh: "r2" } });
+    respond = (config) => (config.headers.Authorization === `Bearer ${FRESH}` ? reply(config, 200, {}) : reply(config, 401));
     await apiClient.get("accounts/me/");
     vi.useRealTimers();
     expect(post).toHaveBeenCalledTimes(2);
@@ -114,8 +119,6 @@ describe("intercepteur de rafraîchissement du jeton", () => {
 
   // --- Compte connecté changé entre le départ d'une requête et son 401 (ECA-04b, audit F1) ---
 
-  /** Jeton lisible comme ceux du serveur : seul `user_id` compte ici. */
-  const jwt = (user: string, serial: number) => `x.${btoa(JSON.stringify({ user_id: user, serial })).replace(/=+$/, "")}.x`;
   const bearer = (user: string, serial: number) => `Bearer ${jwt(user, serial)}`;
   /** Fait attendre la première réponse 401 : `release()` la délivre. Toute autre requête réussit. */
   const heldBack = () => {
@@ -198,5 +201,107 @@ describe("intercepteur de rafraîchissement du jeton", () => {
     expect(post).toHaveBeenCalledTimes(1);
     expect(seen.slice(3).map(({ auth }) => auth)).toEqual([bearer("compte-A", 2), bearer("compte-A", 2), bearer("compte-A", 2)]);
     expect(tokens()).toEqual([jwt("compte-A", 2), "refresh-compte-A-2"]);
+  });
+
+  // --- Onglets et jetons (SEC-SESSION) ---
+
+  const refused = () => new AxiosError("401", "401", undefined, null, { status: 401, data: {}, headers: {} } as unknown as AxiosResponse);
+
+  it("deux onglets du même compte : rafraîchissement refusé car l'autre onglet l'a déjà fait, la session continue", async () => {
+    tokenStorage.set(jwt("compte-A", 1), jwt("compte-A", 101));
+    const expired = vi.fn();
+    window.addEventListener(AUTH_EXPIRED_EVENT, expired);
+    vi.spyOn(axios, "post").mockImplementation(async () => {
+      tokenStorage.set(jwt("compte-A", 2), jwt("compte-A", 102)); // rangés par l'autre onglet
+      throw refused(); // le jeton de rafraîchissement envoyé ici est déjà utilisé
+    });
+    heldBack()();
+
+    const { data } = await apiClient.post("accounts/me/legal/", {});
+
+    expect(data).toEqual({ ok: true });
+    expect(seen.map(({ auth }) => auth)).toEqual([bearer("compte-A", 1), bearer("compte-A", 2)]);
+    expect(tokens()).toEqual([jwt("compte-A", 2), jwt("compte-A", 102)]);
+    expect(expired).not.toHaveBeenCalled();
+    window.removeEventListener(AUTH_EXPIRED_EVENT, expired);
+  });
+
+  it("jetons illisibles et différents : traités comme deux comptes, aucun rejeu", async () => {
+    tokenStorage.set("illisible-1", "refresh-1");
+    const post = vi.spyOn(axios, "post").mockResolvedValue({ data: { access: "illisible-3", refresh: "refresh-3" } });
+    let release!: () => void;
+    const gate = new Promise<void>((done) => (release = done));
+    respond = async (config) => {
+      if (config.headers.Authorization !== "Bearer illisible-1") return reply(config, 200, {});
+      await gate;
+      return reply(config, 401);
+    };
+    const outcome = expect(apiClient.post("accounts/me/legal/", {})).rejects.toMatchObject({ response: { status: 401 } });
+    await vi.waitFor(() => expect(seen).toHaveLength(1));
+    tokenStorage.set("illisible-2", "refresh-2");
+    release();
+
+    await outcome;
+    expect(seen).toHaveLength(1);
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("jeton illisible resté le même : il est rafraîchi, pour ne pas bloquer la session", async () => {
+    tokenStorage.set("illisible-1", "refresh-1");
+    const post = vi.spyOn(axios, "post").mockResolvedValue({ data: { access: FRESH, refresh: "refresh-2" } });
+    respond = (config) => (config.headers.Authorization === `Bearer ${FRESH}` ? reply(config, 200, { ok: true }) : reply(config, 401));
+
+    // Le compte du jeton envoyé est inconnu : cette requête échoue, la suivante part avec le nouveau jeton
+    await expect(apiClient.get("accounts/me/")).rejects.toMatchObject({ response: { status: 401 } });
+    expect(post).toHaveBeenCalledTimes(1);
+    expect((await apiClient.get("accounts/me/")).data).toEqual({ ok: true });
+  });
+
+  it("rafraîchissement d'un autre compte encore en cours : jamais utilisé pour rejouer la requête du nouveau compte", async () => {
+    connect("compte-A", 1);
+    let finish!: () => void;
+    vi.spyOn(axios, "post").mockReturnValue(new Promise((done) => (finish = () => done({ data: { access: jwt("compte-A", 2), refresh: "r" } }))) as never);
+    respond = (config) => (seen.length <= 2 ? reply(config, 401) : reply(config, 200, { ok: true }));
+    const ofA = expect(apiClient.post("accounts/me/legal/", { de: "A" })).rejects.toMatchObject({ response: { status: 401 } });
+    await vi.waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    tokenStorage.clear();
+    connect("compte-B", 1);
+    const ofB = expect(apiClient.post("accounts/me/legal/", { de: "B" })).rejects.toMatchObject({ response: { status: 401 } });
+    await vi.waitFor(() => expect(seen).toHaveLength(2));
+    finish();
+
+    await ofA;
+    await ofB;
+    expect(seen.map(({ auth }) => auth)).toEqual([bearer("compte-A", 1), bearer("compte-B", 1)]);
+    expect(tokens()).toEqual([jwt("compte-B", 1), "refresh-compte-B-1"]);
+  });
+
+  it("rafraîchissement d'un autre compte refusé après coup : la session du nouveau compte n'est pas fermée", async () => {
+    connect("compte-A", 1);
+    const expired = vi.fn();
+    window.addEventListener(AUTH_EXPIRED_EVENT, expired);
+    let refuse!: () => void;
+    vi.spyOn(axios, "post").mockReturnValue(new Promise((_, fail) => (refuse = () => fail(refused()))) as never);
+    respond = (config) => reply(config, 401);
+    const ofA = expect(apiClient.get("accounts/me/")).rejects.toMatchObject({ response: { status: 401 } });
+    await vi.waitFor(() => expect(axios.post).toHaveBeenCalledTimes(1));
+    connect("compte-B", 1);
+    const ofB = expect(apiClient.get("accounts/me/")).rejects.toMatchObject({ response: { status: 401 } });
+    await vi.waitFor(() => expect(seen).toHaveLength(2));
+    refuse();
+
+    await ofA;
+    await ofB;
+    expect(tokens()).toEqual([jwt("compte-B", 1), "refresh-compte-B-1"]);
+    expect(expired).not.toHaveBeenCalled();
+    window.removeEventListener(AUTH_EXPIRED_EVENT, expired);
+  });
+
+  it("en-tête Authorization fixé par l'appelant : respecté (déconnexion d'un compte déjà remplacé)", async () => {
+    connect("compte-B", 1);
+    respond = (config) => reply(config, 200, {});
+    await apiClient.delete("interactions/push/devices/", { headers: { Authorization: bearer("compte-A", 1) } });
+    await apiClient.get("accounts/me/");
+    expect(seen.map(({ auth }) => auth)).toEqual([bearer("compte-A", 1), bearer("compte-B", 1)]);
   });
 });

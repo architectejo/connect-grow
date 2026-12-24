@@ -45,9 +45,11 @@ function useInvalidatePosts() {
 }
 
 export function useTrash() {
+  const { isAuthenticated } = useAuth();
   return useQuery({
     queryKey: accountKeys.trash,
     queryFn: async () => unwrapList<Post>((await apiClient.get("marketplace/posts/trash/")).data),
+    enabled: isAuthenticated,
   });
 }
 
@@ -88,9 +90,11 @@ export function usePostLifecycle() {
 // --- Favoris ---
 
 export function useFavorites() {
+  const { isAuthenticated } = useAuth();
   return useQuery({
     queryKey: accountKeys.favorites,
     queryFn: async () => unwrapList<Favorite>((await apiClient.get("marketplace/favorites/")).data),
+    enabled: isAuthenticated,
   });
 }
 

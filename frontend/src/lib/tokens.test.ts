@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { POST_DRAFT_KEY, API_CONTENT_CACHE, tokenAccount, tokenStorage } from "./tokens";
+import { jwt } from "@/test/jwt";
+import { ACTIVE_CONTEXT_KEY, POST_DRAFT_KEY, API_CONTENT_CACHE, sameAccount, tokenAccount, tokenStorage } from "./tokens";
 
 describe("tokenStorage.clear", () => {
   beforeEach(() => localStorage.clear());
@@ -63,5 +64,33 @@ describe("tokenAccount", () => {
     expect(tokenAccount("illisible")).toBe("");
     expect(tokenAccount("a.b.c")).toBe("");
     expect(tokenAccount(token({ jti: "1" }))).toBe("");
+  });
+});
+
+describe("sameAccount", () => {
+  it("vrai pour deux jetons d'un même compte, faux pour deux comptes", () => {
+    expect(sameAccount(jwt("A", 1), jwt("A", 2))).toBe(true);
+    expect(sameAccount(jwt("A", 1), jwt("B", 1))).toBe(false);
+  });
+
+  it("faux dès qu'un jeton manque ou est illisible, même si les deux le sont", () => {
+    expect(sameAccount("illisible-1", "illisible-2")).toBe(false);
+    expect(sameAccount(jwt("A"), "illisible")).toBe(false);
+    expect(sameAccount(null, null)).toBe(false);
+    expect(sameAccount(jwt("A"), null)).toBe(false);
+  });
+});
+
+describe("tokenStorage.clearSessionData", () => {
+  it("retire les restes de la session sans toucher aux jetons", () => {
+    localStorage.clear();
+    tokenStorage.set("a", "r");
+    localStorage.setItem(POST_DRAFT_KEY, "{}");
+    localStorage.setItem(ACTIVE_CONTEXT_KEY, "{}");
+    tokenStorage.clearSessionData();
+    expect(localStorage.getItem(POST_DRAFT_KEY)).toBeNull();
+    expect(localStorage.getItem(ACTIVE_CONTEXT_KEY)).toBeNull();
+    expect(tokenStorage.getAccess()).toBe("a");
+    expect(tokenStorage.getRefresh()).toBe("r");
   });
 });

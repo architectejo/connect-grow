@@ -1,15 +1,17 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import apiClient, { refreshSession } from "@/api/client";
 import i18n from "@/i18n";
 import { httpStatus } from "@/lib/errors";
 import type { User } from "@/api/types";
+import { activeContextStore } from "@/lib/active-context";
 import { clearInvitationToken } from "@/lib/invitation-token";
 import { clearLegacyNotices } from "@/lib/legacy-notice";
 import { releasePushSubscription } from "@/lib/push";
 import { guestToken } from "@/lib/support";
-import { AUTH_EXPIRED_EVENT, tokenStorage } from "@/lib/tokens";
+import { AUTH_EXPIRED_EVENT, sameAccount, tokenStorage } from "@/lib/tokens";
 
 /** Connexion par e-mail OU par téléphone au format +243XXXXXXXXX (CDC 3.1). */
 export type LoginCredentials = { password: string } & ({ email: string; phone?: never } | { phone: string; email?: never });
@@ -73,7 +75,11 @@ const fetchMe = async () => (await apiClient.get<User>("accounts/me/")).data;
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
-  const [hasToken, setHasToken] = useState(() => !!tokenStorage.getAccess());
+  const [initialToken] = useState(() => tokenStorage.getAccess());
+  const [hasToken, setHasToken] = useState(!!initialToken);
+  // Jeton de la session affichée dans CET onglet. Le stockage, lui, est partagé : un autre onglet peut y ranger un autre compte.
+  const tabToken = useRef(initialToken);
+  const [isReplaced, setIsReplaced] = useState(false);
 
   const meQuery = useQuery({
     queryKey: ME_QUERY_KEY,
@@ -83,9 +89,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     retry: false,
   });
 
-  // Purge locale : jetons, brouillon, caches. Sans appel serveur (session déjà expirée ou fermée ailleurs).
-  const clearSession = useCallback(() => {
-    tokenStorage.clear();
+  // Oublie tout ce que la session a laissé dans cet onglet (brouillon, caches, codes, invitation), jetons exceptés :
+  // communs à tous les onglets, ils peuvent déjà être ceux d'un autre compte.
+  const forgetSession = useCallback(() => {
+    tabToken.current = null;
+    tokenStorage.clearSessionData();
     clearLegacyNotices();
     guestToken.clearAll();
     // Session expirée ou fermée ailleurs : pas d'appel API possible, mais le navigateur ne doit plus rien recevoir.
@@ -94,10 +102,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     // Jeton d'invitation rangé dans l'onglet : jamais réutilisable par le compte suivant (L1-01-F2, audit S2).
     // Couvre la déconnexion, la session expirée et la déconnexion depuis un autre onglet.
     clearInvitationToken();
+  }, []);
+
+  // Referme la session dans cet onglet et vide le cache en mémoire : aucune donnée privée n'y survit
+  const closeTab = useCallback(() => {
+    forgetSession();
     setHasToken(false);
-    // Vide tout le cache en mémoire : aucune donnée privée ne survit à la session
     queryClient.clear();
-  }, [queryClient]);
+  }, [forgetSession, queryClient]);
+
+  // Purge locale complète, jetons compris : ferme la session dans tous les onglets. Sans appel serveur.
+  const clearSession = useCallback(() => {
+    tokenStorage.clear();
+    closeTab();
+  }, [closeTab]);
 
   // Déconnexion voulue : le serveur révoque d'abord le refresh token, puis on purge sans l'attendre
   // (réseau faible, ou serveur injoignable : l'utilisateur est déconnecté ici dans tous les cas).
@@ -126,32 +144,69 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!tokenStorage.getAccess()) void releasePushSubscription();
   }, []);
 
-  // Session expirée (signalée par le client API) ou connexion/déconnexion dans un autre onglet
+  // Session expirée (signalée par le client API)
   useEffect(() => {
-    const onExpired = () => clearSession();
-    const onStorage = (event: StorageEvent) => {
-      // Jeton retiré dans un autre onglet (déconnexion) : même purge complète qu'ici (cache mémoire, brouillon, caches PWA)
-      if (event.key === "access_token" || event.key === null) {
-        if (tokenStorage.getAccess()) setHasToken(true);
-        else clearSession();
-      }
-    };
-    window.addEventListener(AUTH_EXPIRED_EVENT, onExpired);
-    window.addEventListener("storage", onStorage);
-    return () => {
-      window.removeEventListener(AUTH_EXPIRED_EVENT, onExpired);
-      window.removeEventListener("storage", onStorage);
-    };
+    window.addEventListener(AUTH_EXPIRED_EVENT, clearSession);
+    return () => window.removeEventListener(AUTH_EXPIRED_EVENT, clearSession);
   }, [clearSession]);
+
+  // Session changée dans un autre onglet. Un onglet gelé ne reçoit l'événement `storage` qu'à son réveil, ou jamais :
+  // on compare donc aussi au retour sur l'onglet et au retour depuis l'historique. Ici, les jetons ne sont que lus.
+  useEffect(() => {
+    const syncSession = () => {
+      const current = tokenStorage.getAccess();
+      const own = tabToken.current;
+      if (current === own) return;
+      if (!current) return closeTab(); // déconnexion : même purge qu'ici
+      if (own && !sameAccount(current, own)) {
+        // Un autre compte est connecté : rien de l'ancien ne doit rester, ni à l'écran ni en mémoire (saisies, profil,
+        // connexions). Seul un rechargement le garantit ; l'écran est retiré avant, sinon une page avec une saisie en
+        // cours pourrait proposer de rester. Pas de boucle : après le rechargement, l'onglet part du jeton courant.
+        guestToken.clearAll();
+        clearInvitationToken();
+        flushSync(() => setIsReplaced(true));
+        window.location.reload();
+        return;
+      }
+      // Connexion depuis un onglet de visiteur, ou jeton du même compte renouvelé (rien ne change à l'écran)
+      tabToken.current = current;
+      setHasToken(true);
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === "access_token" || event.key === null) syncSession();
+    };
+    const onVisible = () => {
+      if (document.visibilityState === "visible") syncSession();
+    };
+    window.addEventListener("storage", onStorage);
+    window.addEventListener("pageshow", syncSession);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      window.removeEventListener("pageshow", syncSession);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [closeTab]);
 
   const login = useCallback(
     async (credentials: LoginCredentials) => {
       const { data } = await apiClient.post("accounts/login/", credentials);
+      // Connexion par-dessus la session d'un autre compte (mot de passe réinitialisé sur un appareil partagé) :
+      // tout ce qui restait de lui est oublié. Un visiteur ou le même compte garde son invitation en attente.
+      const previous = tabToken.current ?? tokenStorage.getAccess();
+      const isOtherAccount = !!previous && !sameAccount(previous, data.access);
+      if (isOtherAccount) {
+        forgetSession();
+        activeContextStore.reset();
+      }
       tokenStorage.set(data.access, data.refresh);
+      tabToken.current = tokenStorage.getAccess();
       setHasToken(true);
+      // `clear()` laisserait leurs données aux écrans déjà affichés : ici, elles sont effacées puis redemandées
+      if (isOtherAccount) void queryClient.resetQueries();
       return queryClient.fetchQuery({ queryKey: ME_QUERY_KEY, queryFn: fetchMe });
     },
-    [queryClient],
+    [forgetSession, queryClient],
   );
 
   const { data: user, isPending, refetch } = meQuery;
@@ -169,7 +224,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [user, hasToken, isPending, login, logout, clearSession, refetch],
   );
 
-  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
+  return <AuthContext.Provider value={value}>{isReplaced ? null : children}</AuthContext.Provider>;
 }
 
 export function useAuth() {

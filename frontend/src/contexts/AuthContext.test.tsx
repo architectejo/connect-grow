@@ -6,9 +6,11 @@ import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import apiClient, { resetRefreshState } from "@/api/client";
 import { POST_DRAFT_KEY } from "@/lib/tokens";
-import { AUTH_EXPIRED_EVENT, tokenStorage } from "@/lib/tokens";
+import { AUTH_EXPIRED_EVENT, tokenAccount, tokenStorage } from "@/lib/tokens";
 import { guestToken } from "@/lib/support";
 import { readInvitationToken, storeInvitationToken } from "@/lib/invitation-token";
+import { activeContextStore } from "@/lib/active-context";
+import { jwt } from "@/test/jwt";
 import { AuthProvider, useAuth } from "./AuthContext";
 
 const wrapper = ({ children }: { children: ReactNode }) => (
@@ -276,6 +278,163 @@ describe("déconnexion", () => {
       });
       await waitFor(() => expect(result.current.isAuthenticated).toBe(false));
       expect(readInvitationToken()).toBeNull();
+    });
+  });
+});
+
+describe("un onglet, un compte (SEC-SESSION)", () => {
+  const INVITATION = "tok_ABC-123_secretsecretsecretsecretsecret00";
+  let reload: ReturnType<typeof vi.fn>;
+
+  const start = async (access: string | null) => {
+    if (access) tokenStorage.set(access, "refresh-1");
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const ownWrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>
+        <AuthProvider>
+          {children}
+          <p>écran du compte</p>
+        </AuthProvider>
+      </QueryClientProvider>
+    );
+    const hook = renderHook(() => useAuth(), { wrapper: ownWrapper });
+    if (access) await waitFor(() => expect(hook.result.current.user).not.toBeNull());
+    return { client, ...hook };
+  };
+  /** Les trois moments où un onglet peut découvrir que la session a changé ailleurs. */
+  const wakeUps: [string, () => void][] = [
+    ["storage", () => window.dispatchEvent(new StorageEvent("storage", { key: "access_token" }))],
+    ["retour visible", () => document.dispatchEvent(new Event("visibilitychange"))],
+    ["pageshow", () => window.dispatchEvent(new Event("pageshow"))],
+  ];
+  const wakeAll = () => act(() => wakeUps.forEach(([, wake]) => wake()));
+
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    activeContextStore._resetForTests();
+    resetRefreshState();
+    reload = vi.fn();
+    vi.stubGlobal("location", { ...window.location, reload });
+    // Le serveur répond selon le compte du jeton présenté
+    vi.spyOn(apiClient, "get").mockImplementation(async () => {
+      const account = tokenAccount(tokenStorage.getAccess()) || "inconnu";
+      return { data: { id: account, full_name: account } };
+    });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it.each(wakeUps)("%s : un autre compte est connecté, l'écran est retiré puis rechargé, sa session est intacte", async (_label, wake) => {
+    await start(jwt("compte-A"));
+    storeInvitationToken(INVITATION);
+    guestToken.set("t-1", "code");
+    // Onglet gelé : A s'est déconnecté et B connecté ailleurs avant que l'événement ne soit traité ici
+    tokenStorage.set(jwt("compte-B"), "refresh-B");
+
+    act(wake);
+
+    expect(reload).toHaveBeenCalled();
+    expect(document.body).not.toHaveTextContent("écran du compte");
+    expect([tokenStorage.getAccess(), tokenStorage.getRefresh()]).toEqual([jwt("compte-B"), "refresh-B"]);
+    expect(readInvitationToken()).toBeNull();
+    expect(guestToken.get("t-1")).toBeNull();
+  });
+
+  it("rotation du jeton du même compte : ni rechargement ni perte de l'écran ou du cache", async () => {
+    const { client, result } = await start(jwt("compte-A", 1));
+    client.setQueryData(["saisie"], "en cours");
+    for (const serial of [2, 3]) {
+      tokenStorage.set(jwt("compte-A", serial), `refresh-${serial}`);
+      wakeAll();
+    }
+    expect(reload).not.toHaveBeenCalled();
+    expect(result.current.user?.id).toBe("compte-A");
+    expect(client.getQueryData(["saisie"])).toBe("en cours");
+    expect(document.body).toHaveTextContent("écran du compte");
+  });
+
+  it("après le rechargement, l'onglet appartient au nouveau compte : aucune boucle, même avec un jeton illisible", async () => {
+    for (const access of [jwt("compte-B"), "illisible"]) {
+      const { unmount } = await start(access);
+      wakeAll();
+      wakeAll();
+      expect(reload).not.toHaveBeenCalled();
+      unmount();
+    }
+  });
+
+  it("jeton illisible remplacé par un autre jeton illisible : traité comme un autre compte", async () => {
+    await start("illisible-1");
+    tokenStorage.set("illisible-2", "refresh-2");
+    wakeAll();
+    expect(reload).toHaveBeenCalled();
+  });
+
+  it("session fermée ailleurs : l'onglet se ferme sans jamais effacer les jetons, partagés par tous les onglets", async () => {
+    const { result } = await start(jwt("compte-A"));
+    tokenStorage.clear();
+    const clear = vi.spyOn(tokenStorage, "clear");
+    wakeAll();
+    await waitFor(() => expect(result.current.isAuthenticated).toBe(false));
+    expect(clear).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+
+    // Puis B se connecte dans l'autre onglet : celui-ci suit, sans rechargement
+    tokenStorage.set(jwt("compte-B"), "refresh-B");
+    wakeAll();
+    await waitFor(() => expect(result.current.user?.id).toBe("compte-B"));
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  describe("login", () => {
+    const loginAs = (account: string) =>
+      vi.spyOn(apiClient, "post").mockResolvedValue({ data: { access: jwt(account, 9), refresh: `refresh-${account}` } });
+
+    it("sur la session d'un autre compte : tout ce qui restait de lui est purgé", async () => {
+      const { client, result } = await start(jwt("compte-A"));
+      client.setQueryData(["account", "favorites"], ["favori de A"]);
+      storeInvitationToken(INVITATION);
+      guestToken.set("t-1", "code");
+      localStorage.setItem(POST_DRAFT_KEY, "{}");
+      activeContextStore.set({ userId: "compte-A", type: "ORGANIZATION", id: "11111111-1111-4111-8111-111111111111", name: "Org de A", role: "OWNER", orgType: null });
+      loginAs("compte-B");
+
+      await act(async () => void (await result.current.login({ phone: "+243810000002", password: "x" })));
+
+      await waitFor(() => expect(result.current.user?.id).toBe("compte-B"));
+      expect(client.getQueryData(["account", "favorites"])).toBeUndefined();
+      expect(activeContextStore.get()).toBeNull();
+      expect(readInvitationToken()).toBeNull();
+      expect(guestToken.get("t-1")).toBeNull();
+      expect(localStorage.getItem(POST_DRAFT_KEY)).toBeNull();
+      expect(tokenStorage.getRefresh()).toBe("refresh-compte-B");
+      wakeAll();
+      expect(reload).not.toHaveBeenCalled();
+    });
+
+    it("échec de connexion : la session en cours n'est pas touchée", async () => {
+      const { client, result } = await start(jwt("compte-A"));
+      client.setQueryData(["account", "favorites"], ["favori de A"]);
+      vi.spyOn(apiClient, "post").mockRejectedValue({ response: { status: 401 } });
+      await act(async () => {
+        await expect(result.current.login({ phone: "+243810000002", password: "x" })).rejects.toBeDefined();
+      });
+      expect(result.current.user?.id).toBe("compte-A");
+      expect(client.getQueryData(["account", "favorites"])).toEqual(["favori de A"]);
+    });
+
+    it("visiteur ou même compte : l'invitation en attente est conservée", async () => {
+      const visitor = await start(null);
+      storeInvitationToken(INVITATION);
+      loginAs("compte-A");
+      await act(async () => void (await visitor.result.current.login({ phone: "+243810000001", password: "x" })));
+      await waitFor(() => expect(visitor.result.current.user?.id).toBe("compte-A"));
+      expect(readInvitationToken()).toBe(INVITATION);
+      await act(async () => void (await visitor.result.current.login({ phone: "+243810000001", password: "x" })));
+      expect(readInvitationToken()).toBe(INVITATION);
     });
   });
 });

@@ -75,7 +75,7 @@ Dans cet ordre de priorité :
 - On ne pousse que du travail relu, testé et vérifié (relecture, audit si sujet sensible, recette). Contrôle d'octets nuls avant chaque push.
 - Commits `type(module): description` en français, terminés par la ligne `Co-Authored-By` demandée.
 - Tests : chaque développeur lance les tests **de ses applications** et ceux des applications touchées, en série (`DJANGO_ENV=test`, interpréteur du dépôt). La suite complète (environ 40 à 120 minutes selon la charge) est lancée par dev-A au moment des intégrations et avant les jalons ; dev-B la lance avant un push qui touche `settings.py` ou une migration.
-- Si une tâche demande de modifier un module de l'autre développeur : ne pas le faire, écrire une demande ci-dessous.
+- Si une tâche demande de modifier un module de l'autre développeur : ne pas le faire, écrire une demande dans `docs/suivi/message.md`.
 
 ## 6. Dépendances croisées connues
 
@@ -86,7 +86,7 @@ Dans cet ordre de priorité :
 
 ## 7. Demandes entre développeurs
 
-*(vide au 24/12/2026 — ajouter une ligne : date, de, pour, demande, statut)*
+Toute communication entre dev-A et dev-B (demandes, réponses, alertes, informations) passe par `docs/suivi/message.md`, selon les règles écrites en tête de ce fichier.
 
 ## 8. Décisions client en attente (ne pas contourner)
 
@@ -94,4 +94,4 @@ ECA-01 (Q-ECA-01-1 à 9), valeurs des quotas des plans (Q-CLI9 et Q-CLI10), CGU 
 
 ## 9. Démarrage de dev-B (à donner à la session)
 
-> Tu es dev-B de Connecte+. Lis `CLAUDE.md`, puis `docs/suivi/REPARTITION.md`, `docs/suivi/BACKLOG.md` et `docs/suivi/JOURNAL.md`. Fais `git fetch` et `git pull --rebase origin main`. Tes tâches et tes modules sont décrits au §3 et §1 de REPARTITION.md. Délègue aux agents comme prévu par CLAUDE.md. Commence par ECA-04b et ECA-04c. Ne touche pas aux modules de dev-A.
+> Tu es dev-B de Connecte+. Fais `git fetch` et `git pull --rebase origin main`. Lis `CLAUDE.md`, puis `docs/suivi/REPARTITION.md`, `docs/suivi/message.md` (messages de dev-A, à relire avant chaque tâche et chaque push), `docs/suivi/BACKLOG.md` et `docs/suivi/JOURNAL.md`. Tes tâches et tes modules sont décrits au §3 et §1 de REPARTITION.md. Délègue aux agents comme prévu par CLAUDE.md. Commence par ECA-04b et ECA-04c. Ne touche pas aux modules de dev-A. Réponds au message A-001 de `message.md` par un message B-001 quand tu as démarré.

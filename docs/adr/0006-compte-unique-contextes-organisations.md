@@ -788,8 +788,8 @@ S3 n'a pas de migration. Le serveur décide toujours ; le front ne fait qu'affic
 | Situation | Effet |
 |---|---|
 | Nouveau serveur, ancien front (application en cache comprise) | Tout fonctionne : l'ancien front lit `offer.*`, toujours présentes, avec les mêmes rôles. Seul défaut, temporaire : l'aperçu d'invitation compte les codes inconnus (« et N autres accès ») |
-| Ancien serveur, nouveau front | **À éviter** : `event.*` est absente de la liste des capacités, donc les boutons d'événements disparaissent. Aucun droit n'est ouvert |
-| Retour arrière | Ordre inverse : le front d'abord, puis le serveur |
+| Ancien serveur, nouveau front | **À éviter** : `event.*` est absente de la liste des capacités, donc les boutons d'événements disparaissent, jusqu'au rechargement de la page même une fois le serveur à jour. Aucun droit n'est ouvert |
+| Retour arrière | Le front seulement. Le serveur de S3 reste en place : il ajoute des capacités, sans migration ni retrait. L'application installée garde le nouveau front tant que l'utilisateur n'accepte pas la mise à jour ; face à un ancien serveur, il perdrait ses boutons |
 
 S4 suit le même ordre : son écran de contrôle appelle une route que l'ancien serveur n'a pas.
 

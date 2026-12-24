@@ -24,6 +24,7 @@ from django.utils.crypto import salted_hmac
 
 from apps.common.exception_handler import CodedAPIException
 from apps.common.locking import lock_row
+from apps.common.utils import parse_uuid
 from apps.moderation.services import record_audit
 from apps.platform_core.services import publish_event
 
@@ -460,9 +461,15 @@ def expire_due_payments(now=None) -> dict:
 
 # --- Remboursements (objet distinct) ------------------------------------------------------------------------------
 
+_CENT = Decimal('0.01')
+
+
 def _cumulative(payment, statuses=states.REFUND_COUNTED) -> Decimal:
+    """Somme des remboursements de `payment` dans `statuses`, toujours à deux décimales : sur SQLite, `Sum` n'est pas
+    arrondi (« 4 » pour 4.00, « 0.300000000000000 » pour 0.10 + 0.20) là où MySQL rendrait « 4.00 » et « 0.30 ». Le
+    payload de `payments.refund_changed` et le montant d'`open_refund_request` ne dépendent ainsi pas de la base."""
     total = Refund.objects.filter(payment=payment, status__in=statuses).aggregate(total=Sum('amount'))['total']
-    return total or Decimal('0.00')
+    return (total or Decimal('0')).quantize(_CENT)
 
 
 def _refund_payload(refund, payment, entry_id):
@@ -571,68 +578,21 @@ def open_refund_request(payment_id, *, reason_code, idempotency_key, requested_b
     return refund
 
 
-_CENT = Decimal('0.01')
-_REFUND_PENDING = (states.R_REQUESTED, states.R_APPROVED, states.R_SUBMITTED)
-
-
 def _money_str(value) -> str:
     """Montant en chaîne décimale à deux décimales, comme `money_field` (« 5.00 », jamais « 5 » ni « 5E+0 »)."""
     return str(Decimal(value).quantize(_CENT))
 
 
-def _uuid_or_none(value):
-    if isinstance(value, uuid.UUID):
-        return value
-    try:
-        return uuid.UUID(str(value))
-    except (TypeError, ValueError, AttributeError):
-        return None
+_SUMMARY_PAYMENT_FIELDS = ('id', 'status', 'currency', 'total_amount')
+_SUMMARY_REFUND_FIELDS = ('payment_id', 'public_reference', 'status', 'amount', 'currency', 'created_at', 'refunded_at')
 
 
-def get_refund_summary(payment_id) -> dict | None:
-    """Résumé des remboursements d'un paiement, pour l'affichage par un autre module (ECA-05-P).
-
-    Lecture seule : aucune écriture, aucun verrou, aucun événement. Deux requêtes au plus (le paiement, puis ses
-    remboursements), quel que soit le nombre de remboursements.
-
-    Renvoie `None` si le paiement n'existe pas ou si l'identifiant est mal formé (aucune exception).
-
-    Aucune donnée personnelle ni interne : ni motif (`reason_code`), ni notes, ni demandeur, ni approbateur, ni
-    référence fournisseur, ni numéro de téléphone.
-
-    Forme :
-        {
-          "payment_id": "<uuid>",
-          "currency": "USD" | "CDF",             # devise du paiement
-          "paid_amount": "12.00",                # `Payment.total_amount` : le montant remboursable (plafond cumulé)
-          "refunded_amount": "5.00",             # somme des remboursements REFUNDED (confirmés par le fournisseur)
-          "pending_amount": "0.00",              # somme des remboursements REQUESTED, APPROVED ou SUBMITTED
-          "scope": "none" | "partial" | "total", # none si refunded_amount == 0 ; total si refunded_amount >= paid_amount
-          "latest_status": "<statut>" | None,    # statut du remboursement le plus récent (created_at), None sinon
-          "refunds": [                           # du plus récent au plus ancien (created_at)
-            {"reference": "RFD-...", "status": "...", "amount": "5.00", "currency": "USD",
-             "created_at": <datetime>, "refunded_at": <datetime> | None},
-          ],
-        }
-
-    Montants : chaînes décimales à deux décimales. Dates : `datetime` avec fuseau, comme `serializers.refund_dict`
-    (la sérialisation JSON revient à la vue appelante). Un remboursement FAILED, REJECTED ou CANCELLED figure dans
-    `refunds` mais ne compte dans aucun montant. Seul REFUNDED vaut remboursement effectué (règle 7) ; le résumé ne
-    dit rien de la validité de l'objet payé (règle 8 : c'est au module propriétaire d'en décider).
-    """
-    pk = _uuid_or_none(payment_id)
-    if pk is None:
-        return None
-    payment = Payment.objects.filter(pk=pk).values('id', 'currency', 'total_amount').first()
-    if payment is None:
-        return None
-    rows = list(
-        Refund.objects.filter(payment_id=pk).order_by('-created_at', '-id')
-        .values('public_reference', 'status', 'amount', 'currency', 'created_at', 'refunded_at')
-    )
-    paid = payment['total_amount']
+def _refund_summary(payment, rows) -> dict:
+    """Résumé d'un paiement (`values(*_SUMMARY_PAYMENT_FIELDS)`) et de ses remboursements, déjà triés."""
+    is_paid = payment['status'] == states.SUCCESSFUL
+    paid = payment['total_amount'] if is_paid else Decimal('0.00')
     refunded = sum((r['amount'] for r in rows if r['status'] == states.R_REFUNDED), Decimal('0.00'))
-    pending = sum((r['amount'] for r in rows if r['status'] in _REFUND_PENDING), Decimal('0.00'))
+    pending = sum((r['amount'] for r in rows if r['status'] in states.REFUND_PENDING), Decimal('0.00'))
     if refunded <= 0:
         scope = 'none'
     elif refunded >= paid:
@@ -642,6 +602,7 @@ def get_refund_summary(payment_id) -> dict | None:
     return {
         'payment_id': str(payment['id']),
         'currency': payment['currency'],
+        'is_paid': is_paid,
         'paid_amount': _money_str(paid),
         'refunded_amount': _money_str(refunded),
         'pending_amount': _money_str(pending),
@@ -655,6 +616,87 @@ def get_refund_summary(payment_id) -> dict | None:
             for r in rows
         ],
     }
+
+
+def get_refund_summary(payment_id) -> dict | None:
+    """Résumé des remboursements d'un paiement, pour l'affichage par un autre module (ECA-05-P).
+
+    Lecture seule : aucune écriture, aucun verrou, aucun événement. Deux requêtes au plus (le paiement, puis ses
+    remboursements), quel que soit le nombre de remboursements ; une seule si le paiement est inconnu, aucune si
+    l'identifiant est mal formé. Plusieurs paiements : `get_refund_summaries` (deux requêtes au total).
+
+    Renvoie `None` si le paiement n'existe pas ou si l'identifiant est mal formé (aucune exception).
+
+    Aucune donnée personnelle ni interne : ni motif (`reason_code`), ni notes, ni demandeur, ni approbateur, ni
+    référence fournisseur, ni numéro de téléphone.
+
+    Forme :
+        {
+          "payment_id": "<uuid>",                # forme canonique (minuscules, avec tirets)
+          "currency": "USD" | "CDF",             # devise du paiement
+          "is_paid": True | False,               # vrai seulement si le paiement est SUCCESSFUL (règle 7)
+          "paid_amount": "12.00",                # si is_paid : `Payment.total_amount`, le montant remboursable
+                                                 # (plafond cumulé) ; sinon "0.00" (rien n'a été encaissé)
+          "refunded_amount": "5.00",             # somme des remboursements REFUNDED (confirmés par le fournisseur)
+          "pending_amount": "0.00",              # somme des remboursements REQUESTED, APPROVED ou SUBMITTED
+          "scope": "none" | "partial" | "total", # none si refunded_amount == 0 ; total si refunded_amount >= paid_amount
+          "latest_status": "<statut>" | None,    # statut du premier élément de `refunds`, None s'il n'y en a pas
+          "refunds": [                           # du plus récent au plus ancien (voir « Ordre »)
+            {"reference": "RFD-...", "status": "...", "amount": "5.00", "currency": "USD",
+             "created_at": <datetime>, "refunded_at": <datetime> | None},
+          ],
+        }
+
+    `is_paid` suit le statut courant du paiement : faux tant qu'il est INITIATED ou PENDING, et s'il est FAILED,
+    EXPIRED, CANCELLED ou RECONCILIATION_REQUIRED (à vérifier : il peut encore devenir SUCCESSFUL). Un remboursement
+    ne se crée que sur un paiement SUCCESSFUL, statut final (`request_refund`, `open_refund_request`) : pour un
+    paiement non abouti, `refunds` est donc vide et `scope` vaut "none".
+
+    Ordre : `created_at` décroissant puis, à `created_at` égal, identifiant décroissant. Entre deux remboursements
+    créés au même instant, l'ordre (et donc `latest_status`) est arbitraire mais stable d'un appel à l'autre.
+
+    Montants : chaînes décimales à deux décimales. Dates : `datetime` avec fuseau, comme `serializers.refund_dict`
+    (la sérialisation JSON revient à la vue appelante). Un remboursement FAILED, REJECTED ou CANCELLED figure dans
+    `refunds` mais ne compte dans aucun montant. Seul REFUNDED vaut remboursement effectué (règle 7) ; le résumé ne
+    dit rien de la validité de l'objet payé (règle 8 : c'est au module propriétaire d'en décider).
+    """
+    pk = parse_uuid(payment_id)
+    if pk is None:
+        return None
+    return get_refund_summaries((pk,)).get(str(pk))
+
+
+def get_refund_summaries(payment_ids) -> dict[str, dict]:
+    """Résumés des remboursements de plusieurs paiements (ECA-05-P), par exemple pour une page de billets.
+
+    `payment_ids` : collection d'identifiants (UUID ou chaînes). Une chaîne, des octets ou un UUID passés seuls sont
+    refusés (`TypeError`, erreur de programmation) : pour un seul paiement, `get_refund_summary`.
+
+    Renvoie `{"<payment_id canonique>": <résumé>}`, chaque résumé ayant exactement la forme de `get_refund_summary`.
+    Les identifiants mal formés ou inconnus sont absents du résultat (aucune exception) ; un même UUID sous plusieurs
+    écritures n'y figure qu'une fois. L'ordre des clés n'a pas de sens.
+
+    Lecture seule : deux requêtes au total quel que soit le nombre de paiements et de remboursements (les paiements,
+    puis tous leurs remboursements) ; une seule si aucun paiement n'est connu, aucune si aucun identifiant n'est bien
+    formé. Pensé pour une page de résultats (quelques centaines d'identifiants au plus) : la liste part en une seule
+    clause `IN`.
+    """
+    if isinstance(payment_ids, (str, bytes, uuid.UUID)):
+        raise TypeError("get_refund_summaries attend une collection d'identifiants ; get_refund_summary pour un seul.")
+    pks = {pk for pk in map(parse_uuid, payment_ids) if pk is not None}
+    if not pks:
+        return {}
+    payments = list(Payment.objects.filter(pk__in=pks).values(*_SUMMARY_PAYMENT_FIELDS))
+    if not payments:
+        return {}
+    rows_by_payment = {payment['id']: [] for payment in payments}
+    refunds = (
+        Refund.objects.filter(payment_id__in=list(rows_by_payment)).order_by('-created_at', '-id')
+        .values(*_SUMMARY_REFUND_FIELDS)
+    )
+    for row in refunds:
+        rows_by_payment[row['payment_id']].append(row)
+    return {str(payment['id']): _refund_summary(payment, rows_by_payment[payment['id']]) for payment in payments}
 
 
 def set_purpose_enabled(purpose_type, enabled, actor=None):

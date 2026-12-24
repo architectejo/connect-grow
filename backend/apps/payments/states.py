@@ -37,8 +37,10 @@ R_CANCELLED = 'CANCELLED'
 # Motifs admis pour une demande de remboursement du personnel : liste fermée (aucun texte libre dans le journal ni les exports).
 STAFF_REFUND_REASONS = ('duplicate', 'service_not_rendered', 'event_cancelled', 'customer_request', 'error', 'fraud', 'other')
 REFUND_STATUSES = (R_REQUESTED, R_APPROVED, R_SUBMITTED, R_REFUNDED, R_FAILED, R_REJECTED, R_CANCELLED)
+# Demandes ouvertes, pas encore confirmées par le fournisseur (ni remboursées, ni abandonnées).
+REFUND_PENDING = (R_REQUESTED, R_APPROVED, R_SUBMITTED)
 # Statuts qui comptent dans le plafond cumulé (un remboursement échoué, rejeté ou annulé libère le plafond).
-REFUND_COUNTED = (R_REQUESTED, R_APPROVED, R_SUBMITTED, R_REFUNDED)
+REFUND_COUNTED = (*REFUND_PENDING, R_REFUNDED)
 REFUND_TRANSITIONS = {
     R_REQUESTED: frozenset({R_APPROVED, R_REJECTED, R_CANCELLED}),
     # APPROVED -> REFUNDED : confirmation signée reçue avant l'enregistrement de la transmission (règle 7).

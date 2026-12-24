@@ -1,5 +1,4 @@
-import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Package, SearchX, Users } from "lucide-react";
 import { AppShell } from "@/components/layout/AppShell";
@@ -69,10 +68,12 @@ function PageNotFound() {
   );
 }
 
+const TABS = ["posts", "offers", "events", "subscriptions", "campaigns", "jobs", "tenders", "reviews", "about"] as const;
+
 /**
  * Page publique « façon réseau social » d'une organisation (L1-03, L1-07). Aucune donnée privée : l'API ne fournit ni
  * adresse exacte, ni coordonnées, ni membres. La note est celle du contexte (règle 4) ; les mentions de vérification disent
- * ce qui a été vérifié (règle 3).
+ * ce qui a été vérifié (règle 3). L'onglet ouvert est dans l'adresse (`?tab=`) : il survit au retour depuis une fiche.
  */
 const OrganizationPublicPage = () => {
   const { t } = useTranslation();
@@ -80,7 +81,8 @@ const OrganizationPublicPage = () => {
   const page = useOrganizationPage(id);
   const badges = useOrganizationBadges(id);
   const { contexts } = useActiveContext();
-  const [tab, setTab] = useState("posts");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const requestedTab = searchParams.get("tab");
   // Le lien partagé est le chemin canonique du vendeur (`/seller/organization/<id>`), pas celui de cette route
   const { data: shareMeta } = useShareMeta(`sellers/organization/${id}`, page.isSuccess);
   const url = shareUrl(shareMeta?.url, sellerPath("ORGANIZATION", id ?? ""));
@@ -122,9 +124,19 @@ const OrganizationPublicPage = () => {
   const canPost = canPostIn(contexts, org.context_id);
   const isMember = contexts.some((c) => c.type === "ORGANIZATION" && c.id === org.context_id);
   // Seule une ONG peut lancer une campagne (CDC §3.12, contrôlé par le serveur) : pas d'onglet ni de requête sinon.
-  // La page reste montée quand on passe d'une organisation à une autre : l'onglet Campagnes retombe alors sur le fil.
+  // Un lien `?tab=campaigns` vers une autre organisation, comme une valeur inconnue, retombe sur le fil.
   const isNgo = org.org_type === "ONG";
-  const activeTab = tab === "campaigns" && !isNgo ? "posts" : tab;
+  const activeTab = TABS.find((value) => value === requestedTab && (value !== "campaigns" || isNgo)) ?? "posts";
+  const openTab = (value: string) =>
+    setSearchParams(
+      (previous) => {
+        const next = new URLSearchParams(previous);
+        if (value === "posts") next.delete("tab");
+        else next.set("tab", value);
+        return next;
+      },
+      { replace: true },
+    );
 
   return (
     <AppShell>
@@ -185,7 +197,7 @@ const OrganizationPublicPage = () => {
         </div>
       </section>
 
-      <Tabs value={activeTab} onValueChange={setTab} className="mt-6">
+      <Tabs value={activeTab} onValueChange={openTab} className="mt-6">
         <TabsList aria-label={t("orgPage.tabsLabel")} className="h-auto w-full flex-wrap justify-start gap-1 sm:w-auto [&>*]:min-h-11">
           <TabsTrigger value="posts">{t("orgPage.tabs.posts")}</TabsTrigger>
           <TabsTrigger value="offers">{t("orgPage.tabs.offers")}</TabsTrigger>

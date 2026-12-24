@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
+import { act, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { Link, MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
 import apiClient from "@/api/client";
@@ -82,14 +82,17 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
-const renderPage = () =>
+const Where = () => <p data-testid="search">{useLocation().search}</p>;
+
+const renderPage = (search = "") =>
   render(
-    <MemoryRouter initialEntries={[`/organizations/${ORG}/page`]}>
+    <MemoryRouter initialEntries={[`/organizations/${ORG}/page${search}`]}>
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <Routes>
           <Route path="/organizations/:id/page" element={<OrganizationPublicPage />} />
         </Routes>
-        <Link to={`/organizations/${OTHER_ORG}/page`}>autre organisation</Link>
+        <Link to={`/organizations/${OTHER_ORG}/page?tab=campaigns`}>autre organisation</Link>
+        <Where />
       </QueryClientProvider>
     </MemoryRouter>,
   );
@@ -214,7 +217,7 @@ describe("Onglet Abonnements", () => {
     renderPage();
     await openTab("Abonnements");
     const panel = await screen.findByRole("tabpanel", { name: "Abonnements" });
-    expect(panel.querySelector('[aria-busy="true"]')).not.toBeNull();
+    expect(within(panel).getByRole("status")).toHaveTextContent("Chargement…");
     answer(paginated([]));
     expect(await screen.findByText("Aucune formule d'abonnement proposée par cette organisation.")).toBeInTheDocument();
   });
@@ -278,5 +281,36 @@ describe("Onglet Campagnes réservé aux ONG", () => {
     expect(screen.queryByRole("tab", { name: "Campagnes" })).not.toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Publications" })).toHaveAttribute("aria-selected", "true");
     expect(callsTo("campaigns/")).toHaveLength(1);
+  });
+});
+
+describe("Onglet dans l'adresse (?tab=)", () => {
+  const selected = () => screen.getByRole("tab", { selected: true }).textContent;
+
+  it("?tab=subscriptions ouvre directement les formules", async () => {
+    renderPage("?tab=subscriptions");
+    expect(await screen.findByRole("heading", { name: "Maintenance mensuelle" })).toBeInTheDocument();
+    expect(selected()).toBe("Abonnements");
+  });
+
+  it("changer d'onglet met l'adresse à jour en gardant les autres paramètres ; le fil n'en laisse aucune trace", async () => {
+    renderPage("?ref=partage");
+    await openTab("Abonnements");
+    expect(screen.getByTestId("search")).toHaveTextContent("?ref=partage&tab=subscriptions");
+    await openTab("Publications");
+    expect(screen.getByTestId("search")).toHaveTextContent(/^\?ref=partage$/);
+  });
+
+  it("?tab=campaigns sur une organisation non ONG : fil de publications, aucune requête de campagnes", async () => {
+    renderPage("?tab=campaigns");
+    expect(await screen.findByText("Nouveauté de la semaine")).toBeInTheDocument();
+    expect(selected()).toBe("Publications");
+    expect(callsTo("campaigns/")).toHaveLength(0);
+  });
+
+  it("valeur inconnue : fil de publications", async () => {
+    renderPage("?tab=inconnu");
+    expect(await screen.findByText("Nouveauté de la semaine")).toBeInTheDocument();
+    expect(selected()).toBe("Publications");
   });
 });

@@ -34,7 +34,8 @@ function ListShell(p: ListShellProps) {
   const { t } = useTranslation();
   if (p.isLoading) {
     return (
-      <div className="grid gap-4 md:grid-cols-2" aria-busy="true">
+      <div role="status" aria-busy className="grid gap-4 md:grid-cols-2">
+        <span className="sr-only">{t("states.loading")}</span>
         {Array.from({ length: 2 }, (_, i) => (
           <Skeleton key={i} className="h-44 rounded-2xl" />
         ))}

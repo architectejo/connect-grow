@@ -43,12 +43,15 @@ function dedupe<T extends { id: Uuid }>(pages: Paginated<T>[]): T[] {
 
 // --- Lectures publiques ---
 
-/** Formules actives d'un propriétaire public, du moins cher au plus cher. Le serveur ne fournit aucune vitrine globale. */
+/**
+ * Formules actives d'un propriétaire public, du moins cher au plus cher. Le serveur ne fournit aucune vitrine globale.
+ * Une seule page suffit : 100 est le plafond de l'API (`API_MAX_PAGE_SIZE`) et celui des formules par propriétaire.
+ */
 export function useOwnerPlans(ownerType: string | undefined, ownerId: string | undefined) {
   return useQuery({
     queryKey: subscriptionKeys.ownerPlans(ownerType ?? "", ownerId ?? ""),
     queryFn: async () =>
-      unwrapList<ServicePlan>((await apiClient.get("subscriptions/plans/", { params: { owner_type: ownerType, owner_id: ownerId, page_size: 50 } })).data),
+      unwrapList<ServicePlan>((await apiClient.get("subscriptions/plans/", { params: { owner_type: ownerType, owner_id: ownerId, page_size: 100 } })).data),
     enabled: !!ownerType && !!ownerId,
     staleTime: 30 * 1000,
     retry: shouldRetryQuery,

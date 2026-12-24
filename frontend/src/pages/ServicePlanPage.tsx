@@ -43,10 +43,17 @@ const ServicePlanPage = () => {
 
   if (isError && httpStatus(error) === 404) return <NotFound />;
 
+  // Une organisation présente ses formules dans l'onglet Abonnements de sa page ; un prestataire, sur leur liste dédiée.
+  const backPath = !plan
+    ? "/subscriptions"
+    : plan.owner.type === "ORGANIZATION"
+      ? `/organizations/${plan.owner.id}/page?tab=subscriptions`
+      : ownerPlansPath(plan.owner.type, plan.owner.id);
+
   return (
     <AppShell>
       <Button asChild variant="ghost" size="sm" className="mb-4 -ml-2">
-        <Link to={plan ? ownerPlansPath(plan.owner.type, plan.owner.id) : "/subscriptions"}>
+        <Link to={backPath}>
           <ArrowLeft aria-hidden /> {t("subscriptions.plan.back")}
         </Link>
       </Button>

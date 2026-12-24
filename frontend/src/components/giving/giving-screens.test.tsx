@@ -10,6 +10,7 @@ import CampaignEditor from "@/pages/CampaignEditor";
 import Campaigns from "@/pages/Campaigns";
 import DonationTracking from "@/pages/DonationTracking";
 import MySubscriptions from "@/pages/MySubscriptions";
+import ServicePlanPage from "@/pages/ServicePlanPage";
 import SubscriptionDetail from "@/pages/SubscriptionDetail";
 import Subscriptions from "@/pages/Subscriptions";
 
@@ -223,6 +224,21 @@ describe("formules d'un propriétaire", () => {
     expect(await screen.findByText("Formules de Rose Dépannage")).toBeTruthy();
     expect(screen.getByText(/300 \$ par an/)).toBeTruthy();
     expect(screen.getByRole("link", { name: "Choisir la formule Maintenance annuelle" }).getAttribute("href")).toBe("/subscriptions/plans/p1");
+  });
+});
+
+describe("fiche d'une formule", () => {
+  it.each([
+    ["ORGANIZATION", "/organizations/o1/page?tab=subscriptions"],
+    ["PROVIDER", "/subscriptions/owners/PROVIDER/o1"],
+  ])("propriétaire %s : « Retour » mène à %s", async (type, href) => {
+    state.auth = false;
+    answers["subscriptions/plans/p1/"] = {
+      id: "p1", name: "Maintenance annuelle", description: "", price: "300.00", currency: "USD", period: "ANNUAL", is_active: true, owner: { type, id: "o1", display_name: "Rose Dépannage", photo: null },
+    };
+    renderAt("/subscriptions/plans/p1", "/subscriptions/plans/:id", <ServicePlanPage />);
+    expect(await screen.findByRole("heading", { level: 1, name: "Maintenance annuelle" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Retour" }).getAttribute("href")).toBe(href);
   });
 });
 

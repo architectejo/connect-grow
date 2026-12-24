@@ -9,7 +9,7 @@ import { planPath } from "@/lib/giving";
 export function PlanCards({ plans }: { plans: ServicePlan[] }) {
   const { t } = useTranslation();
   return (
-    <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+    <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
       {plans.map((plan) => (
         <li key={plan.id} className="flex flex-col gap-3 rounded-2xl border bg-card p-5 shadow-soft">
           <h2 className="break-words text-lg font-bold">{plan.name}</h2>

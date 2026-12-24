@@ -1,5 +1,5 @@
-import { render } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { Link, MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ScrollManager } from "./ScrollManager";
 
@@ -29,6 +29,20 @@ describe("ScrollManager", () => {
     vi.advanceTimersByTime(60);
     expect(target.scrollIntoView).toHaveBeenCalled();
     target.remove();
+  });
+
+  it("changer un paramètre de l'adresse (onglet) garde la position ; changer de page remonte en haut", () => {
+    render(
+      <MemoryRouter initialEntries={["/organizations/o1/page"]}>
+        <ScrollManager />
+        <Link to="?tab=subscriptions" replace>onglet</Link>
+        <Link to="/subscriptions/plans/p1">fiche</Link>
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByText("onglet"));
+    expect(window.scrollTo).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText("fiche"));
+    expect(window.scrollTo).toHaveBeenCalledTimes(1);
   });
 
   it("un fragment porteur de paramètres (#token=…) n'est pas lu comme une ancre", () => {

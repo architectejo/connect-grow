@@ -200,11 +200,11 @@ export function priceFromLabels(card: Pick<EventCard, "is_free" | "price_from">,
 export type EventAction = "create" | "edit" | "cancel" | "checkin" | "view";
 
 const CAPABILITY: Record<EventAction, string> = {
-  create: "offer.publish",
-  edit: "offer.edit",
-  cancel: "offer.delete",
-  checkin: "offer.delete",
-  view: "offer.view_internal",
+  create: "event.publish",
+  edit: "event.edit",
+  cancel: "event.cancel",
+  checkin: "event.check_in",
+  view: "event.view_internal",
 };
 
 /** Seuls les profils organisation et prestataire organisent des événements ; capacités inconnues : rien n'est masqué. */

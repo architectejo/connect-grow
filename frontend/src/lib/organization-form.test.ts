@@ -156,6 +156,12 @@ describe("capabilityLabelKeys", () => {
     expect(capabilityLabelKeys(["offer.publish", "org.edit_profile"])).toEqual(["capability.edit_profile", "capability.offers"]);
     expect(capabilityLabelKeys([])).toEqual([]);
   });
+  it("nomme les accès aux événements ; sous un blocage de publication, il ne reste que le contrôle des entrées (ECA-06-S3)", () => {
+    expect(capabilityLabelKeys(["event.cancel", "event.check_in", "event.edit", "event.publish", "event.view_internal", "offer.publish"])).toEqual([
+      "capability.offers", "capability.events", "capability.event_check_in",
+    ]);
+    expect(capabilityLabelKeys(["event.cancel", "event.check_in", "event.view_internal"])).toEqual(["capability.event_check_in"]);
+  });
   it("rôle Membre (org.leave, org.view_internal) : une ligne « Consulter l'espace… » plutôt qu'une liste vide", () => {
     expect(capabilityLabelKeys(["org.leave", "org.view_internal"])).toEqual(["capability.view_internal"]);
     // Les autres rôles gardent leur liste, sans ligne ajoutée

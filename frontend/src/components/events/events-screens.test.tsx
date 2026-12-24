@@ -316,7 +316,7 @@ describe("espace organisateur", () => {
   });
 
   it("organisation : liste, création et contrôle proposés", async () => {
-    state.active = { type: "ORGANIZATION", id: "o1", name: "Démo Scène", role: "OWNER", confirmed: true, capabilities: ["offer.publish", "offer.delete", "offer.view_internal"] };
+    state.active = { type: "ORGANIZATION", id: "o1", name: "Démo Scène", role: "OWNER", confirmed: true, capabilities: ["event.publish", "event.check_in", "event.view_internal"] };
     answers["events/manage/"] = page([{ ...detail(), published_at: null, cancelled_at: null, ticket_types: [] }]);
     renderAt("/events/manage", "/events/manage", <EventsManage />);
     expect(await screen.findByText("Concert Démo")).toBeInTheDocument();

@@ -778,6 +778,26 @@ describe("invitations v2 (spec D2 §9)", () => {
     expect(screen.queryByText(/ne permet ni de nommer/)).not.toBeInTheDocument();
   });
 
+  it("aperçu Éditeur : les accès aux événements sont nommés, jamais « et N autres accès » (ECA-06-S3)", async () => {
+    // Liste exacte du serveur pour le rôle Éditeur
+    const capabilities = [
+      "contact.view_requesters", "event.cancel", "event.check_in", "event.edit", "event.publish", "event.view_internal", "offer.delete", "offer.edit",
+      "offer.publish", "offer.view_internal", "org.leave", "org.view_internal", "review.reply", "stats.view",
+    ];
+    mockApi({ preview: { ...PREVIEW, scope: { type: "ORGANIZATION", id: null }, capabilities, requires_confirmation: false } });
+    renderPage();
+    expect(await screen.findByRole("heading", { level: 3, name: "Événements" })).toBeInTheDocument();
+    for (const label of [
+      "Voir les événements, y compris les brouillons",
+      "Créer et publier des événements",
+      "Modifier et reporter les événements",
+      "Annuler des événements",
+      "Contrôler les entrées et vérifier les billets",
+    ])
+      expect(screen.getByText(label)).toBeInTheDocument();
+    expect(screen.queryByText(/autres? accès/)).not.toBeInTheDocument();
+  });
+
   it("202 : écran « Demande envoyée », code en grand (groupes masqués, lecture chiffre par chiffre), focus sur le titre, aucune bascule de profil", async () => {
     await acceptAdmin();
     const title = screen.getByRole("heading", { level: 1, name: "Demande envoyée à « Boutique Lumière »" });

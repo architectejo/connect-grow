@@ -141,6 +141,8 @@ const CAPABILITY_LABELS: [capability: string, key: string][] = [
   ["org.manage_members", "capability.manage_members"],
   ["org.manage_roles", "capability.manage_roles"],
   ["offer.publish", "capability.offers"],
+  ["event.publish", "capability.events"],
+  ["event.check_in", "capability.event_check_in"],
   ["review.reply", "capability.review_reply"],
   ["contact.view_requesters", "capability.view_requesters"],
   ["contact.manage_channels", "capability.manage_channels"],

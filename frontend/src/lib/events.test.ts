@@ -157,16 +157,29 @@ describe("achat de billets", () => {
 });
 
 describe("droits d'affichage de l'espace organisateur", () => {
+  const ACTIONS = ["view", "create", "edit", "cancel", "checkin"] as const;
   const ctx = (type: "USER" | "ORGANIZATION" | "PROVIDER", capabilities: string[] = [], confirmed = true) => ({ type, capabilities, confirmed });
   it("réservé aux profils organisation et prestataire", () => {
     expect(canOrganize(ctx("USER"))).toBe(false);
-    expect(canOrganize(ctx("ORGANIZATION", ["offer.view_internal"]))).toBe(true);
+    expect(canOrganize(ctx("ORGANIZATION", ["event.view_internal"]))).toBe(true);
     expect(canOrganize(ctx("PROVIDER", [], false))).toBe(true);
   });
   it("suit les capacités confirmées, ne masque rien tant qu'elles sont inconnues", () => {
-    expect(canOrganize(ctx("ORGANIZATION", ["offer.view_internal"]), "create")).toBe(false);
-    expect(canOrganize(ctx("ORGANIZATION", ["offer.publish"]), "create")).toBe(true);
+    expect(canOrganize(ctx("ORGANIZATION", ["event.view_internal"]), "create")).toBe(false);
+    expect(canOrganize(ctx("ORGANIZATION", ["event.publish"]), "create")).toBe(true);
     expect(canOrganize(ctx("ORGANIZATION", [], false), "checkin")).toBe(true);
+  });
+  it("chaque action suit sa propre capacité `event.*`, contrôle et annulation séparés (ECA-06-S3)", () => {
+    const granted = (capability: string) => ACTIONS.filter((action) => canOrganize(ctx("ORGANIZATION", [capability]), action));
+    expect(granted("event.view_internal")).toEqual(["view"]);
+    expect(granted("event.publish")).toEqual(["create"]);
+    expect(granted("event.edit")).toEqual(["edit"]);
+    expect(granted("event.cancel")).toEqual(["cancel"]);
+    expect(granted("event.check_in")).toEqual(["checkin"]);
+  });
+  it("les capacités d'offres n'ouvrent plus rien sur les événements (ECA-06-S3)", () => {
+    const offers = ["offer.view_internal", "offer.publish", "offer.edit", "offer.delete"];
+    for (const type of ["ORGANIZATION", "PROVIDER"] as const) expect(ACTIONS.filter((action) => canOrganize(ctx(type, offers), action))).toEqual([]);
   });
 });
 

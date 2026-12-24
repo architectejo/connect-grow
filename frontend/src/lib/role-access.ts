@@ -4,7 +4,7 @@
  * `billing.*` est un accès de rôle, jamais un droit commercial ni une promesse de plan (règle 2).
  */
 
-export const ACCESS_GROUPS = ["organization", "team", "offers", "reviews", "contact", "messages", "stats", "billing"] as const;
+export const ACCESS_GROUPS = ["organization", "team", "offers", "events", "reviews", "contact", "messages", "stats", "billing"] as const;
 export type AccessGroup = (typeof ACCESS_GROUPS)[number];
 
 /** Code de capacité → thème. L'ordre dans chaque thème est celui de la table de la spec. */
@@ -22,6 +22,11 @@ export const CAPABILITY_GROUPS: Readonly<Record<string, AccessGroup>> = {
   "offer.publish": "offers",
   "offer.edit": "offers",
   "offer.delete": "offers",
+  "event.view_internal": "events",
+  "event.publish": "events",
+  "event.edit": "events",
+  "event.cancel": "events",
+  "event.check_in": "events",
   "review.reply": "reviews",
   "contact.view_requesters": "contact",
   "contact.manage_channels": "contact",

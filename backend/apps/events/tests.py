@@ -267,6 +267,57 @@ class DefaultMaxPerOrderTests(EventsBase):
         self.assertEqual(self.cap('Plafonné'), 10)
 
 
+class LoweredMaximumTests(EventsBase):
+    """Maximum par commande abaissé dans le back-office sous le plafond (5) d'un type déjà créé."""
+
+    def setUp(self):
+        super().setUp()
+        self.event = self.create_event()
+        self.kind = self.add_type(self.event, price='0', quota=50, max_per_order=5)
+        EventsSettings.objects.update_or_create(
+            pk=EventsSettings.SINGLETON_ID, defaults={'max_tickets_per_order': 3})
+
+    def patch_type(self, **body):
+        client, _ = self.organizer()
+        url = reverse('events-ticket-type-detail', args=[self.event.pk, self.kind.pk])
+        response = client.patch(url, body, format='json')
+        self.kind.refresh_from_db()
+        return response
+
+    def test_unrelated_change_is_accepted(self):
+        response = self.patch_type(is_active=False)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual((self.kind.is_active, self.kind.max_per_order), (False, 5))
+
+    def test_full_form_with_the_unchanged_cap_is_accepted(self):
+        response = self.patch_type(  # corps envoyé par le formulaire : tous les champs, plafond actuel compris
+            name='Renommé', description='', price='0.00', currency='USD', quota=40, max_per_order=5)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual((self.kind.name, self.kind.quota, self.kind.max_per_order), ('Renommé', 40, 5))
+
+    def test_new_cap_above_the_maximum_is_still_refused(self):
+        for value in (4, 6):
+            response = self.patch_type(max_per_order=value)
+            self.assertEqual((response.status_code, list(response.json())), (400, ['max_per_order']), response.content)
+            self.assertEqual(self.kind.max_per_order, 5)
+        self.assertEqual(self.patch_type(max_per_order=3).status_code, 200)
+        self.assertEqual(self.kind.max_per_order, 3)
+
+    def test_sales_dates_are_still_checked(self):
+        start = timezone.now() + timedelta(days=2)
+        self.assertEqual(self.patch_type(sales_start=start.isoformat()).status_code, 200)
+        response = self.patch_type(sales_end=(start - timedelta(hours=1)).isoformat())
+        self.assertEqual((response.status_code, list(response.json())), (400, ['sales_end']), response.content)
+        self.assertIsNone(self.kind.sales_end)
+
+    def test_purchase_applies_the_lowest_of_the_two_caps(self):
+        self.assertEqual(self.buy(self.kind, quantity=4).status_code, 400)
+        self.assertEqual(self.buy(self.kind, quantity=3).status_code, 201)
+        self.assertEqual(self.patch_type(max_per_order=2).status_code, 200)
+        self.assertEqual(self.buy(self.kind, user=self.fan2, quantity=3).status_code, 400)
+        self.assertEqual(self.buy(self.kind, user=self.fan2, quantity=2).status_code, 201)
+
+
 class PurchaseTests(EventsBase):
     def setUp(self):
         super().setUp()

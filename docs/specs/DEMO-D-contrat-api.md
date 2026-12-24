@@ -151,7 +151,7 @@ Réponse `201` (`200` avec `Idempotent-Replayed: true` au rejeu) : `Order`.
 | `POST manage/<id>/postpone/` | `{"starts_at": "…", "ends_at": "…"}` | `ManagedEvent` `POSTPONED` ; détenteurs notifiés, billets conservés |
 | `POST manage/<id>/cancel/` | `{"message": "…"}` (public, 500 au plus) | `ManagedEvent` `CANCELLED` ; billets invalidés, demandes de remboursement ouvertes (aucun argent remboursé automatiquement) |
 | `POST manage/<id>/ticket-types/` | `name`, `description?`, `price`, `currency`, `quota`, `max_per_order?` (absent : réglage `default_max_per_order`, ramené à `max_tickets_per_order` s'il le dépasse), `sales_start?`, `sales_end?` | `201`, `ManagedEvent` |
-| `PATCH manage/<id>/ticket-types/<type_id>/` | mêmes champs partiels, `is_active` ; `price` et `currency` figés dès la première commande | `ManagedEvent` |
+| `PATCH manage/<id>/ticket-types/<type_id>/` | mêmes champs partiels, `is_active` ; `price` et `currency` figés dès la première commande ; `max_per_order` comparé à `max_tickets_per_order` seulement s'il change (l'achat applique toujours le plus petit des deux) | `ManagedEvent` |
 | `POST manage/<id>/check-in/` | `{"token": "<contenu du QR>"}` | voir §7 |
 | `GET manage/<id>/summary/` | | voir ci-dessous |
 

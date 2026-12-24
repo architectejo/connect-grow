@@ -363,7 +363,8 @@ def _require_refund(order, reason, *, payment_id=None, requested_by_id=None):
 # --- Types de billets ------------------------------------------------------------------------------------------
 
 def _check_ticket_type(values):
-    if values['max_per_order'] > get_settings().max_tickets_per_order:
+    """`max_per_order` n'est contrôlé que s'il est fourni : un maximum abaissé ne bloque pas les types existants."""
+    if 'max_per_order' in values and values['max_per_order'] > get_settings().max_tickets_per_order:
         raise _field_error('max_per_order', f"Au plus {get_settings().max_tickets_per_order} billets par commande.")
     if values.get('sales_start') and values.get('sales_end') and values['sales_end'] <= values['sales_start']:
         raise _field_error('sales_end', "La fin des ventes doit suivre leur début.")
@@ -401,9 +402,7 @@ def update_ticket_type(user, event_id, ticket_type_id, data) -> TicketType:
         if changed.get('quota', ticket_type.quota) < sold + held:
             raise _error("Le quota ne peut pas être inférieur aux places vendues ou réservées.",
                          'quota_below_committed')
-        _check_ticket_type({
-            'max_per_order': ticket_type.max_per_order, 'sales_start': ticket_type.sales_start,
-            'sales_end': ticket_type.sales_end, **changed})
+        _check_ticket_type({'sales_start': ticket_type.sales_start, 'sales_end': ticket_type.sales_end, **changed})
         details = '; '.join(f'{k}: {getattr(ticket_type, k)} -> {v}' for k, v in changed.items()
                             if k not in ('name', 'description'))
         for name, value in changed.items():

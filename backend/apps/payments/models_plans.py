@@ -6,7 +6,7 @@ Pas de type de limite « montant » (aucun crédit en monnaie : pas de portefeui
 """
 from django.db import models
 
-from apps.common.models import BaseModel
+from apps.common.models import BaseModel, SingletonSettingsModel
 
 from .models import money_field
 
@@ -147,3 +147,16 @@ class EntitlementHistory(BaseModel):
         constraints = [models.UniqueConstraint(
             fields=['entitlement', 'source_ref', 'to_status'], name='uniq_entitlement_history_ref',
         )]
+
+
+class EntitlementsSettings(SingletonSettingsModel):
+    """Réglages d'application des quotas (ADR 0012, D6 ; règle 11). Interrupteur global, éditable au back-office."""
+
+    enforce_quotas = models.BooleanField(
+        default=True,
+        help_text="Si décoché, aucune limite de plan n'est appliquée (affichage informatif seulement).",
+    )
+
+    class Meta:
+        verbose_name = "réglages des quotas"
+        verbose_name_plural = "réglages des quotas"

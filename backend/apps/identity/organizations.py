@@ -166,6 +166,12 @@ def count_active_owners(organization_id) -> int:
     ).count()
 
 
+def count_active_members(organization_id) -> int:
+    """Sièges occupés d'une organisation (quota `CAP-TEAM-MEMBER`, ECA-03) : appartenances `ACTIVE`, propriétaire
+    compris. Les invitations en attente ne comptent pas."""
+    return Membership.objects.filter(organization_id=organization_id, status=Membership.STATUS_ACTIVE).count()
+
+
 def effective_owner_ids_by_organization(organization_ids) -> dict:
     """`{organisation: {comptes}}` : propriétaires EFFECTIFS (ADR 0008 §9, R-L8) = appartenance `OWNER` `ACTIVE`
     dont le compte est actif et sans sanction bloquante. Définition UNIQUE, partagée avec la visibilité publique

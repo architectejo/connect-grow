@@ -28,7 +28,7 @@ from .organizations import (  # noqa: F401
     change_member_role, change_role, count_effective_owners, list_members, remove_member,
     sole_effective_owner_id, TeamList, reject_awaiting_invitations_of_account, lock_organizations_led_by,
     reject_awaiting_invitations_of_unavailable_inviters,
-    count_active_owners, create_organization, create_organization_ex, get_active_role, get_identity_settings,
+    count_active_members, count_active_owners, create_organization, create_organization_ex, get_active_role, get_identity_settings,
     get_organization_for_member, is_organization_operational,
     leave_organization, revoke_member,
     update_organization, clear_organization_creation_review, REVIEW_CREATION_PERMISSION,

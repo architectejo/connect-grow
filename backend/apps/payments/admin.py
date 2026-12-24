@@ -74,6 +74,12 @@ class PromotionsSettingsAdmin(PaymentsSettingsAdmin):
         return not models.PromotionsSettings.objects.exists()
 
 
+@admin.register(models.EntitlementsSettings)
+class EntitlementsSettingsAdmin(PaymentsSettingsAdmin):
+    def has_add_permission(self, request):
+        return not models.EntitlementsSettings.objects.exists()
+
+
 @admin.register(models.PurposeSwitch)
 class PurposeSwitchAdmin(AuditedAdmin):
     list_display = ('purpose_type', 'enabled')

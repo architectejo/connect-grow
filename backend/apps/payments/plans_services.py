@@ -20,11 +20,13 @@ from apps.identity import capabilities as identity_capabilities
 from apps.identity import services as identity_services
 from apps.marketplace import services as marketplace_services
 from apps.moderation.services import record_audit
+from apps.platform_core import quotas
 from apps.platform_core.registry import PermanentEventError
 
 from . import conf, services as payment_services, states
 from .models import (
-    Entitlement, EntitlementHistory, HolderLock, Product, ProductVersion, Purchase,
+    Capability, Entitlement, EntitlementHistory, EntitlementsSettings, HolderLock, Product, ProductVersion,
+    ProductVersionCapability, Purchase,
 )
 
 CAP_PUB_LISTING = 'CAP-PUB-LISTING'
@@ -151,13 +153,39 @@ def _free_version():
 def _usage(code, holder_type, holder_id):
     if code == CAP_PUB_LISTING:
         return marketplace_services.count_active_offers(holder_type, holder_id)
+    if code == CAP_TEAM_MEMBER and holder_type == CONTEXT_ORGANIZATION:
+        return identity_services.count_active_members(holder_id)
     return None
 
 
-def get_effective_limits(holder_type, holder_id, now=None) -> dict:
+def quotas_enforced() -> bool:
+    """Interrupteur global des quotas (règle 11) : vrai par défaut."""
+    return EntitlementsSettings.get_solo().enforce_quotas
+
+
+def _upgrade_ranks(holder_type) -> dict:
+    """Meilleur rang offert par les plans vendables pour ce type de titulaire, par capacité (une passe)."""
+    best = {}
+    for product in Product.objects.filter(is_active=True, is_free=False):
+        version = published_version(product)
+        if version is None:
+            continue
+        currencies = [p.currency for p in version.prices.all()]
+        if not any(is_purchasable(product, version, c, holder_type) for c in currencies):
+            continue
+        for pvc in _caps_of(version):
+            if pvc.capability.is_active:
+                best[pvc.capability.code] = max(best.get(pvc.capability.code, (0, 0)), _rank((pvc,)))
+    return best
+
+
+def get_effective_limits(holder_type, holder_id, now=None, *, codes=None, with_usage=True) -> dict:
     """Pour chaque capacité active : limite effective = max(socle gratuit, droits effectifs). `used` n'est renseigné
-    que lorsqu'un module propriétaire expose l'occupation réelle (offres actives)."""
+    que lorsqu'un module propriétaire expose l'occupation réelle (offres actives, membres d'équipe).
+    `codes` restreint le calcul à ces capacités ; `with_usage=False` évite toute requête d'occupation."""
     sources = {}
+    enforced = quotas_enforced()
+    upgrade_ranks = None
     free_product, free_version = _free_version()
     if free_version is not None:
         for pvc in _caps_of(free_version):
@@ -168,11 +196,16 @@ def get_effective_limits(holder_type, holder_id, now=None) -> dict:
                 (pvc, ent.product_version.product, ent.product_version, ent, False))
     limits = {}
     for code, entries in sources.items():
+        if codes is not None and code not in codes:
+            continue
         if not entries[0][0].capability.is_active or (code in ORGANIZATION_ONLY and holder_type != CONTEXT_ORGANIZATION):
             continue
         best = max(entries, key=_rank)
         pvc, product, version, ent, is_free = best
-        used = _usage(code, holder_type, holder_id)
+        used = _usage(code, holder_type, holder_id) if with_usage else None
+        if upgrade_ranks is None:
+            upgrade_ranks = _upgrade_ranks(holder_type)
+        upgrade = upgrade_ranks.get(code, (0, 0)) > _rank(best)
         limit = None if pvc.unlimited else pvc.limit_int
         limits[code] = {
             'code': code, 'label': pvc.capability.label, 'limit_type': pvc.capability.limit_type, 'limit': limit,
@@ -181,6 +214,8 @@ def get_effective_limits(holder_type, holder_id, now=None) -> dict:
             'over_limit': bool(limit is not None and used is not None and used > limit),
             'ui_state': 'FREE' if is_free else 'INCLUDED',
             'provisional': pvc.is_provisional,
+            'upgrade_available': upgrade, 'enforced': enforced,
+            'resets_at': ent.expires_at if (ent and code == CAP_PROMO_CREDIT) else None,
             'source': {'product_code': product.code, 'product_name': version.name, 'version': version.version,
                        'expires_at': ent.expires_at if ent else None},
         }
@@ -205,7 +240,6 @@ def summary(ctx, *, full):
     capabilities = []
     for item in limits.values():
         entry = {k: v for k, v in item.items() if k != 'source'}
-        entry['upgrade_available'] = True
         if full:
             entry['source'] = item['source']
         capabilities.append(entry)
@@ -218,6 +252,34 @@ def summary(ctx, *, full):
             for e in _effective_entitlements(ctx.type, ctx.id)
         ]
     return body
+
+
+def _resolve_limit(holder_type, holder_id, capability):
+    """Résolveur enregistré auprès de la passerelle `platform_core.quotas` : limite effective d'une capacité, ou
+    `None` (laisser passer) si les quotas sont désactivés ou si aucune ligne de limite n'existe."""
+    if not quotas_enforced():
+        return None
+    item = get_effective_limits(holder_type, holder_id, codes={capability}, with_usage=False).get(capability)
+    if item is None or item['limit_type'] != Capability.LIMIT_COUNT:
+        return None
+    return quotas.Limit(
+        limit=item['limit'], unlimited=item['unlimited'], provisional=item['provisional'],
+        upgrade_available=item['upgrade_available'])
+
+
+def register_quota_resolver():
+    quotas.register_limit_resolver(_resolve_limit)
+
+
+def provisional_enforced_limits() -> list:
+    """Capacités COUNT dont la limite du plan gratuit ou d'un plan vendable est encore provisoire (pour le contrôle
+    de production). Vide si les quotas ne sont pas appliqués."""
+    if not quotas_enforced():
+        return []
+    return sorted(set(ProductVersionCapability.objects.filter(
+        is_provisional=True, capability__is_active=True, capability__limit_type=Capability.LIMIT_COUNT,
+        version__status=ProductVersion.STATUS_PUBLISHED, version__product__is_active=True,
+    ).values_list('capability__code', flat=True)))
 
 
 # --- Achat -----------------------------------------------------------------------------------------------------------

@@ -255,7 +255,7 @@ class FakeProviderEntry(BaseModel):
 
 # Modèles des objets payés (même app, voir docstring).
 from .models_plans import (  # noqa: E402,F401
-    Capability, Entitlement, EntitlementHistory, HolderLock, Product, ProductPrice, ProductVersion,
+    Capability, Entitlement, EntitlementHistory, EntitlementsSettings, HolderLock, Product, ProductPrice, ProductVersion,
     ProductVersionCapability, Purchase,
 )
 from .models_promotions import (  # noqa: E402,F401

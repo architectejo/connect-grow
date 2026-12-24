@@ -61,11 +61,12 @@ async function unwrapBlobError(error: unknown): Promise<unknown> {
   return error;
 }
 
-/** Export CSV de la finance (droit + seconde authentification) ; ne garde rien en mémoire après le téléchargement. */
+/** Export CSV de la finance (droit + seconde authentification) ; ne garde rien en mémoire après le téléchargement.
+ * `application/json` est obligatoire dans `Accept` : DRF n'a pas de rendu CSV et répondrait 406 avant la vue. */
 export async function downloadFinanceCsv(kind: FinanceExportKind, from: string, to: string): Promise<void> {
   let blob: Blob;
   try {
-    const response = await apiClient.get<Blob>("backoffice/finance/export/", { params: { kind, from, to }, responseType: "blob", headers: { Accept: "text/csv" } });
+    const response = await apiClient.get<Blob>("backoffice/finance/export/", { params: { kind, from, to }, responseType: "blob", headers: { Accept: "text/csv, application/json" } });
     blob = response.data instanceof Blob ? response.data : new Blob([response.data as BlobPart], { type: "text/csv" });
   } catch (error) {
     throw await unwrapBlobError(error);

@@ -18,6 +18,8 @@ from . import services
 from .models import JobApplication, JobOffer, JobSettings
 
 PDF = b'%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n'
+# En-tête `Accept` envoyé par le front (`frontend/src/lib/recruitment.ts`, `PDF_REQUEST_ACCEPT`).
+FRONT_PDF_ACCEPT = 'application/pdf, application/json'
 
 
 def pdf(content=PDF, name='Mon CV Prive.pdf'):
@@ -170,6 +172,20 @@ class ApplicationTests(Base):
         self.assertEqual(self.anon.get(url).status_code, 401)
         make_suspended(self.org)
         self.assertEqual(self.as_user(self.owner).get(url).status_code, 404)
+
+    def test_cv_download_with_the_accept_header_sent_by_the_frontend(self):
+        """`Accept` exact de `downloadPrivatePdf` : sans type rendu par DRF, la négociation répond 406 avant la vue."""
+        url = self.cv_url(self.apply(self.job).json()['id'])
+        for user in (self.candidate, self.owner, self.admin):
+            response = self.as_user(user).get(url, HTTP_ACCEPT=FRONT_PDF_ACCEPT)
+            self.assertEqual(response.status_code, 200, user.email)
+            self.assertEqual(response['Content-Type'], 'application/pdf')
+            self.assertEqual(b''.join(response.streaming_content), PDF)
+        for user in (self.editor, self.analyst, self.stranger, self.other_owner):
+            refused = self.as_user(user).get(url, HTTP_ACCEPT=FRONT_PDF_ACCEPT)
+            self.assertEqual(refused.status_code, 404, user.email)
+            self.assertEqual(refused.json()['code'], 'application_not_found')
+        self.assertEqual(self.anon.get(url, HTTP_ACCEPT=FRONT_PDF_ACCEPT).status_code, 401)
 
     def test_recruiter_list_and_status(self):
         application_id = self.apply(self.job).json()['id']

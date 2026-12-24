@@ -1,11 +1,24 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import apiClient from "@/api/client";
 import "@/i18n";
 import { describeApiError } from "@/lib/api-errors";
-import { defaultFinanceRange, isFeatureDisabled, isStepUpRequired, isValidOtpCode, stepUpErrorKey, validateFinanceRange } from "./backoffice";
+import { defaultFinanceRange, downloadFinanceCsv, isFeatureDisabled, isStepUpRequired, isValidOtpCode, stepUpErrorKey, validateFinanceRange } from "./backoffice";
 
 const err = (status: number, code: string) => ({ isAxiosError: true, response: { status, data: { code, detail: "x" }, headers: {} } });
 
 describe("lib/backoffice", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("l'export finance accepte aussi le JSON : `text/csv` seul est refusé en 406 par le serveur", async () => {
+    const get = vi.spyOn(apiClient, "get").mockRejectedValue(err(403, "second_factor_required"));
+    const error = await downloadFinanceCsv("payments", "2026-12-01", "2026-12-02").catch((e: unknown) => e);
+    expect(get).toHaveBeenCalledWith("backoffice/finance/export/", {
+      params: { kind: "payments", from: "2026-12-01", to: "2026-12-02" },
+      responseType: "blob",
+      headers: { Accept: "text/csv, application/json" },
+    });
+    expect(isStepUpRequired(error)).toBe(true);
+  });
   it("reconnaît le step-up requis et la fonctionnalité coupée", () => {
     expect(isStepUpRequired(err(403, "second_factor_required"))).toBe(true);
     expect(isStepUpRequired(err(403, "DENY_PERMISSION"))).toBe(false);

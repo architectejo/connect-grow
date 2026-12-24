@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import apiClient from "@/api/client";
 import i18n from "@/i18n";
 import { isRecruitmentPrivateRequest } from "./cache-rules";
 import { isContextScopedRequest } from "./context-header";
@@ -11,6 +12,7 @@ import {
   bidFormData,
   checkPdf,
   downloadErrorMessage,
+  downloadPrivatePdf,
   fieldErrors,
   normalizeAmount,
   recruitmentErrorMessage,
@@ -140,6 +142,45 @@ describe("erreurs", () => {
 });
 
 describe("téléchargement privé", () => {
+  const url = "/api/v1/tenders/submissions/x/document/";
+  /** Erreur telle qu'axios la rend avec `responseType: "blob"` : le JSON du serveur est dans un Blob. */
+  const blobError = (status: number, body: unknown) => {
+    const text = typeof body === "string" ? body : JSON.stringify(body);
+    return httpError(status, Object.assign(new Blob([text], { type: "application/json" }), { text: async () => text }));
+  };
+  beforeEach(() => {
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:x"), revokeObjectURL: vi.fn() }));
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("demande un PDF et accepte le JSON : `application/pdf` seul est refusé en 406 par le serveur", async () => {
+    const get = vi.spyOn(apiClient, "get").mockResolvedValue({ data: new Blob(["%PDF-1.4"], { type: "application/pdf" }) });
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    await downloadPrivatePdf("/api/v1/jobs/applications/abc/cv/", "cv-abc.pdf");
+    expect(get).toHaveBeenCalledWith("jobs/applications/abc/cv/", {
+      responseType: "blob",
+      headers: { Accept: "application/pdf, application/json" },
+    });
+    expect(click).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    [403, { code: "submissions_sealed", submissions_count: 1 }, "submissions_sealed"],
+    [403, { code: "DENY_PERMISSION" }, "downloadForbidden"],
+    [404, { code: "submission_not_found" }, "downloadNotFound"],
+    [406, { code: "not_acceptable" }, "downloadFailed"],
+    [500, "<html>", "downloadFailed"],
+  ])("refus %i %j reçu en blob : message « %s », rien n'est enregistré", async (status, body, key) => {
+    vi.spyOn(apiClient, "get").mockRejectedValue(blobError(status, body));
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    const error = await downloadPrivatePdf(url, "x.pdf").catch((e: unknown) => e);
+    expect(downloadErrorMessage(t, error)).toBe(t(`recruitment.errors.${key}`));
+    expect(click).not.toHaveBeenCalled();
+  });
+
   it("ramène un chemin d'API complet au chemin relatif du client", () => {
     expect(apiRelativePath("/api/v1/jobs/applications/abc/cv/")).toBe("jobs/applications/abc/cv/");
     expect(apiRelativePath("http://localhost:8000/api/v1/tenders/submissions/x/document/")).toBe("tenders/submissions/x/document/");

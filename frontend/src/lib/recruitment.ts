@@ -111,9 +111,10 @@ export function recruitmentErrorMessage(t: TFunction, error: unknown, fallbackKe
   return status !== undefined && status >= 500 ? t("errors.server") : t(fallbackKey);
 }
 
-/** Message d'un téléchargement de fichier privé : le corps d'erreur est un blob, seul le statut compte. */
+/** Message d'un téléchargement de fichier privé : le statut suffit, sauf le 403 des soumissions encore scellées. */
 export function downloadErrorMessage(t: TFunction, error: unknown): string {
   if (isNetworkError(error)) return t("recruitment.errors.network");
+  if (sealedInfo(error)) return t("recruitment.errors.submissions_sealed");
   const status = httpStatus(error);
   if (status === 403) return t("recruitment.errors.downloadForbidden");
   if (status === 404) return t("recruitment.errors.downloadNotFound");
@@ -144,11 +145,34 @@ export function apiRelativePath(url: string): string {
 }
 
 /**
+ * `application/json` est obligatoire : DRF négocie ses propres formats avant d'exécuter la vue et n'a pas de rendu PDF.
+ * `application/pdf` seul donne un 406, quels que soient les droits ; les refus arrivent aussi en JSON.
+ */
+export const PDF_REQUEST_ACCEPT = "application/pdf, application/json";
+
+/** Le corps d'une erreur de téléchargement arrive en blob : relu en JSON pour que son `code` reste lisible. */
+async function withJsonBody(error: unknown): Promise<unknown> {
+  const response = (error as { response?: { data?: unknown } } | null)?.response;
+  if (response?.data instanceof Blob) {
+    try {
+      response.data = JSON.parse(await response.data.text());
+    } catch {
+      response.data = {};
+    }
+  }
+  return error;
+}
+
+/**
  * Télécharge un PDF avec le jeton, en blob, puis le propose à l'enregistrement. Aucune URL publique, aucun cache :
  * l'URL d'objet est révoquée aussitôt. Le contenu n'est jamais journalisé.
  */
 export async function downloadPrivatePdf(url: string, filename: string): Promise<void> {
-  const response = await apiClient.get<Blob>(apiRelativePath(url), { responseType: "blob", headers: { Accept: "application/pdf" } });
+  const response = await apiClient
+    .get<Blob>(apiRelativePath(url), { responseType: "blob", headers: { Accept: PDF_REQUEST_ACCEPT } })
+    .catch(async (error: unknown) => {
+      throw await withJsonBody(error);
+    });
   const blob = response.data instanceof Blob ? response.data : new Blob([response.data as BlobPart], { type: "application/pdf" });
   const objectUrl = URL.createObjectURL(blob);
   try {

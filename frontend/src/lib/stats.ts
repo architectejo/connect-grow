@@ -90,9 +90,10 @@ export function filenameFromDisposition(header: unknown, fallback: string): stri
   }
 }
 
-/** Télécharge un CSV avec le client authentifié, puis le propose à l'enregistrement. L'URL d'objet est révoquée aussitôt. */
+/** Télécharge un CSV avec le client authentifié, puis le propose à l'enregistrement. L'URL d'objet est révoquée aussitôt.
+ * `application/json` est obligatoire dans `Accept` : DRF n'a pas de rendu CSV et répondrait 406 avant la vue. */
 export async function downloadStatsCsv(path: string, params: Record<string, unknown> | undefined, fallbackName: string): Promise<void> {
-  const response = await apiClient.get<Blob>(path, { params, responseType: "blob", headers: { Accept: "text/csv" } });
+  const response = await apiClient.get<Blob>(path, { params, responseType: "blob", headers: { Accept: "text/csv, application/json" } });
   const blob = response.data instanceof Blob ? response.data : new Blob([response.data as BlobPart], { type: "text/csv;charset=utf-8" });
   const filename = filenameFromDisposition((response.headers as Record<string, unknown> | undefined)?.["content-disposition"], fallbackName);
   const objectUrl = URL.createObjectURL(blob);

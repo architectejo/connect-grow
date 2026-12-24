@@ -50,7 +50,11 @@ describe("useStatsExport", () => {
     await act(async () => {
       await result.current.mutateAsync({ path: "stats/offers/abc/export/", days: 7, fallbackName: "x.csv" });
     });
-    expect(get).toHaveBeenCalledWith("stats/offers/abc/export/", expect.objectContaining({ params: { days: 7 }, responseType: "blob" }));
+    expect(get).toHaveBeenCalledWith("stats/offers/abc/export/", {
+      params: { days: 7 },
+      responseType: "blob",
+      headers: { Accept: "text/csv, application/json" }, // `text/csv` seul : 406 du serveur
+    });
     expect(click).toHaveBeenCalledTimes(1);
   });
 

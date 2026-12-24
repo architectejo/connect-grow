@@ -13,15 +13,18 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument('--dry-run', action='store_true', help="Compte sans rien écrire.")
         parser.add_argument('--batch', type=int, default=100, help="Taille des lots (défaut 100).")
-        parser.add_argument('--reverse', action='store_true', help="Retour en clair (développement uniquement).")
+        parser.add_argument('--reverse', action='store_true', help="Retour en clair (dev et test uniquement).")
+        parser.add_argument('--yes', action='store_true', help="Confirme --reverse (écrit des données en clair).")
 
     def handle(self, *args, **options):
         dry_run = options['dry_run']
         try:
             crypto.keyring()
             if options['reverse']:
-                if settings.DJANGO_ENV == 'production':
-                    raise CommandError("--reverse est refusé en production.")
+                if settings.DJANGO_ENV not in ('dev', 'test'):
+                    raise CommandError("--reverse est réservé à DJANGO_ENV=dev ou test.")
+                if not options['yes'] and not dry_run:
+                    raise CommandError("--reverse écrit des montants et des PDF en clair : confirmez avec --yes.")
                 result = key_migration.decrypt_existing(dry_run=dry_run)
                 self.stdout.write(f"Déchiffrées : {result['decrypted']} ; en erreur : {len(result['errors'])}")
             else:

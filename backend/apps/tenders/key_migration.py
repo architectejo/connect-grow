@@ -11,6 +11,8 @@ from django.core.files.base import ContentFile
 from django.db import connection, transaction
 from django.db.migrations.executor import MigrationExecutor
 
+from apps.moderation.services import record_audit
+
 from . import crypto
 from .models import TenderSubmission
 
@@ -59,11 +61,12 @@ def encrypt_existing(*, dry_run=False, batch=100) -> dict:
                     with storage.open(old_name, 'rb') as handle:
                         pdf_bytes = handle.read()
                     dek = crypto.new_dek()
+                    bidder = crypto.bidder_label(row.bidder_context_type, row.bidder_context_id)
                     wrapped, version = crypto.wrap_dek(dek, pk)
                     payload = crypto.seal_payload(
-                        dek, pk, row.tender_id, amount=row.amount, currency=row.currency, note=row.note,
+                        dek, pk, row.tender_id, bidder, amount=row.amount, currency=row.currency, note=row.note,
                     )
-                    storage.save(new_name, ContentFile(crypto.seal_file(dek, pk, row.tender_id, pdf_bytes)))
+                    storage.save(new_name, ContentFile(crypto.seal_file(dek, pk, row.tender_id, bidder, pdf_bytes)))
                     legacy.objects.filter(pk=pk).update(
                         payload_enc=payload, wrapped_dek=wrapped, key_version=version, document=new_name,
                         amount=None, currency='', note='',
@@ -74,6 +77,8 @@ def encrypt_existing(*, dry_run=False, batch=100) -> dict:
                 raise
             result['encrypted'] += 1
     result['remaining'] = len(pending) - (0 if dry_run else result['encrypted'])
+    if result['encrypted']:
+        record_audit(None, 'TENDER_SUBMISSIONS_ENCRYPTED', details=f"chiffrées={result['encrypted']}")
     return result
 
 
@@ -89,9 +94,10 @@ def decrypt_existing(*, dry_run=False) -> dict:
     for submission in rows:
         try:
             dek = crypto.unwrap_dek(submission.wrapped_dek, submission.key_version, submission.pk)
-            content = crypto.open_payload(dek, submission.pk, submission.tender_id, submission.payload_enc)
+            bidder = crypto.bidder_label(submission.bidder_context_type, submission.bidder_context_id)
+            content = crypto.open_payload(dek, submission.pk, submission.tender_id, bidder, submission.payload_enc)
             with storage.open(submission.document.name, 'rb') as handle:
-                pdf_bytes = crypto.open_file(dek, submission.pk, submission.tender_id, handle.read())
+                pdf_bytes = crypto.open_file(dek, submission.pk, submission.tender_id, bidder, handle.read())
         except (crypto.DecryptionError, crypto.EncryptionConfigError, OSError):
             result['errors'].append(str(submission.pk))
             continue
@@ -111,6 +117,8 @@ def decrypt_existing(*, dry_run=False) -> dict:
             storage.delete(new_name)
             raise
         result['decrypted'] += 1
+    if result['decrypted']:
+        record_audit(None, 'TENDER_SUBMISSIONS_DECRYPTED_REVERSE', details=f"déchiffrées={result['decrypted']}")
     return result
 
 
@@ -125,8 +133,6 @@ def rotation_report() -> dict:
 def rotate_keys(*, dry_run=False, batch=200) -> dict:
     """Réenveloppe les clés de données sous la clé maître active. Les fichiers et blobs ne sont pas réécrits.
     Idempotente, reprenable. `{'active', 'rotated', 'pending', 'errors'}`."""
-    from apps.moderation.services import record_audit
-
     active = crypto.active_key_version()
     queryset = TenderSubmission.objects.exclude(wrapped_dek='').exclude(key_version=active)
     pending = list(queryset.order_by('created_at', 'id').values_list('pk', flat=True))
@@ -154,4 +160,56 @@ def rotate_keys(*, dry_run=False, batch=200) -> dict:
         for source, count in sorted(sources.items()):
             record_audit(None, 'TENDER_KEYS_ROTATED', details=f'de={source} vers={active} nombre={count}')
     result['pending'] = len(pending) - result['rotated']
+    return result
+
+
+def rotate_full(*, dry_run=False, batch=100) -> dict:
+    """Rotation COMPLÈTE (compromission d'une ancienne clé maître) : nouvelle clé de données par soumission, blob ET
+    fichier réécrits sous la clé active. La rotation simple (`rotate_keys`) ne change que l'enveloppe : si l'ancienne
+    KEK a fuité avec une copie des données, la DEK qu'elle protège reste valable ; ici elle est remplacée. Traite toutes
+    les soumissions chiffrées, quelle que soit leur version. Reprenable (un échec laisse la ligne intacte)."""
+    storage = _storage()
+    active = crypto.active_key_version()
+    pks = list(TenderSubmission.objects.exclude(wrapped_dek='').order_by('created_at', 'id').values_list('pk', flat=True))
+    result = {'active': active, 'rotated': 0, 'pending': len(pks), 'errors': []}
+    if dry_run:
+        return result
+    for pk in pks:
+        submission = TenderSubmission.objects.filter(pk=pk).exclude(wrapped_dek='').first()
+        if submission is None:
+            continue
+        bidder = crypto.bidder_label(submission.bidder_context_type, submission.bidder_context_id)
+        old_name = submission.document.name
+        new_name = f'bids/{uuid.uuid4().hex}.enc'
+        try:
+            old_dek = crypto.unwrap_dek(submission.wrapped_dek, submission.key_version, pk)
+            content = crypto.open_payload(old_dek, pk, submission.tender_id, bidder, submission.payload_enc)
+            with storage.open(old_name, 'rb') as handle:
+                pdf_bytes = crypto.open_file(old_dek, pk, submission.tender_id, bidder, handle.read())
+        except (crypto.DecryptionError, crypto.EncryptionConfigError, OSError):
+            result['errors'].append(str(pk))
+            continue
+        dek = crypto.new_dek()
+        wrapped, version = crypto.wrap_dek(dek, pk)
+        payload = crypto.seal_payload(
+            dek, pk, submission.tender_id, bidder,
+            amount=content['amount'], currency=content['currency'], note=content['note'],
+        )
+        try:
+            with transaction.atomic():
+                storage.save(new_name, ContentFile(crypto.seal_file(dek, pk, submission.tender_id, bidder, pdf_bytes)))
+                updated = TenderSubmission.objects.filter(pk=pk, wrapped_dek=submission.wrapped_dek).update(
+                    payload_enc=payload, wrapped_dek=wrapped, key_version=version, document=new_name,
+                )
+                if not updated:  # modifiée entre-temps (dépôt remplacé) : on laisse la ligne telle quelle
+                    storage.delete(new_name)
+                    continue
+                transaction.on_commit(lambda name=old_name: storage.delete(name))
+        except Exception:
+            storage.delete(new_name)
+            raise
+        result['rotated'] += 1
+    result['pending'] = len(pks) - result['rotated']
+    if result['rotated']:
+        record_audit(None, 'TENDER_KEYS_ROTATED', details=f"complète vers={active} nombre={result['rotated']}")
     return result

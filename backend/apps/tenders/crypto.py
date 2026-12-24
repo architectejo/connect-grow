@@ -2,7 +2,8 @@
 
 AES-256-GCM par enveloppe : une clé de données (DEK) aléatoire par soumission chiffre le contenu (blob JSON et PDF) ;
 la DEK est enveloppée par une clé maître versionnée (KEK) issue de l'environnement (`TENDER_ENCRYPTION_KEYS`).
-Les données associées (AAD) lient chaque chiffré à l'identifiant de la soumission, à celui de l'appel et au champ :
+Les données associées (AAD) lient chaque chiffré à l'identifiant de la soumission, à celui de l'appel, au contexte
+soumissionnaire (type:id) et au champ :
 un chiffré recopié sur une autre ligne échoue au déchiffrement.
 
 Format d'un chiffré : 0x01 (version du format) | nonce (12 octets) | texte chiffré | étiquette GCM (16 octets).
@@ -75,7 +76,11 @@ def keyring() -> tuple:
             algorithm=hashes.SHA256(), length=KEY_SIZE, salt=None, info=b'tenders-dev',
         ).derive(settings.SECRET_KEY.encode('utf-8'))
         return {DEV_KEY_VERSION: derived}, DEV_KEY_VERSION
-    active = (getattr(settings, 'TENDER_ENCRYPTION_ACTIVE', '') or '').strip() or next(iter(keys))
+    active = (getattr(settings, 'TENDER_ENCRYPTION_ACTIVE', '') or '').strip()
+    if not active:
+        if not _is_dev_like():
+            raise EncryptionConfigError("TENDER_ENCRYPTION_ACTIVE doit être défini explicitement en production.")
+        active = next(iter(keys))
     if active not in keys:
         raise EncryptionConfigError("TENDER_ENCRYPTION_ACTIVE ne correspond à aucune clé déclarée.")
     return keys, active
@@ -107,8 +112,13 @@ def _open(key: bytes, blob: bytes, aad: bytes) -> bytes:
         raise DecryptionError("Chiffré invalide ou altéré.") from None
 
 
-def _aad(submission_id, tender_id, field: str) -> bytes:
-    return f'{submission_id}|{tender_id}|{field}'.encode('ascii')
+def _aad(submission_id, tender_id, bidder: str, field: str) -> bytes:
+    """`bidder` : `TYPE:id` du contexte soumissionnaire (`bidder_label`)."""
+    return f'{submission_id}|{tender_id}|{bidder}|{field}'.encode('ascii')
+
+
+def bidder_label(context_type, context_id) -> str:
+    return f'{context_type}:{context_id}'
 
 
 def _dek_aad(submission_id) -> bytes:
@@ -145,13 +155,13 @@ def rewrap(wrapped: str, from_version: str, submission_id, to_version: str = Non
     return wrap_dek(unwrap_dek(wrapped, from_version, submission_id), submission_id, to_version)
 
 
-def seal_payload(dek: bytes, submission_id, tender_id, *, amount: Decimal, currency: str, note: str) -> str:
+def seal_payload(dek: bytes, submission_id, tender_id, bidder, *, amount: Decimal, currency: str, note: str) -> str:
     body = json.dumps({'amount': f'{Decimal(amount):.2f}', 'currency': currency, 'note': note}, ensure_ascii=False)
-    return _b64(_seal(dek, body.encode('utf-8'), _aad(submission_id, tender_id, FIELD_PAYLOAD)))
+    return _b64(_seal(dek, body.encode('utf-8'), _aad(submission_id, tender_id, bidder, FIELD_PAYLOAD)))
 
 
-def open_payload(dek: bytes, submission_id, tender_id, blob: str) -> dict:
-    raw = _open(dek, _unb64(blob), _aad(submission_id, tender_id, FIELD_PAYLOAD))
+def open_payload(dek: bytes, submission_id, tender_id, bidder, blob: str) -> dict:
+    raw = _open(dek, _unb64(blob), _aad(submission_id, tender_id, bidder, FIELD_PAYLOAD))
     try:
         data = json.loads(raw.decode('utf-8'))
         return {'amount': Decimal(data['amount']), 'currency': data['currency'], 'note': data['note']}
@@ -159,9 +169,9 @@ def open_payload(dek: bytes, submission_id, tender_id, blob: str) -> dict:
         raise DecryptionError("Contenu illisible.") from None
 
 
-def seal_file(dek: bytes, submission_id, tender_id, content: bytes) -> bytes:
-    return _seal(dek, content, _aad(submission_id, tender_id, FIELD_DOCUMENT))
+def seal_file(dek: bytes, submission_id, tender_id, bidder, content: bytes) -> bytes:
+    return _seal(dek, content, _aad(submission_id, tender_id, bidder, FIELD_DOCUMENT))
 
 
-def open_file(dek: bytes, submission_id, tender_id, blob: bytes) -> bytes:
-    return _open(dek, blob, _aad(submission_id, tender_id, FIELD_DOCUMENT))
+def open_file(dek: bytes, submission_id, tender_id, bidder, blob: bytes) -> bytes:
+    return _open(dek, blob, _aad(submission_id, tender_id, bidder, FIELD_DOCUMENT))

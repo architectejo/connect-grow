@@ -20,12 +20,13 @@ from apps.common.presentation import iso, public_organization_ids
 from apps.common.private_files import delete_file_after_commit, validate_pdf
 from apps.common.utils import parse_uuid
 from apps.identity import services as identity_services
-from apps.moderation.services import record_audit
+from apps.moderation.services import has_audit_since, record_audit
 from apps.platform_core.services import publish_event
 
 from . import crypto
 from .models import Tender, TenderSettings, TenderSubmission
 
+DECRYPT_FAILED_AUDIT_WINDOW_SECONDS = 60
 CAP_LIST = 'offer.view_internal'
 CAP_MANAGE = 'contact.manage_channels'  # administrateurs seulement (engagement de l'organisation)
 
@@ -406,23 +407,31 @@ def _discard_file(submission, name):
         storage.delete(name)
 
 
+def bidder_of(submission) -> str:
+    return crypto.bidder_label(submission.bidder_context_type, submission.bidder_context_id)
+
+
 def _seal_into(submission, amount, currency, note, document) -> str:
     """Chiffre le contenu et le PDF de `submission` (nouvelle clé de données à chaque dépôt) ; renvoie le nom du
     fichier chiffré écrit. Rien n'est écrit en clair, ni en base ni sur le disque."""
     document.seek(0)
     pdf_bytes = document.read()
     dek = crypto.new_dek()
+    bidder = bidder_of(submission)
     submission.wrapped_dek, submission.key_version = crypto.wrap_dek(dek, submission.pk)
     submission.payload_enc = crypto.seal_payload(
-        dek, submission.pk, submission.tender_id, amount=amount, currency=currency, note=note,
+        dek, submission.pk, submission.tender_id, bidder, amount=amount, currency=currency, note=note,
     )
-    encrypted = crypto.seal_file(dek, submission.pk, submission.tender_id, pdf_bytes)
+    encrypted = crypto.seal_file(dek, submission.pk, submission.tender_id, bidder, pdf_bytes)
     submission.document.save('offre.enc', ContentFile(encrypted), save=False)  # nom généré par `bid_upload_to`
     return submission.document.name
 
 
 def _decryption_failed(submission, purpose):
-    record_audit(None, 'TENDER_DECRYPT_FAILED', target=submission, details=f'usage={purpose}')
+    """Une entrée d'audit au plus par soumission et par minute (évite le bruit d'une page rechargée)."""
+    since = timezone.now() - timedelta(seconds=DECRYPT_FAILED_AUDIT_WINDOW_SECONDS)
+    if not has_audit_since(None, 'TENDER_DECRYPT_FAILED', submission.pk, since):
+        record_audit(None, 'TENDER_DECRYPT_FAILED', target=submission, details=f'usage={purpose}')
     return submission_unreadable()
 
 
@@ -445,7 +454,7 @@ def read_submission_content(submission, purpose) -> dict:
         raise ValueError("Usage de lecture inconnu.")
     dek = _data_key(submission, purpose)
     try:
-        return crypto.open_payload(dek, submission.pk, submission.tender_id, submission.payload_enc)
+        return crypto.open_payload(dek, submission.pk, submission.tender_id, bidder_of(submission), submission.payload_enc)
     except crypto.DecryptionError:
         raise _decryption_failed(submission, purpose) from None
 
@@ -457,22 +466,33 @@ def open_document(submission) -> bytes:
     with submission.document.storage.open(submission.document.name, 'rb') as handle:
         blob = handle.read()
     try:
-        return crypto.open_file(dek, submission.pk, submission.tender_id, blob)
+        return crypto.open_file(dek, submission.pk, submission.tender_id, bidder_of(submission), blob)
     except crypto.DecryptionError:
         raise _decryption_failed(submission, 'document') from None
 
 
+def _read_or_none(submission, purpose):
+    """Contenu, ou `None` si la soumission est illisible (l'échec est journalisé par ligne)."""
+    try:
+        return read_submission_content(submission, purpose)
+    except CodedAPIException:  # seul `submission_unreadable` est levé par `read_submission_content`
+        return None
+
+
 def own_contents(submissions) -> dict:
-    """Contenus déchiffrés des soumissions du soumissionnaire (accusé de réception), par identifiant."""
-    return {s.pk: read_submission_content(s, 'own') for s in submissions}
+    """Contenus déchiffrés des soumissions du soumissionnaire (accusé de réception), par identifiant ; `None` pour une
+    soumission illisible (la liste n'échoue pas)."""
+    return {s.pk: _read_or_none(s, 'own') for s in submissions}
 
 
 def received_contents(user, tender, submissions) -> dict:
-    """Contenus déchiffrés pour l'émetteur (après la clôture, contrôle fait par `received_submissions`) ; journalisé."""
-    contents = {s.pk: read_submission_content(s, 'received') for s in submissions}
-    if contents:
+    """Contenus déchiffrés pour l'émetteur (après la clôture, contrôle fait par `received_submissions`) ; journalisé.
+    `None` pour une soumission illisible."""
+    contents = {s.pk: _read_or_none(s, 'received') for s in submissions}
+    readable = sum(1 for content in contents.values() if content is not None)
+    if readable:
         record_audit(
-            user, 'TENDER_SUBMISSIONS_READ', target=tender, details=f'plis={len(contents)}',
+            user, 'TENDER_SUBMISSIONS_READ', target=tender, details=f'plis={readable}',
             context=(CONTEXT_ORGANIZATION, tender.organization_id),
         )
     return contents
@@ -536,8 +556,9 @@ def withdraw_submission(user, ctx, tender_id) -> None:
         submission.delete()
 
 
-def get_document_for_download(user, submission_id) -> TenderSubmission:
-    """Le soumissionnaire, ou l'émetteur après la clôture (consultation journalisée)."""
+def _authorize_download(user, submission_id):
+    """Contrôles d'accès au document : `(soumission, contexte d'audit)`. Le soumissionnaire, ou l'émetteur après la
+    clôture."""
     submission = TenderSubmission.objects.select_related('tender').filter(pk=submission_id).first()
     if submission is None:
         raise submission_not_found()
@@ -546,22 +567,23 @@ def get_document_for_download(user, submission_id) -> TenderSubmission:
         user.pk, submission.bidder_context_type, submission.bidder_context_id, CAP_MANAGE,
     )
     if is_bidder and not (_belongs_to_publisher(user.pk, tender) and is_sealed(tender)):
-        record_audit(
-            user, 'TENDER_SUBMISSION_DOWNLOADED', target=submission,
-            context=(submission.bidder_context_type, submission.bidder_context_id),
-        )
-        return submission
+        return submission, (submission.bidder_context_type, submission.bidder_context_id)
     try:
         _authorize(user, tender.organization_id, CAP_MANAGE)
     except ContextDenied:
         raise submission_not_found()
     _ensure_unsealed(tender, tender.submissions.count())
     open_submissions(tender.pk, actor=user)
-    record_audit(
-        user, 'TENDER_SUBMISSION_DOWNLOADED', target=submission,
-        context=(CONTEXT_ORGANIZATION, tender.organization_id),
-    )
-    return submission
+    return submission, (CONTEXT_ORGANIZATION, tender.organization_id)
+
+
+def download_document(user, submission_id):
+    """`(soumission, octets du PDF déchiffré)`. `TENDER_SUBMISSION_DOWNLOADED` n'est écrit qu'après un déchiffrement
+    réussi (un échec laisse `TENDER_DECRYPT_FAILED`)."""
+    submission, context = _authorize_download(user, submission_id)
+    content = open_document(submission)
+    record_audit(user, 'TENDER_SUBMISSION_DOWNLOADED', target=submission, context=context)
+    return submission, content
 
 
 # --- Purge (événement `identity.seller_context_removed`) ----------------------------------------------------

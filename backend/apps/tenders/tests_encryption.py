@@ -4,6 +4,7 @@ import io
 import os
 import uuid
 from datetime import timedelta
+from unittest import mock
 from decimal import Decimal
 
 from django.core.files.base import ContentFile
@@ -30,47 +31,52 @@ def make_key():
 
 KEY_V1, KEY_V2 = make_key(), make_key()
 ID_A, ID_B, TENDER = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+BIDDER, OTHER_BIDDER = f'ORGANIZATION:{uuid.uuid4()}', f'PROVIDER:{uuid.uuid4()}'
 
 
 class CryptoUnitTests(SimpleTestCase):
     def test_round_trip_of_payload_and_file(self):
         dek = crypto.new_dek()
-        blob = crypto.seal_payload(dek, ID_A, TENDER, amount=Decimal('98765.43'), currency='CDF', note='Café à 2000 \u20ac')
+        blob = crypto.seal_payload(dek, ID_A, TENDER, BIDDER, amount=Decimal('98765.43'), currency='CDF', note='Café à 2000 \u20ac')
         self.assertEqual(
-            crypto.open_payload(dek, ID_A, TENDER, blob),
+            crypto.open_payload(dek, ID_A, TENDER, BIDDER, blob),
             {'amount': Decimal('98765.43'), 'currency': 'CDF', 'note': 'Café à 2000 \u20ac'},
         )
-        sealed = crypto.seal_file(dek, ID_A, TENDER, PDF)
+        sealed = crypto.seal_file(dek, ID_A, TENDER, BIDDER, PDF)
         self.assertNotIn(b'%PDF', sealed)
-        self.assertEqual(crypto.open_file(dek, ID_A, TENDER, sealed), PDF)
+        self.assertEqual(crypto.open_file(dek, ID_A, TENDER, BIDDER, sealed), PDF)
 
     def test_two_sealings_of_the_same_content_differ(self):
         dek = crypto.new_dek()
-        self.assertNotEqual(crypto.seal_file(dek, ID_A, TENDER, PDF), crypto.seal_file(dek, ID_A, TENDER, PDF))
+        self.assertNotEqual(crypto.seal_file(dek, ID_A, TENDER, BIDDER, PDF), crypto.seal_file(dek, ID_A, TENDER, BIDDER, PDF))
 
     def test_blob_is_bound_to_submission_tender_and_field(self):
         dek = crypto.new_dek()
-        blob = crypto.seal_payload(dek, ID_A, TENDER, amount=Decimal('1'), currency='USD', note='')
-        sealed = crypto.seal_file(dek, ID_A, TENDER, PDF)
+        blob = crypto.seal_payload(dek, ID_A, TENDER, BIDDER, amount=Decimal('1'), currency='USD', note='')
+        sealed = crypto.seal_file(dek, ID_A, TENDER, BIDDER, PDF)
         with self.assertRaises(crypto.DecryptionError):
-            crypto.open_payload(dek, ID_B, TENDER, blob)
+            crypto.open_payload(dek, ID_B, TENDER, BIDDER, blob)
         with self.assertRaises(crypto.DecryptionError):
-            crypto.open_payload(dek, ID_A, uuid.uuid4(), blob)
+            crypto.open_payload(dek, ID_A, uuid.uuid4(), BIDDER, blob)
         with self.assertRaises(crypto.DecryptionError):
-            crypto.open_file(dek, ID_B, TENDER, sealed)
+            crypto.open_file(dek, ID_B, TENDER, BIDDER, sealed)
+        with self.assertRaises(crypto.DecryptionError):  # autre contexte soumissionnaire
+            crypto.open_payload(dek, ID_A, TENDER, OTHER_BIDDER, blob)
         with self.assertRaises(crypto.DecryptionError):
-            crypto.open_file(dek, ID_A, TENDER, base64.urlsafe_b64decode(blob))  # champ différent
+            crypto.open_file(dek, ID_A, TENDER, OTHER_BIDDER, sealed)
+        with self.assertRaises(crypto.DecryptionError):
+            crypto.open_file(dek, ID_A, TENDER, BIDDER, base64.urlsafe_b64decode(blob))  # champ différent
 
     def test_tampered_blob_and_wrong_dek_fail(self):
         dek = crypto.new_dek()
-        sealed = bytearray(crypto.seal_file(dek, ID_A, TENDER, PDF))
+        sealed = bytearray(crypto.seal_file(dek, ID_A, TENDER, BIDDER, PDF))
         sealed[20] ^= 1
         with self.assertRaises(crypto.DecryptionError):
-            crypto.open_file(dek, ID_A, TENDER, bytes(sealed))
+            crypto.open_file(dek, ID_A, TENDER, BIDDER, bytes(sealed))
         with self.assertRaises(crypto.DecryptionError):
-            crypto.open_file(crypto.new_dek(), ID_A, TENDER, crypto.seal_file(dek, ID_A, TENDER, PDF))
+            crypto.open_file(crypto.new_dek(), ID_A, TENDER, BIDDER, crypto.seal_file(dek, ID_A, TENDER, BIDDER, PDF))
         with self.assertRaises(crypto.DecryptionError):
-            crypto.open_file(dek, ID_A, TENDER, b'court')
+            crypto.open_file(dek, ID_A, TENDER, BIDDER, b'court')
 
     def test_wrong_master_key_and_wrapped_dek_bound_to_submission(self):
         dek = crypto.new_dek()
@@ -137,6 +143,11 @@ class StartupCheckTests(SimpleTestCase):
             dict(TENDER_ENCRYPTION_KEYS=f'v1:{KEY_V1}', TENDER_ENCRYPTION_ACTIVE='v2'),
             dict(TENDER_ENCRYPTION_KEYS=f'v1:{base64.b64encode(b"x" * 32).decode()}', SECRET_KEY='x' * 32),
             dict(TENDER_ENCRYPTION_KEYS=f'v1:{KEY_V1}', SECRET_KEY=KEY_V1),
+            dict(TENDER_ENCRYPTION_KEYS=f'v1:{base64.b64encode(bytes(32)).decode()}', TENDER_ENCRYPTION_ACTIVE='v1'),
+            dict(TENDER_ENCRYPTION_KEYS=f'v1:{base64.b64encode(b"A" * 32).decode()}', TENDER_ENCRYPTION_ACTIVE='v1'),
+            dict(TENDER_ENCRYPTION_KEYS=f'v1:{KEY_V1}', TENDER_ENCRYPTION_ACTIVE='v1', SOCIAL_TOKEN_KEY=KEY_V1),
+            dict(TENDER_ENCRYPTION_KEYS=f'v1:{KEY_V1}', TENDER_ENCRYPTION_ACTIVE='v1', EVENTS_TICKET_SECRET=KEY_V1),
+            dict(TENDER_ENCRYPTION_KEYS=f'v1:{KEY_V1}', TENDER_ENCRYPTION_ACTIVE=''),  # version active implicite
         ]
         for overrides in cases:
             errors = self.run_check(**overrides)
@@ -202,7 +213,7 @@ class EncryptedSubmissionTests(Base):
         self.assertFalse(AuditLog.objects.filter(action__in=(
             'TENDER_SUBMISSIONS_READ', 'TENDER_SUBMISSION_DOWNLOADED', 'TENDER_DECRYPT_FAILED')).exists())
 
-    def test_blob_copied_onto_another_submission_fails_to_decrypt(self):
+    def test_blob_copied_onto_another_submission_degrades_that_row_only(self):
         self.submit()
         self.submit(self.provider_user, self.provider)
         first, second = TenderSubmission.objects.order_by('submitted_at')
@@ -211,12 +222,38 @@ class EncryptedSubmissionTests(Base):
         )
         self.close()
         response = self.as_user(self.owner).get(self.org_url('tender_org_submissions'))
-        self.assertEqual((response.status_code, response.json()['code']), (503, 'submission_unreadable'))
-        # Le blob copié, avec la clé enveloppée propre à la ligne, échoue aussi (AAD liée à la soumission).
+        self.assertEqual(response.status_code, 200, response.content)
+        rows = {row['id']: row for row in response.json()['results']}
+        self.assertEqual((rows[str(first.pk)]['unreadable'], rows[str(first.pk)]['amount']), (False, AMOUNT))
+        broken = rows[str(second.pk)]
+        self.assertEqual((broken['unreadable'], broken['amount'], broken['currency'], broken['note']),
+                         (True, None, None, None))
+        self.assertEqual(AuditLog.objects.filter(action='TENDER_DECRYPT_FAILED', target_id=second.pk).count(), 1)
+        read = AuditLog.objects.get(action='TENDER_SUBMISSIONS_READ')
+        self.assertEqual(read.details, 'plis=1')
+        # Même ligne relue dans la minute : pas de nouveau bruit d'audit.
+        self.as_user(self.owner).get(self.org_url('tender_org_submissions'))
+        self.assertEqual(AuditLog.objects.filter(action='TENDER_DECRYPT_FAILED', target_id=second.pk).count(), 1)
+        # La clé enveloppée propre à la ligne ne suffit pas non plus : le blob est lié à sa soumission.
         TenderSubmission.objects.filter(pk=second.pk).update(wrapped_dek=second.wrapped_dek)
         with self.assertRaises(CodedAPIException) as caught:
             services.read_submission_content(TenderSubmission.objects.get(pk=second.pk), 'received')
         self.assertEqual(caught.exception.status_code, 503)
+
+    def test_own_list_degrades_a_corrupted_submission(self):
+        self.submit()
+        TenderSubmission.objects.update(payload_enc='AAAA')
+        response = self.as_user(self.bidder, self.bidder_org).get(reverse('tender_my_submissions'))
+        self.assertEqual(response.status_code, 200, response.content)
+        row = response.json()['results'][0]
+        self.assertEqual((row['unreadable'], row['amount'], row['note']), (True, None, None))
+        self.assertTrue(row['document_url'])
+
+    def test_blob_bound_to_the_bidder_context(self):
+        self.submit()
+        TenderSubmission.objects.update(bidder_context_id=uuid.uuid4())
+        with self.assertRaises(CodedAPIException):
+            services.read_submission_content(TenderSubmission.objects.get(), 'own')
 
     def test_file_copied_onto_another_submission_fails(self):
         self.submit()
@@ -235,12 +272,15 @@ class EncryptedSubmissionTests(Base):
         with override_settings(TENDER_ENCRYPTION_KEYS=f'v1:{KEY_V1}', TENDER_ENCRYPTION_ACTIVE='v1'):
             response = self.as_user(self.owner).get(self.org_url('tender_org_submissions'))
             download = self.as_user(self.owner).get(reverse('tender_document', args=[sub_id]))
+        self.assertEqual(response.status_code, 200)  # liste dégradée
+        self.assertTrue(response.json()['results'][0]['unreadable'])
+        self.assertEqual((download.status_code, download.json()['code']), (503, 'submission_unreadable'))
         for item in (response, download):
-            self.assertEqual((item.status_code, item.json()['code']), (503, 'submission_unreadable'))
             for secret in (AMOUNT, NOTE, KEY_V1):
                 self.assertNotIn(secret, item.content.decode())
         failures = AuditLog.objects.filter(action='TENDER_DECRYPT_FAILED')
-        self.assertEqual(failures.count(), 2)
+        self.assertEqual(failures.count(), 1)  # une entrée par soumission et par minute
+        self.assertFalse(AuditLog.objects.filter(action='TENDER_SUBMISSION_DOWNLOADED').exists())
         for entry in failures:
             self.assertTrue(entry.details.startswith('usage='))
             self.assertNotIn(AMOUNT, entry.details)
@@ -324,6 +364,40 @@ class EncryptedSubmissionTests(Base):
         entry = AuditLog.objects.get(action='TENDER_KEYS_ROTATED')
         self.assertEqual((entry.actor, entry.details), (None, 'de=v1 vers=v2 nombre=2'))
 
+    def test_full_rotation_renews_data_keys_and_rewrites_files(self):
+        with override_settings(TENDER_ENCRYPTION_KEYS=f'v1:{KEY_V1}', TENDER_ENCRYPTION_ACTIVE='v1'):
+            with self.captureOnCommitCallbacks(execute=True):
+                self.submit()
+        before = TenderSubmission.objects.get()
+        old_name, old_bytes = before.document.name, self.stored_bytes(before)
+        with override_settings(TENDER_ENCRYPTION_KEYS=f'v2:{KEY_V2},v1:{KEY_V1}', TENDER_ENCRYPTION_ACTIVE='v2'):
+            with self.captureOnCommitCallbacks(execute=True):
+                call_command('rotate_tender_keys', '--full', stdout=io.StringIO())
+        after = TenderSubmission.objects.get()
+        self.assertEqual(after.key_version, 'v2')
+        self.assertNotEqual((after.document.name, after.payload_enc, after.wrapped_dek),
+                            (old_name, before.payload_enc, before.wrapped_dek))
+        self.assertNotEqual(self.stored_bytes(after), old_bytes)
+        self.assertFalse(after.document.storage.exists(old_name))
+        entry = AuditLog.objects.get(action='TENDER_KEYS_ROTATED')
+        self.assertEqual(entry.details, 'complète vers=v2 nombre=1')
+        self.close()
+        with override_settings(TENDER_ENCRYPTION_KEYS=f'v2:{KEY_V2}', TENDER_ENCRYPTION_ACTIVE='v2'):
+            row = self.as_user(self.owner).get(self.org_url('tender_org_submissions')).json()['results'][0]
+            self.assertEqual((row['amount'], row['note'], row['unreadable']), (AMOUNT, NOTE, False))
+            download = self.as_user(self.owner).get(reverse('tender_document', args=[after.pk]))
+            self.assertEqual(b''.join(download.streaming_content), PDF)
+
+    def test_save_failure_removes_the_encrypted_file(self):
+        storage = PrivateDocumentStorage()
+        before = set(storage.listdir('bids')[1]) if storage.exists('bids') else set()
+        with mock.patch.object(TenderSubmission, 'save', side_effect=RuntimeError('échec disque simulé')):
+            with self.assertRaises(RuntimeError):
+                self.submit()
+        after = set(storage.listdir('bids')[1]) if storage.exists('bids') else set()
+        self.assertEqual(before, after)
+        self.assertFalse(TenderSubmission.objects.exists())
+
     def test_retiring_an_old_key_still_in_use_is_detected_by_the_command(self):
         with override_settings(TENDER_ENCRYPTION_KEYS=f'v1:{KEY_V1}', TENDER_ENCRYPTION_ACTIVE='v1'):
             self.submit()
@@ -387,6 +461,7 @@ class LegacyMigrationTests(TransactionTestCase):
         self.assertEqual(model.objects.filter(wrapped_dek='').count(), 2)  # dry-run : rien écrit
         old_names = [r.document.name for r in model.objects.all()]
         self.assertIn('Chiffrées : 2', self.run_command())
+        self.assertEqual(AuditLog.objects.get(action='TENDER_SUBMISSIONS_ENCRYPTED').details, 'chiffrées=2')
         self.assertIn('Chiffrées : 0', self.run_command())  # idempotente
         for name in old_names:
             self.assertFalse(self.storage.exists(name))
@@ -414,7 +489,10 @@ class LegacyMigrationTests(TransactionTestCase):
     def test_reverse_restores_plaintext_and_can_be_reencrypted(self):
         self.run_command()
         model = self.apps.get_model('tenders', 'TenderSubmission')
-        call_command('encrypt_tender_submissions', '--reverse', stdout=io.StringIO())
+        with self.assertRaises(CommandError):  # confirmation explicite obligatoire
+            call_command('encrypt_tender_submissions', '--reverse', stdout=io.StringIO())
+        call_command('encrypt_tender_submissions', '--reverse', '--yes', stdout=io.StringIO())
+        self.assertTrue(AuditLog.objects.filter(action='TENDER_SUBMISSIONS_DECRYPTED_REVERSE').exists())
         for row in model.objects.all():
             self.assertEqual((row.amount, row.wrapped_dek, row.payload_enc), (Decimal('1500.50'), '', ''))
             self.assertTrue(row.document.name.endswith('.pdf'))
@@ -425,9 +503,43 @@ class LegacyMigrationTests(TransactionTestCase):
     def test_reverse_refused_in_production(self):
         with override_settings(DJANGO_ENV='production', TENDER_ENCRYPTION_KEYS=f'v1:{KEY_V1}'):
             with self.assertRaises(CommandError):
-                call_command('encrypt_tender_submissions', '--reverse', stdout=io.StringIO())
+                call_command('encrypt_tender_submissions', '--reverse', '--yes', stdout=io.StringIO())
 
     def test_fresh_database_applies_both_migrations(self):
         self.apps.get_model('tenders', 'TenderSubmission').objects.all().delete()
         self.migrate_to(self.HEAD)
         self.assertIn('Chiffrées : 0', self.run_command())
+
+    def test_dry_run_writes_nothing(self):
+        model = self.apps.get_model('tenders', 'TenderSubmission')
+        before = {r.pk: (r.document.name, r.amount, r.note) for r in model.objects.all()}
+        names = {name for name, _, _ in before.values()}
+        self.assertIn('À chiffrer : 2', self.run_command('--dry-run'))
+        self.assertEqual({r.pk: (r.document.name, r.amount, r.note) for r in model.objects.all()}, before)
+        self.assertEqual(model.objects.exclude(wrapped_dek='').count(), 0)
+        self.assertTrue(all(self.storage.exists(name) for name in names))
+        self.assertFalse(AuditLog.objects.filter(action='TENDER_SUBMISSIONS_ENCRYPTED').exists())
+
+    def test_deposit_is_possible_during_the_0003_window(self):
+        """Après 0003 et avant 0004, le code courant (qui ignore amount/currency/note) doit pouvoir insérer."""
+        submission = TenderSubmission(
+            tender_id=self.tender.pk, bidder_context_type='ORGANIZATION', bidder_context_id=uuid.uuid4(),
+            receipt_reference='SOU-FENETRE1', document_sha256='0' * 64, submitted_at=timezone.now(),
+        )
+        services._seal_into(submission, Decimal('77.00'), 'CDF', 'Dépôt en fenêtre', pdf())
+        submission.save()
+        self.assertIn('Chiffrées : 2', self.run_command())  # les anciennes lignes seulement
+        self.migrate_to(self.HEAD)
+        content = services.read_submission_content(TenderSubmission.objects.get(receipt_reference='SOU-FENETRE1'), 'own')
+        self.assertEqual((content['amount'], content['currency']), (Decimal('77.00'), 'CDF'))
+
+    def test_guard_also_refuses_a_row_without_payload(self):
+        submission = TenderSubmission(
+            tender_id=self.tender.pk, bidder_context_type='ORGANIZATION', bidder_context_id=uuid.uuid4(),
+            receipt_reference='SOU-SANSPLI1', document_sha256='0' * 64, submitted_at=timezone.now(),
+            wrapped_dek='x' * 10, document='bids/x.enc',
+        )
+        submission.save()
+        self.run_command()
+        with self.assertRaises(RuntimeError):
+            self.migrate_to(self.HEAD)

@@ -68,6 +68,17 @@ def serialize_tenders(request, tenders, *, detail=False, management=False):
     return rows
 
 
+def _content_fields(content):
+    """Montant, devise et note ; `unreadable: true` et valeurs nulles si la soumission ne se déchiffre pas (la liste
+    reste servie, le téléchargement individuel répond 503 `submission_unreadable`)."""
+    if content is None:
+        return {'amount': None, 'currency': None, 'note': None, 'unreadable': True}
+    return {
+        'amount': f"{content['amount']:.2f}", 'currency': content['currency'], 'note': content['note'],
+        'unreadable': False,
+    }
+
+
 def serialize_own_submissions(request, submissions):
     """Vue du soumissionnaire (accusé de réception)."""
     organizations = organization_cards(request, [s.tender.organization_id for s in submissions])
@@ -79,8 +90,7 @@ def serialize_own_submissions(request, submissions):
             'organization': organizations[s.tender.organization_id], 'closes_at': iso(s.tender.closes_at),
             'status': services.effective_status(s.tender),
         },
-        'amount': f"{contents[s.pk]['amount']:.2f}", 'currency': contents[s.pk]['currency'],
-        'note': contents[s.pk]['note'], 'submitted_at': iso(s.submitted_at),
+        **_content_fields(contents[s.pk]), 'submitted_at': iso(s.submitted_at),
         'document_sha256': s.document_sha256, 'document_url': _document_url(s),
         'is_awarded': s.tender.awarded_submission_id == s.pk,
     } for s in submissions]
@@ -94,8 +104,7 @@ def serialize_received(user, tender, submissions):
         'bidder': {
             'context_type': s.bidder_context_type, 'context_id': str(s.bidder_context_id), 'name': names[s.pk],
         },
-        'amount': f"{contents[s.pk]['amount']:.2f}", 'currency': contents[s.pk]['currency'],
-        'note': contents[s.pk]['note'], 'submitted_at': iso(s.submitted_at),
+        **_content_fields(contents[s.pk]), 'submitted_at': iso(s.submitted_at),
         'document_sha256': s.document_sha256, 'document_url': _document_url(s),
         'is_awarded': tender.awarded_submission_id == s.pk,
     } for s in submissions]
@@ -193,9 +202,9 @@ class MySubmissionsView(ActingContextMixin, PrivateView):
 
 class DocumentDownloadView(PrivateView):
     def get(self, request, submission_id):
-        submission = services.get_document_for_download(request.user, submission_id)
         try:
-            return private_pdf_bytes_response(services.open_document(submission), f'{submission.receipt_reference}.pdf')
+            submission, content = services.download_document(request.user, submission_id)
+            return private_pdf_bytes_response(content, f'{submission.receipt_reference}.pdf')
         except FileNotFoundError:
             raise services.submission_not_found()
 

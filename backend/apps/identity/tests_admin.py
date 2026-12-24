@@ -1,7 +1,9 @@
 from datetime import timedelta
+from unittest import mock
 
 from django.contrib import admin
 from django.contrib.auth.models import Group, Permission
+from django.core.exceptions import PermissionDenied
 from django.core.management import call_command
 from django.test import RequestFactory, TestCase
 from django.urls import reverse
@@ -209,22 +211,65 @@ class AccountDeletionCascadeTests(TestCase):
         self.assertFalse(AuditLog.objects.filter(action='USER_ADMIN_DELETED').exists())
         self.assertTrue(AuditLog.objects.filter(action='USER_ADMIN_DELETE_REFUSED', details='code=blocking_sanction').exists())
 
-    def test_team_history_and_nominations_still_block_the_deletion(self):
-        """Volontaire : l'appartenance (historique d'équipe d'une organisation) et la nomination d'un administrateur
-        principal (décision de l'équipe Vérification) ne sont pas effacées par la suppression d'un compte."""
+    def perms_lacking(self, user):
+        response = self.client.get(reverse('admin:identity_user_delete', args=[user.pk]))
+        self.assertEqual(response.status_code, 200)
+        return set(response.context['perms_lacking'])
+
+    def test_debt_a_membership_blocks_the_deletion_even_after_leaving(self):
+        """DETTE suivie dans L1-18, pas un comportement voulu : l'ADR 0006 §17.5 point 1 prévoit qu'un compte soit
+        supprimable après avoir quitté ses organisations, mais la ligne `REVOKED` conservée au départ bloque encore. À
+        inverser quand L1-18 traitera l'historique d'équipe."""
         organization = Organization.objects.create(name='Ma Boutique', org_type='ENTREPRISE')
-        member, nominee = self.account('membre@example.com'), self.account('nomme@example.com')
-        Membership.objects.create(organization=organization, user=member, role='EDITOR')
+        users = [self.account(f'membre{i}@example.com') for i in range(2)]
+        for user, status in zip(users, (Membership.STATUS_ACTIVE, Membership.STATUS_REVOKED)):
+            Membership.objects.create(organization=organization, user=user, role='EDITOR', status=status)
+            self.assertEqual(self.perms_lacking(user), {Membership._meta.verbose_name}, status)
+            self.assertEqual(self.delete_page(user).status_code, 403, status)
+        self.assertEqual(self.delete_selected(users).status_code, 403)
+        self.assertEqual(Membership.objects.filter(user__in=users).count(), 2)
+
+    def test_a_primary_admin_nomination_blocks_the_deletion_by_itself(self):
+        """Décision de l'équipe Vérification, à conserver : elle bloquerait encore si `Membership` ne bloquait plus."""
+        organization = Organization.objects.create(name='Ma Boutique', org_type='ENTREPRISE')
+        nominee = self.account('nomme@example.com')
         PrimaryAdminNomination.objects.create(
             organization=organization, target_user=nominee, kind=PrimaryAdminNomination.KIND_PROMOTE,
             target_membership=Membership.objects.create(organization=organization, user=nominee, role='ADMIN'),
             expires_at=timezone.now() + timedelta(days=7),
         )
-        for user in (member, nominee):
-            self.assertEqual(self.delete_page(user).status_code, 403)
-        self.assertEqual(self.delete_selected([member, nominee]).status_code, 403)
-        self.assertEqual(Membership.objects.filter(user__in=[member, nominee]).count(), 2)
+        unblocked = (*UserAdmin.CASCADE_WITH_ACCOUNT, Membership)
+        with mock.patch.object(UserAdmin, 'CASCADE_WITH_ACCOUNT', unblocked):
+            self.assertEqual(self.perms_lacking(nominee), {PrimaryAdminNomination._meta.verbose_name})
+            self.assertEqual(self.delete_page(nominee).status_code, 403)
+            self.assertEqual(self.delete_selected([nominee]).status_code, 403)
         self.assertEqual(PrimaryAdminNomination.objects.count(), 1)
+
+    def test_staff_without_the_delete_permission_learns_nothing_about_a_sanction(self):
+        """Le droit de suppression est contrôlé avant `assert_account_removable` : même refus pour un compte sanctionné
+        et pour un compte ordinaire, sans message ni trace de refus de la garde."""
+        from apps.moderation.models import Sanction
+
+        ordinary, sanctioned = self.account('ordinaire@example.com'), self.account('sanctionne@example.com')
+        Sanction.objects.create(user=sanctioned, sanction_type='SUSPENSION_TEMPORAIRE', reason='x')
+        staff = make_admin_user('lecteur@example.com', perms=['view_user', 'change_user'])
+        self.client.force_login(staff)
+        for user in (ordinary, sanctioned):
+            self.assertEqual(self.delete_page(user).status_code, 403, user.email)
+        bulk = [self.delete_selected([user]) for user in (ordinary, sanctioned)]
+        self.assertEqual(bulk[0].status_code, bulk[1].status_code)
+        page = self.client.get(reverse('admin:identity_user_changelist'))
+        self.assertNotIn('sanction en cours', ' '.join(str(message) for message in page.context['messages']))
+        # Méthodes appelées par l'admin : même contrôle, quel que soit le chemin.
+        request = RequestFactory().post('/')
+        request.user = staff
+        model_admin = UserAdmin(User, admin.site)
+        with self.assertRaises(PermissionDenied):
+            model_admin.delete_queryset(request, User.objects.filter(pk=sanctioned.pk))
+        with self.assertRaises(PermissionDenied):
+            model_admin.delete_model(request, sanctioned)
+        self.assertFalse(AuditLog.objects.filter(action='USER_ADMIN_DELETE_REFUSED').exists())
+        self.assertEqual(User.objects.filter(pk__in=[ordinary.pk, sanctioned.pk]).count(), 2)
 
 
 class IdentitySettingsAuditTests(TestCase):

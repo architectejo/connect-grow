@@ -76,12 +76,14 @@ class UserAdmin(admin.ModelAdmin):
 
     # Données propres au compte, en lecture seule dans leur admin (aucune suppression directe) mais qui partent avec lui
     # (CASCADE) : leur droit de suppression n'est pas exigé, sinon la suppression du compte serait refusée (403), même à
-    # un superutilisateur. Volontairement absents (la suppression reste refusée) : `Membership`, historique d'équipe
-    # d'une organisation (ADR 0006 §17.3), et `PrimaryAdminNomination`, décision de l'équipe Vérification.
-    # Absent aussi, `ProviderProfile` : `events` et `subscriptions` le désignent par UUID, donc ses billets vendus et ses
-    # abonnés payants ne sont ni contrôlés par `assert_account_removable`, ni affichés dans la confirmation. Le supprimer
-    # les rendrait ingérables (contrôle des billets, annulation, remboursement). À n'ajouter que lorsque
-    # `account_removal_blockers` lira les obligations de clôture du prestataire.
+    # un superutilisateur. Absents, donc la suppression reste refusée :
+    # - `Membership` : DETTE suivie dans L1-18 (fermeture de compte). L'ADR 0006 §17.5 point 1 prévoit qu'un compte soit
+    #   supprimable après avoir quitté ses organisations, or la ligne `REVOKED` conservée au départ bloque encore ;
+    # - `PrimaryAdminNomination` : décision de l'équipe Vérification, à conserver ;
+    # - `ProviderProfile` : `events` et `subscriptions` le désignent par UUID, donc ses billets vendus et ses abonnés
+    #   payants ne sont ni contrôlés par `assert_account_removable`, ni affichés dans la confirmation. Le supprimer les
+    #   rendrait ingérables (contrôle des billets, annulation, remboursement). À n'ajouter que lorsque
+    #   `account_removal_blockers` lira les obligations de clôture du prestataire.
     CASCADE_WITH_ACCOUNT = (ContactConsent, LegalAcceptance)
 
     def get_deleted_objects(self, objs, request):
@@ -98,10 +100,13 @@ class UserAdmin(admin.ModelAdmin):
 
     def delete_view(self, request, object_id, extra_context=None):
         # Un compte non supprimable (seul administrateur principal, sanction en cours, signalement grave ouvert) est
-        # refusé.
+        # refusé. Le droit de suppression est contrôlé AVANT cette garde : sinon son message apprendrait à un membre du
+        # personnel sans ce droit qu'un compte est sanctionné ou signalé.
         if request.method == 'POST':
             obj = self.get_object(request, unquote(object_id))
             if obj is not None:
+                if not self.has_delete_permission(request, obj):
+                    raise PermissionDenied
                 try:
                     services.assert_account_removable(obj)
                 except services.OrganizationError as exc:
@@ -111,8 +116,10 @@ class UserAdmin(admin.ModelAdmin):
         return super().delete_view(request, object_id, extra_context)
 
     def _delete_one(self, request, obj):
-        """Garde puis suppression, trace comprise, dans une seule transaction : une suppression qui échoue (refus de
-        la garde, y compris par le récepteur `pre_delete`) ne laisse aucune trace de suppression."""
+        """Droit de suppression, garde, puis suppression, trace comprise, dans une seule transaction : une suppression
+        qui échoue (refus de la garde, y compris par le récepteur `pre_delete`) ne laisse aucune trace de suppression."""
+        if not self.has_delete_permission(request, obj):
+            raise PermissionDenied  # avant la garde, comme dans `delete_view`
         services.assert_account_removable(obj)
         with transaction.atomic():
             record_audit(request.user, 'USER_ADMIN_DELETED', target=obj, details=f"Compte supprimé ({obj.pk}).")

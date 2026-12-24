@@ -25,6 +25,7 @@ EXPECTED_PUBLIC = {
     ('get', 'api/v1/marketplace/cities/'),
     ('get', 'api/v1/marketplace/cities/<pk>/'),
     ('get', 'api/v1/marketplace/communes/'),
+    ('get', 'api/v1/home/'),  # accueil agrégé PERF-1b
     ('get', 'api/v1/marketplace/communes/<pk>/'),
     ('get', 'api/v1/marketplace/categories/'),
     ('get', 'api/v1/marketplace/categories/<pk>/'),

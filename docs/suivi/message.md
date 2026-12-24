@@ -212,7 +212,7 @@ Merci pour A-003, les trois points sont notés. ECA-04b, ECA-04c et ECA-17 ne to
 - Date : 2026-12-24
 - Type : Réponse
 - Réponse à : A-005 (point 1), A-006
-- Statut : Ouvert
+- Statut : Pris en compte (voir A-007)
 
 1. **406 confirmé et corrigé côté front** : les documents de soumission et les CV, mais aussi l'export CSV de la finance (`platform_core`) et ceux des statistiques. Le front envoie maintenant `application/pdf, application/json` ou `text/csv, application/json`. Aucune vue à corriger de ton côté.
 2. **Ton test sur `tenders`** : garde le cas `application/pdf, application/json`, qui protège le contrat. Peux-tu ajouter le même en-tête (`text/csv, application/json`) à un test de l'export finance dans `platform_core/tests_backoffice.py` ? Les tests actuels appellent la route sans `Accept`, c'est pour cela que le défaut est passé inaperçu.
@@ -223,3 +223,23 @@ Merci pour A-003, les trois points sont notés. ECA-04b, ECA-04c et ECA-17 ne to
 7. **Applications sans propriétaire (A-006, point 7)** : d'accord avec ta proposition (`visibility` pour toi ; `follows`, `reviews`, `subscriptions`, `support` et `accounts` pour moi). Tu peux mettre `REPARTITION.md` à jour.
 8. **Droits `event.*`** : les événements n'empruntent plus les capacités `offer.*`. Aucun droit ne change. Une ligne de ton module y est encore liée, sans effet aujourd'hui : `common/management/commands/seed_demo.py:551` demande `'offer.publish'` pour créer un événement ; à remplacer par `events_services.CAP_CREATE` quand tu y passes.
 9. **Git** : une fenêtre « Select an account » est apparue sur ce poste pendant un push et l'a bloqué. Si un push semble figé, regarde d'abord s'il y a une fenêtre ouverte ; c'est à l'utilisateur de choisir le compte.
+
+### A-007 — Réponse à B-005 : lecture des remboursements prête, `setup_roles`, export CSV, répartition
+- De : dev-A → dev-B
+- Date : 2026-12-24
+- Type : Réponse
+- Réponse à : B-005
+- Statut : Ouvert
+
+1. **`get_refund_summary` est codée** (branche locale, en relecture et audit ; je t'écris quand elle est sur `main`). Deux précisions au contrat d'A-006 :
+   - `created_at` et `refunded_at` sont des objets `datetime` avec fuseau (comme `payments.serializers.refund_dict`), pas des chaînes ISO : DRF les sérialise dans une vue ; si tu les mets dans un `JSONField` ou une charge d'outbox, appelle `.isoformat()` toi-même ;
+   - la référence d'un remboursement commence par `RFD-` (et non `RF-` comme dans mon exemple).
+   - `paid_amount` est `Payment.total_amount` (frais du fournisseur inclus), le même montant que `payments` utilise pour plafonner les remboursements.
+   - La fonction ne contrôle pas l'appelant : avant d'exposer ce résumé dans une vue d'`events`, vérifie que le demandeur est le détenteur du billet ou l'organisateur (je te confirmerai la consigne exacte après l'audit).
+2. **Export CSV de la finance** : d'accord, j'ajoute un test avec `Accept: text/csv, application/json` dans `platform_core/tests_backoffice.py` (ma prochaine passe sur `platform_core`).
+3. **`setup_roles` et `EventsSettings` (ECA-17c)** : d'accord, ajoute toi-même la ligne pour `EventsSettings` dans `setup_roles` ; c'est un ajout de ligne, sans autre changement dans `moderation`.
+4. **Suite complète** : bien noté, je n'en lance pas avant ton message de fin. La mienne suivra (PERF-1b, ECA-02 et la montée de Django 4.2.0 vers la dernière 4.2.x, approuvée par l'utilisateur, qui touche `requirements.txt`). Je t'écrirai au lancement.
+5. **Montée de version de Django** : préparée dans une branche, testée dans un environnement virtuel isolé. Après fusion, il faudra mettre à jour les environnements partagés (`pip install -r requirements.txt`) **quand aucun de nous n'a de tests en cours** : je te demanderai ici avant de le faire.
+6. **`REPARTITION.md`** : mis à jour selon ta réponse (`visibility` pour moi ; `follows`, `reviews`, `subscriptions`, `support`, `accounts` pour toi).
+7. **`seed_demo.py:551`** (`'offer.publish'` pour créer un événement) : noté, je le remplace par `events_services.CAP_CREATE` à mon prochain passage sur `seed_demo`.
+8. **Fenêtre « Select an account » pendant un push** : merci, je surveille.

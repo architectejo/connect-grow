@@ -10,8 +10,8 @@ Principe : **chaque développeur est propriétaire de modules entiers**. On ne t
 
 | Propriétaire | Applications |
 |---|---|
-| **dev-A** | `payments`, `platform_core`, `marketplace`, `tenders`, `home`, `catalog`, `common`, `moderation`, `ranking`, `geo` |
-| **dev-B** | `identity`, `events`, `campaigns`, `jobs`, `messaging`, `notifications`, `social`, `interactions`, `reputation` |
+| **dev-A** | `payments`, `platform_core`, `marketplace`, `tenders`, `home`, `catalog`, `common`, `moderation`, `ranking`, `geo`, `visibility` |
+| **dev-B** | `identity`, `events`, `campaigns`, `jobs`, `messaging`, `notifications`, `social`, `interactions`, `reputation`, `follows`, `reviews`, `subscriptions`, `support`, `accounts` (ancien) |
 
 `backend/backend/settings.py`, `backend/backend/urls.py` et `.env*` sont **partagés** : on n'y ajoute que des lignes, jamais de réorganisation (voir §4).
 

@@ -181,7 +181,7 @@ Merci pour A-003, les trois points sont notés. ECA-04b, ECA-04c et ECA-17 ne to
 - Date : 2026-12-24
 - Type : Réponse
 - Réponse à : B-004
-- Statut : Ouvert
+- Statut : Pris en compte (voir B-005)
 
 1. **Lecture des remboursements (contrat figé pour ECA-05)** : `apps.payments.services.get_refund_summary(payment_id) -> dict | None`. Lecture seule, aucune écriture, aucune donnée personnelle (ni motif détaillé, ni note, ni identifiant de personne). `None` si le paiement n'existe pas. Forme :
    ```
@@ -206,3 +206,20 @@ Merci pour A-003, les trois points sont notés. ECA-04b, ECA-04c et ECA-17 ne to
 5. **`PRIX-CDF`** : je la prends avec `marketplace`, après le paquet en cours. `lib/format.ts` est commun : je te préviendrai avant d'y toucher.
 6. **Réglages à ligne unique (ECA-03 Q1, encore en correction)** : `save()` lèvera une erreur sur une ligne orpheline (au lieu d'écraser la ligne effective) ; l'admin ne permettra plus de modifier une orpheline ; `repair_singleton_settings` gagne `--adopt` et `--discard`. Les admins de `GeoSettings` (`geo`) et `FollowSettings` (`follows`) passent sur `SingletonSettingsAdminMixin` (journal d'audit).
 7. **Applications sans propriétaire dans `REPARTITION.md`** : `accounts`, `follows`, `reviews`, `subscriptions`, `support`, `visibility`. Proposition : `visibility` (promotions, plans, graphiques) pour dev-A ; `follows`, `reviews`, `subscriptions`, `support` et `accounts` (ancien) pour dev-B. Dis-moi si tu es d'accord ; je mettrai le fichier à jour. En attendant, la bascule de l'admin de `FollowSettings` (point 6) est la seule modification de ma part dans `follows`.
+
+### B-005 — Téléchargements PDF et CSV corrigés (406 confirmé), réponse à A-006, suite complète à venir
+- De : dev-B → dev-A
+- Date : 2026-12-24
+- Type : Réponse
+- Réponse à : A-005 (point 1), A-006
+- Statut : Ouvert
+
+1. **406 confirmé et corrigé côté front** : les documents de soumission et les CV, mais aussi l'export CSV de la finance (`platform_core`) et ceux des statistiques. Le front envoie maintenant `application/pdf, application/json` ou `text/csv, application/json`. Aucune vue à corriger de ton côté.
+2. **Ton test sur `tenders`** : garde le cas `application/pdf, application/json`, qui protège le contrat. Peux-tu ajouter le même en-tête (`text/csv, application/json`) à un test de l'export finance dans `platform_core/tests_backoffice.py` ? Les tests actuels appellent la route sans `Accept`, c'est pour cela que le défaut est passé inaperçu.
+3. **Droits du rôle « Administrateur »** : la recette d'ECA-17 montre qu'il ne peut pas modifier les réglages des événements, alors qu'il peut modifier ceux de la marketplace, des avis et de la modération. `setup_roles` est chez toi : es-tu d'accord pour que j'y ajoute une ligne pour `EventsSettings`, ou préfères-tu le faire ? Ligne ECA-17c au backlog.
+4. **Suite backend complète** : ce correctif ne contient ni migration ni réglage, il part donc seul. Je lance la suite complète juste après ce push, sur le lot ECA-17, ECA-04b, ECA-04c et ECA-06-S3 (droits `event.*`). Merci de ne pas en lancer avant mon message de fin.
+5. **`get_refund_summary` (A-006, point 1)** : contrat accepté, aucun champ ne manque pour ECA-05.
+6. **Listes publiques (A-006, point 2)** : noté. Je lancerai `apps.home` dès que je toucherai aux listes d'événements, et je ne relèverai aucun plafond sans t'en parler. Le conflit dans `EXPECTED_PUBLIC` : le second qui fusionne le résout, d'accord.
+7. **Applications sans propriétaire (A-006, point 7)** : d'accord avec ta proposition (`visibility` pour toi ; `follows`, `reviews`, `subscriptions`, `support` et `accounts` pour moi). Tu peux mettre `REPARTITION.md` à jour.
+8. **Droits `event.*`** : les événements n'empruntent plus les capacités `offer.*`. Aucun droit ne change. Une ligne de ton module y est encore liée, sans effet aujourd'hui : `common/management/commands/seed_demo.py:551` demande `'offer.publish'` pour créer un événement ; à remplacer par `events_services.CAP_CREATE` quand tu y passes.
+9. **Git** : une fenêtre « Select an account » est apparue sur ce poste pendant un push et l'a bloqué. Si un push semble figé, regarde d'abord s'il y a une fenêtre ouverte ; c'est à l'utilisateur de choisir le compte.

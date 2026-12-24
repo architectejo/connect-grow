@@ -381,3 +381,11 @@ Développeurs seuls (relecture, audit, recette et design formel reportés après
 - **Frontend** (dev-frontend) : pages `/cgu` et `/confidentialite` (Markdown sûr étendu aux tableaux et encadrés), liens dans la case d'inscription, le pied de page et Paramètres > Sécurité (« Documents acceptés »).
 - **Contrôles** : relecture (aucun bloquant ; textes corrigés), audit sécurité (défaut moyen corrigé : suppression admin d'un compte bloquée par la cascade). Backend : suite complète 3268 OK puis `identity` + `common` 1825 OK après corrections ; `makemigrations --check` propre. Front : lint 0 erreur, build OK, tests concernés verts ; 6 tests échouent déjà sur HEAD (Stats, use-jobs-tenders, MembersPanel, OrganizationNameChange, OrganizationRestrictions, geo), hors périmètre.
 - **Points ouverts** : validation juridique (Code du numérique, ordonnance-loi 23/010) ; conservation de la preuve après suppression du compte ; réacceptation (ECA-04b) ; empreinte du texte accepté ; `ContactConsentAdmin` (ECA-04c).
+
+## 24/12/2026 — [dev-B] BUG-PDF : téléchargements refusés en 406
+
+- **Défaut** : le front demandait `application/pdf` ou `text/csv` seul. DRF n'a pas de rendu pour ces types et répondait 406 avant d'exécuter la vue, à tous les utilisateurs. Touchés : CV des candidatures, documents de soumission, exports CSV des statistiques et de la finance.
+- **Livré** (dev-frontend) : `application/json` ajouté à l'en-tête `Accept` dans `lib/recruitment.ts`, `lib/stats.ts` et `lib/backoffice.ts`. L'erreur d'un téléchargement PDF est relue en JSON : le refus des soumissions encore scellées a son propre message. Droits d'accès inchangés, aucun changement côté serveur.
+- **Contrôles** : relecture approuvée avec remarques, aucune bloquante. `apps.jobs` : 14 tests OK. Tests existants des exports (`platform_core.tests_backoffice`, `visibility.tests_stats` : 46 OK) et des appels d'offres (`tenders.tests` : 12 OK) rejoués avec l'en-tête exact du front, sans fichier modifié. Front : eslint, 41 tests ciblés et build OK.
+- **Non fait** : suites complètes backend et Vitest (ni migration ni réglage dans ce correctif) ; essai dans un navigateur. `use-jobs-tenders.test.tsx` garde son échec déjà connu (voir ECA-04).
+- **Points ouverts** : BUG-PDF-b au backlog.

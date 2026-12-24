@@ -1,10 +1,17 @@
 """Présentation publique des offres d'emploi (cartes, fiche, gestion). Partagé par les vues et par `services.py`
 (accueil agrégé) ; n'importe pas `services.py`, donc aucun import circulaire."""
+from django.utils import timezone
+
 from apps.common.presentation import city_cards, iso, organization_cards
 
-from .models import JobOffer, JobSettings, is_offer_open
+from .models import JobOffer, JobSettings
 
 CONTRACT_LABELS = dict(JobOffer.CONTRACT_CHOICES)
+
+
+def is_offer_open(offer) -> bool:
+    """Offre publiée, non supprimée et dont l'échéance n'est pas passée."""
+    return offer.status == JobOffer.STATUS_PUBLISHED and offer.deleted_at is None and offer.deadline > timezone.now()
 
 
 def serialize_offers(request, offers, *, detail=False, management=False):

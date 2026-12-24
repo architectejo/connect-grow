@@ -1,13 +1,15 @@
 """PERF-1b : accueil public agrégé `GET /api/v1/home/` (contrat, cache, erreurs partielles, absence de personnalisation)."""
+import io
 import json
 from datetime import timedelta
 from unittest import mock
 
 from django.core.cache import cache
+from django.core.management import CommandError, call_command
 from django.db import transaction
 from django.test import override_settings
-from django.urls import reverse
 from django.utils import timezone
+from rest_framework.throttling import AnonRateThrottle, ScopedRateThrottle, SimpleRateThrottle
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from apps.campaigns.models import Campaign
@@ -19,6 +21,7 @@ from apps.platform_core.services import publish_event
 from apps.platform_core.testing import dispatch_outbox_now
 
 from . import services
+from .views import HomeView
 
 LOCMEM = {
     'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'home-default'},
@@ -27,8 +30,16 @@ LOCMEM = {
 URL = '/api/v1/home/'
 
 
-def key(block, origin='http:testserver'):
-    return services.cache_key(block, origin)
+def shared_cache():
+    return services.caches[services.CACHE_ALIAS]
+
+
+def cached(block, origin='http:testserver'):
+    """Entrée qui serait servie pour `block` et `origin` sous le jeton de génération courant (None : absente)."""
+    generation = shared_cache().get(services.generation_key(block))
+    if generation is None:
+        return None
+    return shared_cache().get(services.cache_key(block, origin, generation))
 
 
 @override_settings(CACHES=LOCMEM)
@@ -90,9 +101,6 @@ class ContractTests(HomeBase):
     def test_items_have_the_shape_of_public_lists(self):
         self.populate(offers=2, events=1, campaigns=1, jobs=1)
         blocks = self.anon.get(URL).json()['blocks']
-        pairs = {
-            'categories': 'marketplace-category-list', 'cities': 'marketplace-city-list', 'posts': 'marketplace-offer-list',
-        }
         lists = {
             'categories': self.anon.get('/api/v1/marketplace/categories/').json(),
             'cities': self.anon.get('/api/v1/marketplace/cities/').json(),
@@ -101,7 +109,6 @@ class ContractTests(HomeBase):
             'campaigns': self.anon.get('/api/v1/campaigns/?status=active').json()['results'],
             'jobs': self.anon.get('/api/v1/jobs/offers/').json()['results'],
         }
-        del pairs
         for name, rows in lists.items():
             self.assertTrue(rows, name)
             self.assertEqual(set(blocks[name]['results'][0]), set(rows[0]), name)
@@ -232,19 +239,45 @@ class PartialFailureTests(HomeBase):
     def test_cache_outage_is_ignored(self):
         self.make_offer()
         broken = mock.Mock()
-        broken.get_many.side_effect = RuntimeError('table verrouillée')
-        broken.set_many.side_effect = RuntimeError('table verrouillée')
-        broken.delete_many.side_effect = RuntimeError('table verrouillée')
-        with mock.patch.object(services, 'caches', {services.CACHE_ALIAS: broken}):
+        for method in ('get_many', 'set_many', 'add'):
+            getattr(broken, method).side_effect = RuntimeError('table verrouillée')
+        with mock.patch.object(services, 'caches', {services.CACHE_ALIAS: broken}), \
+                self.assertLogs('apps.home.services', 'WARNING') as logs:
             response = self.anon.get(URL)
-            services.invalidate()
+            self.assertFalse(services.invalidate())
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json()['blocks']['posts']['count'], 1)
+        broken.set_many.assert_not_called()  # jetons illisibles : aucune écriture tentée
+        self.assertIn('Jetons de génération', logs.output[0])
+        self.assertIn('non invalidé', logs.output[1])
+
+    def test_write_failure_is_logged_apart_and_response_still_served(self):
+        self.make_offer()
+        with mock.patch.object(shared_cache(), 'set_many', side_effect=RuntimeError('base verrouillée')), \
+                self.assertLogs('apps.home.services', 'WARNING') as logs:
+            response = self.anon.get(URL)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()['blocks']['posts']['count'], 1)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn('non écrits dans le cache', logs.output[0])
+        self.assertIsNone(cached('posts'))
+
+    def test_silently_ignored_invalidation_is_reported(self):
+        """`DatabaseCache.set` avale les erreurs de base : l'invalidation vérifie que le jeton a changé."""
+        self.make_offer()
+        self.anon.get(URL)
+        with mock.patch.object(shared_cache(), 'set_many', return_value=[]), \
+                self.assertLogs('apps.home.services', 'WARNING') as logs:
+            self.assertFalse(services.invalidate(('posts',)))
+            with self.assertRaises(CommandError):
+                call_command('clear_home_cache', stdout=io.StringIO())
+        self.assertIn('jeton(s) inchangé(s)', logs.output[0])
+        self.assertIsNotNone(cached('posts'))
 
 
 @override_settings(ALLOWED_HOSTS=['testserver', 'a.example', 'b.example'])
 class OriginTests(HomeBase):
-    def test_media_urls_follow_the_requesting_host_and_cache_is_per_origin(self):
+    def test_two_canonical_hosts_have_separate_entries_and_urls(self):
         self.make_offer()
         first = self.anon.get(URL, HTTP_HOST='a.example').json()['blocks']['posts']['results'][0]
         second = self.anon.get(URL, HTTP_HOST='b.example').json()['blocks']['posts']['results'][0]
@@ -254,46 +287,114 @@ class OriginTests(HomeBase):
         self.assertNotIn('a.example', json.dumps(second))
         again = self.anon.get(URL, HTTP_HOST='a.example').json()['blocks']['posts']['results'][0]
         self.assertEqual(again, first)
-        shared = services.caches[services.CACHE_ALIAS]
-        self.assertIsNotNone(shared.get(key('posts', 'http:a.example')))
-        self.assertIsNotNone(shared.get(key('posts', 'http:b.example')))
+        self.assertEqual(cached('posts', 'http:a.example')['results'][0], first)
+        self.assertEqual(cached('posts', 'http:b.example')['results'][0], second)
 
-    def test_invalidation_clears_every_origin(self):
+    def test_host_variants_are_computed_without_any_cache_write(self):
+        self.make_offer()
+        shared = shared_cache()
+        variants = ('A.EXAMPLE', 'a.example:0001', 'a.example.', 'a.example:99999', 'a.example:' + '9' * 300)
+        with mock.patch.object(shared, 'set_many', wraps=shared.set_many) as set_many, \
+                mock.patch.object(shared, 'set', wraps=shared.set) as set_one, \
+                mock.patch.object(shared, 'add', wraps=shared.add) as add, \
+                mock.patch.object(shared, 'get_many', wraps=shared.get_many) as get_many:
+            for host in variants:
+                response = self.anon.get(URL, HTTP_HOST=host)
+                self.assertEqual(response.status_code, 200, host)
+                posts = response.json()['blocks']['posts']
+                self.assertEqual(posts['count'], 1, host)
+                self.assertIn(f'http://{host}/', json.dumps(posts), host)  # calculé pour cet en-tête, pas mélangé
+            for spy in (set_many, set_one, add, get_many):
+                spy.assert_not_called()
+            self.anon.get(URL, HTTP_HOST='a.example')  # témoin : la forme canonique, elle, est mise en cache
+            set_many.assert_called_once()
+        self.assertIsNotNone(cached('posts', 'http:a.example'))
+
+    def test_canonical_origin_rules(self):
+        request = mock.Mock(scheme='https')
+        cases = {
+            'a.example': 'https:a.example', 'a.example:8443': 'https:a.example:8443', '[::1]:8000': 'https:[::1]:8000',
+            'A.example': None, 'a.example.': None, 'a.example:0443': None, 'a.example:65536': None,
+            'a..example': None, 'x' * 101: None,
+        }
+        for host, expected in cases.items():
+            request.get_host.return_value = host
+            self.assertEqual(services.cacheable_origin(request), expected, host)
+
+    def test_secure_request_uses_https_key_and_urls(self):
+        self.make_offer()
+        posts = self.anon.get(URL, secure=True).json()['blocks']['posts']
+        text = json.dumps(posts)
+        self.assertIn('https://testserver/', text)
+        self.assertNotIn('http://testserver/', text)
+        self.assertEqual(cached('posts', 'https:testserver'), {**posts, 'generated_at': mock.ANY})
+        self.assertIsNone(cached('posts', 'http:testserver'))
+        plain = json.dumps(self.anon.get(URL).json()['blocks']['posts'])
+        self.assertIn('http://testserver/', plain)
+        self.assertNotIn('https://testserver', plain)
+
+    def test_invalidation_works_for_every_origin(self):
         self.make_offer()
         self.anon.get(URL, HTTP_HOST='a.example')
         self.anon.get(URL, HTTP_HOST='b.example')
-        services.invalidate(('posts',))
-        shared = services.caches[services.CACHE_ALIAS]
+        self.make_offer(title='Seconde offre')
+        self.assertTrue(services.invalidate(('posts',)))
         for origin in ('http:a.example', 'http:b.example'):
-            self.assertIsNone(shared.get(key('posts', origin)))
-            self.assertIsNotNone(shared.get(key('categories', origin)))
+            self.assertIsNone(cached('posts', origin), origin)
+            self.assertIsNotNone(cached('categories', origin), origin)
+        for host in ('a.example', 'b.example'):
+            self.assertEqual(self.anon.get(URL, HTTP_HOST=host).json()['blocks']['posts']['count'], 2, host)
+
+    def test_lost_generation_token_never_serves_an_invalidated_block(self):
+        self.make_offer()
+        self.anon.get(URL)
+        shared = shared_cache()
+        old_generation = shared.get(services.generation_key('posts'))
+        stale = services.cache_key('posts', 'http:testserver', old_generation)
+        self.make_offer(title='Seconde offre')
+        self.assertTrue(services.invalidate(('posts',)))
+        shared.delete(services.generation_key('posts'))  # jeton perdu (purge du cache partagé)
+        self.assertEqual(shared.get(stale)['count'], 1)  # l'ancienne entrée existe encore physiquement...
+        self.assertEqual(self.anon.get(URL).json()['blocks']['posts']['count'], 2)  # ...mais n'est jamais servie
+        self.assertNotIn(shared.get(services.generation_key('posts')), (None, old_generation))
+
+    def test_block_computed_during_an_invalidation_is_not_served_afterwards(self):
+        self.make_offer()
+        real = services.LOADERS['posts']
+        calls = []
+
+        def racing(request):
+            rows = real(request)
+            calls.append(request)
+            if len(calls) == 1:
+                services.invalidate(('posts',))  # invalidation concurrente pendant le calcul du bloc
+            return rows
+
+        with mock.patch.dict(services.LOADERS, {'posts': racing}):
+            self.anon.get(URL)
+            self.anon.get(URL)  # le bloc calculé avant l'invalidation est sous l'ancien jeton : recalculé
+            self.anon.get(URL)  # puis servi par le cache
+        self.assertEqual(len(calls), 2)
 
 
 class CacheAndInvalidationTests(HomeBase):
     def test_blocks_are_cached_per_block_with_versioned_key(self):
         self.make_offer()
         self.anon.get(URL)
-        shared = services.caches[services.CACHE_ALIAS]
         for block in services.BLOCKS:
-            self.assertIsNotNone(shared.get(key(block)), block)
+            self.assertIsNotNone(cached(block), block)
+            generation = shared_cache().get(services.generation_key(block))
+            self.assertTrue(services.cache_key(block, 'http:testserver', generation).startswith('home:v1:'))
         self.make_offer(title='Seconde offre')
         self.assertEqual(self.anon.get(URL).json()['blocks']['posts']['count'], 1)  # servi par le cache
-        call_command_output = self._clear_command()
-        self.assertIn('vidé', call_command_output)
-        self.assertEqual(self.anon.get(URL).json()['blocks']['posts']['count'], 2)
-
-    def _clear_command(self):
-        import io
-
-        from django.core.management import call_command
         out = io.StringIO()
         call_command('clear_home_cache', stdout=out)
-        return out.getvalue()
+        self.assertIn('vidé', out.getvalue())
+        self.assertEqual(self.anon.get(URL).json()['blocks']['posts']['count'], 2)
 
     def test_status_change_event_clears_content_blocks_only(self):
         self.make_offer()
         self.anon.get(URL)
-        shared = services.caches[services.CACHE_ALIAS]
         with transaction.atomic():
             publish_event(
                 'identity.seller_context_status_changed', aggregate_type='organization', aggregate_id=self.org.pk,
@@ -301,9 +402,9 @@ class CacheAndInvalidationTests(HomeBase):
             )
         dispatch_outbox_now()
         for block in ('posts', 'events', 'jobs', 'campaigns'):
-            self.assertIsNone(shared.get(key(block)), block)
+            self.assertIsNone(cached(block), block)
         for block in ('categories', 'cities'):
-            self.assertIsNotNone(shared.get(key(block)), block)
+            self.assertIsNotNone(cached(block), block)
 
     def test_subscribers_are_registered(self):
         from apps.platform_core import registry
@@ -314,13 +415,28 @@ class CacheAndInvalidationTests(HomeBase):
     def test_event_cancellation_clears_events_block(self):
         event = self.create_event()
         self.anon.get(URL)
-        shared = services.caches[services.CACHE_ALIAS]
-        self.assertIsNotNone(shared.get(key('events')))
+        self.assertIsNotNone(cached('events'))
         with transaction.atomic():
             publish_event(
                 'events.event_cancelled', aggregate_type='event', aggregate_id=event.pk,
                 payload={'event_id': str(event.pk)},
             )
         dispatch_outbox_now()
-        self.assertIsNone(shared.get(key('events')))
-        self.assertIsNotNone(shared.get(key('posts')))
+        self.assertIsNone(cached('events'))
+        self.assertIsNotNone(cached('posts'))
+
+
+class ThrottleTests(HomeBase):
+    def test_default_anonymous_limit_and_home_scope_both_apply(self):
+        self.assertEqual(HomeView.throttle_classes, [AnonRateThrottle, ScopedRateThrottle])
+        self.assertEqual(HomeView.throttle_scope, 'home')
+        self.assertEqual(SimpleRateThrottle.THROTTLE_RATES['home'], '600/hour')
+        with mock.patch.dict(SimpleRateThrottle.THROTTLE_RATES, {'home': '2/hour'}):
+            codes = [self.anon.get(URL, REMOTE_ADDR='10.8.8.1') for _ in range(3)]
+            other = self.anon.get(URL, REMOTE_ADDR='10.8.8.2').status_code
+        self.assertEqual(([r.status_code for r in codes], other), ([200, 200, 429], 200))
+        self.assertTrue(codes[-1]['Retry-After'])
+        cache.clear()
+        with mock.patch.dict(SimpleRateThrottle.THROTTLE_RATES, {'anon': '1/hour'}):
+            codes = [self.anon.get(URL, REMOTE_ADDR='10.8.8.3').status_code for _ in range(2)]
+        self.assertEqual(codes, [200, 429])

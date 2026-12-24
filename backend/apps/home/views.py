@@ -2,7 +2,7 @@
 from drf_spectacular.utils import OpenApiParameter, extend_schema
 from rest_framework import permissions
 from rest_framework.response import Response
-from rest_framework.throttling import ScopedRateThrottle
+from rest_framework.throttling import AnonRateThrottle, ScopedRateThrottle
 from rest_framework.views import APIView
 
 from apps.common.exception_handler import CodedAPIException
@@ -26,7 +26,8 @@ class HomeView(APIView):
     authentication_classes = []  # l'en-tête Authorization est ignoré : même réponse pour tous, un jeton périmé ne casse rien
     permission_classes = [permissions.AllowAny]
     http_method_names = ['get', 'head', 'options']
-    throttle_classes = [ScopedRateThrottle]
+    # Limite générale des anonymes (`anon`, comme les autres routes) + limite propre à l'accueil (`home`), par IP.
+    throttle_classes = [AnonRateThrottle, ScopedRateThrottle]
     throttle_scope = 'home'
 
     @extend_schema(

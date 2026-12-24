@@ -21,8 +21,8 @@ from apps.identity import services as identity_services
 from apps.moderation.services import is_user_restricted, record_audit
 from apps.platform_core.services import publish_event
 
-from .models import JobApplication, JobOffer, JobSettings, is_offer_open
-from .presenters import serialize_offers
+from .models import JobApplication, JobOffer, JobSettings
+from .presenters import is_offer_open, serialize_offers
 
 # Capacités existantes de la matrice (aucune capacité « recrutement » dédiée pour l'instant).
 CAP_LIST = 'offer.view_internal'

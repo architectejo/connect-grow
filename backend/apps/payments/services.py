@@ -571,6 +571,92 @@ def open_refund_request(payment_id, *, reason_code, idempotency_key, requested_b
     return refund
 
 
+_CENT = Decimal('0.01')
+_REFUND_PENDING = (states.R_REQUESTED, states.R_APPROVED, states.R_SUBMITTED)
+
+
+def _money_str(value) -> str:
+    """Montant en chaîne décimale à deux décimales, comme `money_field` (« 5.00 », jamais « 5 » ni « 5E+0 »)."""
+    return str(Decimal(value).quantize(_CENT))
+
+
+def _uuid_or_none(value):
+    if isinstance(value, uuid.UUID):
+        return value
+    try:
+        return uuid.UUID(str(value))
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def get_refund_summary(payment_id) -> dict | None:
+    """Résumé des remboursements d'un paiement, pour l'affichage par un autre module (ECA-05-P).
+
+    Lecture seule : aucune écriture, aucun verrou, aucun événement. Deux requêtes au plus (le paiement, puis ses
+    remboursements), quel que soit le nombre de remboursements.
+
+    Renvoie `None` si le paiement n'existe pas ou si l'identifiant est mal formé (aucune exception).
+
+    Aucune donnée personnelle ni interne : ni motif (`reason_code`), ni notes, ni demandeur, ni approbateur, ni
+    référence fournisseur, ni numéro de téléphone.
+
+    Forme :
+        {
+          "payment_id": "<uuid>",
+          "currency": "USD" | "CDF",             # devise du paiement
+          "paid_amount": "12.00",                # `Payment.total_amount` : le montant remboursable (plafond cumulé)
+          "refunded_amount": "5.00",             # somme des remboursements REFUNDED (confirmés par le fournisseur)
+          "pending_amount": "0.00",              # somme des remboursements REQUESTED, APPROVED ou SUBMITTED
+          "scope": "none" | "partial" | "total", # none si refunded_amount == 0 ; total si refunded_amount >= paid_amount
+          "latest_status": "<statut>" | None,    # statut du remboursement le plus récent (created_at), None sinon
+          "refunds": [                           # du plus récent au plus ancien (created_at)
+            {"reference": "RFD-...", "status": "...", "amount": "5.00", "currency": "USD",
+             "created_at": <datetime>, "refunded_at": <datetime> | None},
+          ],
+        }
+
+    Montants : chaînes décimales à deux décimales. Dates : `datetime` avec fuseau, comme `serializers.refund_dict`
+    (la sérialisation JSON revient à la vue appelante). Un remboursement FAILED, REJECTED ou CANCELLED figure dans
+    `refunds` mais ne compte dans aucun montant. Seul REFUNDED vaut remboursement effectué (règle 7) ; le résumé ne
+    dit rien de la validité de l'objet payé (règle 8 : c'est au module propriétaire d'en décider).
+    """
+    pk = _uuid_or_none(payment_id)
+    if pk is None:
+        return None
+    payment = Payment.objects.filter(pk=pk).values('id', 'currency', 'total_amount').first()
+    if payment is None:
+        return None
+    rows = list(
+        Refund.objects.filter(payment_id=pk).order_by('-created_at', '-id')
+        .values('public_reference', 'status', 'amount', 'currency', 'created_at', 'refunded_at')
+    )
+    paid = payment['total_amount']
+    refunded = sum((r['amount'] for r in rows if r['status'] == states.R_REFUNDED), Decimal('0.00'))
+    pending = sum((r['amount'] for r in rows if r['status'] in _REFUND_PENDING), Decimal('0.00'))
+    if refunded <= 0:
+        scope = 'none'
+    elif refunded >= paid:
+        scope = 'total'
+    else:
+        scope = 'partial'
+    return {
+        'payment_id': str(payment['id']),
+        'currency': payment['currency'],
+        'paid_amount': _money_str(paid),
+        'refunded_amount': _money_str(refunded),
+        'pending_amount': _money_str(pending),
+        'scope': scope,
+        'latest_status': rows[0]['status'] if rows else None,
+        'refunds': [
+            {
+                'reference': r['public_reference'], 'status': r['status'], 'amount': _money_str(r['amount']),
+                'currency': r['currency'], 'created_at': r['created_at'], 'refunded_at': r['refunded_at'],
+            }
+            for r in rows
+        ],
+    }
+
+
 def set_purpose_enabled(purpose_type, enabled, actor=None):
     """Interrupteur d'un type d'objet payé. Journalisé (règle 12). N'ouvre rien si le fournisseur ne sait pas
     reverser directement (contrôle de `precheck_payment`)."""

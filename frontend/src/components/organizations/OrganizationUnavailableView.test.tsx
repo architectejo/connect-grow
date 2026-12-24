@@ -46,7 +46,10 @@ beforeEach(() => {
   online.value = true;
   vi.spyOn(apiClient, "get").mockResolvedValue({ data: {} });
 });
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe("OrganizationUnavailableView : 5 cas d'états × rôles (spec L1-17 §4.1)", () => {
   for (const testCase of CASES) {
@@ -101,6 +104,8 @@ describe("OrganizationUnavailableView : 5 cas d'états × rôles (spec L1-17 §4
 
 describe("fermeture en cours : date d'effet, obligations, annulation (§4.4, §7.6)", () => {
   it("date lue dans l'état de navigation : aucun appel à internal/, obligations listées sans donnée personnelle, codes inconnus génériques", () => {
+    // Horloge figée avant la date d'effet du jeu de données : une date passée affiche un autre texte (test suivant)
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-13T12:00:00Z") });
     const org = { ...closingFixture };
     renderView(org, { closure: { ...(fixture.closure_closing as ClosureResponse), organization_id: org.id } });
     expect(screen.getByText(/Elle prendra effet au plus tôt le 20 décembre 2026/)).toBeInTheDocument();

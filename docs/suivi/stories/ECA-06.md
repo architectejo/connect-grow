@@ -222,7 +222,7 @@ Taille : M. Dépend de : S3.
 - [ ] CA-10. Étant donné une désignation répétée, quand on l'envoie deux fois, alors une seule désignation active existe et une seule ligne d'audit est créée.
 - [ ] CA-11. Étant donné une désignation ou une révocation, quand elle réussit, alors `AuditLog` contient `EVENT_STAFF_ASSIGNED` ou `EVENT_STAFF_REVOKED`, avec l'acteur, la cible et l'événement.
 - [ ] CA-12. Étant donné une organisation sans plan, quand elle désigne un membre, alors cela fonctionne.
-- [ ] CA-13. Étant donné un membre désigné sur deux événements à venir et un terminé, quand il ouvre « Mes contrôles », alors il voit les deux à venir, avec un accès direct au scan.
+- [ ] CA-13. Étant donné un membre désigné sur deux événements à venir et un événement terminé depuis plus longtemps que le délai réglé (`check_in_listed_hours_after`), quand il ouvre « Mes contrôles », alors il voit les deux à venir, avec un accès direct au scan.
 
 **Cas limites** : événement annulé (désignation sans effet, scan refusé) ; membre retiré puis réinvité (l'ancienne désignation ne revit pas).
 **Hors périmètre** : contrôleurs sans appartenance à l'organisation, équipe d'un prestataire, statistiques par contrôleur.
@@ -540,6 +540,7 @@ Aucune réponse n'est supposée. Les recommandations sont celles de l'analyste.
 | E5 | Un événement ne peut être ni signalé, ni suspendu par le staff | `moderation/services.py` (cibles : annonce, compte, avis, message) | À créer avec dev-A, de préférence avant la mise en service de S6 |
 | E6 | Les abonnés d'un profil ne sont pas prévenus d'un nouvel événement | CDC §3.7 | Si créée : exclure les événements privés |
 | E7 | Un seul fuseau, `Africa/Kinshasa`, pour toutes les villes. L'est de la RDC (Lubumbashi, Goma…) a une heure d'avance | `settings.py` (`TIME_ZONE`), `common/utils.py` (`day_bounds`) | Sans effet si l'offre reste à Kinshasa. À traiter avant d'ouvrir une ville de l'est |
+| E8 | Le contrôleur désigné n'est pas prévenu du report ni de l'annulation de l'événement | S4 ; `docs/specs/ECA-06-S4-ecrans-controle.md` §2.4 et §8 | En V1, l'écran rappelle à l'organisateur de le prévenir. Notification à créer dans une story à part, si le client la demande |
 
 ---
 

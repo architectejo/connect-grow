@@ -757,3 +757,99 @@ Réf. : `docs/specs/L0-09-ecran-organisation-suspendue.md` (sections 3 et 10). P
   5. **Nettoyage.** `CAP_ORG_LEAVE` est défini une seule fois (`capabilities.py`, exporté par `identity.services` pour `notifications`) ; `AvailableContext.status` n'a plus de valeur par défaut ; lignes de plus de 120 caractères reformatées dans `organizations.py`, `services.py`, `views.py` ; un seul import de `apps.moderation` dans `organizations.py`.
   6. **Limites et questions.** (a) **TOCTOU** : la garde ne verrouille rien ; un signalement ou une sanction créé entre le contrôle et la suppression n'est pas vu (le récepteur `pre_delete` réduit la fenêtre à l'intérieur de la transaction de suppression). Verrouillage à étudier si la suppression de compte est exposée aux utilisateurs (L1). (b) **Transaction de purge unique** : la suppression, le masquage et les trois purges partagent la transaction de l'émetteur (`deliver_now`) ; un abonné en échec est repris par le cron, mais une purge très volumineuse allonge la transaction. (c) **Livraison `dead`** : un `seller_context_removed` en échec définitif est visible dans l'admin de l'outbox (relance par action, journalisée) et `dispatch_outbox --stats` sort en erreur s'il existe des livraisons `dead` ; il n'y a PAS d'alerte automatique : dette (supervision à brancher en fin de projet). (d) **Questions au client (LEG-PRV)** : durée de conservation des sanctions, signalements et avis après suppression du compte ; identifiant pseudonymisé des auteurs signalés (liste de blocage des bannis) ; sort d'une organisation SUSPENDED sans propriétaire (aucune issue automatique : levée par le personnel ou archivage).
 - **Recette T10 : décisions (09/11/2026).** (a) **L009-01** : l'annuaire `GET organizations/` applique la règle de visibilité des vendeurs (au moins un propriétaire actif, compte actif et sans sanction bloquante), exprimée en sous-requêtes (`moderation.blocking_sanctions_for`), sans requête par organisation. (b) **L009-02** : la création d'une organisation est idempotente pour une double soumission (même créateur, même nom à la casse près, même type, organisation ACTIVE, créée il y a moins de `DUPLICATE_SUBMISSION_WINDOW_SECONDS` = 10 s) : l'organisation existante est renvoyée (201, même corps), rien n'est recréé et le plafond n'est pas consommé ; constante nommée (aucun réglage existant dans `IdentitySettings`) ; des homonymes espacés restent permis (A12) ; limite : deux requêtes strictement simultanées peuvent encore passer ensemble, sans verrou. (c) **L009-04, dette hors périmètre** : un identifiant mal formé dans l'URL (UUID invalide) répond par une page 404 HTML et non par le JSON d'erreur des autres routes.
+
+## 22. Amendement 5 (24/12/2026) : capacités `event.*` et désignation au contrôle des entrées (ECA-06)
+
+Décideur : chef de projet ; rédaction : architecte-technique. Réf. : `docs/suivi/stories/ECA-06.md` (S3, S4, S7), `docs/suivi/plans/ECA-06-S1-S3-S4-S7.md` (§1, §3, §4), CDC §3.10 et §4.2, EVT-006. Complète les sections 5 et 6.4. Le classement par mesure et par cycle de vie est dans l'ADR 0011 §18.
+
+### 22.1 Capacités `event.*` (complète la section 5)
+
+**Contexte.** `events` emprunte les capacités `offer.*`. On ne peut donc pas confier les événements sans confier les annonces, ni l'inverse. **Décision :** `events` a ses propres capacités. O = Administrateur principal, A = Administrateur, E = Éditeur, An = Analyste, M = Membre (ADR 0010).
+
+| Capacité | O | A | E | An | M | Remplace, dans `events` | Livrée par |
+|---|---|---|---|---|---|---|---|
+| `event.view_internal` | O | O | O | O | N | `offer.view_internal` | S3 |
+| `event.publish` | O | O | O | N | N | `offer.publish` | S3 |
+| `event.edit` | O | O | O | N | N | `offer.edit` | S3 |
+| `event.cancel` | O | O | O | N | N | `offer.delete` | S3 |
+| `event.check_in` | O | O | O | N | N | `offer.delete` | S3 |
+| `event.delete` | O | O | O | N | N | aucune (corbeille, nouvelle action) | S7 |
+| `event.manage_staff` | O | O | N | N | N | aucune (désignation, nouvelle action) | S4 |
+
+- **S3 ne change aucun droit** : les cinq premières ont les rôles et le classement des capacités qu'elles remplacent. Un test de matrice, écrit et vert avant le renommage, puis inchangé, le prouve. Une capacité se déclare avec la story qui l'utilise, jamais avant.
+- `offer.*` reste en place pour les annonces.
+- Contextes `USER` et `PROVIDER` : `event.*` s'ajoute aux capacités « de contenu » du titulaire. Le contexte `USER` en a besoin : la commande d'un billet contrôle l'état du compte avec la capacité de lecture. Détenir la capacité ne suffit pas pour organiser : `events` n'accepte que `ORGANIZATION` et `PROVIDER`.
+- La règle propre à `events` demeure : un éditeur ne peut pas annuler un événement dont des billets sont vendus.
+
+### 22.2 Déploiement : le serveur avant le front
+
+S3 n'a pas de migration. Le serveur décide toujours ; le front ne fait qu'afficher ou masquer.
+
+| Situation | Effet |
+|---|---|
+| Nouveau serveur, ancien front (application en cache comprise) | Tout fonctionne : l'ancien front lit `offer.*`, toujours présentes, avec les mêmes rôles. Seul défaut, temporaire : l'aperçu d'invitation compte les codes inconnus (« et N autres accès ») |
+| Ancien serveur, nouveau front | **À éviter** : `event.*` est absente de la liste des capacités, donc les boutons d'événements disparaissent. Aucun droit n'est ouvert |
+| Retour arrière | Ordre inverse : le front d'abord, puis le serveur |
+
+S4 suit le même ordre : son écran de contrôle appelle une route que l'ancien serveur n'a pas.
+
+### 22.3 Désignation par événement : une seconde source de droit (complète la section 6.4)
+
+**Contexte.** La section 6.4 autorise un objet existant d'après le contexte détenteur et le **rôle réel** de la personne. Or, un contrôleur d'entrées ne doit recevoir aucun droit de gestion.
+
+**Options.** (A) Un rôle « contrôleur » : vaut pour tous les événements, et une appartenance n'a qu'un rôle. (B) Une désignation nominative par événement, dans `events`. (C) La table `RoleAssignment` (ADR 0010 §4.8) : modèle général, non livré.
+
+**Décision : B.** Une personne désignée sur **un** événement peut faire trois choses, et seulement sur cet événement : lire l'écran de contrôle (titre, dates, lieu, statut, nombre d'entrées), valider une entrée, vérifier un billet. Tout le reste lui est refusé : fiche gérée, bilan, recettes, commandes, détenteurs, désignation.
+
+- **Table** `events.EventStaffAssignment`, unique par événement et par personne. Aucune clé étrangère vers `identity` : l'appartenance est lue par `identity.services`.
+- **La matrice des rôles ne change pas.** La désignation remplace **le rôle seulement**, jamais les autres contrôles. `authorize_on` passe d'abord ; son refus `DENY_PERMISSION` est le seul que la désignation peut lever, car il vient après l'appartenance, l'état de l'organisation et l'état du compte.
+- **Un seul point de passage** : `events.services.authorize_check_in()`. Aucune autre fonction ne lit la table pour autoriser (test statique). `get_managed_event()` ne la connaît pas.
+- **Écriture sensible** : l'autorisation est refaite dans la transaction du scan. Une révocation survenue entre-temps annule l'entrée.
+- **Désigner** exige `event.manage_staff`. La personne doit être membre actif de l'organisation, quel que soit son rôle. Un prestataire ne désigne personne (`409 event_staff_not_supported`).
+- **Pas d'oracle** : un `MEMBER` non désigné reçoit 404, comme pour un événement inconnu. L'analyste, qui voit déjà l'événement, reçoit 403.
+
+Lignes à ajouter au tableau de 6.4 :
+
+| Catégorie | Endpoints (`/api/v1/events/`) | Règle |
+|---|---|---|
+| Par objet (en-tête ignoré) | `manage/<id>/staff/…` | `authorize_on(…, 'event.manage_staff')` |
+| Par objet (en-tête ignoré) | `manage/<id>/check-in/`, `manage/<id>/verify/` | `authorize_check_in()` : rôle, sinon désignation |
+| Toujours personnel (en-tête ignoré) | `my-check-ins/` | désignations valables du compte |
+
+### 22.4 Ce qui fait cesser la désignation
+
+Le droit est **recalculé à chaque requête**. Il n'est pas retiré par un abonné à l'outbox : la diffusion par cron laisserait scanner une personne déjà partie.
+
+| Cause | Effet à la requête suivante | Le droit revient-il ? |
+|---|---|---|
+| Révocation | 404 (403 pour un analyste) | Non, sauf nouvelle désignation |
+| Départ ou retrait de l'organisation | 404 | Non, même après une réinvitation : la désignation doit être postérieure à l'arrivée (`assigned_at >= joined_at`) |
+| Suspension totale | `403 DENY_SECURITY` | Oui, à la levée |
+| Fermeture en cours ou organisation archivée | `403 DENY_OBJECT_STATE` | Oui, si l'organisation redevient active et que l'appartenance a duré |
+| Compte désactivé ou sanctionné | `403 DENY_SECURITY`, ou jeton refusé | Oui, si le compte redevient utilisable |
+| Événement en corbeille | 404 | Oui, à la restauration |
+| Événement supprimé définitivement | 404 ; les désignations sont effacées avec lui | Non |
+| Événement annulé | Le droit demeure, sans effet : les billets sont annulés, aucune entrée n'est validée | Sans objet |
+
+Une personne dont le **rôle** permet déjà le contrôle le garde après une révocation.
+
+Ne la font **pas** cesser : un changement de rôle, la fin de l'événement (le scan d'un billet valide reste accepté, comme pour un rôle), la fin ou le changement d'un plan.
+
+### 22.5 Audit (règle 12)
+
+- `EVENT_STAFF_ASSIGNED` et `EVENT_STAFF_REVOKED` : acteur, événement (cible), identifiants de la désignation et de la personne. Ni nom, ni téléphone, ni e-mail. Un envoi répété n'écrit rien de plus.
+- Chaque scan et chaque vérification ajoutent `via=role` ou `via=staff` : on sait de quelle source venait le droit.
+- La fin par départ n'écrit pas de ligne propre : elle se lit dans `MEMBERSHIP_REVOKED`.
+- L'effacement d'un événement n'efface pas le journal.
+
+### 22.6 Pourquoi la règle 2 est respectée
+
+La règle 2 interdit qu'un **plan** ouvre une permission. Ici, le droit naît d'un acte nominatif d'un administrateur, tracé et révocable. Aucun plan n'est lu par `capabilities.py`, `authorize_on` ni `authorize_check_in`. Le plafond de désignations (`EventsSettings.max_staff_per_event`) est un réglage de la plateforme, le même pour tous : il ne s'achète pas. Tests : capacités et désignation identiques sans plan et avec le plan le plus élevé.
+
+### 22.7 Conséquences et points signalés, non tranchés
+
+- `identity` expose deux lectures de plus (membres actifs, date d'arrivée), sans téléphone ni e-mail. Audit de sécurité obligatoire sur S3 et S4.
+- ADR 0010 §4.1 dit qu'un `MEMBER` voit « l'espace interne et l'équipe, rien d'autre ». Cela reste vrai de son **rôle** ; une désignation y ajoute le contrôle d'un événement.
+- **À trancher avant d'activer les périmètres `CITY` ou `UNIT`** (ADR 0010 §4.8). `authorize_on` rend le même `DENY_PERMISSION` pour un rôle insuffisant et pour un périmètre qui ne couvre pas l'événement. La désignation lèverait donc aussi le second, alors que l'ADR 0010 veut le périmètre fermé par défaut. Sans effet en V1 : seul `ORGANIZATION` est accepté.
+- Si `RoleAssignment` est livrée un jour, `authorize_check_in()` est le seul lecteur à réécrire.
+- Restent ouvertes : Q-ECA-06-8 (contrôleurs extérieurs) et Q-ECA-06-13 (contrôle quand la vente est coupée, en fermeture ou en suspension).

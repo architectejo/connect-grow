@@ -592,3 +592,34 @@ Registre de recette MySQL : pose simultanée de deux restrictions ; fermeture et
 | **QL-11** | Éditeurs, analystes, membres : voient « suspendue » et la liste des mesures, sans catégorie ni motif | client | Valider (Q33 « un membre ordinaire ne voit pas automatiquement les éléments sensibles »). |
 | **QL-12** | Nouveau code `DENY_RESTRICTION` (famille A14) | chef de projet | Valider ; sinon `DENY_SECURITY` avec une clé additive, moins lisible pour le front. |
 | **QL-13** | Dénomination légale (`legal_name`) : saisie par l'organisation avant vérification, confirmée par le personnel à la validation du RCCM | client | Valider ; affichage public décidé par L1-02c. |
+
+## 18. Amendement 1 (24/12/2026) : classement des capacités `event.*` (ECA-06)
+
+Décideur : chef de projet ; rédaction : architecte-technique. Complète la section 4.2, qui impose de classer toute capacité nouvelle. Rôles, déploiement et désignation : ADR 0006 §22. Les capacités arrivent avec leur story : S3 (les cinq premières), S7 (`event.delete`), S4 (`event.manage_staff`).
+
+### 18.1 Par mesure
+
+| Mesure | Effet sur `event.*` |
+|---|---|
+| `FULL_SUSPENSION` | toutes refusées (`DENY_SECURITY`) : aucune ne rejoint les exceptions |
+| `PUBLICATION_BLOCK` | `event.publish` et `event.edit` refusées. `event.view_internal`, `event.cancel`, `event.check_in` et `event.delete` restent. Restaurer un événement publié depuis la corbeille exige aussi `event.publish` : refusé |
+| `TEAM_CHANGES_BLOCK` | `event.manage_staff` refusée **pour désigner**. Lire la liste et révoquer restent permis (18.3) |
+| Les cinq autres | aucun |
+
+`event.cancel` et `event.delete` réduisent l'exposition. `event.check_in` ne la réduit pas : elle honore des billets déjà vendus. Elle garde le classement d'`offer.delete`, qu'elle remplace, pour que S3 ne change aucun droit.
+
+### 18.2 Par cycle de vie
+
+| Cycle de vie | `event.*` exerçables, selon le rôle |
+|---|---|
+| `ACTIVE`, `DORMANT` | toutes |
+| `CLOSING` | `event.view_internal` seulement |
+| `ARCHIVED`, `ERASED` | aucune |
+
+Le contrôle des entrées est donc refusé en fermeture et en suspension, comme avant S3. Q-ECA-06-13 reste ouverte.
+
+### 18.3 `TEAM_CHANGES_BLOCK` et désignations
+
+Décision du chef de projet : sous cette mesure, l'ajout est refusé (`DENY_RESTRICTION`) ; la lecture de la liste et la révocation passent `ignore_restrictions=True`, car l'une n'agit pas et l'autre retire un droit. Ce paramètre ne saute que le contrôle des mesures ciblées : la suspension totale, le cycle de vie, l'état du compte et le rôle s'appliquent toujours.
+
+**Différence signalée, non tranchée ici.** La section 4.2 refuse sous cette même mesure le **retrait** d'un membre, parce qu'elle sert pendant un conflit d'autorité : un administrateur ne doit pas écarter les autres. Révoquer un contrôleur reste permis, donc un administrateur en conflit peut priver un événement de ses contrôleurs, sans pouvoir en désigner d'autres. Portée limitée : les propriétaires, administrateurs et éditeurs contrôlent toujours par leur rôle, et chaque révocation est journalisée. À revoir avec L1-02e.

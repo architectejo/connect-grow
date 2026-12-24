@@ -6,13 +6,13 @@ from rest_framework.throttling import ScopedRateThrottle, UserRateThrottle
 from rest_framework.views import APIView
 
 from apps.common.pagination import StandardPagination
-from apps.common.presentation import city_cards, iso, organization_cards
+from apps.common.presentation import iso, organization_cards
 from apps.common.private_files import private_pdf_response
 
 from . import services
 from .models import JobApplication, JobOffer
+from .presenters import serialize_offers
 
-CONTRACT_LABELS = dict(JobOffer.CONTRACT_CHOICES)
 STATUS_LABELS = dict(JobApplication.STATUS_CHOICES)
 EXEMPT_ORG = "autorisé d'après le rôle réel dans l'organisation du chemin ou de l'objet"
 EXEMPT_CANDIDATE = "candidature toujours personnelle"
@@ -25,37 +25,6 @@ def _private(response):
 
 def _cv_url(application):
     return f'/api/v1/jobs/applications/{application.pk}/cv/' if application.cv else None
-
-
-def serialize_offers(request, offers, *, detail=False, management=False):
-    organizations = organization_cards(request, [o.organization_id for o in offers])
-    cities = city_cards([o.city_id for o in offers])
-    settings_row = services.get_settings() if detail or management else None
-    rows = []
-    for offer in offers:
-        row = {
-            'id': str(offer.pk), 'title': offer.title, 'contract_type': offer.contract_type,
-            'contract_type_label': CONTRACT_LABELS[offer.contract_type],
-            'organization': organizations[offer.organization_id], 'city': cities.get(offer.city_id),
-            'deadline': iso(offer.deadline), 'status': offer.status, 'is_open': services.is_open(offer),
-            'published_at': iso(offer.published_at),
-        }
-        if settings_row is not None:
-            row.update({
-                'description': offer.description, 'requirements_essential': offer.requirements_essential,
-                'requirements_preferred': offer.requirements_preferred, 'salary_text': offer.salary_text,
-                'application_form': {
-                    'cv_max_mb': settings_row.cv_max_mb, 'message_max_length': settings_row.message_max_length,
-                    'consent_version': settings_row.consent_version, 'consent_text': settings_row.consent_text,
-                },
-            })
-        if management:
-            row.update({
-                'applications_count': offer.applications_count, 'created_at': iso(offer.created_at),
-                'updated_at': iso(offer.updated_at),
-            })
-        rows.append(row)
-    return rows
 
 
 def serialize_my_applications(request, applications):

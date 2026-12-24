@@ -19,5 +19,7 @@ class HomeBlocksSerializer(serializers.Serializer):
 
 
 class HomeResponseSerializer(serializers.Serializer):
-    generated_at = serializers.DateTimeField()
+    generated_at = serializers.DateTimeField(
+        help_text="Plus ancienne date de génération parmi les blocs renvoyés ; peut avoir jusqu'à 60 s de retard "
+                  "(cache serveur par bloc).")
     blocks = HomeBlocksSerializer()

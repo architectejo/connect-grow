@@ -21,7 +21,8 @@ from apps.identity import services as identity_services
 from apps.moderation.services import is_user_restricted, record_audit
 from apps.platform_core.services import publish_event
 
-from .models import JobApplication, JobOffer, JobSettings
+from .models import JobApplication, JobOffer, JobSettings, is_offer_open
+from .presenters import serialize_offers
 
 # Capacités existantes de la matrice (aucune capacité « recrutement » dédiée pour l'instant).
 CAP_LIST = 'offer.view_internal'
@@ -52,7 +53,7 @@ def _conflict(message, code):
 
 
 def is_open(offer) -> bool:
-    return offer.status == JobOffer.STATUS_PUBLISHED and offer.deleted_at is None and offer.deadline > timezone.now()
+    return is_offer_open(offer)
 
 
 # --- Lecture publique ---------------------------------------------------------------------------------------
@@ -414,6 +415,4 @@ def has_application(user_id, offer_id) -> bool:
 
 def public_home_offers(request, limit: int) -> list:
     """Offres d'emploi ouvertes (même liste que `GET jobs/offers/`), cartes sérialisées par lot."""
-    from .views import serialize_offers
-
     return serialize_offers(request, list(public_offers()[:limit]))

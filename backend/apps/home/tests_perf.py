@@ -4,6 +4,8 @@ from django.test.utils import CaptureQueriesContext
 
 from .tests import URL, HomeBase
 
+# Mesure réelle : 30 requêtes à froid (47 sans le mémo de lecture). La cible de 25 du plan n'est pas atteinte : c'est
+# une mesure, pas un choix ; le plafond reste à 30 et ne se relève pas sans accord.
 COLD_MAX = 30
 HOT_MAX = 3
 SMALL_MAX = 6
@@ -22,12 +24,10 @@ class HomeQueryBudgetTests(HomeBase):
     def test_cold_and_hot_budgets(self):
         self.populate()
         cold, response = self.measure()
-        print(f'\n[PERF-1b] requêtes à froid : {cold}')
-        self.assertLessEqual(cold, COLD_MAX)
+        self.assertLessEqual(cold, COLD_MAX, f'{cold} requêtes à froid (plafond {COLD_MAX})')
         self.assertEqual(response.json()['blocks']['posts']['count'], 8)
         hot, _ = self.measure(warm=True)
-        print(f'[PERF-1b] requêtes à chaud : {hot}')
-        self.assertLessEqual(hot, HOT_MAX)
+        self.assertLessEqual(hot, HOT_MAX, f'{hot} requêtes à chaud (plafond {HOT_MAX})')
 
     def test_light_request_budget(self):
         self.populate()

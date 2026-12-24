@@ -116,3 +116,10 @@ class JobApplication(BaseModel):
 @receiver(post_delete, sender=JobApplication)
 def _delete_cv_file(sender, instance, **kwargs):
     delete_file_after_commit(instance.cv)
+
+
+def is_offer_open(offer) -> bool:
+    """Offre publiée, non supprimée et dont l'échéance n'est pas passée."""
+    from django.utils import timezone
+
+    return offer.status == JobOffer.STATUS_PUBLISHED and offer.deleted_at is None and offer.deadline > timezone.now()

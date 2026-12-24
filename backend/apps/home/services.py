@@ -63,8 +63,17 @@ LOADERS = {
 }
 
 
-def cache_key(block):
-    return f'{CACHE_PREFIX}{block}'
+HOSTS_KEY = f'{CACHE_PREFIX}origins'
+
+
+def origin_of(request):
+    """`schéma:hôte` de la requête : les URL de médias sont absolues, donc le cache dépend de l'origine
+    (borné par `ALLOWED_HOSTS`, déjà contrôlé avant la vue)."""
+    return f'{request.scheme}:{request.get_host()}'
+
+
+def cache_key(block, origin):
+    return f'{CACHE_PREFIX}{origin}:{block}'
 
 
 def _jsonable(rows):
@@ -72,22 +81,26 @@ def _jsonable(rows):
     return json.loads(json.dumps(list(rows), cls=JSONEncoder))
 
 
-def _read_cache(blocks):
+def _read_cache(blocks, origin):
     try:
-        found = caches[CACHE_ALIAS].get_many([cache_key(b) for b in blocks])
+        found = caches[CACHE_ALIAS].get_many([cache_key(b, origin) for b in blocks])
     except Exception:  # noqa: BLE001 - la panne du cache ne doit pas casser l'accueil
         logger.warning("Cache de l'accueil illisible : calcul direct.", exc_info=True)
         return {}
-    return {b: found[cache_key(b)] for b in blocks if cache_key(b) in found}
+    return {b: found[cache_key(b, origin)] for b in blocks if cache_key(b, origin) in found}
 
 
-def _write_cache(entries):
+def _write_cache(entries, origin):
     if not entries:
         return
     try:
-        caches[CACHE_ALIAS].set_many({
-            cache_key(b): entry for b, entry in entries.items()
+        shared = caches[CACHE_ALIAS]
+        shared.set_many({
+            cache_key(b, origin): entry for b, entry in entries.items()
         }, timeout=HOME_CACHE_TTL + random.randint(0, HOME_CACHE_JITTER))
+        known = shared.get(HOSTS_KEY) or []
+        if origin not in known:  # registre des origines servies, pour l'invalidation (sans durée d'expiration)
+            shared.set(HOSTS_KEY, [*known, origin], timeout=None)
     except Exception:  # noqa: BLE001
         logger.warning("Cache de l'accueil non écrit.", exc_info=True)
 
@@ -95,7 +108,8 @@ def _write_cache(entries):
 def invalidate(blocks=BLOCKS):
     """Retire des blocs du cache (retrait de contenu public). Sans effet si le cache est indisponible."""
     try:
-        caches[CACHE_ALIAS].delete_many([cache_key(b) for b in blocks])
+        shared = caches[CACHE_ALIAS]
+        shared.delete_many([cache_key(b, origin) for origin in shared.get(HOSTS_KEY) or [] for b in blocks])
     except Exception:  # noqa: BLE001
         logger.warning("Cache de l'accueil non invalidé.", exc_info=True)
 
@@ -103,10 +117,11 @@ def invalidate(blocks=BLOCKS):
 def build_home(request, blocks=BLOCKS):
     """Renvoie `{generated_at, blocks}` ; `blocks` : blocs demandés (ordre canonique appliqué)."""
     wanted = [b for b in BLOCKS if b in set(blocks)]
-    entries = _read_cache(wanted)
+    origin = origin_of(request)
+    entries = _read_cache(wanted, origin)
     with public_read_memo():  # lectures publiques partagées entre blocs (mêmes organisations, mêmes villes)
         fresh, result = _compute(request, wanted, entries)
-    _write_cache(fresh)
+    _write_cache(fresh, origin)
     dates = [e['generated_at'] for e in result.values() if e['generated_at']]
     generated_at = (min(dates) if dates else timezone.now().isoformat())
     return {

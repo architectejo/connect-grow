@@ -27,6 +27,10 @@ LOCMEM = {
 URL = '/api/v1/home/'
 
 
+def key(block, origin='http:testserver'):
+    return services.cache_key(block, origin)
+
+
 @override_settings(CACHES=LOCMEM)
 class HomeBase(EventsBase):
     def setUp(self):
@@ -238,13 +242,40 @@ class PartialFailureTests(HomeBase):
         self.assertEqual(response.json()['blocks']['posts']['count'], 1)
 
 
+@override_settings(ALLOWED_HOSTS=['testserver', 'a.example', 'b.example'])
+class OriginTests(HomeBase):
+    def test_media_urls_follow_the_requesting_host_and_cache_is_per_origin(self):
+        self.make_offer()
+        first = self.anon.get(URL, HTTP_HOST='a.example').json()['blocks']['posts']['results'][0]
+        second = self.anon.get(URL, HTTP_HOST='b.example').json()['blocks']['posts']['results'][0]
+        self.assertIn('a.example', json.dumps(first))
+        self.assertNotIn('b.example', json.dumps(first))
+        self.assertIn('b.example', json.dumps(second))
+        self.assertNotIn('a.example', json.dumps(second))
+        again = self.anon.get(URL, HTTP_HOST='a.example').json()['blocks']['posts']['results'][0]
+        self.assertEqual(again, first)
+        shared = services.caches[services.CACHE_ALIAS]
+        self.assertIsNotNone(shared.get(key('posts', 'http:a.example')))
+        self.assertIsNotNone(shared.get(key('posts', 'http:b.example')))
+
+    def test_invalidation_clears_every_origin(self):
+        self.make_offer()
+        self.anon.get(URL, HTTP_HOST='a.example')
+        self.anon.get(URL, HTTP_HOST='b.example')
+        services.invalidate(('posts',))
+        shared = services.caches[services.CACHE_ALIAS]
+        for origin in ('http:a.example', 'http:b.example'):
+            self.assertIsNone(shared.get(key('posts', origin)))
+            self.assertIsNotNone(shared.get(key('categories', origin)))
+
+
 class CacheAndInvalidationTests(HomeBase):
     def test_blocks_are_cached_per_block_with_versioned_key(self):
         self.make_offer()
         self.anon.get(URL)
         shared = services.caches[services.CACHE_ALIAS]
         for block in services.BLOCKS:
-            self.assertIsNotNone(shared.get(f'home:v1:{block}'), block)
+            self.assertIsNotNone(shared.get(key(block)), block)
         self.make_offer(title='Seconde offre')
         self.assertEqual(self.anon.get(URL).json()['blocks']['posts']['count'], 1)  # servi par le cache
         call_command_output = self._clear_command()
@@ -270,9 +301,9 @@ class CacheAndInvalidationTests(HomeBase):
             )
         dispatch_outbox_now()
         for block in ('posts', 'events', 'jobs', 'campaigns'):
-            self.assertIsNone(shared.get(f'home:v1:{block}'), block)
+            self.assertIsNone(shared.get(key(block)), block)
         for block in ('categories', 'cities'):
-            self.assertIsNotNone(shared.get(f'home:v1:{block}'), block)
+            self.assertIsNotNone(shared.get(key(block)), block)
 
     def test_subscribers_are_registered(self):
         from apps.platform_core import registry
@@ -284,12 +315,12 @@ class CacheAndInvalidationTests(HomeBase):
         event = self.create_event()
         self.anon.get(URL)
         shared = services.caches[services.CACHE_ALIAS]
-        self.assertIsNotNone(shared.get('home:v1:events'))
+        self.assertIsNotNone(shared.get(key('events')))
         with transaction.atomic():
             publish_event(
                 'events.event_cancelled', aggregate_type='event', aggregate_id=event.pk,
                 payload={'event_id': str(event.pk)},
             )
         dispatch_outbox_now()
-        self.assertIsNone(shared.get('home:v1:events'))
-        self.assertIsNotNone(shared.get('home:v1:posts'))
+        self.assertIsNone(shared.get(key('events')))
+        self.assertIsNotNone(shared.get(key('posts')))

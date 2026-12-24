@@ -446,7 +446,7 @@ Règle d'implémentation : `useCan("<capacité>")` lit `capabilities` du profil 
 | `org.tabs.verification` | `Vérification` |
 | `org.tabs.team` | `Équipe` |
 | `role.OWNER_desc` | `Gère l'organisation, l'équipe, les rôles et l'archivage.` |
-| `role.ADMIN_desc` | `Gère le profil, la vérification, l'équipe (sauf les propriétaires), les contacts et les messages.` |
+| `role.ADMIN_desc` | `Gère le profil, la vérification, l'équipe (sauf les propriétaires), les contacts et les messages, et peut faire tout ce que fait un éditeur.` |
 | `role.EDITOR_desc` | `Publie et modifie les offres et les événements, contrôle les entrées, répond aux avis et voit qui a demandé à être contacté.` |
 | `role.ANALYST_desc` | `Consulte les statistiques, les offres et les événements. Ne peut rien modifier.` |
 | `capability.edit_profile` | `Modifier le profil de l'organisation` |
@@ -454,6 +454,8 @@ Règle d'implémentation : `useCan("<capacité>")` lit `capabilities` du profil 
 | `capability.manage_members` | `Gérer l'équipe` |
 | `capability.manage_roles` | `Attribuer les rôles` |
 | `capability.offers` | `Publier et modifier les offres` |
+| `capability.events` | `Publier et modifier les événements` |
+| `capability.event_check_in` | `Contrôler les entrées des événements` |
 | `capability.review_reply` | `Répondre aux avis` |
 | `capability.view_requesters` | `Voir qui a demandé à contacter l'organisation` |
 | `capability.manage_channels` | `Gérer les moyens de contact` |

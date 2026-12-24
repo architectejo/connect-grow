@@ -83,7 +83,9 @@ const EventEditor = () => {
   const { t } = useTranslation();
   const { id } = useParams();
   const { active } = useActiveContext();
-  const allowed = canOrganize(active);
+  const allowed = canOrganize(active, id ? "view" : "create");
+  // Profil organisateur, mais création fermée (rôle en lecture, publication bloquée) : ne pas conseiller de changer de profil
+  const creationDenied = !allowed && canOrganize(active);
 
   return (
     <AccountShell>
@@ -93,7 +95,7 @@ const EventEditor = () => {
         </Link>
       </Button>
       {!allowed ? (
-        <AccessDenied title={t("events.manage.deniedTitle")} description={t("events.manage.denied")} action={<Button asChild variant="outline"><Link to="/profiles">{t("events.manage.switchProfile")}</Link></Button>} />
+        <AccessDenied title={creationDenied ? undefined : t("events.manage.deniedTitle")} description={t(creationDenied ? "events.manage.createDenied" : "events.manage.denied")} action={<Button asChild variant="outline"><Link to="/profiles">{t("events.manage.switchProfile")}</Link></Button>} />
       ) : id ? (
         <Edit key={id} id={id} />
       ) : (

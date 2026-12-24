@@ -12,6 +12,7 @@ import { LeaveOrganizationCard } from "@/components/organizations/OrganizationAc
 import { OrganizationPage } from "@/components/organizations/OrganizationPage";
 import { useActiveContext } from "@/contexts/ActiveContextContext";
 import { capabilityLabelKeys } from "@/lib/organization-form";
+import { isCapabilityRestricted } from "@/lib/organization-state";
 
 function Card({ title, children }: { title: string; children: React.ReactNode }) {
   const id = useId();
@@ -33,7 +34,8 @@ function Overview({ org }: { org: OrganizationInternal }) {
   const isActive = active.type === "ORGANIZATION" && active.id === org.id;
   const inList = contexts.find((c) => c.type === "ORGANIZATION" && c.id === org.id);
   const canSubmit = org.capabilities.includes("org.verification_submit");
-  const capabilityKeys = capabilityLabelKeys(org.capabilities);
+  // `internal/` renvoie les capacités du rôle : une capacité retirée par une restriction n'est pas « ce que vous pouvez faire »
+  const capabilityKeys = capabilityLabelKeys(org.capabilities.filter((c) => !isCapabilityRestricted(org, c)));
 
   return (
     <>

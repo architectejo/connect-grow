@@ -159,6 +159,7 @@ const events = {
     create: "Créer un événement",
     createTitle: "Nouvel événement",
     createDescription: "L'événement reste un brouillon jusqu'à sa publication.",
+    createDenied: "Votre rôle ou une restriction en cours ne permet pas de créer un événement avec ce profil.",
     filter: "Filtrer par statut",
     all: "Tous",
     empty: "Aucun événement",

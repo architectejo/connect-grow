@@ -71,9 +71,9 @@ Tous les dialogues nouveaux sont chargés à l'ouverture (`React.lazy` + `Suspen
 | Code | Libellé (`role.<code>`) | Description (`role.<code>_desc`) |
 |---|---|---|
 | `OWNER` | Administrateur principal | Répond de l'organisation sur Connecte+. Gère toute l'équipe, y compris les administrateurs, propose d'autres administrateurs principaux et peut archiver l'organisation. |
-| `ADMIN` | Administrateur | Gère le profil, la vérification, l'équipe (sauf les administrateurs principaux), les contacts et les messages. |
-| `EDITOR` | Éditeur | Publie et modifie les offres, répond aux avis et voit qui a demandé à être contacté. (inchangé) |
-| `ANALYST` | Analyste | Consulte les statistiques et les offres. Ne peut rien modifier. (inchangé) |
+| `ADMIN` | Administrateur | Gère le profil, la vérification, l'équipe (sauf les administrateurs principaux), les contacts et les messages, et peut faire tout ce que fait un éditeur. |
+| `EDITOR` | Éditeur | Publie et modifie les offres et les événements, contrôle les entrées, répond aux avis et voit qui a demandé à être contacté. |
+| `ANALYST` | Analyste | Consulte les statistiques, les offres et les événements. Ne peut rien modifier. |
 | `MEMBER` | Membre | Voit l'espace interne de l'organisation et son équipe. Ne peut rien publier ni modifier, et ne voit pas les statistiques. |
 
 `RoleBadge` : inchangé dans sa forme (icône `ShieldCheck` + texte). Le type `OrganizationRole` (`api/types.ts`) gagne `"MEMBER"`.
@@ -529,6 +529,7 @@ Entrée : `preview.capabilities` (codes triés). Fonction pure `groupCapabilitie
 | Organisation (`organization`) | `org.view_internal` → « Voir l'espace interne de l'organisation » ; `org.edit_profile` → « Modifier le profil de l'organisation » ; `org.verification_submit` → « Envoyer les pièces de vérification » ; `org.archive` → « Archiver l'organisation » ; `org.leave` → « Quitter l'organisation » |
 | Équipe (`team`) | `org.manage_members` → « Inviter et retirer des membres » ; `org.manage_roles` → « Changer les rôles » |
 | Offres (`offers`) | `offer.view_internal` → « Voir les offres, y compris les brouillons » ; `offer.publish` → « Publier des offres » ; `offer.edit` → « Modifier les offres » ; `offer.delete` → « Supprimer des offres » |
+| Événements (`events`) | `event.view_internal` → « Voir les événements, y compris les brouillons » ; `event.publish` → « Créer et publier des événements » ; `event.edit` → « Modifier et reporter les événements » ; `event.cancel` → « Annuler des événements (administrateurs seulement dès qu'un billet est émis) » ; `event.check_in` → « Contrôler les entrées et vérifier les billets » |
 | Avis (`reviews`) | `review.reply` → « Répondre aux avis » |
 | Contact (`contact`) | `contact.view_requesters` → « Voir qui a demandé à contacter l'organisation » ; `contact.manage_channels` → « Gérer les moyens de contact » |
 | Messages (`messages`) | `message.reply` → « Répondre aux messages » |

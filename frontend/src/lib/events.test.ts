@@ -164,6 +164,11 @@ describe("droits d'affichage de l'espace organisateur", () => {
     expect(canOrganize(ctx("ORGANIZATION", ["event.view_internal"]))).toBe(true);
     expect(canOrganize(ctx("PROVIDER", [], false))).toBe(true);
   });
+  it("profil personnel : les cinq actions refusées, même avec toutes les capacités `event.*` (le serveur les lui donne)", () => {
+    const all = ["event.view_internal", "event.publish", "event.edit", "event.cancel", "event.check_in"];
+    expect(ACTIONS.filter((action) => canOrganize(ctx("USER", all), action))).toEqual([]);
+    expect(ACTIONS.filter((action) => canOrganize(ctx("ORGANIZATION", all), action))).toEqual([...ACTIONS]);
+  });
   it("suit les capacités confirmées, ne masque rien tant qu'elles sont inconnues", () => {
     expect(canOrganize(ctx("ORGANIZATION", ["event.view_internal"]), "create")).toBe(false);
     expect(canOrganize(ctx("ORGANIZATION", ["event.publish"]), "create")).toBe(true);

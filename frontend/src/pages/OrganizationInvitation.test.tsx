@@ -791,7 +791,7 @@ describe("invitations v2 (spec D2 §9)", () => {
       "Voir les événements, y compris les brouillons",
       "Créer et publier des événements",
       "Modifier et reporter les événements",
-      "Annuler des événements",
+      "Annuler des événements (administrateurs seulement dès qu'un billet est émis)",
       "Contrôler les entrées et vérifier les billets",
     ])
       expect(screen.getByText(label)).toBeInTheDocument();

@@ -12,7 +12,8 @@ import EventsManage from "@/pages/EventsManage";
 
 /**
  * Témoin ECA-06-S3 (CA-7) : ce que chaque rôle voit dans l'espace organisateur. Les attentes sont écrites à la main et
- * parlent de boutons et d'écrans, jamais de noms de capacité. Écrit et vert AVANT le passage à `event.*`.
+ * parlent de boutons et d'écrans, jamais de noms de capacité. Écrit et vert AVANT le passage à `event.*`, sauf la page de
+ * création (`create`), ajoutée ensuite : elle s'ouvrait à l'analyste, que le serveur refusait à l'envoi.
  */
 
 const state = vi.hoisted(() => ({ active: {} as Record<string, unknown> }));
@@ -58,6 +59,8 @@ const ACTORS = {
 /** Boutons et liens d'action observés ; `null` : écran refusé. */
 interface View {
   list: string[] | null;
+  /** Page « Nouvel événement » : formulaire, création fermée à ce profil organisateur, ou écran réservé aux organisateurs. */
+  create: "form" | "closed" | "refused";
   draft: string[] | null;
   published: string[] | null;
   scan: boolean;
@@ -65,12 +68,13 @@ interface View {
 
 const MANAGER: View = {
   list: ["Créer un événement", "Contrôler les entrées"],
+  create: "form",
   draft: ["Publier", "Enregistrer", "Ajouter un type", "Modifier"],
   published: ["Contrôler les entrées", "Reporter", "Annuler l'événement", "Enregistrer", "Ajouter un type", "Modifier"],
   scan: true,
 };
-const READER: View = { list: [], draft: [], published: [], scan: false };
-const REFUSED: View = { list: null, draft: null, published: null, scan: false };
+const READER: View = { list: [], create: "closed", draft: [], published: [], scan: false };
+const REFUSED: View = { list: null, create: "refused", draft: null, published: null, scan: false };
 
 const EXPECTED: Record<keyof typeof ACTORS, View> = {
   OWNER: MANAGER,
@@ -80,7 +84,7 @@ const EXPECTED: Record<keyof typeof ACTORS, View> = {
   MEMBER: REFUSED,
   PROVIDER: MANAGER,
   USER: REFUSED,
-  EDITOR_BLOCKED: { list: ["Contrôler les entrées"], draft: [], published: ["Contrôler les entrées", "Annuler l'événement"], scan: true },
+  EDITOR_BLOCKED: { list: ["Contrôler les entrées"], create: "closed", draft: [], published: ["Contrôler les entrées", "Annuler l'événement"], scan: true },
   UNCONFIRMED: MANAGER,
 };
 
@@ -141,21 +145,36 @@ const readActions = async (title: string, actions: string[]): Promise<string[] |
   return actions.filter((action) => shown.includes(action));
 };
 
+const CREATE_SCREENS: Record<string, View["create"]> = {
+  "Nouvel événement": "form",
+  "Votre rôle ou une restriction en cours ne permet pas de créer un événement avec ce profil.": "closed",
+  "Réservé aux organisateurs": "refused",
+};
+const readCreate = async (): Promise<View["create"]> => {
+  const found = await screen.findByText((text) => text in CREATE_SCREENS);
+  const view = CREATE_SCREENS[found.textContent ?? ""];
+  expect(shownLabels().includes("Créer le brouillon")).toBe(view === "form");
+  return view;
+};
+
 const observe = async (actor: Actor): Promise<View> => {
   state.active = { id: "o1", name: "Démo Scène", confirmed: true, ...actor };
   open("/events/manage", "/events/manage", <EventsManage />);
   const list = await readActions(PUBLISHED.title, LIST_ACTIONS);
+  open("/events/manage/new", "/events/manage/new", <EventEditor />);
+  const create = await readCreate();
   open("/events/manage/brouillon", "/events/manage/:id", <EventEditor />);
   const draft = await readActions(DRAFT.title, SHEET_ACTIONS);
   open("/events/manage/publie", "/events/manage/:id", <EventEditor />);
   const published = await readActions(PUBLISHED.title, SHEET_ACTIONS);
   open("/events/manage/publie/scan", "/events/manage/:id/scan", <EventCheckIn />);
   await screen.findByText((text) => text === PUBLISHED.title || text === "Votre rôle ne permet pas de contrôler les entrées.");
-  return { list, draft, published, scan: screen.queryByLabelText("Contenu du QR code") !== null };
+  return { list, create, draft, published, scan: screen.queryByLabelText("Contenu du QR code") !== null };
 };
 
 const sorted = (view: View): View => ({
   list: view.list && [...view.list].sort(),
+  create: view.create,
   draft: view.draft && [...view.draft].sort(),
   published: view.published && [...view.published].sort(),
   scan: view.scan,

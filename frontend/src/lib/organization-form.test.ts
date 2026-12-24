@@ -12,6 +12,7 @@ import {
   organizationSchema,
   toOrganizationInput,
 } from "./organization-form";
+import { isCapabilityRestricted } from "./organization-state";
 
 const t = (key: string, options?: Record<string, unknown>) => i18n.t(key, options) as string;
 const CITY = "11111111-1111-4111-8111-111111111111";
@@ -157,10 +158,13 @@ describe("capabilityLabelKeys", () => {
     expect(capabilityLabelKeys([])).toEqual([]);
   });
   it("nomme les accès aux événements ; sous un blocage de publication, il ne reste que le contrôle des entrées (ECA-06-S3)", () => {
-    expect(capabilityLabelKeys(["event.cancel", "event.check_in", "event.edit", "event.publish", "event.view_internal", "offer.publish"])).toEqual([
-      "capability.offers", "capability.events", "capability.event_check_in",
-    ]);
-    expect(capabilityLabelKeys(["event.cancel", "event.check_in", "event.view_internal"])).toEqual(["capability.event_check_in"]);
+    // `internal/` : liste complète du rôle, et à part les capacités retirées par la restriction
+    const org = {
+      capabilities: ["event.cancel", "event.check_in", "event.edit", "event.publish", "event.view_internal", "offer.edit", "offer.publish"],
+      restricted_capabilities: ["event.edit", "event.publish", "offer.edit", "offer.publish"],
+    };
+    expect(capabilityLabelKeys(org.capabilities)).toEqual(["capability.offers", "capability.events", "capability.event_check_in"]);
+    expect(capabilityLabelKeys(org.capabilities.filter((c) => !isCapabilityRestricted(org, c)))).toEqual(["capability.event_check_in"]);
   });
   it("rôle Membre (org.leave, org.view_internal) : une ligne « Consulter l'espace… » plutôt qu'une liste vide", () => {
     expect(capabilityLabelKeys(["org.leave", "org.view_internal"])).toEqual(["capability.view_internal"]);

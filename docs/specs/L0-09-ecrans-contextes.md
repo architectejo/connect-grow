@@ -447,8 +447,8 @@ Règle d'implémentation : `useCan("<capacité>")` lit `capabilities` du profil 
 | `org.tabs.team` | `Équipe` |
 | `role.OWNER_desc` | `Gère l'organisation, l'équipe, les rôles et l'archivage.` |
 | `role.ADMIN_desc` | `Gère le profil, la vérification, l'équipe (sauf les propriétaires), les contacts et les messages.` |
-| `role.EDITOR_desc` | `Publie et modifie les offres, répond aux avis et voit qui a demandé à être contacté.` |
-| `role.ANALYST_desc` | `Consulte les statistiques et les offres. Ne peut rien modifier.` |
+| `role.EDITOR_desc` | `Publie et modifie les offres et les événements, contrôle les entrées, répond aux avis et voit qui a demandé à être contacté.` |
+| `role.ANALYST_desc` | `Consulte les statistiques, les offres et les événements. Ne peut rien modifier.` |
 | `capability.edit_profile` | `Modifier le profil de l'organisation` |
 | `capability.verification_submit` | `Envoyer les pièces de vérification` |
 | `capability.manage_members` | `Gérer l'équipe` |

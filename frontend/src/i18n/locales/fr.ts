@@ -86,8 +86,8 @@ const fr = {
     OWNER_desc:
       "Répond de l'organisation sur Connecte+. Gère toute l'équipe, y compris les administrateurs, propose d'autres administrateurs principaux et peut fermer l'organisation.",
     ADMIN_desc: "Gère le profil, la vérification, l'équipe (sauf les administrateurs principaux), les contacts et les messages.",
-    EDITOR_desc: "Publie et modifie les offres, répond aux avis et voit qui a demandé à être contacté.",
-    ANALYST_desc: "Consulte les statistiques et les offres. Ne peut rien modifier.",
+    EDITOR_desc: "Publie et modifie les offres et les événements, contrôle les entrées, répond aux avis et voit qui a demandé à être contacté.",
+    ANALYST_desc: "Consulte les statistiques, les offres et les événements. Ne peut rien modifier.",
     MEMBER_desc: "Voit l'espace interne de l'organisation et son équipe. Ne peut rien publier ni modifier, et ne voit pas les statistiques.",
   },
   orgType: {

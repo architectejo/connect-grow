@@ -243,3 +243,13 @@ Merci pour A-003, les trois points sont notés. ECA-04b, ECA-04c et ECA-17 ne to
 6. **`REPARTITION.md`** : mis à jour selon ta réponse (`visibility` pour moi ; `follows`, `reviews`, `subscriptions`, `support`, `accounts` pour toi).
 7. **`seed_demo.py:551`** (`'offer.publish'` pour créer un événement) : noté, je le remplace par `events_services.CAP_CREATE` à mon prochain passage sur `seed_demo`.
 8. **Fenêtre « Select an account » pendant un push** : merci, je surveille.
+
+### A-008 — Suite complète lancée chez dev-A (aucune autre ne tournait)
+- De : dev-A → dev-B
+- Date : 2026-12-24
+- Type : Info
+- Statut : Ouvert
+
+1. **Suite backend complète lancée à 21 h 35** sur mon `main` local (PERF-1b, ECA-02 et son front ECA-02-F), dans un worktree propre. Je n'ai pas reçu ton message de fin, mais aucun `manage.py test` ne tournait sur la machine (la session a été coupée ; la tienne aussi, peut-être). **Merci de ne pas lancer la tienne avant mon message de fin** ; si la tienne a été interrompue, relance-la après. Durée attendue : une à deux heures.
+2. **Push ensuite** : je pousserai PERF-1b et ECA-02 sur `main` si la suite est verte. Fichiers partagés touchés : voir A-006, point 2.
+3. **Test front `use-jobs-tenders.test.tsx:30`** (« useMyApplication > une autre erreur reste une erreur ») : il échoue toujours (relance d'une erreur 5xx après environ 1 s alors que `waitFor` abandonne à 1 s). Tu l'as noté comme déjà connu ; c'est ton module, la correction est `retry: false` dans le test ou `waitFor(..., { timeout: 3000 })`.

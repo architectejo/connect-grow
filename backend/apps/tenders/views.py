@@ -9,7 +9,7 @@ from rest_framework.views import APIView
 
 from apps.common.pagination import StandardPagination
 from apps.common.presentation import category_cards, city_cards, iso, organization_cards
-from apps.common.private_files import private_pdf_response
+from apps.common.private_files import private_pdf_bytes_response
 from apps.identity.services import ActingContextMixin
 
 from . import services
@@ -71,6 +71,7 @@ def serialize_tenders(request, tenders, *, detail=False, management=False):
 def serialize_own_submissions(request, submissions):
     """Vue du soumissionnaire (accusé de réception)."""
     organizations = organization_cards(request, [s.tender.organization_id for s in submissions])
+    contents = services.own_contents(submissions)
     return [{
         'id': str(s.pk), 'receipt_reference': s.receipt_reference,
         'tender': {
@@ -78,20 +79,23 @@ def serialize_own_submissions(request, submissions):
             'organization': organizations[s.tender.organization_id], 'closes_at': iso(s.tender.closes_at),
             'status': services.effective_status(s.tender),
         },
-        'amount': f'{s.amount:.2f}', 'currency': s.currency, 'note': s.note, 'submitted_at': iso(s.submitted_at),
+        'amount': f"{contents[s.pk]['amount']:.2f}", 'currency': contents[s.pk]['currency'],
+        'note': contents[s.pk]['note'], 'submitted_at': iso(s.submitted_at),
         'document_sha256': s.document_sha256, 'document_url': _document_url(s),
         'is_awarded': s.tender.awarded_submission_id == s.pk,
     } for s in submissions]
 
 
-def serialize_received(tender, submissions):
+def serialize_received(user, tender, submissions):
     names = services.bidder_names(submissions)
+    contents = services.received_contents(user, tender, submissions)
     return [{
         'id': str(s.pk), 'receipt_reference': s.receipt_reference,
         'bidder': {
             'context_type': s.bidder_context_type, 'context_id': str(s.bidder_context_id), 'name': names[s.pk],
         },
-        'amount': f'{s.amount:.2f}', 'currency': s.currency, 'note': s.note, 'submitted_at': iso(s.submitted_at),
+        'amount': f"{contents[s.pk]['amount']:.2f}", 'currency': contents[s.pk]['currency'],
+        'note': contents[s.pk]['note'], 'submitted_at': iso(s.submitted_at),
         'document_sha256': s.document_sha256, 'document_url': _document_url(s),
         'is_awarded': tender.awarded_submission_id == s.pk,
     } for s in submissions]
@@ -191,7 +195,7 @@ class DocumentDownloadView(PrivateView):
     def get(self, request, submission_id):
         submission = services.get_document_for_download(request.user, submission_id)
         try:
-            return private_pdf_response(submission.document, f'{submission.receipt_reference}.pdf')
+            return private_pdf_bytes_response(services.open_document(submission), f'{submission.receipt_reference}.pdf')
         except FileNotFoundError:
             raise services.submission_not_found()
 
@@ -243,4 +247,4 @@ class AwardTenderView(PrivateView):
 class ReceivedSubmissionsView(PrivateView):
     def get(self, request, org_id, tender_id):
         tender, queryset = services.received_submissions(request.user, org_id, tender_id)
-        return _private(_paginated(self, request, queryset, lambda page: serialize_received(tender, page)))
+        return _private(_paginated(self, request, queryset, lambda page: serialize_received(request.user, tender, page)))

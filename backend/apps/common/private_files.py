@@ -2,6 +2,7 @@
 téléchargement. Aucun modèle ici ; l'autorisation de lecture appartient au domaine appelant (règle 10).
 """
 import hashlib
+import io
 import uuid
 
 from django.conf import settings
@@ -27,7 +28,8 @@ def cv_upload_to(instance, filename):
 
 
 def bid_upload_to(instance, filename):
-    return f'bids/{uuid.uuid4().hex}.pdf'
+    """Le fichier d'une soumission est toujours chiffré (ADR 0013) : extension `.enc`."""
+    return f'bids/{uuid.uuid4().hex}.enc'
 
 
 def validate_pdf(file, max_mb):
@@ -51,6 +53,14 @@ def private_pdf_response(field_file, download_name):
     """Réponse de téléchargement (pièce jointe, jamais mise en cache) ; `FileNotFoundError` si le fichier manque."""
     handle = field_file.storage.open(field_file.name, 'rb')
     response = FileResponse(handle, as_attachment=True, filename=download_name, content_type='application/pdf')
+    response['Cache-Control'] = 'private, no-store'
+    response['X-Content-Type-Options'] = 'nosniff'
+    return response
+
+
+def private_pdf_bytes_response(content: bytes, download_name):
+    """Même réponse que `private_pdf_response`, depuis des octets en mémoire (document déchiffré, jamais écrit)."""
+    response = FileResponse(io.BytesIO(content), as_attachment=True, filename=download_name, content_type='application/pdf')
     response['Cache-Control'] = 'private, no-store'
     response['X-Content-Type-Options'] = 'nosniff'
     return response

@@ -485,6 +485,10 @@ SOCIAL_PROVIDER = os.getenv('SOCIAL_PROVIDER', 'fake')
 # (apps/social/crypto.py). En production, définir une clé dédiée (les jetons existants restent lisibles).
 SOCIAL_TOKEN_KEY = os.getenv('SOCIAL_TOKEN_KEY', '')
 SOCIAL_PUBLIC_BASE_URL = os.getenv('SOCIAL_PUBLIC_BASE_URL', 'http://localhost:8080')
+# Chiffrement des soumissions d'appels d'offres (ADR 0013) : « v2:<base64 32 octets>,v1:<base64 32 octets> » et version
+# active. Obligatoire hors dev/test (contrôle tenders.E001) ; en dev/test, clé dérivée de SECRET_KEY.
+TENDER_ENCRYPTION_KEYS = os.getenv('TENDER_ENCRYPTION_KEYS', '')
+TENDER_ENCRYPTION_ACTIVE = os.getenv('TENDER_ENCRYPTION_ACTIVE', '')
 # E-mail : console en développement ; SMTP en production.
 EMAIL_BACKEND = os.getenv('EMAIL_BACKEND', 'django.core.mail.backends.console.EmailBackend')
 EMAIL_HOST = os.getenv('EMAIL_HOST', 'localhost')

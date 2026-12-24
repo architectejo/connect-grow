@@ -6,6 +6,7 @@ peut qu'être repoussée, tant que l'appel est ouvert : on ne l'avance jamais po
 import secrets
 from datetime import timedelta
 
+from django.core.files.base import ContentFile
 from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
 from django.utils import timezone
@@ -22,6 +23,7 @@ from apps.identity import services as identity_services
 from apps.moderation.services import record_audit
 from apps.platform_core.services import publish_event
 
+from . import crypto
 from .models import Tender, TenderSettings, TenderSubmission
 
 CAP_LIST = 'offer.view_internal'
@@ -48,6 +50,13 @@ def submission_not_found():
 
 def _conflict(message, code):
     return CodedAPIException(message, code, status.HTTP_409_CONFLICT)
+
+
+def submission_unreadable():
+    return CodedAPIException(
+        "Cette soumission est momentanément illisible. Réessayez plus tard ou contactez le support.",
+        'submission_unreadable', status.HTTP_503_SERVICE_UNAVAILABLE,
+    )
 
 
 def _closed_conflict():
@@ -391,6 +400,84 @@ def _lock_open_tender(tender_id) -> Tender:
     return tender
 
 
+def _discard_file(submission, name):
+    storage = submission._meta.get_field('document').storage
+    if name:
+        storage.delete(name)
+
+
+def _seal_into(submission, amount, currency, note, document) -> str:
+    """Chiffre le contenu et le PDF de `submission` (nouvelle clé de données à chaque dépôt) ; renvoie le nom du
+    fichier chiffré écrit. Rien n'est écrit en clair, ni en base ni sur le disque."""
+    document.seek(0)
+    pdf_bytes = document.read()
+    dek = crypto.new_dek()
+    submission.wrapped_dek, submission.key_version = crypto.wrap_dek(dek, submission.pk)
+    submission.payload_enc = crypto.seal_payload(
+        dek, submission.pk, submission.tender_id, amount=amount, currency=currency, note=note,
+    )
+    encrypted = crypto.seal_file(dek, submission.pk, submission.tender_id, pdf_bytes)
+    submission.document.save('offre.enc', ContentFile(encrypted), save=False)  # nom généré par `bid_upload_to`
+    return submission.document.name
+
+
+def _decryption_failed(submission, purpose):
+    record_audit(None, 'TENDER_DECRYPT_FAILED', target=submission, details=f'usage={purpose}')
+    return submission_unreadable()
+
+
+def _data_key(submission, purpose) -> bytes:
+    if not submission.wrapped_dek:
+        raise _decryption_failed(submission, purpose)  # ligne non chiffrée : encrypt_tender_submissions à lancer
+    try:
+        return crypto.unwrap_dek(submission.wrapped_dek, submission.key_version, submission.pk)
+    except (crypto.DecryptionError, crypto.EncryptionConfigError):
+        raise _decryption_failed(submission, purpose) from None
+
+
+CONTENT_PURPOSES = ('own', 'received')
+
+
+def read_submission_content(submission, purpose) -> dict:
+    """POINT D'ENTRÉE UNIQUE du déchiffrement du contenu : `{amount (Decimal), currency, note}`. À n'appeler qu'après
+    les contrôles de scellement. Échec : audit `TENDER_DECRYPT_FAILED` (sans contenu) et 503 `submission_unreadable`."""
+    if purpose not in CONTENT_PURPOSES:
+        raise ValueError("Usage de lecture inconnu.")
+    dek = _data_key(submission, purpose)
+    try:
+        return crypto.open_payload(dek, submission.pk, submission.tender_id, submission.payload_enc)
+    except crypto.DecryptionError:
+        raise _decryption_failed(submission, purpose) from None
+
+
+def open_document(submission) -> bytes:
+    """Octets du PDF déchiffré (mémoire seulement). `FileNotFoundError` si le fichier manque. Même réserve que
+    `read_submission_content` : après les contrôles d'accès."""
+    dek = _data_key(submission, 'document')
+    with submission.document.storage.open(submission.document.name, 'rb') as handle:
+        blob = handle.read()
+    try:
+        return crypto.open_file(dek, submission.pk, submission.tender_id, blob)
+    except crypto.DecryptionError:
+        raise _decryption_failed(submission, 'document') from None
+
+
+def own_contents(submissions) -> dict:
+    """Contenus déchiffrés des soumissions du soumissionnaire (accusé de réception), par identifiant."""
+    return {s.pk: read_submission_content(s, 'own') for s in submissions}
+
+
+def received_contents(user, tender, submissions) -> dict:
+    """Contenus déchiffrés pour l'émetteur (après la clôture, contrôle fait par `received_submissions`) ; journalisé."""
+    contents = {s.pk: read_submission_content(s, 'received') for s in submissions}
+    if contents:
+        record_audit(
+            user, 'TENDER_SUBMISSIONS_READ', target=tender, details=f'plis={len(contents)}',
+            context=(CONTEXT_ORGANIZATION, tender.organization_id),
+        )
+    return contents
+
+
 def submit(user, ctx, tender_id, *, amount, currency, document, note=''):
     """Dépôt ou remplacement avant la clôture. Renvoie `(soumission, créée)`. La trace d'audit ne contient ni le
     soumissionnaire ni le montant : le journal est lisible dans le back-office avant l'ouverture."""
@@ -425,11 +512,17 @@ def submit(user, ctx, tender_id, *, amount, currency, document, note=''):
             else:
                 delete_file_after_commit(submission.document)
             submission.submitted_by_id = user.pk
-            submission.amount, submission.currency, submission.note = amount, currency, note
-            submission.document, submission.document_sha256 = document, digest
+            submission.document_sha256 = digest
             submission.submitted_at = timezone.now()
-            submission.save()
-            record_audit(None, 'TENDER_SUBMISSION_RECEIVED' if created else 'TENDER_SUBMISSION_REPLACED', target=tender)
+            new_name = _seal_into(submission, amount, currency, note, document)
+            try:
+                submission.save()
+                record_audit(
+                    None, 'TENDER_SUBMISSION_RECEIVED' if created else 'TENDER_SUBMISSION_REPLACED', target=tender,
+                )
+            except Exception:
+                _discard_file(submission, new_name)  # la transaction est annulée : pas de fichier orphelin
+                raise
     except IntegrityError:
         raise _conflict("Une soumission est déjà en cours d'enregistrement. Réessayez.", 'submission_conflict')
     return submission, created
@@ -453,6 +546,10 @@ def get_document_for_download(user, submission_id) -> TenderSubmission:
         user.pk, submission.bidder_context_type, submission.bidder_context_id, CAP_MANAGE,
     )
     if is_bidder and not (_belongs_to_publisher(user.pk, tender) and is_sealed(tender)):
+        record_audit(
+            user, 'TENDER_SUBMISSION_DOWNLOADED', target=submission,
+            context=(submission.bidder_context_type, submission.bidder_context_id),
+        )
         return submission
     try:
         _authorize(user, tender.organization_id, CAP_MANAGE)

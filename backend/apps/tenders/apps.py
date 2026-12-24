@@ -8,4 +8,4 @@ class TendersConfig(AppConfig):
     verbose_name = "Appels d'offres"
 
     def ready(self):
-        from . import events  # noqa: F401  (enregistre les abonnés aux événements)
+        from . import checks, events  # noqa: F401  (abonnés aux événements ; contrôle de démarrage)

@@ -83,7 +83,7 @@ class Tender(BaseModel):
 
 
 class TenderSubmission(BaseModel):
-    CURRENCY_CHOICES = (('USD', "Dollar américain"), ('CDF', "Franc congolais"))
+    CURRENCY_CHOICES = (('USD', "Dollar américain"), ('CDF', "Franc congolais"))  # devises acceptées (formulaire)
     BIDDER_CHOICES = ((CONTEXT_ORGANIZATION, "Organisation"), (CONTEXT_PROVIDER, "Prestataire individuel"))
 
     tender = models.ForeignKey(Tender, on_delete=models.PROTECT, related_name='submissions')
@@ -91,9 +91,11 @@ class TenderSubmission(BaseModel):
     bidder_context_id = models.UUIDField()
     submitted_by_id = models.UUIDField(null=True, blank=True)
     receipt_reference = models.CharField(max_length=20, unique=True)
-    amount = models.DecimalField(max_digits=14, decimal_places=2)
-    currency = models.CharField(max_length=3, choices=CURRENCY_CHOICES)
-    note = models.TextField(blank=True, default='')
+    # Contenu scellé (ADR 0013) : montant, devise et note vivent dans `payload_enc` (AES-256-GCM, base64) ; la clé de
+    # données enveloppée est dans `wrapped_dek`, sous la clé maître `key_version`. Lecture : `services.read_submission_content`.
+    payload_enc = models.TextField(blank=True, default='')
+    wrapped_dek = models.CharField(max_length=200, blank=True, default='')
+    key_version = models.CharField(max_length=20, blank=True, default='', db_index=True)
     document = models.FileField(upload_to=bid_upload_to, storage=PrivateDocumentStorage(), max_length=100)
     document_sha256 = models.CharField(max_length=64)
     submitted_at = models.DateTimeField()

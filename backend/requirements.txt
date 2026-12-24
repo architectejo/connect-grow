@@ -12,5 +12,8 @@ channels==4.3.2
 # --- Médias ---
 Pillow==12.1.1
 
+# --- Chiffrement (soumissions d'appels d'offres, jetons sociaux) ---
+cryptography==46.0.5
+
 # --- Configuration ---
 python-dotenv==1.2.2

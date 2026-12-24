@@ -1,7 +1,9 @@
 import uuid
+from datetime import timedelta
 
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
 from rest_framework import status
 from rest_framework.test import APITestCase
 
@@ -50,7 +52,9 @@ class ServiceTests(MessagingTestBase):
         self.assertEqual(len({self.conversation.id, other_buyer.id, other_offer.id}), 3)
 
     def test_send_message_notifies_the_other_participant_and_bumps_the_conversation(self):
-        before = Conversation.objects.get(pk=self.conversation.pk).updated_at
+        # Horodatage de départ explicitement reculé : deux `now()` successifs peuvent être égaux sous Windows.
+        before = timezone.now() - timedelta(hours=1)
+        Conversation.objects.filter(pk=self.conversation.pk).update(updated_at=before)
         message = services.send_message(conversation=self.conversation, sender=self.buyer, content='Bonjour !')
         self.assertGreater(Conversation.objects.get(pk=self.conversation.pk).updated_at, before)
         notification = Notification.objects.get(user=self.seller)

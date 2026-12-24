@@ -6,10 +6,12 @@ Les cas qui dépendent des offres actives (`last_effective_owner` avec offres) s
 `apps.marketplace.tests_team_offers` : `identity` n'importe jamais les modèles de `marketplace`."""
 import json
 import uuid
+from datetime import timedelta
 from unittest import mock
 
 from django.core.cache import cache
 from django.test import TestCase, override_settings
+from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.common.contexts import DENY_OBJECT_STATE, DENY_PERMISSION, DENY_RELATION, DENY_SECURITY
@@ -69,9 +71,11 @@ class TeamBase(TestCase):
         self.owner = self.users[OWNER]
 
     def add(self, label, role, org=None, **extra):
-        offset = extra.pop('joined_offset', 0)
+        # `joined_at` explicite : l'horloge Windows (~15 ms) rend deux créations successives indiscernables.
+        offset = extra.pop('joined_offset', None)
         user = make_user(f'{label}-{uuid.uuid4().hex[:6]}', **extra)
-        membership = Membership.objects.create(organization=org or self.org, user=user, role=role)
+        joined = {} if offset is None else {'joined_at': timezone.now() - timedelta(days=1) + timedelta(minutes=offset)}
+        membership = Membership.objects.create(organization=org or self.org, user=user, role=role, **joined)
         if org is None:
             self.users.setdefault(role, user)
             self.memberships.setdefault(role, membership)
@@ -110,8 +114,8 @@ class MemberListTests(TeamBase):
                 self.assertEqual(response['Cache-Control'], 'private, no-store')
 
     def test_order_is_role_then_joined_at_then_id(self):
-        extra_editor, extra_membership = self.add('editor2', EDITOR, org=self.org)
-        extra_admin, _ = self.add('admin2', ADMIN, org=self.org)
+        extra_editor, extra_membership = self.add('editor2', EDITOR, org=self.org, joined_offset=10)
+        extra_admin, _ = self.add('admin2', ADMIN, org=self.org, joined_offset=10)
         rows = self.get().json()['results']
         self.assertEqual([r['role'] for r in rows], [OWNER, ADMIN, ADMIN, EDITOR, EDITOR, ANALYST])
         same_role = [r for r in rows if r['role'] == EDITOR]

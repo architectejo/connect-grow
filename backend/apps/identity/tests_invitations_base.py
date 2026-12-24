@@ -235,7 +235,9 @@ class ExpireInvitationsCommandTests(TestCase):
 
     def test_expiry_bumps_updated_at(self):
         due = make_invitation(self.organization, 'due', expires_at=timezone.now() - timedelta(minutes=1))
-        before = due.updated_at
+        # `updated_at` est posé à la création ; on le recule explicitement (horloge Windows ~15 ms : égalité possible).
+        before = timezone.now() - timedelta(hours=1)
+        OrganizationInvitation.objects.filter(pk=due.pk).update(updated_at=before)
         self.run_command()
         due.refresh_from_db()
         self.assertGreater(due.updated_at, before)

@@ -415,7 +415,8 @@ LEGAL_DOCUMENT_CHOICES = (
     (LEGAL_DOCUMENT_PRIVACY, "Politique de confidentialité"),
 )
 # Versions en vigueur des textes servis depuis `legal_texts/` (chaque fichier porte « Version <x> » en ligne 3).
-# Changer une version ici exige de mettre à jour le fichier correspondant (un test vérifie la cohérence).
+# Changer une version ici exige d'archiver l'ancienne et de mettre à jour le fichier correspondant : marche à suivre
+# en tête de `legal.py` (un test vérifie la cohérence).
 LEGAL_TEXT_VERSIONS = {
     LEGAL_DOCUMENT_CGU: '2026-12-v1',
     LEGAL_DOCUMENT_PRIVACY: '2026-12-v1',
@@ -429,6 +430,7 @@ class LegalAcceptance(BaseModel):
     ni adresse IP ni agent utilisateur."""
 
     SOURCE_REGISTER = 'register'
+    SOURCE_REACCEPT = 'reaccept'  # nouvelle version acceptée par un compte existant (`POST me/legal/`)
     SOURCE_SEED = 'seed'  # comptes fictifs de démonstration (`seed_demo`)
 
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='legal_acceptances')

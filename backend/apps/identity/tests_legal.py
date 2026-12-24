@@ -1,10 +1,15 @@
-"""Textes légaux versionnés et trace de leur acceptation à l'inscription (ECA-04, CDC v1.2 §2.1, réponse client Q6)."""
+"""Textes légaux versionnés, trace de leur acceptation à l'inscription (ECA-04, CDC v1.2 §2.1, réponse client Q6),
+réacceptation et consultation des anciennes versions (ECA-04b)."""
+import re
+import tempfile
 from datetime import timedelta
+from pathlib import Path
 from unittest import mock
 
 from django.core.cache import cache
-from django.db import IntegrityError
-from django.test import TestCase, override_settings
+from django.db import IntegrityError, connection
+from django.test import SimpleTestCase, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from rest_framework.throttling import SimpleRateThrottle
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -36,14 +41,16 @@ class LegalTextsApiTests(TestCase):
             response = self.client.get(f'{LEGAL}{kind}/')
             self.assertEqual(response.status_code, 200, kind)
             body = response.json()
-            self.assertEqual(set(body), {'kind', 'version', 'body'})
-            self.assertEqual((body['kind'], body['version']), (kind, VERSION))
+            self.assertEqual(set(body), {'kind', 'version', 'body', 'is_current'})
+            self.assertEqual((body['kind'], body['version'], body['is_current']), (kind, VERSION, True))
             self.assertTrue(body['body'].startswith(f'# {title}'), kind)
 
     def test_unknown_kind_is_404(self):
         for kind in ('mentions', 'CGU', '..', 'cgu.md'):
             self.assertEqual(self.client.get(f'{LEGAL}{kind}/').status_code, 404, kind)
+            self.assertEqual(self.client.get(f'{LEGAL}{kind}/versions/').status_code, 404, kind)
         self.assertIsNone(legal.get_legal_text('../settings'))
+        self.assertIsNone(legal.get_legal_versions('../settings'))
 
     @override_settings(CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'legal-throttle'}})
     def test_public_reads_are_throttled_per_ip(self):
@@ -52,12 +59,92 @@ class LegalTextsApiTests(TestCase):
             self.assertEqual(self.client.get(LEGAL).status_code, 200)
             self.assertEqual(self.client.get(f'{LEGAL}cgu/').status_code, 200)
             self.assertEqual(self.client.get(f'{LEGAL}confidentialite/').status_code, 429)
+            self.assertEqual(self.client.get(f'{LEGAL}cgu/versions/').status_code, 429)
 
     def test_every_file_states_the_version_in_force(self):
         self.assertEqual(set(legal.LEGAL_TEXT_FILES), set(LEGAL_TEXT_VERSIONS))
         for kind, path in legal.LEGAL_TEXT_FILES.items():
             lines = path.read_text(encoding='utf-8').splitlines()
             self.assertIn(f'Version {LEGAL_TEXT_VERSIONS[kind]}', lines[2], kind)
+
+
+class LegalArchiveRegistryTests(SimpleTestCase):
+    """Cohérence entre les registres du code et les fichiers de `legal_texts/`."""
+
+    @staticmethod
+    def sort_key(version):
+        match = re.fullmatch(r'(\d{4})-(\d{2})-v(\d+)', version)
+        assert match, f"Version mal formée : {version}"
+        return tuple(int(part) for part in match.groups())
+
+    def test_registry_and_files_match(self):
+        self.assertEqual(set(legal.LEGAL_TEXT_ARCHIVES), set(legal.LEGAL_TEXT_FILES))
+        max_length = LegalAcceptance._meta.get_field('version').max_length
+        registered = []
+        for kind, archives in legal.LEGAL_TEXT_ARCHIVES.items():
+            versions = [LEGAL_TEXT_VERSIONS[kind], *(version for version, _ in archives)]
+            # Du plus récent au plus ancien, sans doublon ; la version en vigueur n'est pas aussi archivée.
+            keys = [self.sort_key(version) for version in versions]
+            self.assertEqual(keys, sorted(set(keys), reverse=True), kind)
+            self.assertTrue(all(len(version) <= max_length for version in versions), kind)
+            for version, path in archives:
+                self.assertEqual(path.parent, legal.LEGAL_ARCHIVE_DIR, path.name)
+                self.assertIn(f'Version {version}', path.read_text(encoding='utf-8').splitlines()[2], path.name)
+                registered.append(path.name)
+        # Aucun fichier oublié dans le dossier, aucun fichier partagé par deux versions.
+        on_disk = sorted(path.name for path in legal.LEGAL_ARCHIVE_DIR.iterdir() if path.name != '.gitkeep')
+        self.assertEqual(sorted(registered), on_disk)
+
+
+class LegalOldVersionsApiTests(TestCase):
+    """Anciennes versions simulées par patch : aucune n'existe encore en production."""
+
+    OLDER, OLDEST = '2026-03-v2', '2026-01-v1'
+
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        archives = []
+        for version in (self.OLDER, self.OLDEST):
+            path = Path(folder.name) / f'cgu-{version}.md'
+            path.write_text(f'# Anciennes CGU\n\nVersion {version}\n', encoding='utf-8')
+            archives.append((version, path))
+        patcher = mock.patch.dict(legal.LEGAL_TEXT_ARCHIVES, {'cgu': tuple(archives)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_versions_are_listed_from_newest_to_oldest(self):
+        response = self.client.get(f'{LEGAL}cgu/versions/')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {
+            'kind': 'cgu', 'current': VERSION, 'versions': [VERSION, self.OLDER, self.OLDEST],
+        })
+
+    def test_document_without_archive_lists_only_the_version_in_force(self):
+        self.assertEqual(self.client.get(f'{LEGAL}confidentialite/versions/').json(), {
+            'kind': 'confidentialite', 'current': VERSION, 'versions': [VERSION],
+        })
+
+    def test_an_old_version_is_served_and_marked_as_not_current(self):
+        for version in (self.OLDER, self.OLDEST):
+            response = self.client.get(f'{LEGAL}cgu/', {'version': version})
+            self.assertEqual(response.status_code, 200, version)
+            self.assertEqual(response.json(), {
+                'kind': 'cgu', 'version': version, 'body': f'# Anciennes CGU\n\nVersion {version}\n', 'is_current': False,
+            })
+
+    def test_the_version_in_force_is_the_default(self):
+        default = self.client.get(f'{LEGAL}cgu/').json()
+        self.assertEqual((default['version'], default['is_current']), (VERSION, True))
+        self.assertEqual(self.client.get(f'{LEGAL}cgu/', {'version': VERSION}).json(), default)
+
+    def test_unknown_version_is_404(self):
+        for version in ('', '2025-01-v1', '2026-01-V1', f'cgu-{self.OLDEST}.md', '../cgu.md', 'archive/.gitkeep'):
+            self.assertEqual(self.client.get(f'{LEGAL}cgu/', {'version': version}).status_code, 404, version)
+        # Une ancienne version des CGU n'est pas une version de la politique de confidentialité.
+        self.assertEqual(self.client.get(f'{LEGAL}confidentialite/', {'version': self.OLDEST}).status_code, 404)
 
 
 class RegistrationLegalAcceptanceTests(TestCase):
@@ -183,6 +270,129 @@ class MyLegalAcceptancesTests(TestCase):
         legal.record_acceptances(other, legal.current_versions())
         self.client.force_authenticate(self.user)
         self.assertEqual(self.client.get(MY_LEGAL).json()['acceptances'], [])
+
+
+class ReacceptanceTests(TestCase):
+    """`POST me/legal/` : acceptation des versions en vigueur par un compte existant (ECA-04b)."""
+
+    def setUp(self):
+        cache.clear()
+        self.client = APIClient()
+        self.user = User.objects.create_user(email='moi@example.com', password='x', full_name='Moi')
+        self.client.force_authenticate(self.user)
+        self.old_date = timezone.now() - timedelta(days=200)
+
+    def accept_old(self, document, version='2026-01-v1'):
+        return LegalAcceptance.objects.create(
+            user=self.user, document=document, version=version, accepted_at=self.old_date,
+        )
+
+    def post(self, **body):
+        return self.client.post(MY_LEGAL, body, format='json')
+
+    def test_anonymous_is_refused(self):
+        response = APIClient().post(MY_LEGAL, LEGAL_ACCEPTANCE_PAYLOAD, format='json')
+        self.assertEqual(response.status_code, 401)
+        self.assertFalse(LegalAcceptance.objects.exists())
+
+    def test_existing_account_accepts_the_versions_in_force(self):
+        self.accept_old('cgu')
+        self.accept_old('confidentialite')
+        self.assertFalse(self.client.get(MY_LEGAL).json()['up_to_date'])
+        before = timezone.now()
+        response = self.post(**LEGAL_ACCEPTANCE_PAYLOAD)
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json(), self.client.get(MY_LEGAL).json())
+        self.assertTrue(response.json()['up_to_date'])
+        self.assertEqual([(a['document'], a['version']) for a in response.json()['acceptances']],
+                         [('cgu', VERSION), ('confidentialite', VERSION)])
+        self.assertEqual(self.user.legal_acceptances.filter(version='2026-01-v1').count(), 2)  # historique conservé
+        rows = self.user.legal_acceptances.filter(source='reaccept')
+        self.assertEqual({(row.document, row.version) for row in rows}, {('cgu', VERSION), ('confidentialite', VERSION)})
+        self.assertTrue(all(before <= row.accepted_at <= timezone.now() for row in rows))
+
+    def test_repeated_submission_adds_nothing(self):
+        first = self.post(**LEGAL_ACCEPTANCE_PAYLOAD)
+        second = self.post(**LEGAL_ACCEPTANCE_PAYLOAD)
+        self.assertEqual((first.status_code, second.status_code), (200, 200))
+        self.assertEqual(first.json(), second.json())
+        self.assertEqual(LegalAcceptance.objects.count(), 2)
+
+    def test_only_the_missing_document_is_recorded(self):
+        kept = self.accept_old('cgu', VERSION)
+        self.assertEqual(self.post(**LEGAL_ACCEPTANCE_PAYLOAD).status_code, 200)
+        self.assertEqual(self.user.legal_acceptances.get(document='cgu').pk, kept.pk)
+        self.assertEqual(self.user.legal_acceptances.get(document='confidentialite').source, 'reaccept')
+
+    def test_simultaneous_submissions_are_serialized_on_the_account(self):
+        """Le compte est verrouillé par une écriture AVANT la lecture des acceptations : le second envoi attend."""
+        updated_at = User.objects.get(pk=self.user.pk).updated_at
+        with CaptureQueriesContext(connection) as queries:
+            legal.reaccept(self.user, legal.current_versions())
+        statements = [query['sql'] for query in queries if 'SAVEPOINT' not in query['sql']]
+        self.assertTrue(statements[0].startswith('UPDATE "identity_user"'), statements[0])
+        self.assertTrue(statements[1].startswith('SELECT') and 'identity_legalacceptance' in statements[1], statements[1])
+        self.assertEqual(User.objects.get(pk=self.user.pk).updated_at, updated_at)
+
+    def test_missing_or_outdated_version_is_refused_without_any_write(self):
+        terms, privacy = {'accepted_terms_version': VERSION}, {'accepted_privacy_version': VERSION}
+        cases = (
+            ({}, {'accepted_terms_version': [TERMS_NOT_ACCEPTED], 'accepted_privacy_version': [PRIVACY_NOT_ACCEPTED]}),
+            (terms, {'accepted_privacy_version': [PRIVACY_NOT_ACCEPTED]}),
+            (privacy, {'accepted_terms_version': [TERMS_NOT_ACCEPTED]}),
+            ({**terms, 'accepted_privacy_version': ''}, {'accepted_privacy_version': [PRIVACY_NOT_ACCEPTED]}),
+            ({**privacy, 'accepted_terms_version': '2026-01-v1'}, {'accepted_terms_version': [TERMS_NOT_ACCEPTED]}),
+        )
+        for body, errors in cases:
+            response = self.post(**body)
+            self.assertEqual((response.status_code, response.json()), (400, errors), body)
+            # Même corps d'erreur qu'à l'inscription.
+            register = APIClient().post(REGISTER, {
+                'email': 'autre@example.com', 'password': 'un-mot-de-passe-solide', 'full_name': 'Autre', **body,
+            }, format='json')
+            self.assertEqual((register.status_code, register.json()), (400, errors), body)
+        for body in ({**terms, 'accepted_privacy_version': None}, {**terms, 'accepted_privacy_version': ['x']}):
+            response = self.post(**body)
+            self.assertEqual((response.status_code, list(response.json())), (400, ['accepted_privacy_version']))
+        self.assertEqual(self.client.post(MY_LEGAL, [LEGAL_ACCEPTANCE_PAYLOAD], format='json').status_code, 400)
+        self.assertFalse(LegalAcceptance.objects.exists())
+
+    def test_new_version_published_after_registration(self):
+        self.accept_old('cgu', VERSION)
+        self.accept_old('confidentialite', VERSION)
+        self.assertTrue(self.client.get(MY_LEGAL).json()['up_to_date'])
+        with mock.patch.dict(LEGAL_TEXT_VERSIONS, {'cgu': '2027-06-v2'}):
+            self.assertFalse(self.client.get(MY_LEGAL).json()['up_to_date'])
+            self.assertEqual(self.post(**LEGAL_ACCEPTANCE_PAYLOAD).json(), {'accepted_terms_version': [TERMS_NOT_ACCEPTED]})
+            response = self.post(accepted_terms_version='2027-06-v2', accepted_privacy_version=VERSION)
+            self.assertEqual(response.status_code, 200, response.content)
+            self.assertTrue(response.json()['up_to_date'])
+            self.assertEqual(self.user.legal_acceptances.count(), 3)
+        # Retour à une version déjà acceptée : jamais redemandée, donc jamais bloquée « non à jour ».
+        self.assertTrue(self.post(**LEGAL_ACCEPTANCE_PAYLOAD).json()['up_to_date'])
+        self.assertEqual(self.user.legal_acceptances.count(), 3)
+
+    def test_only_the_connected_account_is_concerned(self):
+        other = User.objects.create_user(email='autre@example.com', password='x', full_name='Autre')
+        self.assertEqual(self.post(**LEGAL_ACCEPTANCE_PAYLOAD, user=str(other.pk)).status_code, 200)
+        self.assertFalse(other.legal_acceptances.exists())
+        self.assertEqual(self.user.legal_acceptances.count(), 2)
+
+    def test_neither_ip_nor_user_agent_is_stored(self):
+        self.assertEqual({field.name for field in LegalAcceptance._meta.get_fields()}, {
+            'id', 'created_at', 'updated_at', 'user', 'document', 'version', 'accepted_at', 'source',
+        })
+
+    @override_settings(CACHES={'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache', 'LOCATION': 'reaccept-throttle'}})
+    def test_writes_are_throttled_per_account_and_reads_are_not(self):
+        cache.clear()
+        with mock.patch.dict(SimpleRateThrottle.THROTTLE_RATES, {'profile_write': '2/hour'}):
+            for expected in (200, 200, 429):
+                self.assertEqual(self.post(**LEGAL_ACCEPTANCE_PAYLOAD).status_code, expected)
+            self.assertEqual(self.client.get(MY_LEGAL).status_code, 200)
+            other = User.objects.create_user(email='autre@example.com', password='x', full_name='Autre')
+            self.client.force_authenticate(other)
+            self.assertEqual(self.post(**LEGAL_ACCEPTANCE_PAYLOAD).status_code, 200)
 
 
 class AdminDeletesAccountWithAcceptancesTests(TestCase):

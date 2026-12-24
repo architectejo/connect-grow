@@ -49,6 +49,7 @@ EXPECTED_PUBLIC = {
     # Textes légaux en vigueur (ECA-04) : versions et contenu des CGU et de la politique de confidentialité.
     ('get', 'api/v1/accounts/legal/'),
     ('get', 'api/v1/accounts/legal/<kind>/'),
+    ('get', 'api/v1/accounts/legal/<kind>/versions/'),  # versions publiées, anciennes comprises (ECA-04b)
     ('post', 'api/v1/accounts/login/'),
     ('post', 'api/v1/accounts/token/refresh/'),
     ('get', 'api/v1/config/features/'),  # fonctionnalités activables, sans donnée personnelle (L0-14)

@@ -29,6 +29,30 @@ LEGAL_ACCEPTANCE_FIELDS = {
 }
 
 
+def validate_accepted_versions(submitted):
+    """Chaque champ de `LEGAL_ACCEPTANCE_FIELDS` doit valoir la version en vigueur de son document : renvoie
+    `{document: version}`, sinon 400 avec un message par champ (inscription et réacceptation, ECA-04)."""
+    current = legal.current_versions()
+    errors = {
+        field: message for field, (document, message) in LEGAL_ACCEPTANCE_FIELDS.items()
+        if submitted.get(field) != current[document]
+    }
+    if errors:
+        raise serializers.ValidationError(errors)
+    return {document: submitted[field] for field, (document, _) in LEGAL_ACCEPTANCE_FIELDS.items()}
+
+
+class LegalReacceptanceSerializer(serializers.Serializer):
+    """Corps de `POST me/legal/`. Mêmes champs qu'à l'inscription : l'absence est refusée par
+    `validate_accepted_versions`, avec le même message. `validated_data` vaut `{document: version}`."""
+
+    accepted_terms_version = serializers.CharField(required=False, allow_blank=True, max_length=20)
+    accepted_privacy_version = serializers.CharField(required=False, allow_blank=True, max_length=20)
+
+    def validate(self, attrs):
+        return validate_accepted_versions(attrs)
+
+
 class CityCommuneNamesMixin:
     """Noms de ville et de commune lus par lot dans le catalogue (plus de jointure ORM)."""
 
@@ -217,14 +241,7 @@ class UserSerializer(CityCommuneNamesMixin, serializers.ModelSerializer):
         submitted = {field: attrs.pop(field, None) for field in LEGAL_ACCEPTANCE_FIELDS}
         if self.instance is not None:
             return {}
-        current = legal.current_versions()
-        errors = {
-            field: message for field, (document, message) in LEGAL_ACCEPTANCE_FIELDS.items()
-            if submitted[field] != current[document]
-        }
-        if errors:
-            raise serializers.ValidationError(errors)
-        return {document: submitted[field] for field, (document, _) in LEGAL_ACCEPTANCE_FIELDS.items()}
+        return validate_accepted_versions(submitted)
 
     def _check_phone_change_allowed(self, current_password):
         """Changement de numéro d'un compte existant : interdit au personnel (le numéro reçoit son OTP de seconde

@@ -30,7 +30,7 @@ ORGS = '/api/v1/accounts/organizations/'
 
 # Table de l'ADR 0011 §4.2 recopiée telle quelle : capacités retirées aux MEMBRES par chaque mesure ciblée.
 BLOCKED = {
-    'PUBLICATION_BLOCK': {'offer.publish', 'offer.edit'},
+    'PUBLICATION_BLOCK': {'offer.publish', 'offer.edit', 'event.publish', 'event.edit'},
     'PUBLIC_VISIBILITY_HIDDEN': set(),
     'CONTACT_BLOCK': set(),
     'MESSAGING_BLOCK': {'message.reply'},
@@ -353,7 +353,8 @@ class RestrictionsRouteTests(RestrictionBase):
         self.impose('PUBLICATION_BLOCK')
         body = self.client_for(self.editor).get(f'{ORGS}{self.org.pk}/internal/').json()
         self.assertEqual(body['restrictions'], {'suspended': False, 'measures': ['PUBLICATION_BLOCK']})
-        self.assertEqual(body['restricted_capabilities'], ['offer.edit', 'offer.publish'])
+        self.assertEqual(
+            body['restricted_capabilities'], ['event.edit', 'event.publish', 'offer.edit', 'offer.publish'])
         # Un membre ordinaire voit les mesures mais jamais la catégorie ni le motif (Q33, D4).
         self.assertNotIn('other', json.dumps(body['restrictions']))
 
@@ -774,7 +775,8 @@ class BatchReadersTests(RestrictionBase):
     def test_contexts_listing_splits_capabilities_after_a_real_pose(self):
         self.impose('PUBLICATION_BLOCK')
         item = next(c for c in services.get_contexts_for_user(self.editor) if c.id == self.org.pk)
-        self.assertEqual(item.restricted_capabilities, ('offer.edit', 'offer.publish'))
+        self.assertEqual(
+            item.restricted_capabilities, ('event.edit', 'event.publish', 'offer.edit', 'offer.publish'))
         self.assertNotIn('offer.publish', item.capabilities)
 
 

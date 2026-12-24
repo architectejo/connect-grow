@@ -34,6 +34,7 @@ CONTEXTS = '/api/v1/accounts/contexts/'
 SUSPENSION_ALLOWED = {'org.leave', 'org.view_restrictions', 'org.archive'}
 CLOSING_ALLOWED = {
     'org.view_internal', 'org.leave', 'org.archive', 'org.view_restrictions', 'offer.view_internal', 'stats.view',
+    'event.view_internal',
 }
 ARCHIVED_ALLOWED = {'org.leave', 'org.view_restrictions'}
 STATES = ('ACTIVE', 'DORMANT', 'CLOSING', 'ARCHIVED')
@@ -96,6 +97,8 @@ class GateMatrixTests(SimpleTestCase):
         self.assertEqual(set(capabilities.MEASURE_BLOCKED_CAPABILITIES), set(capabilities.MEASURES))
         # Réduire l'exposition reste toujours permis (ADR 0011 §4.2).
         self.assertIn('offer.delete', capabilities.UNRESTRICTABLE_CAPABILITIES)
+        self.assertIn('event.cancel', capabilities.UNRESTRICTABLE_CAPABILITIES)
+        self.assertIn('event.check_in', capabilities.UNRESTRICTABLE_CAPABILITIES)  # billets déjà émis
         self.assertIn('org.leave', capabilities.UNRESTRICTABLE_CAPABILITIES)
 
     def test_exercisable_and_restricted_capabilities_are_disjoint_and_complete(self):
@@ -110,7 +113,8 @@ class GateMatrixTests(SimpleTestCase):
                     self.assertEqual(restricted | exercisable, granted)
                     self.assertTrue(restricted <= granted)
         self.assertEqual(
-            capabilities.restricted_capabilities(EDITOR, org_scope, 'PUBLICATION_BLOCK'), ['offer.edit', 'offer.publish'],
+            capabilities.restricted_capabilities(EDITOR, org_scope, 'PUBLICATION_BLOCK'),
+            ['event.edit', 'event.publish', 'offer.edit', 'offer.publish'],
         )
         self.assertEqual(capabilities.restricted_capabilities(ANALYST, org_scope, 'PUBLICATION_BLOCK'), [])
 
@@ -122,8 +126,8 @@ class GateMatrixTests(SimpleTestCase):
         )
         self.assertEqual(
             capabilities.exercisable_capabilities(OWNER, ('ORGANIZATION', None), 'CLOSING', ''),
-            ['offer.view_internal', 'org.archive', 'org.leave', 'org.view_internal', 'org.view_restrictions',
-             'stats.view'],
+            ['event.view_internal', 'offer.view_internal', 'org.archive', 'org.leave', 'org.view_internal',
+             'org.view_restrictions', 'stats.view'],
         )
 
     def test_summary_helpers(self):
@@ -230,7 +234,8 @@ class ContextsContractTests(StateBase):
         make_suspended(self.org, measure='PUBLICATION_BLOCK')
         item = next(r for r in self.contexts(self.editor)['results'] if r['type'] == 'ORGANIZATION')
         self.assertEqual(item['restrictions'], {'suspended': False, 'measures': ['PUBLICATION_BLOCK']})
-        self.assertEqual(item['restricted_capabilities'], ['offer.edit', 'offer.publish'])
+        self.assertEqual(
+            item['restricted_capabilities'], ['event.edit', 'event.publish', 'offer.edit', 'offer.publish'])
         self.assertNotIn('offer.publish', item['capabilities'])
         self.assertIn('offer.delete', item['capabilities'])
         self.assertFalse(set(item['capabilities']) & set(item['restricted_capabilities']))
@@ -257,7 +262,8 @@ class ContextsContractTests(StateBase):
         item = self.contexts(self.owner)['unavailable'][0]
         self.assertEqual(
             item['capabilities'],
-            ['offer.view_internal', 'org.archive', 'org.leave', 'org.view_internal', 'org.view_restrictions', 'stats.view'],
+            ['event.view_internal', 'offer.view_internal', 'org.archive', 'org.leave', 'org.view_internal',
+             'org.view_restrictions', 'stats.view'],
         )
         self.assertEqual((item['lifecycle_status'], item['status']), ('CLOSING', 'ARCHIVED'))
         make_suspended(self.org)

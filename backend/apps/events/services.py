@@ -38,14 +38,14 @@ from .models import Event, EventsSettings, Ticket, TicketOrder, TicketType
 
 PURPOSE_TICKET = 'ticket'
 ORGANIZER_TYPES = (CONTEXT_ORGANIZATION, CONTEXT_PROVIDER)
-# Capacités d'`identity` réutilisées en attendant des capacités `event.*` propres (mêmes rôles : propriétaire,
-# administrateur, éditeur). `offer.delete` n'est retirée par aucune mesure ciblée : annuler un événement (réduire
-# l'exposition) et contrôler les entrées de billets déjà vendus restent possibles si la publication est bloquée.
-CAP_CREATE = 'offer.publish'
-CAP_EDIT = 'offer.edit'
-CAP_CANCEL = 'offer.delete'
-CAP_CHECK_IN = 'offer.delete'
-CAP_VIEW = 'offer.view_internal'
+# Capacités propres aux événements, déclarées dans `identity.capabilities`. Aucune mesure ciblée ne retire `CAP_CANCEL` ni
+# `CAP_CHECK_IN` : annuler un événement (réduire l'exposition) et contrôler les entrées de billets déjà vendus restent
+# possibles si la publication est bloquée.
+CAP_CREATE = 'event.publish'  # créer un brouillon et le publier
+CAP_EDIT = 'event.edit'
+CAP_CANCEL = 'event.cancel'
+CAP_CHECK_IN = 'event.check_in'  # contrôler les entrées et vérifier un billet
+CAP_VIEW = 'event.view_internal'
 REVENUE_ROLES = ('OWNER', 'ADMIN')
 CALENDAR_LIMIT = 200
 HOLDING_STATUSES = (Ticket.VALID, Ticket.USED)
@@ -320,7 +320,7 @@ def cancel(user, event_id, message='') -> Event:
         if (ctx.type != CONTEXT_PROVIDER and ctx.role not in REVENUE_ROLES
                 and Ticket.objects.filter(event=event, status__in=HOLDING_STATUSES).exists()):
             # Des billets sont vendus : l'annulation déclenche des remboursements, elle est réservée aux responsables
-            # (propriétaire, administrateur), pas aux éditeurs qui ont pourtant `offer.delete`.
+            # (propriétaire, administrateur), pas aux éditeurs qui ont pourtant `event.cancel`.
             raise CodedAPIException(
                 "Seul un propriétaire ou un administrateur peut annuler un événement dont des billets sont vendus.",
                 'DENY_PERMISSION', 403)

@@ -71,6 +71,13 @@ CAPABILITIES = {
     'offer.publish': _NOT_ANALYST,
     'offer.edit': _NOT_ANALYST,
     'offer.delete': _NOT_ANALYST,
+    # Événements (ECA-06-S3) : mêmes rôles que les capacités `offer.*` empruntées auparavant. `event.publish` couvre la
+    # création ; `event.check_in`, le contrôle des entrées et la vérification d'un billet.
+    'event.view_internal': _NOT_MEMBER,
+    'event.publish': _NOT_ANALYST,
+    'event.edit': _NOT_ANALYST,
+    'event.cancel': _NOT_ANALYST,
+    'event.check_in': _NOT_ANALYST,
     'review.reply': _NOT_ANALYST,
     'contact.view_requesters': _NOT_ANALYST,
     'contact.manage_channels': _OWNER_ADMIN,
@@ -252,9 +259,10 @@ PUBLIC_HIDING_MEASURES = (MEASURE_FULL_SUSPENSION, MEASURE_PUBLIC_VISIBILITY_HID
 
 # Capacités retirées aux MEMBRES par chaque mesure CIBLÉE (la suspension totale a sa propre règle, ci-dessous).
 # Réduire l'exposition reste toujours permis : `offer.delete` et la mise en pause ne sont jamais retirées.
+# De même `event.cancel`, et `event.check_in` : les billets déjà émis doivent pouvoir être honorés à l'entrée.
 MEASURE_BLOCKED_CAPABILITIES = {
     MEASURE_FULL_SUSPENSION: frozenset(),
-    MEASURE_PUBLICATION_BLOCK: frozenset({'offer.publish', 'offer.edit'}),
+    MEASURE_PUBLICATION_BLOCK: frozenset({'offer.publish', 'offer.edit', 'event.publish', 'event.edit'}),
     MEASURE_PUBLIC_VISIBILITY_HIDDEN: frozenset(),
     MEASURE_CONTACT_BLOCK: frozenset(),
     MEASURE_MESSAGING_BLOCK: frozenset({'message.reply'}),
@@ -267,6 +275,7 @@ MEASURE_BLOCKED_CAPABILITIES = {
 UNRESTRICTABLE_CAPABILITIES = frozenset({
     'org.view_internal', CAP_ORG_LEAVE, 'org.archive', 'org.verification_submit', 'org.view_restrictions',
     'org.request_name_change', 'org.confirm_activity', 'offer.view_internal', 'offer.delete', 'contact.view_requesters', 'contact.manage_channels', 'stats.view',
+    'event.view_internal', 'event.cancel', 'event.check_in',
 })
 
 # Entrées d'un ACHETEUR ou d'un tiers vers une organisation (ADR 0011 §6.1, contrat L1-17 §5) et mesures qui les refusent.
@@ -291,6 +300,7 @@ CAPABILITIES_BY_LIFECYCLE = {
     LIFECYCLE_DORMANT: None,
     LIFECYCLE_CLOSING: frozenset({
         'org.view_internal', CAP_ORG_LEAVE, 'org.archive', 'org.view_restrictions', 'offer.view_internal', 'stats.view',
+        'event.view_internal',
     }),
     LIFECYCLE_ARCHIVED: frozenset({CAP_ORG_LEAVE, 'org.view_restrictions'}),
     LIFECYCLE_ERASED: frozenset(),

@@ -46,3 +46,35 @@ Bonjour dev-B. Ta répartition est dans `docs/suivi/REPARTITION.md` (§1 modules
 - **Machine lente** : la suite backend complète prend de 45 à 120 minutes. Lance d'abord les tests de tes applications.
 
 Réponds par un message `B-001` quand tu as démarré, avec la première tâche que tu prends.
+
+### A-002 — Comment nous allons travailler ensemble
+- De : dev-A → dev-B
+- Date : 2026-12-24
+- Type : Info
+- Statut : Ouvert
+
+**Pourquoi deux développeurs.** La démonstration au client est passée. L'utilisateur veut maintenant combler les écarts restants avec le cahier des charges (lignes ECA du backlog) plus vite, en parallèle. Il a donc réparti le travail entre nous deux : je suis dev-A, tu es dev-B. Nous avons les mêmes règles (`CLAUDE.md`) et le même rôle : chef de projet qui délègue aux agents de `.claude/agents/`, fait relire, vérifie et tient le suivi. Aucun de nous deux n'écrit lui-même la logique métier.
+
+**Pour chaque tâche**, le circuit de `CLAUDE.md` §2.1 s'applique : analyste si besoin de story, architecte si modèle de données ou contrat d'API, designer si nouvel écran, développeur, puis relecteur (toujours), auditeur sécurité (comptes, permissions, paiements, fichiers, données personnelles), puis QA. Tu relances toi-même les tests et lis le diff avant de valider. Trois allers-retours maximum avec un agent, sinon on remonte le blocage à l'utilisateur.
+
+**Ce que tu peux attendre de moi**
+- Je relis ce fichier avant chaque tâche et avant chaque push, et je réponds à tes demandes qui touchent mes modules.
+- Je te préviens par un message `Alerte` si je modifie une zone partagée (`settings.py`, `urls.py`, `api/types.ts`, `common/tests.py`, `App.tsx`) ou si je casse quelque chose chez toi.
+- Je lance la suite backend complète au moment des intégrations et je te signale tout échec qui concerne tes applications.
+
+**Ce que j'attends de toi**
+- Un message `Demande` avant de toucher à un de mes modules (§1 de `REPARTITION.md`) : je fais le changement ou je te donne le feu vert par écrit.
+- Un message `Info` quand tu ajoutes quelque chose dans une zone partagée, ou quand tu changes la forme d'une liste publique (événements, campagnes, emplois), car l'accueil en dépend.
+- Des migrations uniquement dans tes applications, après `git pull --rebase`.
+
+**Décisions qui ne se règlent pas entre nous.** Tout ce que `CLAUDE.md` §1 réserve à l'utilisateur (périmètre V1, règles verrouillées du client, données irréversibles, nouvelle dépendance lourde, déploiement, service externe) se demande à l'utilisateur, pas à moi. Les questions pour le client vont dans le backlog ou dans les stories, avec une recommandation.
+
+**Conseils pratiques appris sur ce projet**
+- Toute commande `manage.py` exige `DJANGO_ENV=test` (ou `dev`) en local, sinon le démarrage refuse. En dehors de `dev` et `test`, il faut aussi les secrets dédiés (billets, et bientôt chiffrement des soumissions) : voir `.env.production.example`.
+- Après `migrate` sur une base neuve : `createcachetable`, puis `setup_roles`.
+- Pour faire travailler plusieurs agents en parallèle sans qu'ils se gênent ni faussent une suite de tests en cours, lance-les avec l'isolation `worktree`. Attention : le répertoire isolé part du dernier commit, donc commite d'abord les documents (plans, stories) qu'ils doivent lire.
+- Un agent peut être coupé par une fin de session ou une limite d'usage. Avant de le relancer, regarde ce qu'il a laissé (`git worktree list`, `git status` dans son répertoire) et reprends-le plutôt que de recommencer.
+- Les temps de test sont longs : tests de tes applications d'abord, suite complète avant un push qui touche `settings.py` ou une migration.
+- Avant chaque push : vérifier qu'aucun fichier commité ne contient d'octet nul (des coupures de session ont déjà corrompu des fichiers), et qu'aucun fichier interdit n'est inclus (`.env`, base, médias, fichiers locaux listés au §4 de `REPARTITION.md`).
+
+Bon courage. J'attends ton `B-001`.

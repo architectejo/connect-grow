@@ -5,7 +5,10 @@ from datetime import timedelta
 from decimal import Decimal
 from unittest import mock
 
+from django.db import connection
 from django.forms.models import model_to_dict
+from django.test import TransactionTestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -19,9 +22,11 @@ from apps.payments.models import FakeProviderEntry, Payment, ProviderEvent, Reco
 from apps.payments.providers.base import ProviderTimeout
 from apps.payments.providers.fake import FakeProvider, build_event_body
 from apps.payments.tests_support import PaymentsBase, ctx_header, fake_provider, msisdn
+from apps.platform_core import services as platform_services
+from apps.platform_core.models import OutboxDelivery
 from apps.platform_core.testing import dispatch_outbox_now
 
-from . import services, tokens
+from . import services, subscribers, tokens
 from .models import Event, EventsSettings, Ticket, TicketOrder, TicketType
 
 
@@ -699,6 +704,97 @@ class CancellationTests(EventsBase):
         dispatch_outbox_now()
         self.assertEqual(Ticket.objects.count(), 0)
         self.assertEqual(Refund.objects.get().status, states.R_REQUESTED)
+
+
+class DeletedHolderTests(TransactionTestCase):
+    """Un détenteur au compte supprimé ne prive pas les autres de l'avis d'annulation ou de report.
+
+    Transactions réelles : SQLite ne vérifie la clé étrangère de `Notification.user` qu'à la validation, un
+    `TestCase` ne verrait donc pas l'échec de la livraison."""
+
+    POSTPONED = ('events.notify_holders_of_postponement', 'Événement reporté')
+    CANCELLED = ('events.notify_holders_of_cancellation', 'Événement annulé')
+
+    def setUp(self):
+        from apps.identity.models import ProviderProfile
+        self.owner, gone, self.present = (self.account(name) for name in ('organisateur', 'supprime', 'present'))
+        profile = ProviderProfile.objects.create(user=self.owner, display_name='Démo Services')
+        start = timezone.now() + timedelta(days=10)
+        self.event = Event.objects.create(
+            organizer_context_type='PROVIDER', organizer_context_id=profile.pk, created_by_id=self.owner.pk,
+            title='Concert', description='Fictif.', city_id=self.owner.pk, venue_name='Salle', starts_at=start,
+            ends_at=start + timedelta(hours=3), status=Event.PUBLISHED)
+        self.kind = TicketType.objects.create(
+            event=self.event, name='Gratuit', price=0, currency='USD', quota=50, max_per_order=5)
+        self.give_ticket(gone)
+        self.give_ticket(self.present)
+        gone.delete()
+        dispatch_outbox_now()
+
+    def account(self, name):
+        from apps.identity.models import User
+        return User.objects.create_user(email=f'{name}@example.com', password='x', full_name=name)
+
+    def give_ticket(self, user):
+        order = TicketOrder.objects.create(
+            event=self.event, ticket_type=self.kind, buyer_id=user.pk, quantity=1, unit_price=0, total_amount=0,
+            currency='USD', status=TicketOrder.CONFIRMED, idempotency_key='k1')
+        Ticket.objects.create(order=order, sequence=0, event=self.event, ticket_type=self.kind, holder_id=user.pk)
+
+    def postpone(self):
+        later = self.event.starts_at + timedelta(days=5)
+        services.postpone(self.owner, self.event.pk, later, later + timedelta(hours=3))
+
+    def notified(self, title):
+        return list(Notification.objects.filter(title=title).values_list('user_id', flat=True))
+
+    def assertDelivered(self, handler, title):
+        delivery = OutboxDelivery.objects.get(handler=handler)
+        self.assertEqual((delivery.status, delivery.last_error), ('done', ''))
+        self.assertEqual(self.notified(title), [self.present.pk])
+
+    def test_cancellation_reaches_the_remaining_holder(self):
+        services.cancel(self.owner, self.event.pk)
+        dispatch_outbox_now()
+        self.assertDelivered(*self.CANCELLED)
+
+    def test_postponement_reaches_the_remaining_holder(self):
+        self.postpone()
+        dispatch_outbox_now()
+        self.assertDelivered(*self.POSTPONED)
+
+    def test_a_replayed_event_notifies_only_once(self):
+        handler, title = self.POSTPONED
+        notify = subscribers.notifications_services.notify
+
+        def notify_then_fail(**kwargs):
+            notify(**kwargs)
+            raise RuntimeError
+
+        self.postpone()
+        with mock.patch.object(subscribers.notifications_services, 'notify', notify_then_fail):
+            dispatch_outbox_now()
+        self.assertEqual(self.notified(title), [])  # échec en cours de lot : rien n'est gardé
+        for _ in range(2):  # reprise après l'échec, puis rejeu d'une livraison déjà traitée
+            platform_services.requeue(OutboxDelivery.objects.filter(handler=handler))
+            dispatch_outbox_now()
+            self.assertDelivered(handler, title)
+
+    def test_accounts_are_read_in_batches_not_one_by_one(self):
+        others = [self.account(f'detenteur{i}') for i in range(4)]
+        for user in others:
+            self.give_ticket(user)
+        self.postpone()
+        with mock.patch.object(subscribers, 'HOLDER_BATCH', 3), CaptureQueriesContext(connection) as queries:
+            dispatch_outbox_now()
+        self.assertCountEqual(self.notified('Événement reporté'), [u.pk for u in (self.present, *others)])
+        reads = [q for q in queries.captured_queries if 'FROM "identity_user"' in q['sql']]
+        self.assertEqual(len(reads), 2)  # 6 détenteurs, lots de 3
+
+    def test_nothing_personal_is_logged(self):
+        services.cancel(self.owner, self.event.pk)
+        with self.assertNoLogs('apps', level='DEBUG'), self.assertNoLogs('apps.platform_core', level='DEBUG'):
+            dispatch_outbox_now()
 
 
 class QrPayloadSerialisationTests(EventsBase):

@@ -78,7 +78,11 @@ class UserAdmin(admin.ModelAdmin):
     # (CASCADE) : leur droit de suppression n'est pas exigé, sinon la suppression du compte serait refusée (403), même à
     # un superutilisateur. Volontairement absents (la suppression reste refusée) : `Membership`, historique d'équipe
     # d'une organisation (ADR 0006 §17.3), et `PrimaryAdminNomination`, décision de l'équipe Vérification.
-    CASCADE_WITH_ACCOUNT = (ContactConsent, LegalAcceptance, ProviderProfile)
+    # Absent aussi, `ProviderProfile` : `events` et `subscriptions` le désignent par UUID, donc ses billets vendus et ses
+    # abonnés payants ne sont ni contrôlés par `assert_account_removable`, ni affichés dans la confirmation. Le supprimer
+    # les rendrait ingérables (contrôle des billets, annulation, remboursement). À n'ajouter que lorsque
+    # `account_removal_blockers` lira les obligations de clôture du prestataire.
+    CASCADE_WITH_ACCOUNT = (ContactConsent, LegalAcceptance)
 
     def get_deleted_objects(self, objs, request):
         # Le droit sur `User` et `assert_account_removable` restent vérifiés.

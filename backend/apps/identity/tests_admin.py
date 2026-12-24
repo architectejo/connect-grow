@@ -161,14 +161,19 @@ class AccountDeletionCascadeTests(TestCase):
         self.assertFalse(ContactConsent.objects.exists())
         self.assertEqual(AuditLog.objects.filter(action='USER_ADMIN_DELETED', actor=self.root).count(), 2)
 
-    def test_provider_profile_follows_its_account(self):
+    def test_a_provider_profile_blocks_the_deletion_while_its_obligations_are_not_checked(self):
+        """Billets vendus et abonnés payants d'un prestataire ne sont pas contrôlés par `assert_account_removable` : tant
+        que c'est le cas, son compte n'est pas supprimable par l'admin."""
         users = [self.account(f'prestataire{i}@example.com') for i in range(2)]
         for user in users:
             ProviderProfile.objects.create(user=user, display_name='Prestataire')
-        self.assertEqual(self.delete_page(users[0]).status_code, 302)
-        self.assertEqual(self.delete_selected(users[1:]).status_code, 302)
-        self.assertFalse(User.objects.filter(pk__in=[user.pk for user in users]).exists())
-        self.assertFalse(ProviderProfile.objects.exists())
+        confirmation = self.client.get(reverse('admin:identity_user_delete', args=[users[0].pk]))
+        self.assertEqual(set(confirmation.context['perms_lacking']), {ProviderProfile._meta.verbose_name})
+        self.assertEqual(self.delete_page(users[0]).status_code, 403)
+        self.assertEqual(self.delete_selected(users).status_code, 403)
+        self.assertEqual(User.objects.filter(pk__in=[user.pk for user in users]).count(), 2)
+        self.assertEqual(ProviderProfile.objects.count(), 2)
+        self.assertEqual(ContactConsent.objects.count(), 2)
 
     def test_direct_deletion_of_a_consent_or_a_provider_profile_stays_refused(self):
         user = self.account()

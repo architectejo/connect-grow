@@ -33,6 +33,11 @@ class EventsSettings(SingletonSettingsModel):
     max_tickets_per_order = models.PositiveSmallIntegerField(
         default=10, validators=[MinValueValidator(1), MaxValueValidator(100)],
     )
+    default_max_per_order = models.PositiveSmallIntegerField(
+        default=5, validators=[MinValueValidator(1), MaxValueValidator(100)],
+        help_text="Plafond de billets par commande donné à un nouveau type de billets quand l'organisateur n'en choisit "
+                  "pas. Ramené au maximum par commande s'il le dépasse ; les types existants ne changent pas.",
+    )
     max_pending_orders = models.PositiveSmallIntegerField(
         default=3, validators=[MinValueValidator(1), MaxValueValidator(20)],
         help_text="Commandes en attente de paiement par compte et par événement.",
@@ -56,6 +61,16 @@ class EventsSettings(SingletonSettingsModel):
 
     def __str__(self):
         return "Réglages de la billetterie"
+
+    @property
+    def effective_default_max_per_order(self):
+        """Plafond par défaut d'un nouveau type de billets, jamais au-dessus du maximum par commande."""
+        return min(self.default_max_per_order, self.max_tickets_per_order)
+
+
+def ticket_type_default_max_per_order():
+    """Défaut de `TicketType.max_per_order`, lu dans les réglages (la migration 0004 désigne cette fonction)."""
+    return EventsSettings.get_solo().effective_default_max_per_order
 
 
 class Event(BaseModel):
@@ -111,7 +126,7 @@ class TicketType(BaseModel):
     price = models.DecimalField(max_digits=12, decimal_places=2)  # 0 = gratuit
     currency = models.CharField(max_length=3, choices=CURRENCY_CHOICES)
     quota = models.PositiveIntegerField()
-    max_per_order = models.PositiveSmallIntegerField(default=5)
+    max_per_order = models.PositiveSmallIntegerField(default=ticket_type_default_max_per_order)
     sales_start = models.DateTimeField(null=True, blank=True)
     sales_end = models.DateTimeField(null=True, blank=True)
     is_active = models.BooleanField(default=True)

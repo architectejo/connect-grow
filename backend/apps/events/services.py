@@ -376,7 +376,7 @@ def create_ticket_type(user, event_id, data) -> TicketType:
             raise _error("Cet événement ne peut plus être modifié.", 'event_not_editable')
         if event.ticket_types.count() >= get_settings().max_ticket_types:
             raise _error("Nombre maximal de types de billets atteint.", 'ticket_type_limit_reached')
-        data = {'max_per_order': min(5, get_settings().max_tickets_per_order), **data}
+        data = {'max_per_order': get_settings().effective_default_max_per_order, **data}
         _check_ticket_type(data)
         ticket_type = TicketType.objects.create(event=event, **data)
         _audit(user, 'TICKET_TYPE_CREATED', ticket_type, event,

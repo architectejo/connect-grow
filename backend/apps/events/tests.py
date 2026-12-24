@@ -5,6 +5,7 @@ from datetime import timedelta
 from decimal import Decimal
 from unittest import mock
 
+from django.forms.models import model_to_dict
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
@@ -191,6 +192,79 @@ class PublishingTests(EventsBase):
         dispatch_outbox_now()
         self.assertEqual(order.tickets.get().status, Ticket.VALID)
         self.assertEqual(Notification.objects.filter(user=self.fan, title='Événement reporté').count(), 1)
+
+
+class DefaultMaxPerOrderTests(EventsBase):
+    """ECA-17 : plafond de billets par commande d'un nouveau type, réglé dans le back-office (règle 11)."""
+
+    def setUp(self):
+        super().setUp()
+        self.event = self.create_event()
+
+    def configure(self, **values):
+        EventsSettings.objects.update_or_create(pk=EventsSettings.SINGLETON_ID, defaults=values)
+
+    def post_type(self, **extra):
+        client, _ = self.organizer()
+        body = {'name': 'Standard', 'price': '0', 'currency': 'USD', 'quota': 50, **extra}
+        return client.post(reverse('events-ticket-types', args=[self.event.pk]), body, format='json')
+
+    def cap(self, name, **extra):
+        """Plafond d'un type créé par l'API, relu par son nom (deux créations peuvent avoir le même horodatage)."""
+        self.assertEqual(self.post_type(name=name, **extra).status_code, 201)
+        return TicketType.objects.get(event=self.event, name=name).max_per_order
+
+    def test_default_is_five_then_follows_the_setting_without_touching_existing_types(self):
+        first = self.add_type(self.event, price='0')
+        self.assertEqual(first.max_per_order, 5)
+        self.configure(default_max_per_order=3)
+        self.assertEqual(self.cap('Second'), 3)
+        first.refresh_from_db()
+        self.assertEqual(first.max_per_order, 5)
+        self.assertEqual(self.buy(first, quantity=5).status_code, 201)
+
+    def test_default_applies_to_the_purchase_limit(self):
+        self.configure(default_max_per_order=2)
+        kind = self.add_type(self.event, price='0')
+        self.assertEqual(self.buy(kind, quantity=3).status_code, 400)
+        self.assertEqual(self.buy(kind, quantity=2).status_code, 201)
+
+    def test_default_above_the_maximum_is_capped(self):
+        self.configure(default_max_per_order=8, max_tickets_per_order=4)
+        self.assertEqual(self.cap('Plafonné'), 4)
+
+    def test_explicit_value_wins_over_the_default_and_stays_under_the_maximum(self):
+        self.configure(default_max_per_order=2)
+        self.assertEqual(self.cap('Choisi', max_per_order=7), 7)
+        self.assertEqual(self.cap('Limite', max_per_order=10), 10)
+        refused = self.post_type(name='Trop', max_per_order=11)
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn('max_per_order', refused.json())
+        self.assertEqual(TicketType.objects.count(), 2)
+
+    def test_model_default_follows_the_same_rule(self):
+        self.configure(default_max_per_order=8, max_tickets_per_order=6)
+        values = {'event': self.event, 'price': 0, 'currency': 'USD', 'quota': 1}
+        self.assertEqual(TicketType.objects.create(name='A', **values).max_per_order, 6)
+        self.assertEqual(TicketType.objects.create(name='B', max_per_order=9, **values).max_per_order, 9)
+
+    def test_back_office_change_is_validated_and_audited(self):
+        from apps.identity.models import User
+        staff = User.objects.create_superuser(email='admin@example.com', password='x', full_name='Admin')
+        self.client.force_login(staff)
+        row = EventsSettings.get_solo()
+        url = reverse('admin:events_eventssettings_change', args=[row.pk])
+        self.assertContains(self.client.get(url), 'name="default_max_per_order"')
+        for bad in (0, 101):
+            response = self.client.post(url, {**model_to_dict(row), 'default_max_per_order': bad})
+            self.assertEqual(response.status_code, 200)  # formulaire réaffiché avec son erreur
+            self.assertIn('default_max_per_order', response.context['adminform'].form.errors)
+        self.assertEqual(EventsSettings.get_solo().default_max_per_order, 5)
+        response = self.client.post(url, {**model_to_dict(row), 'default_max_per_order': 20})  # > maximum : accepté
+        self.assertEqual(response.status_code, 302)
+        entry = AuditLog.objects.get(action='SETTINGS_CHANGED', actor=staff)
+        self.assertIn('default_max_per_order : 5 -> 20', entry.details)
+        self.assertEqual(self.cap('Plafonné'), 10)
 
 
 class PurchaseTests(EventsBase):

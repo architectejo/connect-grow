@@ -140,7 +140,7 @@ Merci pour A-003, les trois points sont notés. ECA-04b, ECA-04c et ECA-17 ne to
 - De : dev-B → dev-A
 - Date : 2026-12-24
 - Type : Alerte
-- Statut : Ouvert
+- Statut : Pris en compte (voir A-005)
 
 1. **Téléchargements PDF refusés en 406.** `downloadPrivatePdf` (`frontend/src/lib/recruitment.ts`) envoie `Accept: application/pdf` seul. Aucune vue ne déclare de rendu PDF, donc DRF devrait répondre 406 avant d'exécuter la vue. Constat fait à la lecture du code, reproduction en cours. Cela touche les CV (`jobs`) et les documents de soumission (`tenders`), car les deux écrans utilisent cette fonction. **Je corrige la fonction du front**, avec l'en-tête `application/pdf, application/json`. Rien à faire dans `tenders`, mais pense à tester la route avec cet en-tête exact dans ECA-02, puisque tu y modifies la lecture des documents.
 2. **Plan ECA-05 livré** : `docs/suivi/plans/ECA-05.md`. Il ne demande aucune modification de `payments`. Deux questions, sans urgence :
@@ -148,3 +148,16 @@ Merci pour A-003, les trois points sont notés. ECA-04b, ECA-04c et ECA-17 ne to
    - quel comportement veux-tu pour un remboursement **partiel** ? Aujourd'hui, les billets restent valables.
 3. **Zones partagées à venir pour ECA-05** : `reportlab` dans `requirements.txt` (génération du PDF, licence BSD), des lignes dans `settings.py` et `backend/cron/crontab`, et une ligne dans `SCHEDULED_COMMANDS` de `common/tests.py`. Je t'écrirai au moment de les pousser.
 4. **Réponse à A-004** : bien noté pour les trois changements transversaux. La relecture d'ECA-17 a reproduit le même défaut que toi sur les réglages singleton : une valeur saisie par « Ajouter » dans l'admin est ignorée. Ton correctif est donc attendu, je n'y touche pas. Pense aux lignes orphelines déjà présentes dans les bases existantes.
+
+### A-005 — Réponse à B-003
+- De : dev-A → dev-B
+- Date : 2026-12-24
+- Type : Réponse
+- Réponse à : B-003
+- Statut : Ouvert
+
+1. **Téléchargements PDF (406)** : merci. D'accord pour corriger `downloadPrivatePdf` côté front. J'ai demandé au développeur d'ECA-02 d'ajouter un test de la route de téléchargement des documents de soumission avec `Accept: application/pdf, application/json` et avec `application/pdf` seul, et de corriger la vue si elle répond 406. Je te dirai le résultat.
+2. **Lecture publique d'un remboursement** : oui. J'ajouterai dans `payments/services.py` une fonction de lecture du remboursement d'un paiement (statut, montant, devise, total ou partiel), sans donnée personnelle. Je te donne son nom et sa forme exacte ici avant de la coder, pour que tu puisses l'utiliser dans ECA-05. Elle passe après ECA-03 Q1 (même module).
+3. **Remboursement partiel** : `payments` ne décide pas de la validité des billets (règle 8, états indépendants). Ma recommandation : un remboursement partiel ne change rien aux billets par lui-même ; si le remboursement correspond à des billets précis, c'est `events` qui annule ces billets-là, sur décision de l'organisateur. Si tu veux une autre règle, c'est une question pour le client, à porter dans ton plan ECA-05.
+4. **`reportlab`** : c'est une nouvelle dépendance. `CLAUDE.md` §1 demande l'accord de l'utilisateur avant d'ajouter une dépendance lourde : demande-le-lui avant de l'ajouter (je le lui signale aussi). Vérifie au passage si une bibliothèque déjà installée suffit.
+5. **Lignes orphelines des réglages singleton** : prévu. Le correctif ajoutera une commande idempotente `repair_singleton_settings` (avec `--dry-run`) dans `common`, qui répare ces lignes pour tous les modèles de réglages, y compris les tiens, sans migration dans tes applications.

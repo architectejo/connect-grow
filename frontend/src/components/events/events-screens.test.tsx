@@ -11,7 +11,9 @@ import EventOrder from "@/pages/EventOrder";
 import Events from "@/pages/Events";
 import EventsManage from "@/pages/EventsManage";
 import MyTickets from "@/pages/MyTickets";
+import type { ManagedEvent } from "@/api/types";
 import { CheckInScanner } from "./CheckInScanner";
+import { TicketTypesPanel } from "./TicketTypesPanel";
 
 const state = vi.hoisted(() => ({
   auth: true,
@@ -322,6 +324,14 @@ describe("espace organisateur", () => {
     expect(await screen.findByText("Concert Démo")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Créer un événement" })).toHaveAttribute("href", "/events/manage/new");
     expect(screen.getByRole("link", { name: "Contrôler les entrées" })).toHaveAttribute("href", "/events/manage/e1/scan");
+  });
+
+  it("type de billets : le nom est limité à 60 caractères, comme l'API, et le message le dit", async () => {
+    renderAt("/", "/", <TicketTypesPanel event={{ ...detail(), ticket_types: [] } as unknown as ManagedEvent} canEdit />);
+    fireEvent.click(screen.getByRole("button", { name: "Ajouter un type" }));
+    expect(screen.getByLabelText("Nom")).toHaveAttribute("maxlength", "60");
+    fireEvent.click(screen.getByRole("button", { name: "Ajouter" }));
+    expect(await screen.findByText("Indiquez un nom (60 caractères au plus).")).toBeInTheDocument();
   });
 });
 

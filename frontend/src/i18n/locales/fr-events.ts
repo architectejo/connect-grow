@@ -222,7 +222,7 @@ const events = {
     counts: "{{sold}} vendus · {{held}} réservés · {{remaining}} restants sur {{quota}}",
     onSale: "En vente",
     errors: {
-      name: "Indiquez un nom (80 caractères au plus).",
+      name: "Indiquez un nom (60 caractères au plus).",
       price: "Indiquez un prix valide, par exemple 10 ou 12,50.",
       quota: "Indiquez un nombre de places d'au moins 1.",
       maxPerOrder: "Indiquez un nombre entier d'au moins 1.",

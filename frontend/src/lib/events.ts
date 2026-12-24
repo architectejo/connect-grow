@@ -373,10 +373,13 @@ export function normalizePrice(input: string): string | null {
   return PRICE.test(value) ? Number.parseFloat(value).toFixed(2) : null;
 }
 
+/** Longueur maximale du nom d'un type de billets : celle de l'API (`TicketTypeInput.name`). */
+export const TICKET_TYPE_NAME_MAX = 60;
+
 export function validateTicketTypeDraft(draft: TicketTypeDraft): TicketTypeErrors {
   const errors: TicketTypeErrors = {};
   const name = draft.name.trim();
-  if (name.length < 1 || name.length > 80) errors.name = "name";
+  if (name.length < 1 || name.length > TICKET_TYPE_NAME_MAX) errors.name = "name";
   if (normalizePrice(draft.price) === null) errors.price = "price";
   if (!INTEGER.test(draft.quota.trim()) || Number(draft.quota) < 1) errors.quota = "quota";
   if (draft.maxPerOrder.trim() && (!INTEGER.test(draft.maxPerOrder.trim()) || Number(draft.maxPerOrder) < 1)) errors.maxPerOrder = "maxPerOrder";

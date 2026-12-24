@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { useCreateTicketType, useUpdateTicketType } from "@/hooks/use-events";
 import { useOnlineStatus } from "@/hooks/use-online-status";
-import { describeEventError, ticketTypePayload, validateTicketTypeDraft, type TicketTypeDraft } from "@/lib/events";
+import { describeEventError, TICKET_TYPE_NAME_MAX, ticketTypePayload, validateTicketTypeDraft, type TicketTypeDraft } from "@/lib/events";
 import { formatPrice } from "@/lib/format";
 
 const CURRENCIES: Currency[] = ["USD", "CDF"];
@@ -66,7 +66,7 @@ function TicketTypeForm({ initial, priceLocked, isPending, error, idPrefix, subm
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
           <Label htmlFor={`${idPrefix}-name`}>{t("events.types.name")}</Label>
-          <Input id={`${idPrefix}-name`} value={draft.name} maxLength={80} disabled={isPending} {...aria("name")} onChange={(e) => set("name", e.target.value)} className="h-11" />
+          <Input id={`${idPrefix}-name`} value={draft.name} maxLength={TICKET_TYPE_NAME_MAX} disabled={isPending} {...aria("name")} onChange={(e) => set("name", e.target.value)} className="h-11" />
           {err("name")}
         </div>
         <div className="space-y-1.5">

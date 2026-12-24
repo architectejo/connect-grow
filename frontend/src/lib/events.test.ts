@@ -126,6 +126,11 @@ describe("types de billets (organisateur)", () => {
     expect(validateTicketTypeDraft(ok)).toEqual({});
     expect(Object.keys(validateTicketTypeDraft({ ...ok, name: "", price: "x", quota: "0", maxPerOrder: "-1" })).sort()).toEqual(["maxPerOrder", "name", "price", "quota"]);
   });
+  it("limite le nom d'un type de billets à 60 caractères, comme l'API", () => {
+    const named = (name: string) => validateTicketTypeDraft({ name, description: "", price: "0", currency: "USD", quota: "10", maxPerOrder: "" });
+    expect(named(` ${"a".repeat(60)} `)).toEqual({});
+    expect(named("a".repeat(61))).toEqual({ name: "name" });
+  });
 });
 
 describe("achat de billets", () => {

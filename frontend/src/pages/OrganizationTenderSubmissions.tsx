@@ -17,7 +17,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAwardTender, useOrgSubmissions, useOrgTender } from "@/hooks/use-tenders";
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { usePrivateDownload } from "@/hooks/use-private-download";
-import { TENDER_TONE, formatDeadline, recruitmentErrorMessage, sealedInfo } from "@/lib/recruitment";
+import { TENDER_TONE, downloadErrorMessage, formatDeadline, recruitmentErrorMessage, sealedInfo } from "@/lib/recruitment";
 import { isUnreadable, submissionDownloadErrorMessage, submissionPrice } from "@/lib/tender-submissions";
 
 function SubmissionRow({ submission, tender, online, onAward }: { submission: OpenedSubmission; tender: ManagedTender; online: boolean; onAward: (s: OpenedSubmission) => void }) {
@@ -25,6 +25,7 @@ function SubmissionRow({ submission, tender, online, onAward }: { submission: Op
   const download = usePrivateDownload();
   const [error, setError] = useState<string>();
   const hintId = useId();
+  const awardBlockedId = useId();
   // Contenu illisible (ECA-02) : montant, note et document indisponibles ; le reste de la ligne est inchangé
   const unreadable = isUnreadable(submission);
   // Ni classement ni note : l'ordre est celui du dépôt
@@ -64,6 +65,12 @@ function SubmissionRow({ submission, tender, online, onAward }: { submission: Op
         )}
       </dl>
       {unreadable && <UnreadableHint id={hintId} />}
+      {/* Émetteur seulement : une soumission illisible ne peut pas être attribuée (montant et document inconnus) */}
+      {unreadable && canAward && (
+        <p id={awardBlockedId} className="text-sm text-muted-foreground">
+          {t("tenders.unreadable.awardBlocked")}
+        </p>
+      )}
       {error && (
         <p role="alert" className="text-sm font-medium text-destructive">
           {error}
@@ -80,7 +87,7 @@ function SubmissionRow({ submission, tender, online, onAward }: { submission: Op
             setError(undefined);
             download.mutate(
               { url: submission.document_url, filename: `${submission.receipt_reference}.pdf` },
-              { onError: (err) => void submissionDownloadErrorMessage(t, err).then(setError) },
+              { onError: (err) => void submissionDownloadErrorMessage(t, err).then(setError, () => setError(downloadErrorMessage(t, err))) },
             );
           }}
         >
@@ -88,7 +95,13 @@ function SubmissionRow({ submission, tender, online, onAward }: { submission: Op
           {t("tenders.receipt.download")}
         </Button>
         {canAward && (
-          <Button type="button" size="sm" disabled={!online} onClick={() => onAward(submission)}>
+          <Button
+            type="button"
+            size="sm"
+            disabled={!online || unreadable}
+            aria-describedby={unreadable ? `${hintId} ${awardBlockedId}` : undefined}
+            onClick={() => onAward(submission)}
+          >
             <Trophy aria-hidden /> {t("tenders.org.award")}
           </Button>
         )}

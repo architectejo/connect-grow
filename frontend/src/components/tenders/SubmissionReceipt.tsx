@@ -5,7 +5,7 @@ import type { TenderSubmission } from "@/api/types";
 import { UnreadableHint } from "@/components/tenders/UnreadableHint";
 import { Button } from "@/components/ui/button";
 import { usePrivateDownload } from "@/hooks/use-private-download";
-import { formatDeadline } from "@/lib/recruitment";
+import { downloadErrorMessage, formatDeadline } from "@/lib/recruitment";
 import { isUnreadable, submissionDownloadErrorMessage, submissionPrice } from "@/lib/tender-submissions";
 
 interface SubmissionReceiptProps {
@@ -77,7 +77,7 @@ export function SubmissionReceipt({ submission, online, actions, headingLevel = 
             setError(undefined);
             download.mutate(
               { url: submission.document_url, filename: `${submission.receipt_reference}.pdf` },
-              { onError: (err) => void submissionDownloadErrorMessage(t, err).then(setError) },
+              { onError: (err) => void submissionDownloadErrorMessage(t, err).then(setError, () => setError(downloadErrorMessage(t, err))) },
             );
           }}
         >

@@ -65,14 +65,16 @@ const unreadable: OpenedSubmission = {
   unreadable: true,
 };
 
+let currentTender: ManagedTender;
 let submissions: OpenedSubmission[];
 let documentError: unknown;
 
 beforeEach(() => {
+  currentTender = tender;
   submissions = [readable, unreadable];
   documentError = { response: { status: 404, data: new Blob() } };
   vi.spyOn(apiClient, "get").mockImplementation(async (url: string) => {
-    if (url === "tenders/organizations/o1/tenders/t1/") return { data: tender };
+    if (url === "tenders/organizations/o1/tenders/t1/") return { data: currentTender };
     if (url === "tenders/organizations/o1/tenders/t1/submissions/") return { data: { count: submissions.length, next: null, previous: null, results: submissions } };
     if (url.startsWith("tenders/submissions/")) throw documentError;
     throw new Error(`URL inattendue : ${url}`);
@@ -105,8 +107,14 @@ describe("Soumissions reçues par l'émetteur : contenu illisible (ECA-02)", () 
     expect(row.getByText(shownPrice("4500.00", "USD"))).toBeInTheDocument();
     expect(row.getByText("Livraison en deux lots.")).toBeInTheDocument();
     expect(row.queryByText(fr.tenders.unreadable.title)).not.toBeInTheDocument();
-    expect(row.getByRole("button", { name: fr.tenders.receipt.download })).toBeEnabled();
-    expect(row.getByRole("button", { name: fr.tenders.org.award })).toBeEnabled();
+    const download = row.getByRole("button", { name: fr.tenders.receipt.download });
+    const award = row.getByRole("button", { name: fr.tenders.org.award });
+    expect(download).toBeEnabled();
+    expect(award).toBeEnabled();
+    // Aucune description d'illisibilité sur une ligne lisible
+    expect(download).not.toHaveAttribute("aria-describedby");
+    expect(award).not.toHaveAttribute("aria-describedby");
+    expect(row.queryByText(fr.tenders.unreadable.awardBlocked)).not.toBeInTheDocument();
   });
 
   it("ligne illisible : « Contenu illisible » et l'aide à la place du montant et de la note, sans NaN ni undefined", async () => {
@@ -123,8 +131,24 @@ describe("Soumissions reçues par l'émetteur : contenu illisible (ECA-02)", () 
     const download = row.getByRole("button", { name: fr.tenders.receipt.download });
     expect(download).toBeDisabled();
     expect(download).toHaveAccessibleDescription(fr.tenders.unreadable.hint);
+    // Attribution impossible : bouton désactivé, décrit par l'aide puis par la phrase propre à l'émetteur
+    expect(row.getByText(fr.tenders.unreadable.awardBlocked)).toBeInTheDocument();
+    const award = row.getByRole("button", { name: fr.tenders.org.award });
+    expect(award).toBeDisabled();
+    expect(award).toHaveAccessibleDescription(`${fr.tenders.unreadable.hint} ${fr.tenders.unreadable.awardBlocked}`);
+    fireEvent.click(award);
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
     // La page ne plante pas : les deux lignes sont là, dans l'ordre de dépôt
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
+  });
+
+  it("appel déjà attribué : ni bouton « Attribuer » ni phrase d'attribution impossible sur la ligne illisible", async () => {
+    currentTender = { ...tender, status: "AWARDED" };
+    renderPage();
+    const row = within(await rowOf("Papeterie Kin"));
+    expect(row.getByText(fr.tenders.unreadable.hint)).toBeInTheDocument();
+    expect(row.queryByRole("button", { name: fr.tenders.org.award })).not.toBeInTheDocument();
+    expect(row.queryByText(fr.tenders.unreadable.awardBlocked)).not.toBeInTheDocument();
   });
 
   it("téléchargement en 503 submission_unreadable : message dédié sur la ligne", async () => {

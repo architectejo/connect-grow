@@ -4,6 +4,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
+import fr from "@/i18n/locales/fr";
 import apiClient from "@/api/client";
 import type { TenderDetail } from "@/api/types";
 import { BidderSection } from "./BidderSection";
@@ -78,6 +79,7 @@ describe("BidderSection", () => {
     expect(await screen.findByText("SOU-3F9A1C2B7D")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Remplacer ma soumission" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retirer ma soumission" })).toBeInTheDocument();
+    expect(screen.queryByText(fr.tenders.unreadable.replaceBeforeClose)).not.toBeInTheDocument();
   });
 
   it("soumission illisible (ECA-02) : « Contenu illisible » sur l'accusé, puis montant et note à ressaisir au remplacement", async () => {
@@ -87,6 +89,8 @@ describe("BidderSection", () => {
     expect(await screen.findByText("SOU-3F9A1C2B7D")).toBeInTheDocument();
     expect(screen.getByText("Contenu illisible")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Télécharger le document" })).toBeDisabled();
+    // Appel encore ouvert : invitation à remplacer la soumission avant la clôture
+    expect(screen.getByText(fr.tenders.unreadable.replaceBeforeClose)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Remplacer ma soumission" }));
     expect(screen.getByText(/saisissez de nouveau le montant et la note/)).toBeInTheDocument();
     expect(screen.getByLabelText("Montant proposé")).toHaveValue("");
@@ -100,6 +104,14 @@ describe("BidderSection", () => {
     expect(await screen.findByText("SOU-3F9A1C2B7D")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Remplacer ma soumission" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retirer ma soumission" })).not.toBeInTheDocument();
+  });
+
+  it("soumission illisible après la clôture : pas d'invitation à la remplacer", async () => {
+    state.active = { type: "ORGANIZATION", id: "o2", name: "Mon organisation" };
+    vi.spyOn(apiClient, "get").mockResolvedValue({ data: { ...receipt, amount: null, currency: null, note: null, unreadable: true } });
+    render(<BidderSection tender={{ ...tender, status: "CLOSED", is_open: false }} />, { wrapper });
+    expect(await screen.findByText("Contenu illisible")).toBeInTheDocument();
+    expect(screen.queryByText(fr.tenders.unreadable.replaceBeforeClose)).not.toBeInTheDocument();
   });
 
   it("appel hors plateforme : les instructions, aucun formulaire", () => {

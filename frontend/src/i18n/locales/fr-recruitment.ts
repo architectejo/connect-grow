@@ -275,9 +275,14 @@ export const tenders = {
   // ECA-02 : soumission dont le contenu chiffré ne peut pas être lu. Jamais de cause technique (clé, données altérées…).
   unreadable: {
     title: "Contenu illisible",
-    hint: "Cette soumission ne peut pas être lue pour le moment : le montant, la note et le document sont indisponibles. L'équipe Connecte+ a été prévenue.",
-    downloadError: "Ce document ne peut pas être lu pour le moment. L'équipe Connecte+ a été prévenue.",
+    // Aucune alerte n'est envoyée à l'équipe par le serveur (trace d'audit seulement) : ne rien promettre de tel
+    hint: "Cette soumission ne peut pas être lue pour le moment : le montant, la note et le document sont indisponibles. Si le problème persiste, contactez le support de Connecte+ en indiquant la référence de la soumission.",
+    downloadError: "Ce document ne peut pas être lu pour le moment. Si le problème persiste, contactez le support de Connecte+ en indiquant la référence de la soumission.",
     replaceHint: "Le contenu de votre soumission actuelle ne peut pas être lu : saisissez de nouveau le montant et la note.",
+    // Émetteur seulement, sous l'aide : le bouton « Attribuer » est désactivé sur une ligne illisible
+    awardBlocked: "Elle ne peut pas être attribuée tant qu'elle est illisible.",
+    // Soumissionnaire, appel encore ouvert : sous l'accusé de réception
+    replaceBeforeClose: "Remplacez-la avant la clôture pour que l'organisation puisse la lire.",
   },
   mine: {
     title: "Mes soumissions",

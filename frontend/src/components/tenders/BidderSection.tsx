@@ -17,6 +17,7 @@ import { useOnlineStatus } from "@/hooks/use-online-status";
 import { useMySubmission, useWithdrawBid } from "@/hooks/use-tenders";
 import { loginPath } from "@/lib/auth-paths";
 import { recruitmentErrorMessage } from "@/lib/recruitment";
+import { isUnreadable } from "@/lib/tender-submissions";
 
 /**
  * Dépôt d'une soumission au nom du PROFIL ACTIF (en-tête X-Context ajouté par le client d'API) : organisation ou
@@ -107,6 +108,8 @@ export function BidderSection({ tender }: { tender: TenderDetail }) {
             )
           }
         />
+        {/* Soumission illisible (ECA-02) encore remplaçable : l'organisation ne pourra pas la lire telle quelle */}
+        {open && isUnreadable(submission) && <p className="text-sm font-medium">{t("tenders.unreadable.replaceBeforeClose")}</p>}
         {error && (
           <p role="alert" className="text-sm font-medium text-destructive">
             {error}

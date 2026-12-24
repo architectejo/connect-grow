@@ -18,7 +18,7 @@ l'émetteur se fait en mémoire après ouverture.
 
 ## 2. Algorithme et bibliothèque
 
-- `cryptography` (déjà importée par `apps/social/crypto.py`, v50.0.2 installée, **absente de `requirements.txt`**).
+- `cryptography` (déjà importée par `apps/social/crypto.py`, v46.0.5 installée, **absente de `requirements.txt`**).
   Aucune nouvelle dépendance ; demande d'accord pour la déclarer et l'épingler dans `requirements.txt`.
 - **AES-256-GCM** (`AESGCM`), nonce de 12 octets aléatoire par chiffrement, **chiffrement par enveloppe** :
   - une DEK de 32 octets aléatoire par soumission (régénérée à chaque remplacement du dépôt) ;

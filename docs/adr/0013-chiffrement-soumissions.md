@@ -1,6 +1,6 @@
 # ADR 0013 — Chiffrement au repos des soumissions d'appels d'offres
 
-Statut : proposé (en attente d'accord, voir « Points à valider »)
+Statut : accepté le 23/12/2026 (accord de l'utilisateur ; corrections de relecture et d'audit en cours d'intégration)
 Date : 2026-12-23
 Story : ECA-02 — CDC v1.2 §3.13 et §4.2 ; règles CLAUDE.md §4 : 10 et 12.
 
@@ -12,7 +12,7 @@ base, et le PDF (`document`, stockage privé `PRIVATE_DOCUMENTS_ROOT/bids/`) est
 sauvegarde, un accès en lecture à la base ou au disque révèle donc les offres avant l'ouverture, ce qui annule
 l'intérêt d'un pli scellé (équité de la mise en concurrence).
 
-État de la bibliothèque : `cryptography` 50.0.2 est déjà importée par `apps/social/crypto.py` (Fernet), mais elle n'est
+État de la bibliothèque : `cryptography` 46.0.5 est déjà importée par `apps/social/crypto.py` (Fernet), mais elle n'est
 **pas déclarée dans `backend/requirements.txt`** : elle n'arrive qu'en dépendance transitive (pyHanko). C'est une dette à
 corriger quelle que soit la décision.
 

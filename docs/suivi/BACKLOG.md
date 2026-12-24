@@ -3,6 +3,8 @@
 Tenu par le chef de projet (Claude Code). Statuts : `À faire`, `En cours`, `En relecture`, `En test`, `Fait`, `Bloqué`.
 Référence : CDC v1.2 (`docs/CDC_Connecte+_v1.2.md`). État initial au 06/10/2026.
 
+**Répartition à deux développeurs (dev-A et dev-B) depuis le 24/12/2026 : voir `docs/suivi/REPARTITION.md` (propriété des modules, tâches de chacun, règles anti-conflit).**
+
 ## Lot 0 — Mise en conformité de l'existant (à faire en premier)
 
 Le code existant a été écrit sur la base du CDC v1.0. Ces tâches l'alignent sur la v1.2 avant d'ajouter de nouvelles fonctions. Ordre conseillé : L0-01 → L0-02 → L0-03 → L0-04 → L0-05, puis le reste.

@@ -272,6 +272,13 @@ export const tenders = {
     awarded: "Cette soumission a été retenue.",
     download: "Télécharger le document",
   },
+  // ECA-02 : soumission dont le contenu chiffré ne peut pas être lu. Jamais de cause technique (clé, données altérées…).
+  unreadable: {
+    title: "Contenu illisible",
+    hint: "Cette soumission ne peut pas être lue pour le moment : le montant, la note et le document sont indisponibles. L'équipe Connecte+ a été prévenue.",
+    downloadError: "Ce document ne peut pas être lu pour le moment. L'équipe Connecte+ a été prévenue.",
+    replaceHint: "Le contenu de votre soumission actuelle ne peut pas être lu : saisissez de nouveau le montant et la note.",
+  },
   mine: {
     title: "Mes soumissions",
     description: "Les soumissions déposées avec le profil « {{name}} ».",

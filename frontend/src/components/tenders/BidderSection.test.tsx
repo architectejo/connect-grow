@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
@@ -78,6 +78,19 @@ describe("BidderSection", () => {
     expect(await screen.findByText("SOU-3F9A1C2B7D")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Remplacer ma soumission" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retirer ma soumission" })).toBeInTheDocument();
+  });
+
+  it("soumission illisible (ECA-02) : « Contenu illisible » sur l'accusé, puis montant et note à ressaisir au remplacement", async () => {
+    state.active = { type: "ORGANIZATION", id: "o2", name: "Mon organisation" };
+    vi.spyOn(apiClient, "get").mockResolvedValue({ data: { ...receipt, amount: null, currency: null, note: null, unreadable: true } });
+    render(<BidderSection tender={tender} />, { wrapper });
+    expect(await screen.findByText("SOU-3F9A1C2B7D")).toBeInTheDocument();
+    expect(screen.getByText("Contenu illisible")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Télécharger le document" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Remplacer ma soumission" }));
+    expect(screen.getByText(/saisissez de nouveau le montant et la note/)).toBeInTheDocument();
+    expect(screen.getByLabelText("Montant proposé")).toHaveValue("");
+    expect(screen.getByLabelText("Note (facultative)")).toHaveValue("");
   });
 
   it("après la clôture : plus de remplacement ni de retrait", async () => {

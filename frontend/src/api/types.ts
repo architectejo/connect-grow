@@ -1516,13 +1516,16 @@ export interface TenderSubmission {
   id: Uuid;
   receipt_reference: string;
   tender: { id: Uuid; reference: string; title: string; organization: RecruitmentOrganization; closes_at: string; status: TenderStatus };
-  amount: string;
-  currency: Currency;
-  note: string;
+  /** `null` si la soumission est illisible (`unreadable`). */
+  amount: string | null;
+  currency: Currency | null;
+  note: string | null;
   submitted_at: string;
   document_sha256: string;
   document_url: string;
   is_awarded: boolean;
+  /** ECA-02 : contenu chiffré illisible ; `amount`, `currency` et `note` valent alors `null`. La cause n'est jamais donnée. */
+  unreadable: boolean;
 }
 export interface TenderSubmissionBody {
   amount: string;
@@ -1535,13 +1538,16 @@ export interface OpenedSubmission {
   id: Uuid;
   receipt_reference: string;
   bidder: { context_type: ContextType; context_id: Uuid; name: string };
-  amount: string;
-  currency: Currency;
-  note: string;
+  /** `null` si la soumission est illisible (`unreadable`). */
+  amount: string | null;
+  currency: Currency | null;
+  note: string | null;
   submitted_at: string;
   document_sha256: string;
   document_url: string;
   is_awarded: boolean;
+  /** ECA-02 : contenu chiffré illisible ; `amount`, `currency` et `note` valent alors `null`. La cause n'est jamais donnée. */
+  unreadable: boolean;
 }
 
 // --- Statistiques de visibilité (DEMO-G, docs/specs/DEMO-G-contrat-api.md) ---

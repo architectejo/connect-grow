@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Download, Loader2, Lock, Trophy } from "lucide-react";
@@ -7,6 +7,7 @@ import type { ManagedTender, OpenedSubmission, OrganizationInternal } from "@/ap
 import { AccessDenied, EmptyState, ErrorState, PageHeader } from "@/components/common";
 import { OrganizationPage } from "@/components/organizations/OrganizationPage";
 import { Pill } from "@/components/recruitment/Pill";
+import { UnreadableHint } from "@/components/tenders/UnreadableHint";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
@@ -16,13 +17,16 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAwardTender, useOrgSubmissions, useOrgTender } from "@/hooks/use-tenders";
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { usePrivateDownload } from "@/hooks/use-private-download";
-import { formatPrice } from "@/lib/format";
-import { TENDER_TONE, downloadErrorMessage, formatDeadline, recruitmentErrorMessage, sealedInfo } from "@/lib/recruitment";
+import { TENDER_TONE, formatDeadline, recruitmentErrorMessage, sealedInfo } from "@/lib/recruitment";
+import { isUnreadable, submissionDownloadErrorMessage, submissionPrice } from "@/lib/tender-submissions";
 
 function SubmissionRow({ submission, tender, online, onAward }: { submission: OpenedSubmission; tender: ManagedTender; online: boolean; onAward: (s: OpenedSubmission) => void }) {
   const { t } = useTranslation();
   const download = usePrivateDownload();
   const [error, setError] = useState<string>();
+  const hintId = useId();
+  // Contenu illisible (ECA-02) : montant, note et document indisponibles ; le reste de la ligne est inchangé
+  const unreadable = isUnreadable(submission);
   // Ni classement ni note : l'ordre est celui du dépôt
   const canAward = tender.status === "CLOSED";
   return (
@@ -42,7 +46,7 @@ function SubmissionRow({ submission, tender, online, onAward }: { submission: Op
         </div>
         <div>
           <dt className="text-muted-foreground">{t("tenders.receipt.amount")}</dt>
-          <dd className="font-semibold">{formatPrice(submission.amount, submission.currency)}</dd>
+          <dd className="font-semibold">{unreadable ? t("tenders.unreadable.title") : submissionPrice(submission)}</dd>
         </div>
         <div>
           <dt className="text-muted-foreground">{t("tenders.receipt.submittedAt")}</dt>
@@ -52,13 +56,14 @@ function SubmissionRow({ submission, tender, online, onAward }: { submission: Op
           <dt className="text-muted-foreground">{t("tenders.receipt.fingerprint")}</dt>
           <dd className="break-all font-mono text-xs">{submission.document_sha256}</dd>
         </div>
-        {submission.note && (
+        {!unreadable && submission.note && (
           <div className="sm:col-span-2">
             <dt className="text-muted-foreground">{t("tenders.receipt.note")}</dt>
             <dd className="whitespace-pre-line">{submission.note}</dd>
           </div>
         )}
       </dl>
+      {unreadable && <UnreadableHint id={hintId} />}
       {error && (
         <p role="alert" className="text-sm font-medium text-destructive">
           {error}
@@ -69,10 +74,14 @@ function SubmissionRow({ submission, tender, online, onAward }: { submission: Op
           type="button"
           variant="outline"
           size="sm"
-          disabled={!online || download.isPending}
+          disabled={!online || download.isPending || unreadable}
+          aria-describedby={unreadable ? hintId : undefined}
           onClick={() => {
             setError(undefined);
-            download.mutate({ url: submission.document_url, filename: `${submission.receipt_reference}.pdf` }, { onError: (err) => setError(downloadErrorMessage(t, err)) });
+            download.mutate(
+              { url: submission.document_url, filename: `${submission.receipt_reference}.pdf` },
+              { onError: (err) => void submissionDownloadErrorMessage(t, err).then(setError) },
+            );
           }}
         >
           {download.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Download aria-hidden />}

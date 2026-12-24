@@ -12,6 +12,7 @@ import { PdfField } from "@/components/recruitment/PdfField";
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { useSubmitBid } from "@/hooks/use-tenders";
 import { fieldErrors, recruitmentErrorMessage, validateBid, type BidDraft } from "@/lib/recruitment";
+import { isUnreadable } from "@/lib/tender-submissions";
 
 interface BidFormProps {
   tender: TenderDetail;
@@ -70,6 +71,8 @@ export function BidForm({ tender, bidderName, existing, onDone }: BidFormProps) 
         </h2>
         <p className="text-sm text-muted-foreground">{t("tenders.bid.asBidder", { name: bidderName })}</p>
         {existing && <p className="text-sm text-muted-foreground">{t("tenders.bid.replaceHint")}</p>}
+        {/* Soumission actuelle illisible (ECA-02) : montant et note ne peuvent pas être repris, ils sont à ressaisir */}
+        {existing && isUnreadable(existing) && <p className="text-sm font-medium">{t("tenders.unreadable.replaceHint")}</p>}
       </div>
 
       <div className="grid gap-5 sm:grid-cols-[1fr_8rem]">

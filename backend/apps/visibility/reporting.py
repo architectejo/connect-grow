@@ -207,7 +207,9 @@ def csv_export_allowed(context_type, context_id) -> bool:
     minimum = services.get_visibility_settings().csv_export_min_level
     if not minimum:
         return True
-    limit = plans_services.get_effective_limits(context_type, context_id).get(plans_services.CAP_ANALYTICS)
+    limit = plans_services.get_effective_limits(
+        context_type, context_id, codes={plans_services.CAP_ANALYTICS}, with_usage=False,
+    ).get(plans_services.CAP_ANALYTICS)
     level = limit['level'] if limit else None
     order = plans_services.LEVEL_ORDER
     return level in order and order.index(level) >= order.index(minimum)

@@ -25,11 +25,15 @@ Ne comptent pas : offres en pause, vendues, expirées, masquées par la modérat
 ## 3. Passerelle neutre (`apps/platform_core/quotas.py`)
 
 ```
-register_limit_resolver(fn)           # fn(holder_type, holder_id, capability) -> Limit | None
+register_limit_resolver(fn, *, upgrade=None)  # fn(holder_type, holder_id, capability) -> Limit | None
+                                              # upgrade(holder_type, holder_id, capability, limit) -> bool, au refus seulement
 Limit(limit: int | None, unlimited: bool, provisional: bool)
 ensure_room(holder_type, holder_id, capability, *, used: int, adding: int = 1) -> None
+has_room(holder_type, holder_id, capability, *, used: int, adding: int = 1) -> bool   # même calcul, sans lever
 class EntitlementDenied(CodedAPIException)   # 403, code DENY_ENTITLEMENT, extra={'entitlement': {...}}
 ```
+
+Précisions issues de la relecture de Q1 (le contrat de référence est la docstring de `platform_core/quotas.py`) : un seul résolveur (le remplacer lève `RuntimeError`) ; `used` et `adding` doivent être des entiers ; `has_room` sert au refus neutre de l'invité (`team_full`, Q3) ; `CAP-PROMO-CREDIT` ne passe pas par la passerelle (le résolveur renvoie `None`, Q4 lève `EntitlementDenied` lui-même) ; une opération qui passe coûte 3 requêtes (interrupteur, droits, lignes de limite), `upgrade_available` n'étant calculé qu'au refus.
 
 - `payments.apps.PaymentsConfig.ready()` enregistre un résolveur qui appelle `plans_services.get_effective_limits` (une seule capacité, sans requête d'usage).
 - `ensure_room` : si `EntitlementsSettings.enforce_quotas` est faux, pas de résolveur, capacité sans ligne, ou `unlimited` : retour. Sinon, si `used + adding > limit` : lève `EntitlementDenied`. Si `adding == 0` : retour immédiat.
@@ -54,7 +58,7 @@ Structure de chaque point : `atomic()` > `lock_row(SellerQuotaLock)` en premièr
 | `lift_moderation_hiding` | **exempt** (ADR 0012 D5) ; peut produire `used > limit` | — |
 | `update_offer` | jamais : vérifier par test que `status` / `is_active` ne sont pas modifiables par PATCH (sinon contournement) | — |
 
-Comportement à la limite : 403, `DENY_ENTITLEMENT`, aucune écriture, aucune offre créée ; la transaction est annulée. Message : « Votre formule inclut {limit} offres actives et vous en avez déjà {used}. »
+Comportement à la limite : 403, `DENY_ENTITLEMENT`, aucune écriture, aucune offre créée ; la transaction est annulée. Le `detail` de l'API reste générique et sans chiffres (« La limite incluse dans votre formule est atteinte pour cette action. », ADR 0012 D7) ; c'est le front qui affiche « Votre formule inclut {limit} offres actives et vous en avez déjà {used}. » à partir du bloc `entitlement`.
 Décroissements non bloqués : `pause_offer`, `mark_offer_sold`, `move_to_trash`, `delete_offer`, expiration cron, masquage par modération. Le vendeur libère une place en pausant ou en archivant : aucun `release` à écrire.
 
 ### 4.2 Membres d'équipe (`identity/organizations.py` et `invitations.py`, tâche Q3)
@@ -141,12 +145,12 @@ Aucune route nouvelle. Routes modifiées :
 
 **Erreur de quota (toutes routes concernées)** : HTTP 403
 ```json
-{"detail": "Votre formule inclut 10 offres actives et vous en avez déjà 10.",
+{"detail": "La limite incluse dans votre formule est atteinte pour cette action.",
  "code": "DENY_ENTITLEMENT",
  "entitlement": {"capability": "CAP-PUB-LISTING", "reason": "limit_reached",
                  "limit": 10, "used": 10, "upgrade_available": true}}
 ```
-`reason` : `limit_reached` (seule valeur en V1 ; `not_granted` et `not_applicable` réservées). `limit` est `null` si illimité (jamais d'erreur dans ce cas). `capability` ∈ `CAP-PUB-LISTING`, `CAP-TEAM-MEMBER`, `CAP-PROMO-CREDIT`. Le texte `detail` est en français ; le front fabrique le sien depuis les données. Le corps ne contient jamais de prix, de nom de plan ni de donnée personnelle.
+`reason` : `limit_reached` (seule valeur en V1 ; `not_granted` et `not_applicable` réservées). `limit` est `null` si illimité (jamais d'erreur dans ce cas). `capability` ∈ `CAP-PUB-LISTING`, `CAP-TEAM-MEMBER`, `CAP-PROMO-CREDIT`. Le texte `detail` est en français, **générique et sans chiffres** (décision de relecture de Q1, ADR 0012 D7) : le front fabrique son propre message depuis `capability`, `limit` et `used`. Le corps ne contient jamais de prix, de nom de plan ni de donnée personnelle.
 
 **Routes qui peuvent renvoyer `DENY_ENTITLEMENT`** (aucun changement de requête) :
 | Méthode et URL | Opération |
@@ -174,9 +178,9 @@ Aucune route nouvelle. Routes modifiées :
 | `remaining` | entier ou null | `max(limit - used, 0)` |
 | `over_limit` | booléen | déjà présent ; `used > limit` |
 | `ui_state` | `FREE` \| `INCLUDED` \| `LIMIT_REACHED` | déjà présent |
-| `upgrade_available` | booléen | déjà présent ; devient exact (plan vendable plus généreux) |
-| `resets_at` | date-heure ou null | échéance du droit qui porte la limite (crédits) ; sans prix ni produit, donc visible aussi sans `billing.view` |
-| `enforced` | booléen | faux si `enforce_quotas` est désactivé (le front n'affiche alors ni blocage ni jauge d'alerte) |
+| `upgrade_available` | booléen | déjà présent ; devient exact (plan vendable plus généreux ; catalogue mis en cache 60 s) |
+| `resets_at` | date-heure ou null | échéance du droit qui porte la limite (crédits) ; **`null` dans la vue limitée** (`scope = limited`, sans `billing.view`) : l'échéance d'un droit est une donnée de facturation (décision du chef de projet, relecture de Q1) |
+| `enforced` | booléen | vrai seulement pour une capacité de type compte (`COUNT`) ; faux si `enforce_quotas` est désactivé (le front n'affiche alors ni blocage ni jauge d'alerte) |
 
 Les champs `limit`, `unlimited`, `provisional`, `scope` restent inchangés (pas de rupture).
 

@@ -4,6 +4,7 @@ Règle 2 : un plan ouvre des CAPACITÉS mesurables (quotas, niveau d'analytics),
 vérification (règle 3). Règle 11 : produits, prix, quotas et durées sont des lignes de base, jamais du code.
 Pas de type de limite « montant » (aucun crédit en monnaie : pas de portefeuille).
 """
+from django.core.exceptions import ValidationError
 from django.db import models
 
 from apps.common.models import BaseModel, SingletonSettingsModel
@@ -68,6 +69,16 @@ class ProductVersionCapability(BaseModel):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['version', 'capability'], name='uniq_version_capability')]
+
+    def clean(self):
+        """Une ligne de type compte porte une limite ou « illimité » : sans l'une ni l'autre, le quota s'ouvrirait
+        sans bruit (échec ouvert de la passerelle, ADR 0012 D1)."""
+        super().clean()
+        if (self.capability_id and self.capability.limit_type == Capability.LIMIT_COUNT
+                and not self.unlimited and self.limit_int is None):
+            raise ValidationError({
+                'limit_int': "Indiquez une limite ou cochez « illimité » : une capacité de type compte en exige une.",
+            })
 
 
 class ProductPrice(BaseModel):

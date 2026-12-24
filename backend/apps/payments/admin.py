@@ -1,6 +1,7 @@
 """Back-office : réglages, catalogue (plans, formules de promotion) et lecture seule des écritures financières."""
 from django.contrib import admin
 
+from apps.common.admin_mixins import SingletonSettingsAdminMixin
 from apps.moderation.services import record_audit, record_settings_change
 
 from . import models
@@ -60,24 +61,19 @@ class ReadOnlyAdmin(admin.ModelAdmin):
 
 
 @admin.register(models.PaymentsSettings)
-class PaymentsSettingsAdmin(AuditedAdmin):
-    def has_add_permission(self, request):
-        return not models.PaymentsSettings.objects.exists()
-
-    def has_delete_permission(self, request, obj=None):
-        return False
+class PaymentsSettingsAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
+    """Réglages à ligne unique (mixin commun) : ajout seulement si la ligne manque, jamais de suppression, création
+    journalisée avec ses valeurs initiales, chaque modification avec l'ancienne et la nouvelle valeur (règle 12)."""
 
 
 @admin.register(models.PromotionsSettings)
 class PromotionsSettingsAdmin(PaymentsSettingsAdmin):
-    def has_add_permission(self, request):
-        return not models.PromotionsSettings.objects.exists()
+    pass
 
 
 @admin.register(models.EntitlementsSettings)
 class EntitlementsSettingsAdmin(PaymentsSettingsAdmin):
-    def has_add_permission(self, request):
-        return not models.EntitlementsSettings.objects.exists()
+    """Interrupteur `enforce_quotas` : sa bascule est journalisée (`SETTINGS_CHANGED`, ECA-03 §7)."""
 
 
 @admin.register(models.PurposeSwitch)

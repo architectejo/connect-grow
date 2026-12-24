@@ -37,6 +37,19 @@ python manage.py seed_event_categories    # catégories d'événements
 
 `seed_catalog` lit `apps/catalog/seed/initial_catalog.json` (ou un autre fichier via `--file`). Il est idempotent : il crée ce qui manque et ne modifie jamais l'existant. Les valeurs se gèrent ensuite dans le back-office ; ne pas l'ajouter au démarrage du conteneur, il recréerait les entrées supprimées par l'administration. Mêmes règles pour `seed_event_categories` (`apps/events/seed/initial_categories.json`), à lancer une fois par environnement.
 
+## Après déploiement : réglages à ligne unique (ECA-03 Q1)
+
+Les réglages du back-office (`*Settings`) n'ont qu'une ligne, de clé fixe. Avant ECA-03 Q1, le bouton « Ajouter » de l'admin pouvait créer une ligne de clé aléatoire, jamais lue par l'application (ligne orpheline : le réglage saisi restait sans effet). Une fois, sur chaque base existante (développement, démonstration, production), après `migrate` :
+
+```bash
+python manage.py repair_singleton_settings --dry-run   # liste ce qui serait réparé, n'écrit rien
+python manage.py repair_singleton_settings
+```
+
+Pour chaque réglage : si la ligne de clé fixe manque et qu'une seule orpheline existe, elle y est recopiée puis supprimée (entrée `SETTINGS_SINGLETON_REPAIRED` dans le journal d'audit) ; si la ligne fixe et des orphelines coexistent, ou s'il y a plusieurs orphelines, rien n'est écrasé : la commande les liste, à trancher à la main dans le back-office. Elle est idempotente (un second passage ne fait rien).
+
+Contrôles des quotas de plans (`payments.W001` configuration incomplète, `payments.W002` valeurs provisoires en production) : ils lisent la base, donc ne s'affichent qu'avec `migrate` ou `python manage.py check --database default`.
+
 ## Tests
 
 ```bash

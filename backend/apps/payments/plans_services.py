@@ -1,15 +1,19 @@
 """Plans et droits commerciaux (L1-11) : catalogue, achat, activation, limites effectives.
 
 Règle 2 : un plan ouvre des capacités (quotas, niveau d'analytics), JAMAIS une permission, un rôle ni une
-vérification (règle 3) : aucune fonction de ce module ne lit ni n'écrit `identity` autrement que pour AUTORISER
-l'acheteur. Règle 7 : un droit ne devient ACTIF que par l'événement `payments.payment_succeeded` (le retour d'écran
-et la réponse de création ne l'activent jamais). Les paiements passent par `payments.services` (sens unique : le
-moteur ne connaît pas les plans).
+vérification (règle 3) : aucune fonction de ce module n'écrit dans `identity` ; elle n'y lit que pour AUTORISER
+l'acheteur et pour compter l'occupation d'un quota (membres actifs d'une organisation, `count_active_members`), comme
+elle lit `marketplace` pour les offres actives. Règle 7 : un droit ne devient ACTIF que par l'événement
+`payments.payment_succeeded` (le retour d'écran et la réponse de création ne l'activent jamais). Les paiements passent
+par `payments.services` (sens unique : le moteur ne connaît pas les plans).
 """
+import logging
 from datetime import timedelta
 from decimal import Decimal
 
+from django.core.cache import cache
 from django.db import IntegrityError, transaction
+from django.db.models import Prefetch, Q, Subquery
 from django.utils import timezone
 from rest_framework.exceptions import NotFound
 
@@ -29,14 +33,20 @@ from .models import (
     ProductVersionCapability, Purchase,
 )
 
+logger = logging.getLogger(__name__)
+
 CAP_PUB_LISTING = 'CAP-PUB-LISTING'
 CAP_PROMO_CREDIT = 'CAP-PROMO-CREDIT'
 CAP_ANALYTICS = 'CAP-ANALYTICS'
 CAP_TEAM_MEMBER = 'CAP-TEAM-MEMBER'
 LEVEL_ORDER = ('BASIC', 'STANDARD', 'ADVANCED')
 ORGANIZATION_ONLY = frozenset({CAP_TEAM_MEMBER})
+# Quotas en mode STOCK appliqués par la passerelle `platform_core.quotas` : leur ligne doit exister dans le socle
+# gratuit, sinon le quota s'ouvre sans bruit (contrôle `payments.W001`). Les crédits (mode FLOW) n'y passent pas.
+BASELINE_COUNT_CAPABILITIES = (CAP_PUB_LISTING, CAP_TEAM_MEMBER)
 HOLDER_TYPES = ('USER', 'PROVIDER', 'ORGANIZATION')
 ORPHAN_PURCHASE_MINUTES = 30
+UPGRADE_RANKS_CACHE_SECONDS = 60  # comme `GET /entitlements/plans/` (Cache-Control max-age=60)
 
 
 # --- Autorisation (jamais déduite d'un plan) ------------------------------------------------------------------
@@ -83,16 +93,19 @@ def published_version(product):
     return product.versions.filter(status=ProductVersion.STATUS_PUBLISHED).order_by('-version').first()
 
 
-def is_purchasable(product, version, currency, holder_type=None) -> bool:
-    """Achetable : produit actif, version publiée, prix dans la devise, période définie, titulaire éligible, et pas une
-    donnée de démonstration en production."""
+def _sale_open(product, version, holder_type=None) -> bool:
+    """Conditions de vente hors prix (aucune requête) : produit payant actif, version publiée avec une période,
+    titulaire éligible, et pas une donnée de démonstration en production."""
     if product.is_free or not product.is_active or version is None or not version.period_days:
         return False
     if product.is_demo and conf.environment() == 'production':
         return False
-    if not version.prices.filter(currency=currency).exists():
-        return False
     return holder_type is None or holder_type in (version.eligible_holder_types or [])
+
+
+def is_purchasable(product, version, currency, holder_type=None) -> bool:
+    """Achetable : conditions de vente (`_sale_open`) et prix dans la devise."""
+    return _sale_open(product, version, holder_type) and version.prices.filter(currency=currency).exists()
 
 
 def _caps_of(version):
@@ -145,9 +158,49 @@ def _effective_entitlements(holder_type, holder_id, now=None):
     ).select_related('product_version__product'))
 
 
-def _free_version():
-    product = Product.objects.filter(is_free=True, is_active=True).first()
-    return (product, published_version(product)) if product else (None, None)
+def _free_versions():
+    """Versions candidates au socle gratuit : la première est la version publiée la plus récente du premier produit
+    gratuit actif (ordre des clés)."""
+    return ProductVersion.objects.filter(
+        product__is_free=True, product__is_active=True, status=ProductVersion.STATUS_PUBLISHED,
+    ).order_by('product_id', '-version')
+
+
+def _free_version_id():
+    """Sous-requête de l'identifiant de la version du socle gratuit (jamais lue à part : aucune requête de plus)."""
+    return Subquery(_free_versions().values('pk')[:1])
+
+
+def _limit_sources(holder_type, holder_id, now=None, codes=None) -> dict:
+    """`{code: [(ligne, produit, version, droit | None, socle ?)]}` : lignes de limite du socle gratuit puis des droits
+    effectifs du titulaire, dans cet ordre (à rang égal, le socle l'emporte). Deux requêtes (droits, lignes), quel que
+    soit le nombre de droits."""
+    entitlements = _effective_entitlements(holder_type, holder_id, now)
+    held = {ent.product_version_id for ent in entitlements}
+    rows = ProductVersionCapability.objects.filter(
+        Q(version_id__in=list(held)) | Q(version_id=_free_version_id()),
+    ).select_related('capability', 'version__product').order_by('capability__code')
+    if codes is not None:
+        rows = rows.filter(capability__code__in=list(codes))
+    by_version = {}
+    for pvc in rows:
+        by_version.setdefault(pvc.version_id, []).append(pvc)
+    sources = {}
+    for version_id, lines in by_version.items():
+        if version_id not in held:  # seule la sous-requête du socle a pu retenir cette version
+            for pvc in lines:
+                sources.setdefault(pvc.capability.code, []).append((pvc, pvc.version.product, pvc.version, None, True))
+    for ent in entitlements:
+        for pvc in by_version.get(ent.product_version_id, ()):
+            sources.setdefault(pvc.capability.code, []).append(
+                (pvc, ent.product_version.product, ent.product_version, ent, False))
+    return sources
+
+
+def _applies(code, entries, holder_type) -> bool:
+    """Capacité active, et réservée aux organisations le cas échéant (membres d'équipe)."""
+    return entries[0][0].capability.is_active and not (
+        code in ORGANIZATION_ONLY and holder_type != CONTEXT_ORGANIZATION)
 
 
 def _usage(code, holder_type, holder_id):
@@ -163,49 +216,61 @@ def quotas_enforced() -> bool:
     return EntitlementsSettings.get_solo().enforce_quotas
 
 
-def _upgrade_ranks(holder_type) -> dict:
-    """Meilleur rang offert par les plans vendables pour ce type de titulaire, par capacité (une passe)."""
-    best = {}
-    for product in Product.objects.filter(is_active=True, is_free=False):
-        version = published_version(product)
-        if version is None:
+def _enforcement_switch_without_creating() -> bool:
+    """Interrupteur lu SANS créer la ligne (contrôles Django) : ligne absente = vrai, défaut du modèle."""
+    value = EntitlementsSettings.objects.filter(pk=EntitlementsSettings.SINGLETON_ID).values_list(
+        'enforce_quotas', flat=True).first()
+    return True if value is None else bool(value)
+
+
+def _compute_upgrade_ranks(holder_type) -> dict:
+    """Meilleur rang offert, par capacité active, par les plans vendables à ce type de titulaire (version publiée la
+    plus récente de chaque produit, au moins un prix). Trois requêtes quel que soit le nombre de plans."""
+    versions = ProductVersion.objects.filter(
+        status=ProductVersion.STATUS_PUBLISHED, product__is_active=True, product__is_free=False,
+    ).select_related('product').prefetch_related(
+        'prices', Prefetch('capabilities', queryset=ProductVersionCapability.objects.select_related('capability')),
+    ).order_by('product_id', '-version')
+    best, seen = {}, set()
+    for version in versions:
+        if version.product_id in seen:
             continue
-        currencies = [p.currency for p in version.prices.all()]
-        if not any(is_purchasable(product, version, c, holder_type) for c in currencies):
+        seen.add(version.product_id)  # la plus récente d'abord : même choix que `published_version`
+        if not version.prices.all() or not _sale_open(version.product, version, holder_type):
             continue
-        for pvc in _caps_of(version):
+        for pvc in version.capabilities.all():
             if pvc.capability.is_active:
-                best[pvc.capability.code] = max(best.get(pvc.capability.code, (0, 0)), _rank((pvc,)))
+                code = pvc.capability.code
+                best[code] = max(best.get(code, (0, 0)), _rank((pvc,)))
     return best
 
 
-def get_effective_limits(holder_type, holder_id, now=None, *, codes=None, with_usage=True) -> dict:
+def _upgrade_ranks(holder_type) -> dict:
+    """`_compute_upgrade_ranks` mis en cache 60 s (cache local du processus), comme la liste publique des plans : un
+    changement du catalogue se voit au plus tard une minute après."""
+    key = f'payments:upgrade-ranks:{conf.environment()}:{holder_type}'
+    ranks = cache.get(key)
+    if ranks is None:
+        ranks = _compute_upgrade_ranks(holder_type)
+        cache.set(key, ranks, UPGRADE_RANKS_CACHE_SECONDS)
+    return ranks
+
+
+def get_effective_limits(holder_type, holder_id, now=None, *, codes=None, with_usage=True, with_upgrade=False) -> dict:
     """Pour chaque capacité active : limite effective = max(socle gratuit, droits effectifs). `used` n'est renseigné
     que lorsqu'un module propriétaire expose l'occupation réelle (offres actives, membres d'équipe).
-    `codes` restreint le calcul à ces capacités ; `with_usage=False` évite toute requête d'occupation."""
-    sources = {}
+    `codes` restreint le calcul à ces capacités ; `with_usage=False` évite toute requête d'occupation ;
+    `with_upgrade=True` calcule `upgrade_available` (catalogue vendable en cache 60 s), sinon il vaut `None`.
+    `enforced` n'est vrai que pour une capacité de type compte, interrupteur des quotas actif."""
     enforced = quotas_enforced()
-    upgrade_ranks = None
-    free_product, free_version = _free_version()
-    if free_version is not None:
-        for pvc in _caps_of(free_version):
-            sources.setdefault(pvc.capability.code, []).append((pvc, free_product, free_version, None, True))
-    for ent in _effective_entitlements(holder_type, holder_id, now):
-        for pvc in _caps_of(ent.product_version):
-            sources.setdefault(pvc.capability.code, []).append(
-                (pvc, ent.product_version.product, ent.product_version, ent, False))
+    upgrade_ranks = _upgrade_ranks(holder_type) if with_upgrade else None
     limits = {}
-    for code, entries in sources.items():
-        if codes is not None and code not in codes:
-            continue
-        if not entries[0][0].capability.is_active or (code in ORGANIZATION_ONLY and holder_type != CONTEXT_ORGANIZATION):
+    for code, entries in _limit_sources(holder_type, holder_id, now, codes).items():
+        if not _applies(code, entries, holder_type):
             continue
         best = max(entries, key=_rank)
         pvc, product, version, ent, is_free = best
         used = _usage(code, holder_type, holder_id) if with_usage else None
-        if upgrade_ranks is None:
-            upgrade_ranks = _upgrade_ranks(holder_type)
-        upgrade = upgrade_ranks.get(code, (0, 0)) > _rank(best)
         limit = None if pvc.unlimited else pvc.limit_int
         limits[code] = {
             'code': code, 'label': pvc.capability.label, 'limit_type': pvc.capability.limit_type, 'limit': limit,
@@ -214,7 +279,8 @@ def get_effective_limits(holder_type, holder_id, now=None, *, codes=None, with_u
             'over_limit': bool(limit is not None and used is not None and used > limit),
             'ui_state': 'FREE' if is_free else 'INCLUDED',
             'provisional': pvc.is_provisional,
-            'upgrade_available': upgrade, 'enforced': enforced,
+            'upgrade_available': (upgrade_ranks.get(code, (0, 0)) > _rank(best)) if upgrade_ranks is not None else None,
+            'enforced': enforced and pvc.capability.limit_type == Capability.LIMIT_COUNT,
             'resets_at': ent.expires_at if (ent and code == CAP_PROMO_CREDIT) else None,
             'source': {'product_code': product.code, 'product_name': version.name, 'version': version.version,
                        'expires_at': ent.expires_at if ent else None},
@@ -234,14 +300,17 @@ def _rank(entry):
 
 
 def summary(ctx, *, full):
-    """Récapitulatif d'un contexte. Sans `billing.view` (`full=False`) : limites et usage seulement, jamais de prix,
-    de produit, d'échéance ni de paiement."""
-    limits = get_effective_limits(ctx.type, ctx.id)
+    """Récapitulatif d'un contexte. Sans `billing.view` (`full=False`, portée limitée) : limites, usage et
+    `upgrade_available` seulement ; jamais de prix, de produit, de paiement ni d'échéance (`source` absent,
+    `resets_at` nul, `current_entitlements` absent)."""
+    limits = get_effective_limits(ctx.type, ctx.id, with_upgrade=True)
     capabilities = []
     for item in limits.values():
         entry = {k: v for k, v in item.items() if k != 'source'}
         if full:
             entry['source'] = item['source']
+        else:
+            entry['resets_at'] = None  # l'échéance d'un droit est une donnée de facturation
         capabilities.append(entry)
     body = {'holder': {'type': ctx.type, 'id': str(ctx.id)}, 'scope': 'full' if full else 'limited',
             'capabilities': sorted(capabilities, key=lambda c: c['code'])}
@@ -254,32 +323,99 @@ def summary(ctx, *, full):
     return body
 
 
+def _is_malformed(pvc) -> bool:
+    """Ligne de type compte sans limite ni « illimité » (refusée par `ProductVersionCapability.clean`)."""
+    return pvc.capability.limit_type == Capability.LIMIT_COUNT and not pvc.unlimited and pvc.limit_int is None
+
+
 def _resolve_limit(holder_type, holder_id, capability):
-    """Résolveur enregistré auprès de la passerelle `platform_core.quotas` : limite effective d'une capacité, ou
-    `None` (laisser passer) si les quotas sont désactivés ou si aucune ligne de limite n'existe."""
+    """Résolveur enregistré auprès de `platform_core.quotas` : limite effective d'une capacité de type compte, ou
+    `None` (laisser passer) si les quotas sont désactivés ou si aucune ligne n'existe. `None` aussi pour les crédits
+    de promotion : mode FLOW, appliqués par `payments` lui-même (ECA-03 Q4), jamais par la passerelle.
+    Trois requêtes au plus (interrupteur, droits, lignes) ; ni catalogue vendable ni occupation."""
+    if capability == CAP_PROMO_CREDIT or (capability in ORGANIZATION_ONLY and holder_type != CONTEXT_ORGANIZATION):
+        return None
     if not quotas_enforced():
         return None
-    item = get_effective_limits(holder_type, holder_id, codes={capability}, with_usage=False).get(capability)
-    if item is None or item['limit_type'] != Capability.LIMIT_COUNT:
+    entries = _limit_sources(holder_type, holder_id, codes={capability}).get(capability)
+    if not entries or not _applies(capability, entries, holder_type):
         return None
+    if entries[0][0].capability.limit_type != Capability.LIMIT_COUNT:
+        return None
+    for pvc, product, version, _ent, _is_free in entries:
+        if _is_malformed(pvc):
+            logger.error(
+                "Quota mal configuré : %s, version %s de %s, sans limite ni « illimité » (voir payments.W001).",
+                capability, version.version, product.code)
+    pvc = max(entries, key=_rank)[0]
+    if _is_malformed(pvc):
+        return quotas.Limit(limit=None, provisional=pvc.is_provisional)  # échec ouvert : laisse passer
     return quotas.Limit(
-        limit=item['limit'], unlimited=item['unlimited'], provisional=item['provisional'],
-        upgrade_available=item['upgrade_available'])
+        limit=None if pvc.unlimited else pvc.limit_int, unlimited=pvc.unlimited, provisional=pvc.is_provisional)
+
+
+def _upgrade_on_denial(holder_type, holder_id, capability, limit) -> bool:
+    """Second crochet de la passerelle, appelé seulement au refus : un plan vendable à ce type de titulaire offre-t-il
+    une limite supérieure ou illimitée ? Même comparaison que le récapitulatif (rang d'une ligne de type compte)."""
+    current = (2, 0) if limit.unlimited else (1, limit.limit or 0)
+    return _upgrade_ranks(holder_type).get(capability, (0, 0)) > current
 
 
 def register_quota_resolver():
-    quotas.register_limit_resolver(_resolve_limit)
+    quotas.register_limit_resolver(_resolve_limit, upgrade=_upgrade_on_denial)
+
+
+# --- Contrôles de configuration (contrôles Django `payments.W001` et `payments.W002`) --------------------------------
+
+def _applicable_lines_scope():
+    """Lignes qui s'appliquent ou peuvent s'appliquer : socle gratuit (appliqué à tous, même marqué `is_demo`),
+    versions publiées des plans payants actifs hors démonstration, versions (même retirées) portées par un droit
+    ACTIF hors démonstration. Les plans de démonstration ne sont jamais vendus en production."""
+    held = Entitlement.objects.filter(status=Entitlement.ACTIVE).values('product_version_id')
+    return (
+        Q(version_id=_free_version_id())
+        | Q(version__status=ProductVersion.STATUS_PUBLISHED, version__product__is_active=True,
+            version__product__is_free=False, version__product__is_demo=False)
+        | Q(version_id__in=held, version__product__is_demo=False)
+    )
 
 
 def provisional_enforced_limits() -> list:
-    """Capacités COUNT dont la limite du plan gratuit ou d'un plan vendable est encore provisoire (pour le contrôle
-    de production). Vide si les quotas ne sont pas appliqués."""
-    if not quotas_enforced():
+    """Codes des capacités de type compte appliquées dont une limite est encore provisoire (`payments.W002`). Vide si
+    l'interrupteur est coupé ; il est lu sans créer la ligne."""
+    if not _enforcement_switch_without_creating():
         return []
     return sorted(set(ProductVersionCapability.objects.filter(
-        is_provisional=True, capability__is_active=True, capability__limit_type=Capability.LIMIT_COUNT,
-        version__status=ProductVersion.STATUS_PUBLISHED, version__product__is_active=True,
+        _applicable_lines_scope(), is_provisional=True, capability__is_active=True,
+        capability__limit_type=Capability.LIMIT_COUNT,
     ).values_list('capability__code', flat=True)))
+
+
+def quota_configuration_problems() -> list:
+    """Configurations qui OUVRENT un quota sans bruit (`payments.W001`, ADR 0012 D1) : aucun socle gratuit publié,
+    ligne active de type compte absente du socle pour un quota appliqué par la passerelle, ligne de type compte sans
+    limite ni « illimité ». Vide si l'interrupteur est coupé (aucun quota appliqué) ; il est lu sans créer la ligne."""
+    if not _enforcement_switch_without_creating():
+        return []
+    problems = []
+    free_version = _free_versions().select_related('product').first()
+    if free_version is None:
+        problems.append("aucun produit gratuit actif n'a de version publiée (socle des quotas absent)")
+    else:
+        present = set(ProductVersionCapability.objects.filter(
+            version=free_version, capability__is_active=True, capability__limit_type=Capability.LIMIT_COUNT,
+        ).values_list('capability__code', flat=True))
+        problems.extend(
+            f"{code} absent du socle gratuit ({free_version.product.code} v{free_version.version})"
+            for code in BASELINE_COUNT_CAPABILITIES if code not in present)
+    malformed = ProductVersionCapability.objects.filter(
+        capability__is_active=True, capability__limit_type=Capability.LIMIT_COUNT, limit_int__isnull=True,
+        unlimited=False,
+    ).order_by('capability__code', 'version__product__code', 'version__version').values_list(
+        'capability__code', 'version__product__code', 'version__version')
+    problems.extend(
+        f"{code} sans limite ni « illimité » ({product} v{version})" for code, product, version in malformed)
+    return problems
 
 
 # --- Achat -----------------------------------------------------------------------------------------------------------

@@ -43,6 +43,13 @@ class SingletonSettingsModel(BaseModel):
     class Meta:
         abstract = True
 
+    def save(self, *args, **kwargs):
+        """Toujours la ligne `SINGLETON_ID` : une création par le back-office (clé aléatoire par défaut) donnerait
+        sinon une ligne orpheline, jamais lue par `get_solo`. Une seconde création lève `IntegrityError` (l'admin
+        n'offre l'ajout que si la ligne n'existe pas)."""
+        self.pk = self.SINGLETON_ID
+        super().save(*args, **kwargs)
+
     @classmethod
     def get_solo(cls):
         memo = REQUEST_SETTINGS_CACHE.get()

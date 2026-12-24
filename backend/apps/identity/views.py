@@ -231,6 +231,7 @@ class MyLegalAcceptancesView(APIView):
     POST : acceptation des versions en vigueur par ce compte (ECA-04b), idempotente."""
 
     permission_classes = [permissions.IsAuthenticated]
+    acting_context_exempt = "l'accord est toujours donné par le compte connecté, jamais au nom d'un contexte"
     # Écriture limitée par compte seulement : une nouvelle version fait réaccepter tout le monde en même temps, souvent
     # derrière une même adresse IP mobile.
     throttle_classes = [*APIView.throttle_classes, ProfileWriteThrottle]

@@ -16,9 +16,8 @@ import {
   VerifiedClaims,
 } from "@/components/common";
 import { AboutTab } from "@/components/organization-page/AboutTab";
-import { DiscoverLinks } from "@/components/organization-page/DiscoverLinks";
 import { FollowButton } from "@/components/organization-page/FollowButton";
-import { OrganizationCampaigns, OrganizationEvents, OrganizationJobs, OrganizationTenders } from "@/components/organization-page/OrganizationPublications";
+import { OrganizationCampaigns, OrganizationEvents, OrganizationJobs, OrganizationPlans, OrganizationTenders } from "@/components/organization-page/OrganizationPublications";
 import { PostsTab } from "@/components/organization-page/PostsTab";
 import { ReviewsTab } from "@/components/organization-page/ReviewsTab";
 import { Button } from "@/components/ui/button";
@@ -122,6 +121,10 @@ const OrganizationPublicPage = () => {
   const org = page.data;
   const canPost = canPostIn(contexts, org.context_id);
   const isMember = contexts.some((c) => c.type === "ORGANIZATION" && c.id === org.context_id);
+  // Seule une ONG peut lancer une campagne (CDC §3.12, contrôlé par le serveur) : pas d'onglet ni de requête sinon.
+  // La page reste montée quand on passe d'une organisation à une autre : l'onglet Campagnes retombe alors sur le fil.
+  const isNgo = org.org_type === "ONG";
+  const activeTab = tab === "campaigns" && !isNgo ? "posts" : tab;
 
   return (
     <AppShell>
@@ -182,12 +185,13 @@ const OrganizationPublicPage = () => {
         </div>
       </section>
 
-      <Tabs value={tab} onValueChange={setTab} className="mt-6">
+      <Tabs value={activeTab} onValueChange={setTab} className="mt-6">
         <TabsList aria-label={t("orgPage.tabsLabel")} className="h-auto w-full flex-wrap justify-start gap-1 sm:w-auto [&>*]:min-h-11">
           <TabsTrigger value="posts">{t("orgPage.tabs.posts")}</TabsTrigger>
           <TabsTrigger value="offers">{t("orgPage.tabs.offers")}</TabsTrigger>
           <TabsTrigger value="events">{t("orgPage.tabs.events")}</TabsTrigger>
-          <TabsTrigger value="campaigns">{t("orgPage.tabs.campaigns")}</TabsTrigger>
+          <TabsTrigger value="subscriptions">{t("orgPage.tabs.subscriptions")}</TabsTrigger>
+          {isNgo && <TabsTrigger value="campaigns">{t("orgPage.tabs.campaigns")}</TabsTrigger>}
           <TabsTrigger value="jobs">{t("orgPage.tabs.jobs")}</TabsTrigger>
           <TabsTrigger value="tenders">{t("orgPage.tabs.tenders")}</TabsTrigger>
           <TabsTrigger value="reviews">{t("orgPage.tabs.reviews")}</TabsTrigger>
@@ -200,16 +204,21 @@ const OrganizationPublicPage = () => {
           <OffersTab orgId={org.context_id} />
         </TabsContent>
         <TabsContent value="events" className="mt-4">
-          {tab === "events" && <OrganizationEvents orgId={org.context_id} />}
+          {activeTab === "events" && <OrganizationEvents orgId={org.context_id} />}
         </TabsContent>
-        <TabsContent value="campaigns" className="mt-4">
-          {tab === "campaigns" && <OrganizationCampaigns orgId={org.context_id} />}
+        <TabsContent value="subscriptions" className="mt-4">
+          {activeTab === "subscriptions" && <OrganizationPlans orgId={org.context_id} />}
         </TabsContent>
+        {isNgo && (
+          <TabsContent value="campaigns" className="mt-4">
+            {activeTab === "campaigns" && <OrganizationCampaigns orgId={org.context_id} />}
+          </TabsContent>
+        )}
         <TabsContent value="jobs" className="mt-4">
-          {tab === "jobs" && <OrganizationJobs orgId={org.context_id} />}
+          {activeTab === "jobs" && <OrganizationJobs orgId={org.context_id} />}
         </TabsContent>
         <TabsContent value="tenders" className="mt-4">
-          {tab === "tenders" && <OrganizationTenders orgId={org.context_id} />}
+          {activeTab === "tenders" && <OrganizationTenders orgId={org.context_id} />}
         </TabsContent>
         <TabsContent value="reviews" className="mt-4">
           <ReviewsTab orgId={org.context_id} />
@@ -218,7 +227,6 @@ const OrganizationPublicPage = () => {
           <AboutTab page={org} />
         </TabsContent>
       </Tabs>
-      <DiscoverLinks orgId={org.context_id} />
     </AppShell>
   );
 };

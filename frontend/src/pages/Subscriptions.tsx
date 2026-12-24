@@ -1,14 +1,12 @@
 import { Link, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Layers } from "lucide-react";
-import type { ServicePlan } from "@/api/types";
 import { EmptyState, ErrorState, PageHeader } from "@/components/common";
+import { PlanCards } from "@/components/giving/PlanCards";
 import { AppShell } from "@/components/layout/AppShell";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useOwnerPlans } from "@/hooks/use-subscriptions";
-import { formatPrice } from "@/lib/format";
-import { planPath } from "@/lib/giving";
 
 const OWNER_TYPES = ["ORGANIZATION", "PROVIDER"];
 
@@ -35,18 +33,7 @@ function PlanList({ ownerType, ownerId }: { ownerType: string; ownerId: string }
       ) : plans.length === 0 ? (
         <EmptyState icon={Layers} title={t("subscriptions.ownerEmpty")} description={t("subscriptions.ownerEmptyHint")} />
       ) : (
-        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {plans.map((plan: ServicePlan) => (
-            <li key={plan.id} className="flex flex-col gap-3 rounded-2xl border bg-card p-5 shadow-soft">
-              <h2 className="text-lg font-bold">{plan.name}</h2>
-              <p className="font-display text-xl font-extrabold tabular-nums">{t(`giving.perPeriod.${plan.period}`, { price: formatPrice(plan.price, plan.currency) })}</p>
-              {plan.description && <p className="whitespace-pre-line text-sm text-muted-foreground">{plan.description}</p>}
-              <Button asChild className="mt-auto min-h-11" aria-label={t("subscriptions.chooseNamed", { name: plan.name })}>
-                <Link to={planPath(plan.id)}>{t("subscriptions.choose")}</Link>
-              </Button>
-            </li>
-          ))}
-        </ul>
+        <PlanCards plans={plans} />
       )}
     </>
   );

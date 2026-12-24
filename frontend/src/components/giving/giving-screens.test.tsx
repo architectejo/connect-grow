@@ -11,6 +11,7 @@ import Campaigns from "@/pages/Campaigns";
 import DonationTracking from "@/pages/DonationTracking";
 import MySubscriptions from "@/pages/MySubscriptions";
 import SubscriptionDetail from "@/pages/SubscriptionDetail";
+import Subscriptions from "@/pages/Subscriptions";
 
 const state = vi.hoisted(() => ({
   auth: true,
@@ -210,6 +211,18 @@ describe("espace de l'ONG : suivi agrégé", () => {
     state.active = { type: "ORGANIZATION", id: "o2", name: "Démo SARL", role: "OWNER", orgType: "ENTREPRISE", confirmed: true, capabilities: [] };
     renderAt("/campaigns/manage/c1", "/campaigns/manage/:id", <CampaignEditor />);
     expect(await screen.findByText("Espace réservé aux ONG")).toBeTruthy();
+  });
+});
+
+describe("formules d'un propriétaire", () => {
+  it("affiche nom, prix par période et lien vers la fiche", async () => {
+    answers["subscriptions/plans/"] = page([
+      { id: "p1", name: "Maintenance annuelle", description: "", price: "300.00", currency: "USD", period: "ANNUAL", is_active: true, owner: { type: "PROVIDER", id: "o1", display_name: "Rose Dépannage", photo: null } },
+    ]);
+    renderAt("/subscriptions/owners/PROVIDER/o1", "/subscriptions/owners/:ownerType/:ownerId", <Subscriptions />);
+    expect(await screen.findByText("Formules de Rose Dépannage")).toBeTruthy();
+    expect(screen.getByText(/300 \$ par an/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Choisir la formule Maintenance annuelle" }).getAttribute("href")).toBe("/subscriptions/plans/p1");
   });
 });
 

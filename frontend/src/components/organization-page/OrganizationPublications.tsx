@@ -1,8 +1,9 @@
 import { useTranslation } from "react-i18next";
-import { Briefcase, CalendarDays, FileText, HeartHandshake, Loader2, type LucideIcon } from "lucide-react";
+import { Briefcase, CalendarDays, FileText, HeartHandshake, Layers, Loader2, type LucideIcon } from "lucide-react";
 import { EmptyState, ErrorState } from "@/components/common";
 import { EventCardItem } from "@/components/events/EventCardItem";
 import { CampaignCardItem } from "@/components/giving/CampaignCardItem";
+import { PlanCards } from "@/components/giving/PlanCards";
 import { JobCard } from "@/components/jobs/JobCard";
 import { TenderCardItem } from "@/components/tenders/TenderCardItem";
 import { Button } from "@/components/ui/button";
@@ -10,6 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useCampaigns } from "@/hooks/use-campaigns";
 import { useEvents } from "@/hooks/use-events";
 import { useJobOffers } from "@/hooks/use-jobs";
+import { useOwnerPlans } from "@/hooks/use-subscriptions";
 import { useTenders } from "@/hooks/use-tenders";
 
 interface ListShellProps {
@@ -20,13 +22,14 @@ interface ListShellProps {
   isEmpty: boolean;
   emptyIcon: LucideIcon;
   emptyTitle: string;
-  hasNextPage: boolean;
-  isFetchingNextPage: boolean;
-  fetchNextPage: () => unknown;
+  /** Absents pour une liste fournie en une seule fois (formules d'abonnement). */
+  hasNextPage?: boolean;
+  isFetchingNextPage?: boolean;
+  fetchNextPage?: () => unknown;
   children: React.ReactNode;
 }
 
-/** Squelette, erreur avec « Réessayer », état vide discret et « Voir plus » partagés par les quatre onglets. */
+/** Squelette, erreur avec « Réessayer », état vide discret et « Voir plus » partagés par les onglets de publications. */
 function ListShell(p: ListShellProps) {
   const { t } = useTranslation();
   if (p.isLoading) {
@@ -45,7 +48,7 @@ function ListShell(p: ListShellProps) {
       {p.children}
       {p.hasNextPage && (
         <div className="mt-6 flex justify-center">
-          <Button variant="outline" onClick={() => void p.fetchNextPage()} disabled={p.isFetchingNextPage}>
+          <Button variant="outline" onClick={() => void p.fetchNextPage?.()} disabled={p.isFetchingNextPage}>
             {p.isFetchingNextPage && <Loader2 className="animate-spin" aria-hidden />}
             {t("orgPage.publications.loadMore")}
           </Button>
@@ -87,6 +90,29 @@ export function OrganizationCampaigns({ orgId }: { orgId: string }) {
           </li>
         ))}
       </ul>
+    </ListShell>
+  );
+}
+
+/**
+ * Formules d'abonnement actives (CDC §3.11). La lecture reste ouverte quand l'interrupteur du back-office coupe les
+ * souscriptions : le refus (`subscriptions_disabled`) est annoncé par la fiche de la formule, au moment de payer.
+ */
+export function OrganizationPlans({ orgId }: { orgId: string }) {
+  const { t } = useTranslation();
+  const q = useOwnerPlans("ORGANIZATION", orgId);
+  const plans = q.data ?? [];
+  return (
+    <ListShell
+      isLoading={q.isLoading}
+      isError={q.isError}
+      isFetching={q.isFetching}
+      refetch={q.refetch}
+      isEmpty={plans.length === 0}
+      emptyIcon={Layers}
+      emptyTitle={t("orgPage.publications.plansEmpty")}
+    >
+      <PlanCards plans={plans} />
     </ListShell>
   );
 }

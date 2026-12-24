@@ -1,11 +1,11 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { act, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
 import apiClient from "@/api/client";
-import type { OrganizationPageData } from "@/api/types";
+import type { OrganizationPageData, ServicePlan } from "@/api/types";
 import { canPostIn } from "@/lib/organization-page";
 import OrganizationPublicPage from "./OrganizationPublicPage";
 
@@ -18,6 +18,7 @@ vi.mock("@/contexts/ActiveContextContext", () => ({ useActiveContext: () => ({ c
 vi.mock("@/hooks/use-features", () => ({ useFeatures: () => ({ exchangeEnabled: false }) }));
 
 const ORG = "11111111-1111-4111-8111-111111111111";
+const OTHER_ORG = "22222222-2222-4222-8222-222222222222";
 const page: OrganizationPageData = {
   context_type: "ORGANIZATION",
   context_id: ORG,
@@ -39,7 +40,21 @@ const page: OrganizationPageData = {
 };
 const post = { id: "p1", body: "Nouveauté de la semaine", image: null, created_at: "2026-12-01T10:00:00Z" };
 
+const plan: ServicePlan = {
+  id: "plan-1",
+  name: "Maintenance mensuelle",
+  description: "Deux passages par mois",
+  price: "30.00",
+  currency: "USD",
+  period: "MONTHLY",
+  is_active: true,
+  owner: { type: "ORGANIZATION", id: ORG, display_name: "Atelier Tech Kinshasa", photo: null },
+};
+const paginated = (results: unknown[]) => ({ data: { count: results.length, next: null, previous: null, results } });
+
 let pageError: unknown;
+let orgType: OrganizationPageData["org_type"];
+let plansAnswer: () => Promise<unknown>;
 let postsData: unknown[] = [post];
 let followState = { following: false, notify_posts: false, is_own_context: false };
 
@@ -48,13 +63,18 @@ beforeEach(() => {
   auth.user = { id: "u1" };
   ctx.contexts = [];
   pageError = undefined;
+  orgType = "ENTREPRISE";
+  plansAnswer = async () => paginated([plan]);
   postsData = [post];
   followState = { following: false, notify_posts: false, is_own_context: false };
   vi.spyOn(apiClient, "get").mockImplementation((async (url: string) => {
     if (url === `pages/organizations/${ORG}/`) {
       if (pageError) throw pageError;
-      return { data: page };
+      return { data: { ...page, org_type: orgType } };
     }
+    if (url === `pages/organizations/${OTHER_ORG}/`) return { data: { ...page, context_id: OTHER_ORG, display_name: "Boutique Lumière", org_type: "BOUTIQUE" } };
+    if (url === "subscriptions/plans/") return plansAnswer();
+    if (url === "campaigns/") return paginated([]);
     if (url === `pages/organizations/${ORG}/posts/`) return { data: { count: postsData.length, next: null, previous: null, results: postsData } };
     if (url === `follows/organization/${ORG}/`) return { data: followState };
     return { data: [] };
@@ -69,6 +89,7 @@ const renderPage = () =>
         <Routes>
           <Route path="/organizations/:id/page" element={<OrganizationPublicPage />} />
         </Routes>
+        <Link to={`/organizations/${OTHER_ORG}/page`}>autre organisation</Link>
       </QueryClientProvider>
     </MemoryRouter>,
   );
@@ -168,5 +189,94 @@ describe("Page publique d'une organisation", () => {
     renderPage();
     expect(await screen.findByRole("link", { name: "Se connecter pour suivre" })).toBeInTheDocument();
     expect(apiClient.get).not.toHaveBeenCalledWith(`follows/organization/${ORG}/`);
+  });
+});
+
+const openTab = async (name: string) => fireEvent.mouseDown(await screen.findByRole("tab", { name }), { button: 0 });
+const callsTo = (url: string) => vi.mocked(apiClient.get).mock.calls.filter(([called]) => called === url);
+
+describe("Onglet Abonnements", () => {
+  it("charge les formules de l'organisation à l'ouverture seulement : nom, prix, période et lien vers la fiche", async () => {
+    renderPage();
+    await screen.findByText("Nouveauté de la semaine");
+    expect(callsTo("subscriptions/plans/")).toHaveLength(0);
+    await openTab("Abonnements");
+    expect(await screen.findByRole("heading", { name: "Maintenance mensuelle" })).toBeInTheDocument();
+    expect(screen.getByText(/^30\s\$ par mois$/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Choisir la formule Maintenance mensuelle" })).toHaveAttribute("href", "/subscriptions/plans/plan-1");
+    expect(callsTo("subscriptions/plans/")).toHaveLength(1);
+    expect(callsTo("subscriptions/plans/")[0][1]?.params).toMatchObject({ owner_type: "ORGANIZATION", owner_id: ORG });
+  });
+
+  it("chargement : squelette annoncé, puis état vide", async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    plansAnswer = () => new Promise((resolve) => (answer = resolve));
+    renderPage();
+    await openTab("Abonnements");
+    const panel = await screen.findByRole("tabpanel", { name: "Abonnements" });
+    expect(panel.querySelector('[aria-busy="true"]')).not.toBeNull();
+    answer(paginated([]));
+    expect(await screen.findByText("Aucune formule d'abonnement proposée par cette organisation.")).toBeInTheDocument();
+  });
+
+  it("erreur : « Réessayer » relance la lecture", async () => {
+    plansAnswer = () => Promise.reject({ isAxiosError: true, response: { status: 400, data: {}, headers: {} } });
+    renderPage();
+    await openTab("Abonnements");
+    const retry = await screen.findByRole("button", { name: "Réessayer" });
+    plansAnswer = async () => paginated([plan]);
+    fireEvent.click(retry);
+    expect(await screen.findByRole("heading", { name: "Maintenance mensuelle" })).toBeInTheDocument();
+  });
+
+  it("s'atteint au clavier avec les flèches", async () => {
+    renderPage();
+    await openTab("Événements");
+    const events = screen.getByRole("tab", { name: "Événements" });
+    act(() => events.focus());
+    fireEvent.keyDown(events, { key: "ArrowRight" });
+    const subscriptions = screen.getByRole("tab", { name: "Abonnements" });
+    await waitFor(() => expect(subscriptions).toHaveFocus());
+    expect(subscriptions).toHaveAttribute("aria-selected", "true");
+  });
+});
+
+describe("Onglet Campagnes réservé aux ONG", () => {
+  it("ONG : onglet présent, campagnes de l'organisation chargées à l'ouverture", async () => {
+    orgType = "ONG";
+    renderPage();
+    await openTab("Campagnes");
+    expect(await screen.findByText("Aucune campagne en cours pour cette organisation.")).toBeInTheDocument();
+    expect(callsTo("campaigns/")[0][1]?.params).toMatchObject({ organization: ORG });
+  });
+
+  it.each(["BOUTIQUE", "ORGANISATEUR_EVENEMENTS", null] as const)("type %s : pas d'onglet Campagnes", async (type) => {
+    orgType = type;
+    renderPage();
+    await screen.findByRole("tab", { name: "Abonnements" });
+    expect(screen.queryByRole("tab", { name: "Campagnes" })).not.toBeInTheDocument();
+  });
+
+  it("type ENTREPRISE : ni onglet ni requête de campagnes, quel que soit l'onglet ouvert", async () => {
+    renderPage();
+    await screen.findByRole("tab", { name: "Abonnements" });
+    expect(screen.queryByRole("tab", { name: "Campagnes" })).not.toBeInTheDocument();
+    for (const { textContent } of screen.getAllByRole("tab")) {
+      await openTab(textContent ?? "");
+      expect(screen.getByRole("tab", { name: textContent ?? "" })).toHaveAttribute("aria-selected", "true");
+    }
+    expect(callsTo("campaigns/")).toHaveLength(0);
+  });
+
+  it("d'une ONG (onglet Campagnes ouvert) à une boutique : retour au fil de publications", async () => {
+    orgType = "ONG";
+    renderPage();
+    await openTab("Campagnes");
+    await waitFor(() => expect(callsTo("campaigns/")).toHaveLength(1));
+    fireEvent.click(screen.getByRole("link", { name: "autre organisation" }));
+    expect(await screen.findByRole("heading", { level: 1, name: "Boutique Lumière" })).toBeInTheDocument();
+    expect(screen.queryByRole("tab", { name: "Campagnes" })).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Publications" })).toHaveAttribute("aria-selected", "true");
+    expect(callsTo("campaigns/")).toHaveLength(1);
   });
 });

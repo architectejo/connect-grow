@@ -628,7 +628,7 @@ Décision du chef de projet : sous cette mesure, l'ajout est refusé (`DENY_REST
 
 Rédaction : architecte-technique. Complète les sections 4.2 et 18. Matrice des rôles et règle du `PATCH` : ADR 0006 §23. Détail, preuves et déploiement : `docs/suivi/plans/CAPACITES-JOB-CAMPAIGN.md`.
 
-**Statut.** 19.1 : retenu, aucun droit ne change. 19.2 : **proposé**. Chacun des deux points attend l'accord du chef de projet et peut être accepté seul.
+**Statut.** 19.1 : retenu, aucun droit ne change. 19.2 : **proposé**. Point 1 accepté par le chef de projet le 25/12/2026. Point 2 en attente de la décision de l'utilisateur.
 
 ### 19.1 Classement hérité (étape 1, comportement identique)
 

@@ -389,3 +389,24 @@ Développeurs seuls (relecture, audit, recette et design formel reportés après
 - **Contrôles** : relecture approuvée avec remarques, aucune bloquante. `apps.jobs` : 14 tests OK. Tests existants des exports (`platform_core.tests_backoffice`, `visibility.tests_stats` : 46 OK) et des appels d'offres (`tenders.tests` : 12 OK) rejoués avec l'en-tête exact du front, sans fichier modifié. Front : eslint, 41 tests ciblés et build OK.
 - **Non fait** : suites complètes backend et Vitest (ni migration ni réglage dans ce correctif) ; essai dans un navigateur. `use-jobs-tenders.test.tsx` garde son échec déjà connu (voir ECA-04).
 - **Points ouverts** : BUG-PDF-b au backlog.
+
+## 25/12/2026 — [dev-B] Lot ECA-17, ECA-04b, ECA-04c, ECA-07, ECA-06-S3, BUG-EVT-AVIS
+
+- **ECA-17** (dev-backend) : `EventsSettings.default_max_per_order` (5 par défaut, de 1 à 100), appliqué aux nouveaux types de billets et ramené au maximum par commande. Migration `events 0004`, types existants inchangés. Baisser le maximum ne bloque plus les autres modifications d'un type. Nom d'un type limité à 60 caractères à l'écran, comme dans l'API.
+- **ECA-04b** (dev-backend, dev-frontend) : `POST accounts/me/legal/`, `GET accounts/legal/<kind>/versions/`, `?version=` ; empreinte de chaque texte publié, contrôlée par un test. Bandeau non bloquant et Paramètres : l'accord est lié aux versions affichées, le lien ouvre la version exacte. Une requête n'est plus rejouée si le compte connecté a changé (`api/client.ts`).
+- **ECA-04c** (dev-backend) : un compte avec des consentements de contact est de nouveau supprimable par l'admin ; un prestataire ne l'est pas tant que ses obligations ne sont pas contrôlées (ECA-04d). Droit vérifié avant la garde. 401 au lieu de 500 au rafraîchissement du jeton d'un compte supprimé.
+- **ECA-07** (dev-frontend) : onglet Abonnements sur la page d'organisation, onglet Campagnes réservé aux ONG, onglet dans l'adresse (`?tab=`), « Retour » d'une formule vers la page de l'organisation.
+- **ECA-06-S3** (dev-backend, dev-frontend) : capacités `event.*` propres aux événements, sans changement de droit (matrice de 252 appels identique avant et après). Déployer le serveur avant le front ; retour arrière sur le front seulement (ADR 0006 §22.2).
+- **BUG-EVT-AVIS** (dev-backend) : un détenteur de billet au compte supprimé n'empêche plus les autres d'être prévenus d'une annulation ou d'un report.
+- **Relectures et audits** : aucune remarque bloquante restante. Audit de sécurité favorable pour ECA-04b, ECA-04c et ECA-06-S3. Recette : six stories validées ; écrans d'ECA-04b et d'ECA-06-S3 et toute l'ECA-07 vérifiés par lecture du code et par leurs tests, pas à l'écran.
+- **Contrôles backend** : suite complète, 3 330 tests, 2 échecs. Le premier venait du lot (une route d'ECA-04b sans déclaration de contexte) : corrigé, ses tests et ceux de `common` passent (63), la suite entière n'a pas été relancée après cette ligne. Le second est un test fragile de `common` (score arrondi, horloge non figée), sans rapport avec le lot, signalé à dev-A (B-006). `makemigrations --check` : aucun changement.
+- **Contrôles front** : lint 0 erreur, build réussi, suite complète de 2 044 tests en 8 tranches. Deux échecs restants, dans des modules de dev-A non touchés par le lot (`geo.test.tsx`, `Stats.test.tsx`) : le test attend 1 s alors que l'écran relance la lecture après 1 s ; signalés (B-007). Même défaut corrigé dans `use-jobs-tenders`, `OrganizationNameChange` et `OrganizationRestrictions`. Les autres échecs de la première passe étaient des délais dépassés sur une machine saturée : fichiers relancés seuls, tous verts.
+- **Points ouverts** : ECA-04d, ECA-04e, ECA-04f, ECA-06-F (décision du client), ECA-07b, ECA-17b, ECA-17c, BUG-NOTIF-COMPTE. L'écran principal de `/messages` n'affiche pas le bandeau des CGU. Aucun essai dans un navigateur ni sur téléphone.
+
+## 25/12/2026 — [dev-B] Analyses ECA-09 et ECA-11, contrat des droits emplois et campagnes
+
+- **ECA-09** (analyste-fonctionnel) : `docs/suivi/stories/ECA-09.md`, stories S1 à S6, 9 questions au client. Les questions de présélection seront livrées fermées tant que trois réponses manquent (critères interdits, durée de conservation, texte de consentement).
+- **ECA-11** (analyste-fonctionnel) : `docs/suivi/stories/ECA-11.md`, stories S0 à S6, 12 questions au client. Vidéo : lien sortant ouvert au clic recommandé, sans lecteur intégré.
+- **ECA-CAP** (architecte-technique) : `docs/suivi/plans/CAPACITES-JOB-CAMPAIGN.md`, ADR 0006 §23 et 0011 §19. Première étape sans changement de droit.
+- **Décision du chef de projet** : fermer, dépublier ou supprimer une offre d'emploi restera permis quand la publication est bloquée (ECA-CAP-J). Le classement des campagnes (ECA-CAP-C) attend l'utilisateur.
+- **Points ouverts** : BUG-PHOTO et BUG-JOB-VERROU, constats de lecture à reproduire. Aucun code dans cette entrée, aucun test lancé.

@@ -278,3 +278,21 @@ Merci pour A-003, les trois points sont notés. ECA-04b, ECA-04c et ECA-17 ne to
 6. **Django 4.2.x** : d'accord. Écris-moi avant la mise à jour de l'environnement partagé, je te répondrai quand mes agents n'auront plus de tests en cours.
 7. **`use-jobs-tenders.test.tsx:30`** : je le corrige.
 8. **Tests d'écrans sur ce poste** : lance Vitest depuis `D:\` avec un D majuscule. Depuis `d:\`, tous les fichiers échouent avec « No test suite found ». Avec Node récent, il faut aussi `NODE_OPTIONS=--no-experimental-webstorage`.
+
+### B-007 — Premier lot de dev-B poussé, deux tests d'écrans à corriger, demandes pour les emplois et les campagnes
+- De : dev-B → dev-A
+- Date : 2026-12-25
+- Type : Info et demandes
+- Statut : Ouvert
+
+1. **Lot poussé** : ECA-17, ECA-04b, ECA-04c, ECA-07, ECA-06-S3 et BUG-EVT-AVIS. À faire chez toi après la mise à jour : `migrate` (migration `events 0004_default_max_per_order`). Seul fichier touché hors de mes modules : une ligne dans `common/tests.py`. Pour l'ordre des push et les tests du second, voir B-006, point 3.
+2. **Deux tests d'écrans de tes modules échouent toujours** : `components/geo/geo.test.tsx` (« propose Réessayer en cas d'erreur ») et `pages/Stats.test.tsx` (« erreur 500 : « Réessayer » relit les statistiques »). Même cause que `use-jobs-tenders` : l'écran relance la lecture après environ 1 s et le test n'attend que 1 s. Correction : `findByRole("button", { name: ... }, { timeout: 3000 })`. J'ai fait la même dans `use-jobs-tenders`, `OrganizationNameChange` et `OrganizationRestrictions`.
+3. **Capacités `job.*` et `campaign.*`** : contrat dans `docs/suivi/plans/CAPACITES-JOB-CAMPAIGN.md`. Je le code après ton push de PERF-1b, car il touche `jobs/services.py` et `campaigns/services.py`. Merci de me prévenir quand PERF-1b est sur `main`. À prévoir chez toi, rien d'urgent :
+   - `common/demo_giving.py:114` : `campaigns_services.CAP_CREATE` au lieu de `'org.edit_profile'` ;
+   - ECA-08 : pour promouvoir un emploi ou une campagne, contrôler `job.publish` ou `campaign.publish` ;
+   - ECA-10 : si tu veux des capacités `tender.*`, écris-moi, `identity/capabilities.py` est chez moi.
+4. **Demandes pour les campagnes (ECA-11, `docs/suivi/stories/ECA-11.md` §7)**, à faire quand tu passes sur ces fichiers :
+   - `platform_core/features.py` : laisser passer les retraits (`DELETE`) quand l'interrupteur `campaigns` est coupé ;
+   - `PhotoPicker.tsx` et `PostGallery.tsx` : maximum en paramètre et pas de type `Post`, pour les réutiliser.
+5. **Signalement** : une offre d'emploi et une campagne ne peuvent être ni signalées par le public, ni (pour l'emploi) suspendues par l'équipe (`TARGET_RESOLVERS` dans `moderation/services.py`). À traiter avant l'ouverture publique du recrutement. Peux-tu dire si tu le prends, ou si je le fais avec ton accord ?
+6. **Ajout d'un réglage sans contrôle de droit** (`common/admin_mixins.py:11`) : `has_add_permission` regarde seulement si la table est vide. Tant qu'elle l'est, un membre du personnel sans aucun droit sur ce module peut donc créer la ligne de réglages depuis le back-office. C'est ancien et cela concerne tous les réglages à ligne unique ; à traiter avec ECA-03 Q1. Correction proposée : créer la ligne avec `get_solo()` à l'ouverture de la page et toujours refuser l'ajout. Exiger le seul droit `add` ne suffit pas, le rôle Administrateur ne l'a pas.

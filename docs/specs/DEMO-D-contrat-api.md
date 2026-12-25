@@ -67,7 +67,7 @@ Transitions de commande : `PENDING_PAYMENT` vers `CONFIRMED` (webhook signé), `
   }]
 }
 ```
-Un événement sans type de billet est en entrée libre (`ticket_types: []`, `is_free: true`).
+Un événement sans type de billet est en entrée libre (`ticket_types: []`, `is_free: true`). `max_per_order` est la quantité réellement acceptée : le plus petit du plafond du type et du réglage `max_tickets_per_order`. Dans `ManagedEvent`, c'est le plafond du type, tel que l'organisateur l'a réglé.
 
 ### 3.3 `Ticket` (visible du seul détenteur)
 ```json

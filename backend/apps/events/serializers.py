@@ -102,12 +102,14 @@ class EventPresenter:
             'sold_out': bool(active) and all(self._remaining(t) == 0 for t in active),
         }
 
-    def ticket_type(self, event, ticket_type, managed=False):
+    def ticket_type(self, event, ticket_type, config, managed=False):
         remaining = self._remaining(ticket_type)
         data = {
             'id': str(ticket_type.pk), 'name': ticket_type.name, 'description': ticket_type.description,
             'price': str(ticket_type.price), 'currency': ticket_type.currency, 'is_free': ticket_type.price == 0,
-            'remaining': remaining, 'sold_out': remaining == 0, 'max_per_order': ticket_type.max_per_order,
+            'remaining': remaining, 'sold_out': remaining == 0,
+            # Public : la quantité que l'achat acceptera ; organisateur : le plafond qu'il a réglé.
+            'max_per_order': ticket_type.max_per_order if managed else services.order_limit(ticket_type, config),
             'sales_start': iso(ticket_type.sales_start), 'sales_end': iso(ticket_type.sales_end),
             'on_sale': (event.status in event.ON_SALE_STATUSES and event.ends_at > timezone.now()
                         and services.is_on_sale(ticket_type)),
@@ -118,14 +120,15 @@ class EventPresenter:
         return data
 
     def detail(self, event, managed=False):
+        config = services.get_settings()
         types = [t for t in self.types[event.pk] if managed or t.is_active]
         data = {
             **self.card(event), 'description': event.description, 'address': event.address,
             'previous_starts_at': iso(event.previous_starts_at),
             'cancellation_message': event.cancellation_message,
-            'ticketing_available': (services.get_settings().ticketing_enabled
+            'ticketing_available': (config.ticketing_enabled
                                     and event.status in event.ON_SALE_STATUSES and event.ends_at > timezone.now()),
-            'ticket_types': [self.ticket_type(event, t, managed) for t in types],
+            'ticket_types': [self.ticket_type(event, t, config, managed) for t in types],
         }
         if managed:
             data.update(published_at=iso(event.published_at), cancelled_at=iso(event.cancelled_at))

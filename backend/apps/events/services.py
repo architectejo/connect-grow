@@ -504,6 +504,11 @@ def create_order(*, user, event_id, ticket_type_id, quantity, idempotency_key, m
     return OrderResult(order, True)
 
 
+def order_limit(ticket_type, config) -> int:
+    """Quantité réellement acceptée par commande : le plus petit du plafond du type et du maximum général."""
+    return min(ticket_type.max_per_order, config.max_tickets_per_order)
+
+
 def _reserve(user, event_id, ticket_type_id, quantity, idempotency_key, config) -> TicketOrder:
     """Sous le verrou de l'événement : état, période de vente, plafonds et quota, relus puis écrits."""
     now = timezone.now()
@@ -513,7 +518,7 @@ def _reserve(user, event_id, ticket_type_id, quantity, idempotency_key, config) 
         raise _error("Les billets de cet événement ne sont pas en vente.", 'event_not_on_sale')
     if not is_on_sale(ticket_type, now):
         raise _error("La vente de ce type de billet est fermée.", 'sales_closed')
-    limit = min(ticket_type.max_per_order, config.max_tickets_per_order)
+    limit = order_limit(ticket_type, config)
     if not 1 <= quantity <= limit:
         raise _field_error('quantity', f"La quantité doit être comprise entre 1 et {limit}.")
     free = ticket_type.price == 0

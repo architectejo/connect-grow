@@ -52,16 +52,29 @@ def stored_files(folder):
 
 
 class RefusedImagesMixin:
-    """`assert_refused(envoyer, dossier)` : chaque fichier refusé donne un 400 sur `image`, et aucun fichier n'est écrit."""
+    """Aucun des fichiers de `REFUSED_IMAGES` n'est accepté ni écrit dans le stockage, par l'API comme par l'admin."""
+
+    photo_field = 'image'
 
     def assert_refused(self, send, folder):
+        """`send(fichier)` appelle l'API : 400 sur le champ de la photo, et sur lui seul."""
         before = stored_files(folder)
         for case, (build, message) in REFUSED_IMAGES.items():
             with self.subTest(cas=case):
                 response = send(build())
                 self.assertEqual(response.status_code, 400, response.content[:200])
-                self.assertEqual(list(response.json()), ['image'])
-                self.assertIn(message, response.json()['image'][0])
+                self.assertEqual(list(response.json()), [self.photo_field])
+                self.assertIn(message, response.json()[self.photo_field][0])
+        self.assertEqual(stored_files(folder), before)
+
+    def assert_refused_in_admin(self, send, folder):
+        """`send(fichier)` poste la page de l'admin : elle se réaffiche avec une erreur sur la photo."""
+        before = stored_files(folder)
+        for case, (build, _) in REFUSED_IMAGES.items():
+            with self.subTest(cas=case):
+                response = send(build())
+                self.assertEqual(response.status_code, 200, response.content[:200])
+                self.assertEqual(list(response.context['adminform'].form.errors), [self.photo_field])
         self.assertEqual(stored_files(folder), before)
 
 

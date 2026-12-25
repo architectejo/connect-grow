@@ -37,3 +37,21 @@ def delete_image_after_commit(stored_file, label):
             logger.exception("Photo de %s non effacée : %s", label, name)
 
     transaction.on_commit(remove)
+
+
+class UploadedImageAdminMixin:
+    """Admin d'une fiche à photo (`uploaded_image` : nom du champ) : mêmes refus que l'API, et l'ancien fichier part quand
+    la photo est remplacée ou effacée. Se place avant `ModelAdmin` dans la liste des classes de base."""
+
+    uploaded_image = 'image'
+
+    def formfield_for_dbfield(self, db_field, request, **kwargs):
+        field = super().formfield_for_dbfield(db_field, request, **kwargs)
+        if field is not None and db_field.name == self.uploaded_image:
+            field.validators = [*field.validators, validate_uploaded_image]
+        return field
+
+    def save_model(self, request, obj, form, change):
+        if change and self.uploaded_image in form.changed_data:
+            delete_image_after_commit(form.initial.get(self.uploaded_image), f"{obj._meta.label} {obj.pk}")
+        super().save_model(request, obj, form, change)

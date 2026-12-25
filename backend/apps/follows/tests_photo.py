@@ -56,16 +56,30 @@ class PostPhotoTests(RefusedImagesMixin, Base):
         self.assertIn(str(post.pk), logs.output[0])
         self.assertEqual(Post.objects.count(), 0)
 
+    def admin_change(self, post, **change):
+        data = {'context_type': post.context_type, 'context_id': post.context_id, 'author_id': post.author_id,
+                'body': post.body, **change}
+        return self.client.post(reverse('admin:follows_post_change', args=[post.pk]), data, format='multipart')
+
+    def login_to_the_admin(self):
+        self.client.force_login(User.objects.create_superuser(email='adm@example.com', password='x', full_name='Admin'))
+        self.client.raise_request_exception = False
+
+    def test_refused_in_the_admin_keeps_the_current_photo(self):
+        self.login_to_the_admin()
+        post, name = self.post_with_photo()
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assert_refused_in_admin(lambda image: self.admin_change(post, image=image), 'org_posts')
+        post.refresh_from_db()
+        self.assertEqual(post.image.name, name)
+        self.assertTrue(default_storage.exists(name))
+
     def test_photo_replaced_or_cleared_in_the_admin(self):
-        staff = User.objects.create_superuser(email='adm@example.com', password='x', full_name='Admin')
-        self.client.force_login(staff)
+        self.login_to_the_admin()
         for change, remains in (({'image': make_test_image(color=(0, 0, 255))}, True), ({'image-clear': 'on'}, False)):
             post, name = self.post_with_photo()
-            data = {'context_type': post.context_type, 'context_id': post.context_id, 'author_id': post.author_id,
-                    'body': post.body, **change}
             with self.captureOnCommitCallbacks(execute=True):
-                response = self.client.post(
-                    reverse('admin:follows_post_change', args=[post.pk]), data, format='multipart')
+                response = self.admin_change(post, **change)
             self.assertEqual(response.status_code, 302, response.content[:300])
             post.refresh_from_db()
             self.assertEqual(bool(post.image), remains)

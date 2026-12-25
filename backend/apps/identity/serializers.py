@@ -1,5 +1,6 @@
 from django.urls import reverse
 from django.db import IntegrityError, transaction
+from django.db.models import F
 from rest_framework import serializers
 from rest_framework_simplejwt.exceptions import AuthenticationFailed
 from django.contrib.auth.models import update_last_login
@@ -7,6 +8,7 @@ from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from rest_framework_simplejwt.settings import api_settings
 
 from apps.catalog import services as catalog_services
+from apps.common.image_uploads import delete_image_after_commit, validate_uploaded_image
 from apps.common.serializers import PreloadingListSerializer
 
 from . import legal
@@ -141,6 +143,7 @@ class UserSerializer(CityCommuneNamesMixin, serializers.ModelSerializer):
             'date_joined'
         ]
         extra_kwargs = {
+            'photo': {'validators': [validate_uploaded_image]},
             'password': {'write_only': True},  # Sécurité : ne jamais renvoyer le mot de passe
             'phone_verified': {'read_only': True},
             # Pas d'UniqueValidator sur le téléphone : il dirait qui est inscrit (oracle
@@ -294,14 +297,24 @@ class UserSerializer(CityCommuneNamesMixin, serializers.ModelSerializer):
 
 
     def update(self, instance, validated_data):
-        for attr, value in validated_data.items():
-            setattr(instance, attr, value)
+        """N'écrit que les champs reçus : `instance` date du début de la requête, un `save()` complet remettrait le nom
+        d'une photo remplacée (donc effacée) entre-temps, ou recréerait un compte supprimé."""
+        fields = [*validated_data, 'updated_at']
         phone_changed = 'phone' in validated_data and self._phone_just_verified
-        if self._phone_just_verified:
-            instance.phone_verified = True
-        instance.save()
-        if phone_changed:
-            StaffStepUp.objects.filter(user=instance).delete()
+        with transaction.atomic():
+            # Écriture neutre qui verrouille le compte (voir `legal.reaccept`) : la photo relue ensuite est la dernière.
+            if not User.objects.filter(pk=instance.pk).update(is_active=F('is_active')):
+                raise AuthenticationFailed("Ce compte n'existe plus.", 'user_not_found')
+            if 'photo' in validated_data:
+                delete_image_after_commit(User.objects.get(pk=instance.pk).photo, f"le compte {instance.pk}")
+            for attr, value in validated_data.items():
+                setattr(instance, attr, value)
+            if self._phone_just_verified:
+                instance.phone_verified = True
+                fields.append('phone_verified')
+            instance.save(update_fields=fields)
+            if phone_changed:
+                StaffStepUp.objects.filter(user=instance).delete()
         return instance
 
 

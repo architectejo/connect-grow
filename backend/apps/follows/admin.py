@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from apps.common.image_uploads import delete_image_after_commit
+from apps.common.image_uploads import UploadedImageAdminMixin
 
 from .models import Follow, FollowSettings, Post
 
@@ -22,11 +22,6 @@ class FollowAdmin(admin.ModelAdmin):
 
 
 @admin.register(Post)
-class PostAdmin(admin.ModelAdmin):
+class PostAdmin(UploadedImageAdminMixin, admin.ModelAdmin):
     list_display = ('context_id', 'created_at')
     search_fields = ('body',)
-
-    def save_model(self, request, obj, form, change):
-        if change and 'image' in form.changed_data:
-            delete_image_after_commit(form.initial.get('image'), f"la publication {obj.pk}")
-        super().save_model(request, obj, form, change)

@@ -20,6 +20,7 @@ from rest_framework import serializers
 
 from apps.common.admin_mixins import SingletonSettingsAdminMixin
 from apps.common.contexts import CONTEXT_ORGANIZATION, ContextDenied
+from apps.common.image_uploads import UploadedImageAdminMixin
 from apps.moderation.services import record_audit
 
 from . import capabilities, services
@@ -32,7 +33,8 @@ from .models import (
 
 
 @admin.register(User)
-class UserAdmin(admin.ModelAdmin):
+class UserAdmin(UploadedImageAdminMixin, admin.ModelAdmin):
+    uploaded_image = 'photo'
     list_display = ('email', 'phone', 'phone_verified', 'full_name', 'is_staff')
     list_filter = ('is_staff', 'phone_verified')
     search_fields = ('email', 'phone', 'full_name')

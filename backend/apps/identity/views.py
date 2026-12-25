@@ -352,7 +352,7 @@ class ChangePasswordView(APIView):
 
         # Mise à jour du mot de passe
         user.set_password(new_password)
-        user.save()
+        user.save(update_fields=['password', 'updated_at'])  # jamais la photo, changée peut-être entre-temps
         # Les sessions ouvertes (autres appareils, jeton volé) ne survivent pas au changement.
         revoke_all_sessions(user)
         return Response({"message": "Mot de passe mis à jour avec succès."}, status=status.HTTP_200_OK)

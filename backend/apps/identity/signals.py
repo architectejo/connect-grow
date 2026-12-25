@@ -3,6 +3,7 @@
 Toute suppression d'un compte (admin, action en masse, shell, futur « supprimer mon compte ») ou d'un profil
 prestataire passe par le collecteur de Django, donc par ces récepteurs, dans la transaction de la suppression :
 - `pre_delete` : garde (`assert_account_removable`, `assert_provider_removable`) ; un refus annule toute la suppression ;
+- `pre_delete` aussi : la photo de profil est effacée du stockage, après validation de la transaction ;
 - `post_delete` : annonce `identity.seller_context_removed`, dont les abonnés effacent ce qui était rattaché.
 La suppression d'un compte supprime aussi son profil prestataire (cascade) : les deux contextes sont annoncés. Une
 organisation n'est jamais supprimée par ce biais (archivage seulement)."""
@@ -10,6 +11,7 @@ from django.db.models.signals import post_delete, post_save, pre_delete, pre_sav
 from django.dispatch import receiver
 
 from apps.common.contexts import CONTEXT_PROVIDER, CONTEXT_USER
+from apps.common.image_uploads import delete_image_after_commit
 
 from . import governance, services
 from .models import HighAssuranceCategory, ProviderProfile, User
@@ -18,6 +20,15 @@ from .models import HighAssuranceCategory, ProviderProfile, User
 @receiver(pre_delete, sender=User, dispatch_uid='identity.guard_user_removal')
 def guard_user_removal(sender, instance, **kwargs):
     services.assert_account_removable(instance)
+
+
+@receiver(pre_delete, sender=User, dispatch_uid='identity.delete_account_photo')
+def delete_account_photo(sender, instance, **kwargs):
+    """Règle 10. Photo relue en base : le compte a pu la changer depuis que `instance` a été chargée (action en masse). Un
+    refus de `guard_user_removal` annule la transaction, donc l'effacement."""
+    current = User.objects.filter(pk=instance.pk).only('photo').first()
+    if current is not None:
+        delete_image_after_commit(current.photo, f"le compte {instance.pk}")
 
 
 @receiver(pre_delete, sender=ProviderProfile, dispatch_uid='identity.guard_provider_removal')

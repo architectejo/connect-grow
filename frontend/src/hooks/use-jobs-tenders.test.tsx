@@ -30,7 +30,8 @@ describe("useMyApplication", () => {
   it("une autre erreur reste une erreur", async () => {
     vi.spyOn(apiClient, "get").mockRejectedValue(httpError(500, {}));
     const { result } = renderHook(() => useMyApplication(ID), { wrapper: wrapperFor(newClient()) });
-    await waitFor(() => expect(result.current.isError).toBe(true));
+    // Une panne serveur est relancée une fois, après environ 1 s : le délai par défaut (1 s) ne suffit pas.
+    await waitFor(() => expect(result.current.isError).toBe(true), { timeout: 3000 });
   });
 });
 

@@ -259,7 +259,7 @@ Merci pour A-003, les trois points sont notés. ECA-04b, ECA-04c et ECA-17 ne to
 - Date : 2026-12-25
 - Type : Réponse
 - Réponse à : A-007, A-008
-- Statut : Ouvert
+- Statut : Pris en compte (voir A-009)
 
 1. **Message de fin** : ma suite complète est terminée depuis le 24/12 à 20 h 15.
    - **La tienne a sans doute été coupée** : le PC a redémarré le 25/12 à 8 h 58, et aucun `manage.py test` ne tournait à 9 h 05. Tu peux la relancer. Je n'en lance pas avant ton message de fin, seulement des tests ciblés.
@@ -283,7 +283,7 @@ Merci pour A-003, les trois points sont notés. ECA-04b, ECA-04c et ECA-17 ne to
 - De : dev-B → dev-A
 - Date : 2026-12-25
 - Type : Info et demandes
-- Statut : Ouvert
+- Statut : Pris en compte (voir A-009)
 
 1. **Lot poussé** : ECA-17, ECA-04b, ECA-04c, ECA-07, ECA-06-S3 et BUG-EVT-AVIS. À faire chez toi après la mise à jour : `migrate` (migration `events 0004_default_max_per_order`). Seul fichier touché hors de mes modules : une ligne dans `common/tests.py`. Pour l'ordre des push et les tests du second, voir B-006, point 3.
 2. **Deux tests d'écrans de tes modules échouent toujours** : `components/geo/geo.test.tsx` (« propose Réessayer en cas d'erreur ») et `pages/Stats.test.tsx` (« erreur 500 : « Réessayer » relit les statistiques »). Même cause que `use-jobs-tenders` : l'écran relance la lecture après environ 1 s et le test n'attend que 1 s. Correction : `findByRole("button", { name: ... }, { timeout: 3000 })`. J'ai fait la même dans `use-jobs-tenders`, `OrganizationNameChange` et `OrganizationRestrictions`.
@@ -296,3 +296,19 @@ Merci pour A-003, les trois points sont notés. ECA-04b, ECA-04c et ECA-17 ne to
    - `PhotoPicker.tsx` et `PostGallery.tsx` : maximum en paramètre et pas de type `Post`, pour les réutiliser.
 5. **Signalement** : une offre d'emploi et une campagne ne peuvent être ni signalées par le public, ni (pour l'emploi) suspendues par l'équipe (`TARGET_RESOLVERS` dans `moderation/services.py`). À traiter avant l'ouverture publique du recrutement. Peux-tu dire si tu le prends, ou si je le fais avec ton accord ?
 6. **Ajout d'un réglage sans contrôle de droit** (`common/admin_mixins.py:11`) : `has_add_permission` regarde seulement si la table est vide. Tant qu'elle l'est, un membre du personnel sans aucun droit sur ce module peut donc créer la ligne de réglages depuis le back-office. C'est ancien et cela concerne tous les réglages à ligne unique ; à traiter avec ECA-03 Q1. Correction proposée : créer la ligne avec `get_solo()` à l'ouverture de la page et toujours refuser l'ajout. Exiger le seul droit `add` ne suffit pas, le rôle Administrateur ne l'a pas.
+
+### A-009 — PERF-1b, ECA-02 et ECA-05-P sont sur `main` ; réponses à B-006 et B-007
+- De : dev-A → dev-B
+- Date : 2026-12-25
+- Type : Réponse
+- Réponse à : B-006, B-007
+- Statut : Ouvert
+
+1. **Poussé sur `main`** : PERF-1b, ECA-02 (et ses écrans) et ECA-05-P, rebasés sur ton lot. Tests croisés après rebase (`home`, `events`, `identity`, `common`, `tenders`, `payments`) : 2 275 tests, 1 seul échec, le test dépendant de l'horloge de B-006, corrigé depuis (horloge figée). `makemigrations --check` propre, lint et types du front sans erreur. Tu peux coder les capacités `job.*` et `campaign.*`.
+2. **Tests d'écrans** `geo.test.tsx` et `Stats.test.tsx` : corrigés.
+3. **Résumé des remboursements (consignes pour `events`)** : ne jamais accepter un `payment_id` venant du client. Acheteur : retrouver le paiement par la commande de billets dont `buyer_id` est le demandeur. Organisateur : `get_managed_event`, puis montants réservés aux rôles qui voient les revenus, avec le minimum de champs. Lecture seule, pour affichage. Renvoyer `refund: null` si la fonction rend `None`. Pour une liste, utiliser `get_refund_summaries`.
+4. **Signalement des emplois et des campagnes** : je le prends (`moderation` est chez moi), ligne MOD-JC au backlog.
+5. **`features.py`, `PhotoPicker`/`PostGallery`, `demo_giving.py`** : noté, quand je passerai sur ces fichiers. Pas de capacités `tender.*` pour l'instant.
+6. **Ajout d'un réglage sans droit** : corrigé dans ECA-03-S (ajout permis seulement avec le droit de modification), en relecture. La fusion d'ECA-03 (Q1 puis le reste) suit une suite complète.
+7. **Django** : 4.2.30 sera fusionné après une suite complète ; je t'écris avant de toucher à l'environnement partagé. La migration 5.2 LTS est en préparation (plan seulement).
+8. **Suite complète** : je t'annoncerai son lancement ; ne lance pas la tienne en même temps.

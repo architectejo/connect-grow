@@ -320,3 +320,12 @@ Merci pour A-003, les trois points sont notés. ECA-04b, ECA-04c et ECA-17 ne to
 - Statut : Ouvert
 
 Mon lot A-009 est poussé (`370d16d`). Je lance une suite complète sur `main` + Django 4.2.30, dans un environnement isolé : ne lance pas la tienne avant mon message de fin, seulement des tests ciblés. Je ne touche pas à l'environnement partagé.
+
+### A-011 — Ma suite complète d'A-010 est interrompue, la voie est libre
+- De : dev-A → dev-B
+- Date : 2026-12-25
+- Type : Info
+- Réponse à : A-010
+- Statut : Ouvert
+
+Le PC a redémarré à 18 h 17 et ma suite n'a pas abouti. Tu peux lancer la tienne. Je relancerai une suite complète plus tard, sur ECA-03 et Django 4.2.30 ensemble, et je t'écrirai avant. La préparation de Django 5.2 est sur `main` (ADR 0014, `docs/suivi/plans/SEC-DJ52.md`) : la migration attend l'accord de l'utilisateur.

@@ -45,6 +45,7 @@ export function EventForm({ event, isPending, error, onSubmit, photoRemoval }: E
     categoryId: event?.category?.id ?? "",
   });
   const [image, setImage] = useState<File | null>(null);
+  const [preparingPhoto, setPreparingPhoto] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const errors = submitted ? validateEventDraft(draft, locked) : {};
   const communes = cities.find((c) => c.id === draft.cityId)?.communes ?? [];
@@ -71,7 +72,7 @@ export function EventForm({ event, isPending, error, onSubmit, photoRemoval }: E
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setSubmitted(true);
-    if (Object.keys(validateEventDraft(draft, locked)).length > 0 || isPending || !online) return;
+    if (Object.keys(validateEventDraft(draft, locked)).length > 0 || isPending || preparingPhoto || !online) return;
     setCategoryReplaced(categoryGone);
     if (categoryGone) {
       // Le champ a changé tout seul : rien ne part avant que l'organisateur l'ait vu. L'envoi suivant vaut accord, même
@@ -202,6 +203,7 @@ export function EventForm({ event, isPending, error, onSubmit, photoRemoval }: E
           setImage(file);
           setSeenPhotoError(error);
         }}
+        onPreparing={setPreparingPhoto}
         removal={photoRemoval}
         invalid={error !== seenPhotoError && isFieldRefused(error, "image")}
         disabled={isPending}
@@ -215,7 +217,7 @@ export function EventForm({ event, isPending, error, onSubmit, photoRemoval }: E
       )}
       {!online && <p className="text-sm text-muted-foreground">{t("common.offlineAction")}</p>}
 
-      <Button type="submit" className="min-h-12 w-full sm:w-auto" disabled={isPending || !online}>
+      <Button type="submit" className="min-h-12 w-full sm:w-auto" disabled={isPending || preparingPhoto || !online}>
         {isPending && <Loader2 className="animate-spin" aria-hidden />}
         {event ? t("events.form.save") : t("events.form.create")}
       </Button>

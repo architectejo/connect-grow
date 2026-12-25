@@ -39,6 +39,7 @@ export function CampaignForm({ campaign, isPending, error, onSubmit, photoRemova
     donationsEnabled: campaign?.donations_enabled ?? true,
   });
   const [image, setImage] = useState<File | null>(null);
+  const [preparingPhoto, setPreparingPhoto] = useState(false);
   const [seenPhotoError, setSeenPhotoError] = useState<unknown>(null); // refus déjà corrigé par un nouveau choix
   const otherError = withoutRefusedField(error, "image");
   const [submitted, setSubmitted] = useState(false);
@@ -48,7 +49,7 @@ export function CampaignForm({ campaign, isPending, error, onSubmit, photoRemova
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setSubmitted(true);
-    if (Object.keys(validateCampaignDraft(draft, locked)).length > 0 || isPending || !online) return;
+    if (Object.keys(validateCampaignDraft(draft, locked)).length > 0 || isPending || preparingPhoto || !online) return;
     onSubmit(campaignPayload(draft, image, locked), () => setImage(null));
   };
 
@@ -124,6 +125,7 @@ export function CampaignForm({ campaign, isPending, error, onSubmit, photoRemova
           setImage(file);
           setSeenPhotoError(error);
         }}
+        onPreparing={setPreparingPhoto}
         removal={photoRemoval}
         invalid={error !== seenPhotoError && isFieldRefused(error, "image")}
         disabled={isPending}
@@ -145,7 +147,7 @@ export function CampaignForm({ campaign, isPending, error, onSubmit, photoRemova
       )}
       {!online && <p className="text-sm text-muted-foreground">{t("common.offlineAction")}</p>}
 
-      <Button type="submit" className="min-h-12 w-full sm:w-auto" disabled={isPending || !online}>
+      <Button type="submit" className="min-h-12 w-full sm:w-auto" disabled={isPending || preparingPhoto || !online}>
         {isPending && <Loader2 className="animate-spin" aria-hidden />}
         {campaign ? t("campaigns.form.save") : t("campaigns.form.create")}
       </Button>

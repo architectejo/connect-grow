@@ -950,6 +950,7 @@ const fr = {
     unreadable: "Aperçu indisponible",
     savedAlt: "Photo actuelle",
     chosenAlt: "Photo choisie",
+    preparing: "Préparation de la photo…",
     pending: "Photo choisie, pas encore enregistrée.",
     pendingReplace: "Photo choisie, pas encore enregistrée. Elle remplacera la photo actuelle, qui sera effacée.",
     undo: "Annuler ce choix",

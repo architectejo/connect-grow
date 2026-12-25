@@ -191,7 +191,8 @@ function Edit({ id }: { id: string }) {
       />
     );
   }
-  if (isError || !campaign) return <ErrorState onRetry={() => refetch()} isRetrying={isFetching} />;
+  // Relecture en échec avec une fiche déjà affichée : elle reste, la saisie en cours ne se perd pas
+  if (!campaign) return <ErrorState onRetry={() => refetch()} isRetrying={isFetching} />;
 
   const editable = campaign.status === "DRAFT" || campaign.status === "ACTIVE";
   const photoKept = isCampaignPhotoKept(campaign);
@@ -199,6 +200,7 @@ function Edit({ id }: { id: string }) {
     run: (done) => removePhoto.mutate(undefined, { onSettled: done }),
     isPending: removePhoto.isPending,
     isSuccess: removePhoto.isSuccess,
+    reset: removePhoto.reset,
     error: removePhoto.isError ? describePhotoRemovalError(removePhoto.error) : null,
   };
   return (
@@ -213,7 +215,7 @@ function Edit({ id }: { id: string }) {
         <section aria-labelledby="form-title" className="rounded-2xl border bg-card p-5 shadow-soft">
           <h2 id="form-title" className="mb-4 font-display text-lg font-bold">{t("campaigns.manage.details")}</h2>
           {editable && access.canWrite ? (
-            <CampaignForm key={campaign.status} campaign={campaign} isPending={update.isPending} error={update.error} photoRemoval={photoRemoval} onSubmit={(values, onSaved) => update.mutate(values, { onSuccess: onSaved })} />
+            <CampaignForm key={campaign.status} campaign={campaign} isPending={update.isPending} error={update.error} photoRemoval={photoRemoval} onSubmit={(values, onSaved) => update.mutate(values, { onSuccess: () => { onSaved(); removePhoto.reset(); } })} />
           ) : (
             <p className="text-sm text-muted-foreground">{editable ? t("campaigns.manage.readOnly") : t(`campaigns.manage.statusNote.${campaign.status === "SUSPENDED" ? "SUSPENDED" : "CLOSED"}`)}</p>
           )}

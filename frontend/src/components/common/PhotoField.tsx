@@ -26,6 +26,8 @@ export interface PhotoRemoval {
   isSuccess: boolean;
   /** Refus déjà traduit. */
   error: string | null;
+  /** Oublie le dernier retrait, réussi ou refusé : une autre photo est choisie ou enregistrée. */
+  reset: () => void;
 }
 
 interface PhotoFieldProps {
@@ -37,6 +39,8 @@ interface PhotoFieldProps {
   file?: File | null;
   /** Absent : aucune photo ne peut être choisie, seul le retrait reste possible. */
   onFile?: (file: File | null) => void;
+  /** La photo choisie est en cours d'allègement : l'écran n'enregistre pas avant la fin, sinon le fichier lourd partirait. */
+  onPreparing?: (preparing: boolean) => void;
   /** Absent : la photo enregistrée ne se retire pas (création, contenu conservé). */
   removal?: PhotoRemoval;
   /** Le serveur a refusé la photo choisie. */
@@ -47,7 +51,7 @@ interface PhotoFieldProps {
 }
 
 /** Photo d'une fiche (événement, campagne) : aperçu, choix, annulation du choix et retrait définitif confirmé. */
-export function PhotoField({ id, label, saved, file = null, onFile, removal, invalid, disabled, fallbackIcon }: PhotoFieldProps) {
+export function PhotoField({ id, label, saved, file = null, onFile, onPreparing, removal, invalid, disabled, fallbackIcon }: PhotoFieldProps) {
   const { t } = useTranslation();
   const online = useOnlineStatus();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -56,6 +60,7 @@ export function PhotoField({ id, label, saved, file = null, onFile, removal, inv
   const current = useRef<File | null>(null);
   const [preview, setPreview] = useState<string>();
   const [confirming, setConfirming] = useState(false);
+  const [preparing, setPreparing] = useState(false);
   const errorId = `${id}-error`;
   const src = file ? preview : saved;
   const busy = disabled || !!removal?.isPending;
@@ -77,15 +82,23 @@ export function PhotoField({ id, label, saved, file = null, onFile, removal, inv
     if (invalid) inputRef.current?.focus();
   }, [invalid]);
 
+  const prepare = (value: boolean) => {
+    setPreparing(value);
+    onPreparing?.(value);
+  };
   const choose = async (chosen: File | null) => {
-    onFile?.(chosen);
-    if (!chosen) return;
     current.current = chosen;
+    onFile?.(chosen);
+    prepare(!!chosen);
+    if (!chosen) return;
+    removal?.reset();
     const light = await compressImage(chosen); // réseau faible et taille maximale du serveur
-    if (current.current === chosen) onFile?.(light);
+    if (current.current !== chosen) return; // choix annulé ou remplacé entre-temps
+    onFile?.(light);
+    prepare(false);
   };
 
-  const status = file ? t(saved ? "photoField.pendingReplace" : "photoField.pending") : !saved && removal?.isSuccess ? t("photoField.removed") : "";
+  const status = preparing ? t("photoField.preparing") : file ? t(saved ? "photoField.pendingReplace" : "photoField.pending") : !saved && removal?.isSuccess ? t("photoField.removed") : "";
 
   return (
     <div className="space-y-2">
@@ -123,7 +136,6 @@ export function PhotoField({ id, label, saved, file = null, onFile, removal, inv
           {t("photoField.refused")}
         </p>
       ) : (
-        !file &&
         saved && // réponse perdue mais photo bien retirée : la relecture le montre, l'erreur ne vaut plus
         removal?.error && (
           <p id={errorId} role="alert" className="text-sm font-medium text-destructive">
@@ -139,7 +151,7 @@ export function PhotoField({ id, label, saved, file = null, onFile, removal, inv
           size="sm"
           disabled={busy}
           onClick={() => {
-            onFile?.(null);
+            void choose(null);
             inputRef.current?.focus();
           }}
         >
@@ -163,6 +175,8 @@ export function PhotoField({ id, label, saved, file = null, onFile, removal, inv
         )
       )}
 
+      {!onFile && saved && removal && !online && <p className="text-sm text-muted-foreground">{t("common.offlineAction")}</p>}
+
       {removal && (
         <AlertDialog open={confirming} onOpenChange={(open) => !removal.isPending && setConfirming(open)}>
           <AlertDialogContent
@@ -176,6 +190,9 @@ export function PhotoField({ id, label, saved, file = null, onFile, removal, inv
               <AlertDialogTitle>{t("photoField.confirmTitle")}</AlertDialogTitle>
               <AlertDialogDescription>{t("photoField.confirmText")}</AlertDialogDescription>
             </AlertDialogHeader>
+            <p role="status" className="text-sm text-muted-foreground">
+              {!online && t("common.offlineAction")}
+            </p>
             <AlertDialogFooter>
               <AlertDialogCancel disabled={removal.isPending}>{t("photoField.keep")}</AlertDialogCancel>
               <AlertDialogAction

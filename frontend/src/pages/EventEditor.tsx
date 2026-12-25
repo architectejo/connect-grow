@@ -42,13 +42,15 @@ function Edit({ id }: { id: string }) {
   if (isError && httpStatus(error) === 404) {
     return <AccessDenied title={t("events.manage.notFoundTitle")} description={t("events.manage.notFound")} action={<Button asChild variant="outline"><Link to="/events/manage">{t("events.manage.backToList")}</Link></Button>} />;
   }
-  if (isError || !event) return <ErrorState onRetry={() => refetch()} isRetrying={isFetching} />;
+  // Relecture en échec avec une fiche déjà affichée : elle reste, la saisie en cours ne se perd pas
+  if (!event) return <ErrorState onRetry={() => refetch()} isRetrying={isFetching} />;
 
   const canEdit = canOrganize(active, "edit");
   const photoRemoval: PhotoRemoval = {
     run: (done) => removePhoto.mutate(undefined, { onSettled: done }),
     isPending: removePhoto.isPending,
     isSuccess: removePhoto.isSuccess,
+    reset: removePhoto.reset,
     error: removePhoto.isError ? describeEventError(removePhoto.error) : null,
   };
   return (
@@ -78,7 +80,7 @@ function Edit({ id }: { id: string }) {
               {t("events.manage.details")}
             </h2>
             {canEdit ? (
-              <EventForm key={event.status} event={event} isPending={update.isPending} error={update.error} photoRemoval={photoRemoval} onSubmit={(values, onSaved) => update.mutate(values, { onSuccess: onSaved })} />
+              <EventForm key={event.status} event={event} isPending={update.isPending} error={update.error} photoRemoval={photoRemoval} onSubmit={(values, onSaved) => update.mutate(values, { onSuccess: () => { onSaved(); removePhoto.reset(); } })} />
             ) : (
               <p className="text-sm text-muted-foreground">{t("events.manage.readOnly")}</p>
             )}

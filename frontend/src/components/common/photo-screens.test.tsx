@@ -5,6 +5,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
 import apiClient from "@/api/client";
+import { compressImage } from "@/lib/image";
 import { ImageWithFallback } from "@/components/common/ImageWithFallback";
 import { EventCardItem } from "@/components/events/EventCardItem";
 import { CampaignCardItem } from "@/components/giving/CampaignCardItem";
@@ -74,16 +75,26 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const renderAt = (path: string, route: string, element: ReactNode) =>
-  render(
+let client: QueryClient;
+const renderAt = (path: string, route: string, element: ReactNode) => {
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
     <MemoryRouter initialEntries={[path]}>
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <QueryClientProvider client={client}>
         <Routes>
           <Route path={route} element={element} />
         </Routes>
       </QueryClientProvider>
     </MemoryRouter>,
   );
+};
+const goOffline = () =>
+  act(() => {
+    onlineManager.setOnline(false);
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    window.dispatchEvent(new Event("offline"));
+  });
+const OFFLINE = "Reconnectez-vous pour effectuer cette action.";
 
 const kinds = {
   événement: { url: "events/manage/x1/", detail: eventDetail, open: () => renderAt("/events/manage/x1", "/events/manage/:id", <EventEditor />) },
@@ -171,6 +182,7 @@ describe.each(both)("photo, formulaire : %s", (kind) => {
     await openEditor(kind);
     vi.spyOn(apiClient, "patch").mockRejectedValue(refusal(400, { image: ["Fichier image invalide."] }));
     choose(CHOSEN);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Enregistrer" })).toBeEnabled());
     save();
     expect(await screen.findByText(/Cette photo est refusée/)).toBeInTheDocument();
     expect(input()).toBeInvalid();
@@ -208,12 +220,76 @@ describe.each(both)("photo, formulaire : %s", (kind) => {
 
   it("hors ligne : le retrait attend le réseau", async () => {
     await openEditor(kind);
-    act(() => {
-      onlineManager.setOnline(false);
-      vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-      window.dispatchEvent(new Event("offline"));
-    });
+    goOffline();
     await waitFor(() => expect(removeButton()).toBeDisabled());
+  });
+
+  it("réseau coupé pendant la confirmation : elle le dit et ne s'envoie pas", async () => {
+    await openEditor(kind);
+    fireEvent.click(removeButton());
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).queryByText(OFFLINE)).not.toBeInTheDocument();
+    goOffline();
+    expect(within(dialog).getByText(OFFLINE)).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Retirer définitivement" })).toBeDisabled();
+  });
+
+  it.each(["refusé", "réussi"])("retrait %s puis relecture en échec : le formulaire et la saisie restent", async (result) => {
+    const { detail } = await openEditor(kind);
+    fireEvent.change(screen.getByLabelText("Description"), { target: { value: "Texte en cours, pas encore enregistré." } });
+    vi.spyOn(apiClient, "patch").mockImplementation((async () => {
+      vi.mocked(apiClient.get).mockRejectedValue(networkFailure);
+      if (result === "refusé") throw networkFailure;
+      return { data: detail({ image: null }) };
+    }) as never);
+    fireEvent.click(removeButton());
+    fireEvent.click(await screen.findByRole("button", { name: "Retirer définitivement" }));
+    const reread = () => client.getQueryCache().find({ queryKey: [kind === "campagne" ? "campaigns" : "events", "manage", "detail", "x1"] });
+    await waitFor(() => expect(reread()?.state.status).toBe("error"));
+    expect(screen.getByLabelText("Description")).toHaveValue("Texte en cours, pas encore enregistré.");
+    if (result === "refusé") expect(await screen.findByRole("alert")).toBeInTheDocument();
+    else expect(screen.getByText("Photo retirée.")).toBeInTheDocument();
+  });
+
+  it("retrait refusé puis autre photo choisie : l'erreur disparaît et ne revient pas si le choix est annulé", async () => {
+    await openEditor(kind);
+    vi.spyOn(apiClient, "patch").mockRejectedValue(networkFailure);
+    fireEvent.click(removeButton());
+    fireEvent.click(await screen.findByRole("button", { name: "Retirer définitivement" }));
+    await screen.findByRole("alert");
+    choose(CHOSEN);
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Annuler ce choix" }));
+    expect(removeButton()).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("photo en préparation : l'enregistrement attend la version allégée, ou l'annulation du choix", async () => {
+    const { url, detail } = await openEditor(kind);
+    const patch = patchAnswers(url, detail());
+    const saveButton = screen.getByRole("button", { name: "Enregistrer" });
+    let finish = (_: File) => {};
+    const slow = () => new Promise<File>((resolve) => (finish = resolve));
+
+    vi.mocked(compressImage).mockImplementationOnce(slow);
+    choose(CHOSEN);
+    expect(await screen.findByText("Préparation de la photo…")).toBeInTheDocument();
+    expect(saveButton).toBeDisabled();
+    fireEvent.submit(saveButton.closest("form") as HTMLFormElement);
+    fireEvent.click(screen.getByRole("button", { name: "Annuler ce choix" }));
+    expect(saveButton).toBeEnabled();
+    await act(async () => finish(LIGHT)); // fin tardive : le choix annulé ne revient pas
+    expect(screen.queryByRole("button", { name: "Annuler ce choix" })).not.toBeInTheDocument();
+    expect(patch).not.toHaveBeenCalled();
+
+    vi.mocked(compressImage).mockImplementationOnce(slow);
+    choose(CHOSEN);
+    expect(saveButton).toBeDisabled();
+    await act(async () => finish(LIGHT));
+    expect(saveButton).toBeEnabled();
+    save();
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(1));
+    expect((patch.mock.calls[0][1] as FormData).get("image")).toHaveProperty("name", "photo.webp");
   });
 });
 
@@ -233,6 +309,17 @@ describe("fiche qui ne se modifie plus", () => {
     state.active.capabilities = ["event.view_internal"];
     await openEditor("événement", { status: "CANCELLED" });
     expect(screen.queryByRole("button", { name: "Retirer la photo" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["événement", { status: "CANCELLED" }],
+    ["campagne", { status: "CLOSED", status_reason: "ended" }],
+  ] as const)("hors ligne, %s : la fiche dit pourquoi le retrait attend", async (kind, over) => {
+    await openEditor(kind, over);
+    expect(screen.queryByText(OFFLINE)).not.toBeInTheDocument();
+    goOffline();
+    expect(screen.getByText(OFFLINE)).toBeInTheDocument();
+    expect(removeButton()).toBeDisabled();
   });
 
   it.each(["closed_by_organization", "ended"])("campagne close (%s) : la photo se retire encore", async (status_reason) => {

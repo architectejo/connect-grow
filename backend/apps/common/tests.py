@@ -67,6 +67,7 @@ EXPECTED_PUBLIC = {
     # Événements (DEMO-D) : liste, calendrier par ville, fiche et fichier .ics, données publiques de l'événement.
     ('get', 'api/v1/events/'),
     ('get', 'api/v1/events/calendar/'),
+    ('get', 'api/v1/events/categories/'),  # catégories proposées (ECA-06-S1)
     ('get', 'api/v1/events/<pk>/'),
     ('get', 'api/v1/events/<pk>/ics/'),
     # Campagnes ONG et formules d'abonnement (DEMO-H) : totaux et formules publics, jamais de donateur ni d'abonné.

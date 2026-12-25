@@ -32,9 +32,10 @@ Après `migrate` sur une base vierge :
 ```bash
 python manage.py setup_roles     # groupes Modérateur et Administrateur
 python manage.py seed_catalog    # villes, communes, catégories, produits interdits
+python manage.py seed_event_categories    # catégories d'événements
 ```
 
-`seed_catalog` lit `apps/catalog/seed/initial_catalog.json` (ou un autre fichier via `--file`). Il est idempotent : il crée ce qui manque et ne modifie jamais l'existant. Les valeurs se gèrent ensuite dans le back-office ; ne pas l'ajouter au démarrage du conteneur, il recréerait les entrées supprimées par l'administration.
+`seed_catalog` lit `apps/catalog/seed/initial_catalog.json` (ou un autre fichier via `--file`). Il est idempotent : il crée ce qui manque et ne modifie jamais l'existant. Les valeurs se gèrent ensuite dans le back-office ; ne pas l'ajouter au démarrage du conteneur, il recréerait les entrées supprimées par l'administration. Mêmes règles pour `seed_event_categories` (`apps/events/seed/initial_categories.json`), à lancer une fois par environnement.
 
 ## Tests
 

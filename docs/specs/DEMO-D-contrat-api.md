@@ -7,7 +7,7 @@ Préfixe : `/api/v1/events/`. Dates ISO 8601 avec décalage. Montants en chaîne
 
 | Action | Qui | Capacité |
 | --- | --- | --- |
-| Liste, calendrier, fiche, `.ics` | public (sans jeton) | |
+| Liste, calendrier, catégories, fiche, `.ics` | public (sans jeton) | |
 | Acheter un billet, mes commandes, mes billets | compte connecté, à titre personnel (`X-Context` ignoré) | |
 | Créer un événement | contexte actif `ORGANIZATION` (propriétaire, administrateur, éditeur) ou `PROVIDER` | `event.publish` |
 | Publier | mêmes rôles, d'après le contexte détenteur de l'événement | `event.publish` |
@@ -42,6 +42,7 @@ Transitions de commande : `PENDING_PAYMENT` vers `CONFIRMED` (webhook signé), `
 ```json
 {
   "id": "uuid", "title": "Concert", "status": "PUBLISHED",
+  "category": {"id": "uuid", "name": "Culture & divertissement", "slug": "culture-divertissement"},
   "starts_at": "2026-12-20T18:00:00+01:00", "ends_at": "2026-12-20T22:00:00+01:00",
   "city": {"id": "uuid", "name": "Kinshasa"},
   "commune": {"id": "uuid", "name": "Gombe"},
@@ -52,7 +53,7 @@ Transitions de commande : `PENDING_PAYMENT` vers `CONFIRMED` (webhook signé), `
   "sold_out": false
 }
 ```
-`commune`, `image`, `organizer.photo` peuvent être `null`. `price_from` est vide pour un événement gratuit.
+`category`, `commune`, `image`, `organizer.photo` peuvent être `null` (`category` : brouillon, ou événement antérieur aux catégories). `price_from` est vide pour un événement gratuit.
 
 ### 3.2 `EventDetail` = `EventCard` plus
 ```json
@@ -101,8 +102,9 @@ Toutes les listes paginées : `{count, next, previous, results}`, `?page=`, `?pa
 
 | Route | Paramètres | Réponse |
 | --- | --- | --- |
-| `GET /events/` | `city` (UUID ou slug), `commune`, `month` (`AAAA-MM`), `when` (`upcoming` par défaut, `past`), `free` (`true`/`false`), `organizer_type` + `organizer_id` | page de `EventCard`, par date |
-| `GET /events/calendar/` | `city` (obligatoire), `month` (mois courant par défaut), `commune`, `free` | voir ci-dessous (non paginé) |
+| `GET /events/` | `city` (UUID ou slug), `commune`, `month` (`AAAA-MM`), `when` (`upcoming` par défaut, `past`), `free` (`true`/`false`), `category` (UUID ou slug), `organizer_type` + `organizer_id` | page de `EventCard`, par date |
+| `GET /events/calendar/` | `city` (obligatoire), `month` (mois courant par défaut), `commune`, `free`, `category` | voir ci-dessous (non paginé) |
+| `GET /events/categories/` | | page de catégories proposées, voir §4.1 |
 | `GET /events/<id>/` | | `EventDetail` ; `404` pour un brouillon ou un organisateur non public |
 | `GET /events/<id>/ics/` | | fichier `text/calendar` (« Ajouter à mon agenda ») |
 
@@ -111,6 +113,15 @@ Toutes les listes paginées : `{count, next, previous, results}`, `?page=`, `?pa
  "days": [{"date": "2026-12-20", "events": ["EventCard"]}]}
 ```
 Seuls les jours avec au moins un événement figurent ; un événement de plusieurs jours apparaît sur chacun ; `count` compte les événements distincts (200 au plus). Les événements annulés sont absents des listes (leur fiche reste lisible).
+
+### 4.1 Catégories (ECA-06-S1)
+
+`GET /events/categories/` : catégories actives, dans l'ordre réglé au back-office puis par nom. Page standard ; l'écran appelle `?page_size=100`.
+```json
+{"count": 7, "next": null, "previous": null,
+ "results": [{"id": "uuid", "name": "Formation & atelier", "slug": "formation-atelier", "description": "…"}]}
+```
+Filtre `?category=` de la liste et du calendrier : cumulable avec les autres. Une catégorie désactivée reste filtrable. Inconnue : `400 {"category": ["Catégorie inconnue."]}`.
 
 ## 5. Achat et billets (connecté)
 
@@ -153,7 +164,7 @@ Réponse `201` (`200` avec `Idempotent-Replayed: true` au rejeu) : `Order`.
 | Route | Corps | Réponse |
 | --- | --- | --- |
 | `GET manage/` (`?status=`) | | page de `ManagedEvent` du contexte actif (`X-Context`) |
-| `POST manage/` | JSON ou multipart : `title` (5 à 150), `description` (10 à 5000), `city_id`, `commune_id?`, `venue_name`, `address?`, `starts_at`, `ends_at`, `image?` | `201`, `DRAFT` |
+| `POST manage/` | JSON ou multipart : `title` (5 à 150), `description` (10 à 5000), `category_id?`, `city_id`, `commune_id?`, `venue_name`, `address?`, `starts_at`, `ends_at`, `image?` | `201`, `DRAFT` |
 | `GET manage/<id>/` | | `ManagedEvent` |
 | `PATCH manage/<id>/` | mêmes champs, partiels. Après publication, `starts_at`, `ends_at` et `city_id` sont refusés (utiliser le report) | `ManagedEvent` |
 | `POST manage/<id>/publish/` | | `ManagedEvent` |
@@ -174,6 +185,8 @@ Réponse `201` (`200` avec `Idempotent-Replayed: true` au rejeu) : `Order`.
 `revenue` : ventes brutes des commandes confirmées ; `null` pour un éditeur ou un analyste. Aucune liste nominative des participants.
 
 Erreurs : `403 organizer_context_required` (contexte personnel) ; `409` `organizer_not_public`, `event_not_editable`, `event_not_publishable`, `event_not_postponable`, `event_not_cancellable`, `ticket_type_locked`, `quota_below_committed`, `ticket_type_limit_reached` ; `400` erreurs de champ.
+
+Catégorie (`category_id`, UUID ou `null`) : contrôlée seulement si elle change. Inconnue ou désactivée : `400` sur `category_id` ; un événement garde sa catégorie désactivée depuis. La retirer (`null`) n'est possible que sur un brouillon. Elle deviendra obligatoire à la publication avec ECA-06-S1b (`400` sur `category_id`).
 
 Photo (`image`) : `400` sur `image` si elle est trop lourde, trop grande, illisible ou d'un format refusé. La remplacer ou la retirer (`image: null`) efface l'ancien fichier. Envoyé seul, ce retrait reste accepté pour un événement annulé ou terminé.
 
@@ -213,6 +226,8 @@ Aucune donnée sur le détenteur. `429` (code `throttled`) avec `Retry-After`, a
 
 `EventsSettings` : `ticketing_enabled`, `reservation_minutes` (15), `max_tickets_per_order` (10), `default_max_per_order` (5), `max_pending_orders` (3), `max_ticket_types` (10), `check_in_opens_hours_before` (12, de 1 à 72), `verify_per_hour_per_account` (600). La vente payante exige aussi l'interrupteur `ticket` de `payments` (éteint par défaut, allumé par `seed_demo`) et un fournisseur capable de reverser directement au bénéficiaire (seul le faux fournisseur le simule aujourd'hui).
 
+`EventCategory` (nom, ordre, description, proposée ou non) : le nom est unique sans tenir compte de la casse, le slug ne change plus après la création, une catégorie utilisée ne se supprime pas mais se désactive. Audit : `EVENT_CATEGORY_CREATED`, `EVENT_CATEGORY_UPDATED`, `EVENT_CATEGORY_DELETED`. Départ : `seed_event_categories`.
+
 ## 9. Hors périmètre de cette démo
 
-Catégories d'événements, lien en ligne, événement privé, vues semaine, image QR / PDF / e-mail côté serveur, contrôle hors ligne, membres désignés au contrôle, corbeille.
+Sous-catégories d'événements, lien en ligne, événement privé, vues semaine, image QR / PDF / e-mail côté serveur, contrôle hors ligne, membres désignés au contrôle, corbeille.

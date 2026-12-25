@@ -100,7 +100,10 @@ const events = {
     qrAlt: "QR code du billet {{code}}",
     qrFailed: "Le QR code n'a pas pu être affiché. Rechargez la page.",
     code: "Code",
-    qrHint: "Avant de partir, faites une capture d'écran : le réseau peut manquer à l'entrée. Ne la partagez pas, ce code ne sert qu'une fois.",
+    qrHint: "Avant de partir, téléchargez le PDF ou faites une capture d'écran : le réseau peut manquer à l'entrée. Ne partagez pas ce code, il ne sert qu'une fois.",
+    downloadPdf: "Télécharger le PDF",
+    downloadPdfNamed: "Télécharger le PDF du billet {{code}}",
+    pdfOffline: "Connexion requise pour télécharger le PDF.",
     usedAt: "Billet utilisé le {{date}}",
     used: "Billet déjà utilisé",
     cancelledText: "Ce billet est annulé et n'ouvre plus l'accès.",
@@ -129,6 +132,8 @@ const events = {
       refunded: "Cette commande a été remboursée.",
     },
     refundRequested: "Un paiement a bien été reçu : une demande de remboursement est ouverte auprès de l'organisateur. Aucun remboursement n'est automatique.",
+    downloadPdf_one: "Télécharger mon billet (PDF)",
+    downloadPdf_other: "Télécharger mes {{count}} billets (PDF)",
     backToEvent: "Retour à l'événement",
   },
   errors: {
@@ -155,6 +160,7 @@ const events = {
     ticket_type_locked: "Le prix et la devise ne se changent plus après la première commande.",
     quota_below_committed: "Le nombre de places ne peut pas être inférieur aux billets déjà vendus ou réservés.",
     ticket_type_limit_reached: "Le nombre maximal de types de billets est atteint.",
+    no_valid_ticket: "Aucun billet valide à télécharger : il a déjà été utilisé ou annulé. Rechargez la page.",
     not_found: "Introuvable.",
   },
   manage: {

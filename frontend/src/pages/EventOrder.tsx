@@ -5,13 +5,14 @@ import { useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, RefreshCw } from "lucide-react";
 import { ErrorState, PageHeader } from "@/components/common";
 import { PaymentPanel, Receipt } from "@/components/billing/Status";
+import { PdfDownloadButton } from "@/components/events/PdfDownloadButton";
 import { TicketCard } from "@/components/events/TicketCard";
 import { AccountShell } from "@/components/layout/AccountShell";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { eventKeys, useOrderTracking } from "@/hooks/use-events";
-import { eventPath } from "@/lib/events";
+import { eventPath, showsQr } from "@/lib/events";
 import { formatClockTime, formatPrice } from "@/lib/format";
 
 function OrderTracking({ id }: { id: string }) {
@@ -87,6 +88,9 @@ function OrderTracking({ id }: { id: string }) {
               <p className="text-sm text-foreground">{t("events.order.confirmedText", { count: order.tickets.length })}</p>
             </div>
           </div>
+          {order.tickets.some(showsQr) && (
+            <PdfDownloadButton url={`events/orders/${order.id}/pdf/`} filename={`billets-${order.id.slice(0, 8)}.pdf`} label={t("events.order.downloadPdf", { count: order.tickets.filter(showsQr).length })} />
+          )}
           <div className="space-y-4">
             {order.tickets.map((ticket) => (
               <TicketCard key={ticket.id} ticket={ticket} />

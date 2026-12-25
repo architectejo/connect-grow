@@ -296,6 +296,7 @@ const EVENT_CODES = [
   "ticket_type_locked",
   "quota_below_committed",
   "ticket_type_limit_reached",
+  "no_valid_ticket",
   "not_found",
 ] as const;
 

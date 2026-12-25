@@ -7,6 +7,7 @@ import { eventPath, showsQr } from "@/lib/events";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { EventStatusBadge } from "./EventStatusBadge";
+import { PdfDownloadButton } from "./PdfDownloadButton";
 import { TicketQr } from "./TicketQr";
 
 const TONE = {
@@ -59,6 +60,12 @@ export function TicketCard({ ticket }: { ticket: Ticket }) {
           <>
             <TicketQr token={ticket.qr_token as string} code={ticket.code} />
             <p className="max-w-xs text-center text-xs text-muted-foreground">{t("events.ticket.qrHint")}</p>
+            <PdfDownloadButton
+              url={`events/tickets/${ticket.id}/pdf/`}
+              filename={`billet-${ticket.code}.pdf`}
+              label={t("events.ticket.downloadPdf")}
+              accessibleLabel={t("events.ticket.downloadPdfNamed", { code: ticket.code })}
+            />
           </>
         ) : ticket.status === "USED" ? (
           <p role="status" className="text-center text-sm font-medium">

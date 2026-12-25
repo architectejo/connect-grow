@@ -269,6 +269,8 @@ describe("règles de cache et de profil", () => {
     expect(match("/api/v1/events/orders/")).toBe(true);
     expect(match("/api/v1/events/orders/abc/")).toBe(true);
     expect(match("/api/v1/events/tickets/")).toBe(true);
+    expect(match("/api/v1/events/tickets/abc/pdf/")).toBe(true);
+    expect(match("/api/v1/events/orders/abc/pdf/")).toBe(true);
     expect(match("/api/v1/events/manage/abc/check-in/")).toBe(true);
     expect(match("/api/events/tickets/")).toBe(true);
   });
@@ -292,6 +294,7 @@ describe("règles de cache et de profil", () => {
     expect(isContextScopedRequest("post", "events/manage/abc/check-in/")).toBe(false);
     expect(isContextScopedRequest("post", "events/abc/orders/")).toBe(false);
     expect(isContextScopedRequest("get", "events/tickets/")).toBe(false);
+    expect(isContextScopedRequest("get", "events/tickets/abc/pdf/")).toBe(false);
   });
   it("l'espace organisateur suit le profil ; commandes et billets restent personnels", () => {
     expect(isContextDependentQuery(["events", "manage", "list", ""])).toBe(true);

@@ -8,13 +8,14 @@ vie d'une offre (publication, pause, vente, renouvellement, corbeille, score) es
 import logging
 import math
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Iterable, Optional
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import OperationalError, transaction
+from django.db import IntegrityError, OperationalError, transaction
 from django.db.models import Case, Count, ExpressionWrapper, F, FloatField, Max, Q, Value, When
 from django.utils import timezone
 from rest_framework.exceptions import NotFound
@@ -24,15 +25,19 @@ from apps.common.contexts import (
     CONTEXT_ORGANIZATION, CONTEXT_PROVIDER, CONTEXT_USER, DENY_RELATION, ContextDenied,
 )
 from apps.common.images import validate_image_pixels, validate_image_upload_size
+from apps.common.locking import lock_row
 from apps.common.utils import day_bounds, parse_uuid
 from apps.identity import services as identity_services
 from apps.moderation import services as moderation_services
 from apps.moderation.services import record_audit
+from apps.platform_core import quotas
 from apps.platform_core.registry import PermanentEventError
 from apps.platform_core.services import publish_event
 from apps.visibility import services as visibility_services
 
-from .models import ContactEvent, ExchangeProposal, Favorite, MarketplaceSettings, Offer, OfferImage
+from .models import (
+    ContactEvent, ExchangeProposal, Favorite, MarketplaceSettings, Offer, OfferImage, SellerQuotaLock,
+)
 
 
 logger = logging.getLogger(__name__)
@@ -108,8 +113,9 @@ def offer_exists(offer_id) -> bool:
 
 
 def count_active_offers(context_type=None, context_id=None) -> int:
-    """Offres visibles sur la marketplace (actives, hors corbeille), d'un contexte vendeur ou de tous. Aucun
-    plafond ici : les quotas relèvent de L1-11."""
+    """Offres actives et hors corbeille, d'un contexte vendeur ou de tous : c'est l'occupation du quota
+    `CAP-PUB-LISTING` (ECA-03), comptée à la source sous `SellerQuotaLock` par `_ensure_listing_room`, et lue par le
+    récapitulatif des droits. La visibilité publique du vendeur (`seller_is_public`) n'entre pas en compte."""
     queryset = Offer.objects.filter(is_active=True, is_deleted=False)
     if context_type is not None:
         queryset = queryset.filter(seller_context_type=context_type, seller_context_id=context_id)
@@ -189,7 +195,8 @@ def hide_by_moderation(offer_id) -> None:
 
 def lift_moderation_hiding(offer_id) -> None:
     """Lève le masquage. N'active l'offre que si elle est encore en statut ACTIVE : une offre
-    vendue, expirée ou mise en pause reste hors ligne."""
+    vendue, expirée ou mise en pause reste hors ligne. Exempte du quota d'offres actives (ADR 0012 D5, décision du
+    25/12/2026) : le vendeur n'est pour rien dans le masquage, la levée peut donc laisser `used > limit`."""
     Offer.objects.filter(pk=offer_id).update(is_hidden_by_moderation=False)
     Offer.objects.filter(pk=offer_id, status=Offer.STATUS_ACTIVE, is_deleted=False).update(is_active=True)
 
@@ -392,34 +399,125 @@ def _audit(actor, action, offer: Offer, details=''):
     )
 
 
+# --- Quota d'offres actives (ECA-03, ADR 0012) -----------------------------------------------------------
+#
+# Capacité `CAP-PUB-LISTING`, par contexte vendeur (personnel, prestataire, organisation : jamais par compte). La
+# limite vient de la passerelle neutre `platform_core.quotas` (jamais de `payments`) ; l'occupation est comptée ici,
+# à la source, sous `SellerQuotaLock`. Accroissements contrôlés : `create_offer`, `renew_offer`, `unpause_offer`,
+# `restore_from_trash`. Jamais bloqués : pause, vente, corbeille, suppression, expiration, masquage de modération.
+# Exempts (ADR 0012 D5) : levée d'un masquage de modération et actions du personnel au back-office (enregistrement
+# direct par l'administration Django, hors de ces services). Baisse de plan (D4) : rien n'est retiré ; seuls les
+# accroissements sont refusés.
+
+CAP_PUB_LISTING = 'CAP-PUB-LISTING'
+LIMIT_REACHED_ACTION = 'ENTITLEMENT_LIMIT_REACHED'
+# État du cycle de vie : jamais imposé à la création ni changé par une modification, sinon le quota se contournerait
+# (ECA-03 §4.1). Seuls les services dédiés (pause, reprise, vente, renouvellement, corbeille) et la modération y
+# touchent.
+LIFECYCLE_FIELDS = frozenset({'status', 'is_active', 'is_deleted', 'deleted_at', 'is_hidden_by_moderation'})
+_LIFECYCLE_STATE = ('status', 'is_active', 'is_deleted', 'deleted_at', 'is_hidden_by_moderation', 'expires_at')
+
+
+def _seller_quota_lock(context_type, context_id):
+    """Identifiant du verrou de quota du contexte vendeur, créé au besoin AVANT la transaction (même schéma que
+    `payments.plans_services.holder_lock`) : deux premières opérations simultanées se rejoignent sur la contrainte
+    d'unicité. Appelé avec le contexte actif déjà autorisé par la vue, ou avec le contexte d'une offre existante."""
+    try:
+        with transaction.atomic():
+            lock, _ = SellerQuotaLock.objects.get_or_create(
+                seller_context_type=context_type, seller_context_id=context_id,
+            )
+    except IntegrityError:
+        lock = SellerQuotaLock.objects.get(seller_context_type=context_type, seller_context_id=context_id)
+    return lock.pk
+
+
+def _occupies_a_place(offer: Offer) -> bool:
+    """L'offre occupe-t-elle une place du quota ? Même définition que `count_active_offers`."""
+    return offer.is_active and not offer.is_deleted
+
+
+def _ensure_listing_room(context_type, context_id, adding: int) -> None:
+    """Refuse (`quotas.EntitlementDenied`, 403 `DENY_ENTITLEMENT`) un accroissement qui dépasserait la limite. À
+    appeler SOUS `SellerQuotaLock` (posé en première instruction de la transaction), après la ré-autorisation et avant
+    l'écriture : l'occupation est recomptée à la source à chaque fois, aucun compteur n'est stocké ni libéré."""
+    if adding <= 0:
+        return
+    quotas.ensure_room(
+        context_type, context_id, CAP_PUB_LISTING, used=count_active_offers(context_type, context_id), adding=adding,
+    )
+
+
+def _reload_lifecycle(offer: Offer) -> None:
+    """Relit l'état du cycle de vie SOUS le verrou : l'instance reçue de la vue a été lue avant lui (une pause ou une
+    mise en corbeille concurrente changerait le nombre de places ajoutées). 404 si l'offre a disparu entre-temps."""
+    try:
+        offer.refresh_from_db(fields=_LIFECYCLE_STATE)
+    except Offer.DoesNotExist:
+        raise NotFound("Annonce introuvable.")
+
+
+@contextmanager
+def _journal_limit_reached(actor, context_type, context_id, operation, target=None):
+    """Enveloppe la transaction d'un accroissement : un refus de quota est journalisé (`ENTITLEMENT_LIMIT_REACHED`,
+    règle 12) APRÈS l'annulation de cette transaction, sinon la trace disparaîtrait avec elle ; le refus est ensuite
+    relancé tel quel. Au plus une trace par (contexte, capacité) et par fenêtre (`quotas.claim_limit_reached_audit`).
+    Détails : chiffres et nom de l'opération seulement, jamais de donnée personnelle."""
+    try:
+        yield
+    except quotas.EntitlementDenied as denial:
+        entitlement = denial.extra['entitlement']
+        if quotas.claim_limit_reached_audit(context_type, context_id, entitlement['capability']):
+            record_audit(
+                actor, LIMIT_REACHED_ACTION, target=target, context=(context_type, context_id),
+                details=(
+                    f"capability={entitlement['capability']}; limit={entitlement['limit']}; "
+                    f"used={entitlement['used']}; operation={operation}"
+                ),
+            )
+        raise
+
+
 def create_offer(*, actor, context_type, context_id, data: dict) -> Offer:
     """Publie une offre au nom d'un contexte vendeur. `actor` doit avoir `offer.publish` dans ce contexte
     (profil prestataire actif, organisation active, rôle propriétaire/administrateur/éditeur) ; l'autorisation
-    est refaite dans la transaction. `created_by` est l'utilisateur ; `seller_is_public` est calculé depuis
-    `identity`. Le corps de la requête ne peut jamais imposer le propriétaire. Journalisé (règle 12)."""
-    forbidden = PROTECTED_FIELDS & set(data)
+    est refaite dans la transaction, sous le verrou du quota, AVANT le contrôle du quota d'offres actives (un refus
+    de permission prime toujours sur `DENY_ENTITLEMENT`). `created_by` est l'utilisateur ; `seller_is_public` est
+    calculé depuis `identity`. Le corps de la requête ne peut imposer ni le propriétaire ni l'état du cycle de vie :
+    l'offre naît active et occupe une place. Journalisé (règle 12)."""
+    forbidden = (PROTECTED_FIELDS | LIFECYCLE_FIELDS) & set(data)
     if forbidden:
         raise ValueError(f"Champs réservés au serveur : {sorted(forbidden)}")
-    with transaction.atomic():
-        identity_services.authorize_on(actor, context_type, context_id, CAP_PUBLISH)
-        offer = Offer(
-            **data, seller_context_type=context_type, seller_context_id=context_id, created_by=actor,
-            seller_is_public=identity_services.is_seller_context_public(context_type, context_id),
-        )
-        offer.save()
-        _audit(actor, 'OFFER_CREATED', offer, 'offer created')
+    lock_id = _seller_quota_lock(context_type, context_id)
+    with _journal_limit_reached(actor, context_type, context_id, 'create_offer'):
+        with transaction.atomic():
+            lock_row(SellerQuotaLock, lock_id)
+            identity_services.authorize_on(actor, context_type, context_id, CAP_PUBLISH)
+            _ensure_listing_room(context_type, context_id, adding=1)
+            offer = Offer(
+                **data, seller_context_type=context_type, seller_context_id=context_id, created_by=actor,
+                seller_is_public=identity_services.is_seller_context_public(context_type, context_id),
+            )
+            offer.save()
+            _audit(actor, 'OFFER_CREATED', offer, 'offer created')
     return offer
 
 
 def update_offer(offer: Offer, *, actor, changes: dict) -> Offer:
     """Modifie une offre existante : `offer.edit` dans le contexte propriétaire de l'offre. Le propriétaire,
-    l'auteur et la visibilité du vendeur ne changent jamais par ce service."""
-    changes = {key: value for key, value in changes.items() if key not in PROTECTED_FIELDS}
+    l'auteur, la visibilité du vendeur et l'état du cycle de vie (`status`, `is_active`, corbeille, masquage) ne
+    changent jamais par ce service : une modification n'accroît donc jamais le quota et reste permise au-delà de la
+    limite."""
+    changes = {
+        key: value for key, value in changes.items() if key not in PROTECTED_FIELDS and key not in LIFECYCLE_FIELDS
+    }
     with transaction.atomic():
         authorize_offer(actor, offer, CAP_EDIT)
         for field, value in changes.items():
             setattr(offer, field, value)
-        offer.save()
+        # Seuls les champs modifiés sont écrits : une instance lue avant une pause ou une mise en corbeille
+        # concurrente ne remet jamais l'offre en ligne (contournement du quota).
+        offer.save(update_fields=[*sorted(changes), 'updated_at'])
         _audit(actor, 'OFFER_UPDATED', offer, 'fields=' + ','.join(sorted(changes)))
     return offer
 
@@ -433,15 +531,24 @@ def delete_offer(offer: Offer, *, actor) -> int:
 
 
 def renew_offer(offer: Offer, *, actor) -> None:
-    with transaction.atomic():
-        authorize_offer(actor, offer, CAP_EDIT)
-        _refuse_if_hidden(offer)
-        offer.status = Offer.STATUS_ACTIVE
-        offer.is_active = True
-        offer.expires_at = timezone.now() + timedelta(days=_expiration_days())
-        offer.expiring_soon_notified = False
-        offer.save(update_fields=['status', 'is_active', 'expires_at', 'expiring_soon_notified', 'updated_at'])
-        _audit(actor, 'OFFER_RENEWED', offer)
+    """Remet l'offre en ligne pour une nouvelle période. Accroît le quota d'offres actives quand l'offre n'en occupait
+    pas une place (expirée, vendue, en pause) ; le renouvellement d'une offre déjà active passe toujours, même
+    au-delà de la limite (il ne fait que prolonger l'échéance)."""
+    lock_id = _seller_quota_lock(offer.seller_context_type, offer.seller_context_id)
+    with _journal_limit_reached(actor, offer.seller_context_type, offer.seller_context_id, 'renew_offer', offer):
+        with transaction.atomic():
+            lock_row(SellerQuotaLock, lock_id)
+            _reload_lifecycle(offer)
+            authorize_offer(actor, offer, CAP_EDIT)
+            _refuse_if_hidden(offer)
+            adding = int(not offer.is_deleted) - int(_occupies_a_place(offer))
+            _ensure_listing_room(offer.seller_context_type, offer.seller_context_id, adding)
+            offer.status = Offer.STATUS_ACTIVE
+            offer.is_active = True
+            offer.expires_at = timezone.now() + timedelta(days=_expiration_days())
+            offer.expiring_soon_notified = False
+            offer.save(update_fields=['status', 'is_active', 'expires_at', 'expiring_soon_notified', 'updated_at'])
+            _audit(actor, 'OFFER_RENEWED', offer)
 
 
 def mark_offer_sold(offer: Offer, *, actor) -> None:
@@ -465,19 +572,26 @@ def pause_offer(offer: Offer, *, actor) -> None:
 
 def unpause_offer(offer: Offer, *, actor) -> bool:
     """Remet l'offre en ligne ; renvoie False (et la marque expirée) si son échéance est passée.
-    Refusé (OfferHiddenError) tant que la modération la masque."""
-    with transaction.atomic():
-        authorize_offer(actor, offer, CAP_EDIT)
-        _refuse_if_hidden(offer)
-        if offer.expires_at and offer.expires_at < timezone.now():
-            offer.status = Offer.STATUS_EXPIRED
-            offer.save(update_fields=['status', 'updated_at'])
-            return False
-        offer.status = Offer.STATUS_ACTIVE
-        offer.is_active = True
-        offer.save(update_fields=['status', 'is_active', 'updated_at'])
-        _audit(actor, 'OFFER_RESUMED', offer)
-        return True
+    Refusé (OfferHiddenError) tant que la modération la masque. Accroît le quota d'offres actives (offre en pause,
+    non échue, hors corbeille) : `DENY_ENTITLEMENT` à la limite, sans rien écrire."""
+    lock_id = _seller_quota_lock(offer.seller_context_type, offer.seller_context_id)
+    with _journal_limit_reached(actor, offer.seller_context_type, offer.seller_context_id, 'unpause_offer', offer):
+        with transaction.atomic():
+            lock_row(SellerQuotaLock, lock_id)
+            _reload_lifecycle(offer)
+            authorize_offer(actor, offer, CAP_EDIT)
+            _refuse_if_hidden(offer)
+            if offer.expires_at and offer.expires_at < timezone.now():
+                offer.status = Offer.STATUS_EXPIRED
+                offer.save(update_fields=['status', 'updated_at'])
+                return False
+            adding = int(not offer.is_deleted) - int(_occupies_a_place(offer))
+            _ensure_listing_room(offer.seller_context_type, offer.seller_context_id, adding)
+            offer.status = Offer.STATUS_ACTIVE
+            offer.is_active = True
+            offer.save(update_fields=['status', 'is_active', 'updated_at'])
+            _audit(actor, 'OFFER_RESUMED', offer)
+            return True
 
 
 def move_to_trash(offer: Offer, *, actor) -> None:
@@ -490,12 +604,22 @@ def move_to_trash(offer: Offer, *, actor) -> None:
 
 
 def restore_from_trash(offer: Offer, *, actor) -> None:
-    with transaction.atomic():
-        authorize_offer(actor, offer, CAP_DELETE)
-        offer.is_deleted = False
-        offer.deleted_at = None
-        offer.save(update_fields=['is_deleted', 'deleted_at', 'updated_at'])
-        _audit(actor, 'OFFER_RESTORED', offer)
+    """Sort l'offre de la corbeille. Accroît le quota d'offres actives si l'offre restaurée est active (elle reprend
+    sa place) ; une offre en pause, vendue ou expirée revient hors ligne et passe toujours."""
+    lock_id = _seller_quota_lock(offer.seller_context_type, offer.seller_context_id)
+    with _journal_limit_reached(
+        actor, offer.seller_context_type, offer.seller_context_id, 'restore_from_trash', offer,
+    ):
+        with transaction.atomic():
+            lock_row(SellerQuotaLock, lock_id)
+            _reload_lifecycle(offer)
+            authorize_offer(actor, offer, CAP_DELETE)
+            adding = int(offer.is_active) - int(_occupies_a_place(offer))
+            _ensure_listing_room(offer.seller_context_type, offer.seller_context_id, adding)
+            offer.is_deleted = False
+            offer.deleted_at = None
+            offer.save(update_fields=['is_deleted', 'deleted_at', 'updated_at'])
+            _audit(actor, 'OFFER_RESTORED', offer)
 
 
 def add_offer_images(offer: Offer, *, actor, files: list) -> list:
@@ -637,6 +761,8 @@ def purge_seller_context(context_type, context_id) -> dict:
             'exchanges': ExchangeProposal.objects.filter(offer__in=offers.values('id')).count(),
         }
         delete_offers(offers)
+        # Le verrou du quota d'offres (ECA-03) ne sert plus : aucune ligne ne garde l'identifiant du contexte supprimé.
+        SellerQuotaLock.objects.filter(seller_context_type=context_type, seller_context_id=parsed).delete()
         if counts['offers']:
             record_audit(
                 None, 'SELLER_CONTEXT_PURGED_MARKETPLACE',

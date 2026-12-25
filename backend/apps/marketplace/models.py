@@ -226,6 +226,28 @@ class Offer(BaseModel):
         return f"[{self.offer_type}] {self.title}"
 
 
+class SellerQuotaLock(BaseModel):
+    """Verrou de service du quota d'offres actives d'un contexte vendeur (ECA-03, ADR 0012 D3).
+
+    Une ligne par contexte (`USER`, `PROVIDER`, `ORGANIZATION`), créée à la première opération qui peut accroître le
+    nombre d'offres actives. `lock_row` incrémente `lock_seq` en première instruction de la transaction : deux
+    créations simultanées sur la dernière place sont sérialisées, la seconde recompte et est refusée. Aucun compteur
+    n'est stocké ici : l'occupation se compte toujours à la source (`count_active_offers`). Pas de clé étrangère
+    entre domaines : l'identifiant désigne une ligne d'`identity`."""
+
+    seller_context_type = models.CharField(max_length=20)
+    seller_context_id = models.UUIDField()
+    lock_seq = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['seller_context_type', 'seller_context_id'], name='uniq_seller_quota_lock'),
+        ]
+
+    def __str__(self):
+        return f"Verrou du quota d'offres {self.seller_context_type}:{self.seller_context_id}"
+
+
 class OfferImage(BaseModel):
     """CDC 3.2 : une offre porte de 1 à 8 photos (main_image compte pour la première ; ce
     modèle porte les photos supplémentaires de la galerie)."""

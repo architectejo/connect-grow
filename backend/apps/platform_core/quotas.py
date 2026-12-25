@@ -137,3 +137,16 @@ def ensure_room(holder_type, holder_id, capability, *, used: int, adding: int = 
         return
     upgrade = _upgrade_resolver is not None and bool(_upgrade_resolver(holder_type, holder_id, capability, blocking))
     raise EntitlementDenied(capability, limit=blocking.limit, used=used, upgrade_available=upgrade)
+
+
+# --- Anti-inondation du journal ENTITLEMENT_LIMIT_REACHED (ECA-03 §7) ---
+LIMIT_REACHED_AUDIT_WINDOW = 600  # secondes
+
+
+def claim_limit_reached_audit(holder_type, holder_id, capability):
+    """Vrai si ce refus doit être journalisé : au plus une trace par
+    (titulaire, capacité) et par fenêtre de 10 minutes (cache par défaut)."""
+    from django.core.cache import cache
+
+    key = f"quota-audit:{holder_type}:{holder_id}:{capability}"
+    return cache.add(key, 1, LIMIT_REACHED_AUDIT_WINDOW)

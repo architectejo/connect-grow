@@ -42,6 +42,7 @@ from apps.messaging import services as messaging_services
 from apps.payments import conf as payments_conf
 from apps.payments import promotions_services
 from apps.payments import services as payment_services
+from apps.platform_core import quotas
 from apps.platform_core import services as outbox_services
 from apps.reviews import services as reviews_services
 from apps.visibility import services as visibility_services
@@ -335,18 +336,29 @@ class Command(BaseCommand):
             if offer is None:
                 color = colors.get(seller, (30 + (index * 47) % 120, 60 + (index * 29) % 100, 90 + (index * 13) % 100))
                 with _days_ago(age):
-                    offer = marketplace_services.create_offer(
-                        actor=actor, context_type=context_type, context_id=context_id, data={
-                            'title': title,
-                            'description': f"{title}. Annonce fictive publiée pour la démonstration de Connecte+, "
-                                           f"à {commune} (Kinshasa). Contactez le vendeur pour les détails.",
-                            'category_id': self._category(category), 'commune_id': self._commune(commune),
-                            'offer_type': kind, 'price': Decimal(price or '0'), 'currency': currency,
-                            'is_quote_only': price is None, 'condition': condition,
-                            'is_price_negotiable': index % 3 == 0, 'is_exchangeable': False,
-                            'main_image': _picture(title, color, f'demo-offer-{index}.jpg'),
-                        },
-                    )
+                    try:
+                        offer = marketplace_services.create_offer(
+                            actor=actor, context_type=context_type, context_id=context_id, data={
+                                'title': title,
+                                'description': f"{title}. Annonce fictive publiée pour la démonstration de Connecte+, "
+                                               f"à {commune} (Kinshasa). Contactez le vendeur pour les détails.",
+                                'category_id': self._category(category), 'commune_id': self._commune(commune),
+                                'offer_type': kind, 'price': Decimal(price or '0'), 'currency': currency,
+                                'is_quote_only': price is None, 'condition': condition,
+                                'is_price_negotiable': index % 3 == 0, 'is_exchangeable': False,
+                                'main_image': _picture(title, color, f'demo-offer-{index}.jpg'),
+                            },
+                        )
+                    except quotas.EntitlementDenied as exc:
+                        # Le quota s'applique aussi à la démonstration (ECA-03) : aucun vendeur de `demo_data` ne
+                        # dépasse la formule gratuite. Un refus vient d'une base retouchée à la main (offres ajoutées,
+                        # limite abaissée) : on s'arrête net plutôt que de contourner la règle.
+                        raise CommandError(
+                            f"Offre de démonstration « {title} » refusée : limite d'offres actives atteinte pour ce "
+                            f"vendeur ({exc.extra['entitlement']['used']} sur {exc.extra['entitlement']['limit']}). "
+                            "Archivez des offres de ce vendeur, ou coupez l'application des quotas au back-office "
+                            "(réglages des quotas), puis relancez."
+                        ) from exc
                     if title == data.FLAGSHIP_OFFER:
                         marketplace_services.add_offer_images(offer, actor=actor, files=[
                             _picture(f"{title} vue {n}", color, f'demo-offer-{index}-{n}.jpg') for n in (2, 3)
@@ -548,7 +560,7 @@ class Command(BaseCommand):
             event = events_services.find_event(context_type, context_id, spec['title'])
             try:
                 if event is None:
-                    ctx = identity_services.authorize_on(actor, context_type, context_id, 'offer.publish')
+                    ctx = identity_services.authorize_on(actor, context_type, context_id, events_services.CAP_CREATE)
                     starts_at = first_slot + timedelta(days=spec['in_days'])
                     event = events_services.create_event(actor, ctx, {
                         'title': spec['title'],

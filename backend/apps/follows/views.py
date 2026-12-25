@@ -4,6 +4,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.common.contexts import CONTEXT_ORGANIZATION
+from apps.common.image_uploads import validate_uploaded_image
 from apps.common.pagination import StandardPagination
 from apps.common.utils import parse_uuid
 from apps.identity import services as identity_services
@@ -105,7 +106,7 @@ class OrganizationPageView(APIView):
 
 class PostBodySerializer(serializers.Serializer):
     body = serializers.CharField(trim_whitespace=True, allow_blank=False)
-    image = serializers.ImageField(required=False, allow_null=True)
+    image = serializers.ImageField(required=False, allow_null=True, validators=[validate_uploaded_image])
 
     def validate_body(self, value):
         limit = services.get_settings().post_max_length

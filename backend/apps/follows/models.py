@@ -5,8 +5,11 @@ Les références vers les autres domaines sont des UUID, sans clé étrangère (
 """
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from django.db.models.signals import post_delete
+from django.dispatch import receiver
 
 from apps.common.contexts import CONTEXT_ORGANIZATION, CONTEXT_PROVIDER
+from apps.common.image_uploads import delete_image_after_commit
 from apps.common.images import sanitize_uploaded_field, validate_image_pixels, validate_image_upload_size
 from apps.common.models import BaseModel, SingletonSettingsModel
 
@@ -90,3 +93,9 @@ class Post(BaseModel):
 
     def __str__(self):
         return f"Publication {self.pk}"
+
+
+@receiver(post_delete, sender=Post, dispatch_uid='follows.delete_post_image')
+def delete_post_image(sender, instance, **kwargs):
+    """La suppression d'une publication est définitive (ni corbeille ni copie de preuve) : le fichier part avec elle."""
+    delete_image_after_commit(instance.image, f"la publication {instance.pk}")

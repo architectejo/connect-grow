@@ -42,6 +42,7 @@ CAP_VIEW = 'offer.view_internal'
 ORPHAN_DONATION_MINUTES = 30
 PENDING_WINDOW_MINUTES = 60
 STAFF_PERMISSION = 'campaigns.change_campaign'
+CLOSED_BY_STAFF = 'closed_by_staff'  # `status_reason` d'une clôture décidée par le personnel
 EDITABLE_AFTER_PUBLICATION = ('description', 'funds_use', 'image', 'donations_enabled', 'ends_at')
 
 
@@ -202,8 +203,10 @@ def create_campaign(user, ctx, data) -> Campaign:
 def update_campaign(user, campaign_id, data) -> Campaign:
     with transaction.atomic():
         campaign, _ = _locked_managed_campaign(user, campaign_id, CAP_MANAGE)
-        photo_removal = data == {'image': None}  # réduit l'exposition : permis dans tous les états
-        if not photo_removal and campaign.status in (Campaign.CLOSED, Campaign.SUSPENDED):
+        photo_removal = data == {'image': None}  # réduit l'exposition : permis aussi après la clôture
+        # Campagne arrêtée par le personnel : sa photo peut être la preuve du motif, l'ONG ne l'efface plus.
+        stopped_by_staff = campaign.status == Campaign.SUSPENDED or campaign.status_reason == CLOSED_BY_STAFF
+        if stopped_by_staff or (campaign.status == Campaign.CLOSED and not photo_removal):
             raise _error("Cette campagne ne peut plus être modifiée.", 'campaign_not_editable')
         if campaign.status == Campaign.ACTIVE:
             for name in data:
@@ -305,7 +308,7 @@ def staff_close(campaign_id, actor) -> Campaign:
         campaign = _staff_campaign(campaign_id)
         if campaign.status not in (Campaign.ACTIVE, Campaign.SUSPENDED):
             raise _error("Cette campagne ne peut pas être clôturée.", 'campaign_not_closable')
-        _close_locked(campaign, 'closed_by_staff', actor)
+        _close_locked(campaign, CLOSED_BY_STAFF, actor)
     return campaign
 
 

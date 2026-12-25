@@ -19,7 +19,15 @@ class _ReadOnly(admin.ModelAdmin):
 
 @admin.register(EventsSettings)
 class EventsSettingsAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
-    pass
+    # Lecture seule : ce champ contournerait l'interrupteur `ticketing` de `platform_core`, qui coupe déjà les commandes et
+    # exige une seconde authentification. Aide définie ici et non dans le modèle : pas de migration.
+    readonly_fields = ('ticketing_enabled',)
+
+    def get_form(self, request, obj=None, change=False, **kwargs):
+        kwargs['help_texts'] = {'ticketing_enabled': (
+            "Lecture seule. Pour ouvrir ou couper la billetterie, utilisez l'interrupteur « Billetterie » dans "
+            "l'administration de Connecte+, page « Fonctionnalités ».")}
+        return super().get_form(request, obj, change, **kwargs)
 
 
 @admin.register(Event)

@@ -37,6 +37,27 @@ class SettingsBackOfficeTests(TestCase):
         self.assertIn('max_tickets_per_order : 10 -> 6',
                       AuditLog.objects.get(action='SETTINGS_CHANGED', actor=staff).details)
 
+    def test_nobody_switches_the_ticketing_off_from_this_page(self):
+        """L'interrupteur `ticketing` de `platform_core` exige une seconde authentification : cette page ne le contourne
+        pas, même pour un superutilisateur."""
+        administrator = User.objects.create_user(email='adm@example.com', password='x', full_name='Admin', is_staff=True)
+        administrator.groups.add(Group.objects.get(name='Administrateur'))
+        root = User.objects.create_superuser(email='root@example.com', password='x', full_name='Root')
+        row = EventsSettings.get_solo()
+        url = reverse('admin:events_eventssettings_change', args=[row.pk])
+        for staff, limit in ((administrator, 6), (root, 7)):
+            with self.subTest(compte=staff.email):
+                self.client.force_login(staff)
+                page = self.client.get(url)
+                self.assertNotIn('ticketing_enabled', page.context['adminform'].form.fields)
+                self.assertContains(page, "interrupteur « Billetterie »")
+                data = {**model_to_dict(row, exclude=['ticketing_enabled']), 'max_tickets_per_order': limit}
+                self.assertEqual(self.client.post(url, {**data, 'ticketing_enabled': ''}).status_code, 302)
+                current = EventsSettings.get_solo()
+                self.assertEqual((current.ticketing_enabled, current.max_tickets_per_order), (True, limit))
+                self.assertNotIn(
+                    'ticketing_enabled', AuditLog.objects.get(action='SETTINGS_CHANGED', actor=staff).details)
+
     def test_every_setting_has_a_french_label(self):
         inherited = {'id', 'created_at', 'updated_at'}
         automatic = [field.name for field in EventsSettings._meta.fields

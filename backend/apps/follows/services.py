@@ -169,10 +169,14 @@ def posts_count(context_type, context_id) -> int:
     return Post.objects.filter(context_type=context_type, context_id=context_id).count()
 
 
+def ensure_can_post(user, organization_id) -> None:
+    identity_services.authorize_on(user, CONTEXT_ORGANIZATION, organization_id, POST_CAPABILITY)
+
+
 def create_post(user, organization_id, *, body, image=None) -> Post:
     """Publie dans le fil d'une organisation (`offer.edit`). Autorisation par objet d'après le rôle réel, refaite sous
     transaction ; plafond sur 24 h ; trace d'audit ; événement `follows.post_published` (sans donnée personnelle)."""
-    identity_services.authorize_on(user, CONTEXT_ORGANIZATION, organization_id, POST_CAPABILITY)
+    ensure_can_post(user, organization_id)
     settings_row = get_settings()
     with transaction.atomic():
         identity_services.authorize_on(user, CONTEXT_ORGANIZATION, organization_id, POST_CAPABILITY)

@@ -142,7 +142,7 @@ Réponse `201` (`200` avec `Idempotent-Replayed: true` au rejeu) : `Donation` en
 
 Erreurs : `403 organizer_context_required` (contexte non organisation), `403 ngo_required` ; `409` `campaign_not_editable`, `campaign_not_publishable`, `organization_not_public`, `campaign_not_closable` ; `400` erreurs de champ (`ends_at` passé, terme interdit…).
 
-Photo (`image`) : `400` sur `image` si elle est trop lourde, trop grande, illisible ou d'un format refusé. La remplacer ou la retirer (`image: null`) efface l'ancien fichier. Envoyé seul, ce retrait reste accepté pour une campagne clôturée ou suspendue.
+Photo (`image`) : `400` sur `image` si elle est trop lourde, trop grande, illisible ou d'un format refusé. La remplacer ou la retirer (`image: null`) efface l'ancien fichier. Envoyé seul, ce retrait reste accepté pour une campagne clôturée par l'ONG ou arrivée à échéance. Il est refusé (`409 campaign_not_editable`) si le personnel a suspendu ou clôturé la campagne : la photo peut servir de preuve.
 
 ## A7. Personnel (`/campaigns/staff/`, droit `campaigns.change_campaign`)
 

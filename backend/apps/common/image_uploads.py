@@ -4,6 +4,7 @@ Complète `images.py` (limites et ré-encodage au `save()`), dont les fonctions 
 """
 import logging
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 
 from .images import reencode_image, validate_image_pixels, validate_image_upload_size
@@ -15,9 +16,13 @@ def validate_uploaded_image(file):
     """Validateur d'un `serializers.ImageField` : taille, format et pixels, puis décodage complet. Une image tronquée a un
     en-tête valide ; sans ce décodage, le `save()` du modèle la refuserait en erreur 500."""
     validate_image_upload_size(file)
-    validate_image_pixels(file)
     try:
+        validate_image_pixels(file)
         reencode_image(file)
+    except ValidationError:
+        raise
+    except Exception as exc:  # Pillow lève aussi `SyntaxError` (EXIF abîmé), `struct.error`... : le fichier est en cause
+        raise ValidationError("Fichier image invalide.", code='invalid_image') from exc
     finally:
         file.seek(0)
 

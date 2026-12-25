@@ -5,7 +5,7 @@ from django.core.files.storage import FileSystemStorage, default_storage
 from django.urls import reverse
 
 from apps.common.factories import make_test_image
-from apps.common.testing_images import RefusedImagesMixin
+from apps.common.testing_images import REFUSED_IMAGES, RefusedImagesMixin
 from apps.identity.models import User
 
 from .models import Post
@@ -36,6 +36,15 @@ class PostPhotoTests(RefusedImagesMixin, Base):
     def test_refused_at_creation(self):
         self.assert_refused(self.send, 'org_posts')
         self.assertEqual(Post.objects.count(), 0)
+
+    def test_a_right_is_checked_before_the_photo_is_decoded(self):
+        invalid = REFUSED_IMAGES['tronquée'][0]
+        for user, code in ((self.fan, 'DENY_RELATION'), (self.analyst, 'DENY_PERMISSION')):
+            with mock.patch('apps.common.image_uploads.reencode_image') as decode:
+                response = self.as_user(user).post(
+                    posts_url(self.org.pk), {'body': 'Texte valide', 'image': invalid()}, format='multipart')
+            self.assertEqual((response.status_code, response.json()['code']), (403, code))
+            decode.assert_not_called()
 
     def test_deleted_post_takes_its_file_away_after_the_commit_only(self):
         (post, name), (_, other) = self.post_with_photo(), self.post_with_photo()

@@ -40,7 +40,7 @@ Trois points à retenir :
 | Mises à jour de l'ONG | Rien : ni modèle, ni route, ni écran. `Campaign` n'a que `description` et `funds_use`, réécrits sur place | Objet daté, liste publique, publication, correction, retrait. doc13 ne définit pas cette entité : le modèle est à créer |
 | Photos | Une seule, facultative : `Campaign.image` (`backend/apps/campaigns/models.py`, l. 66) | Galerie, ordre, choix de la principale, maximum réglable |
 | Vidéo | Rien, nulle part dans la plateforme | Voir §4 |
-| Retrait d'une photo | Impossible après clôture ou suspension : `update_campaign` répond 409 `campaign_not_editable` (`services.py`, l. 204). Aucun geste de retrait dans `CampaignForm.tsx` | Retrait possible dans tous les états (règle 10) |
+| Retrait d'une photo | Impossible après clôture ou suspension : `update_campaign` répond 409 `campaign_not_editable` (`services.py`, l. 204). Aucun geste de retrait dans `CampaignForm.tsx` | Retrait possible en `DRAFT`, `ACTIVE` et `CLOSED`, sauf si le personnel a suspendu ou clôturé la campagne (audit du 25/12/2026) |
 | Droits | Capacités empruntées : `org.edit_profile` (écrire, lire les donateurs), `offer.view_internal` (lire) | Capacités `campaign.*`, comme `event.*` depuis ECA-06-S3 |
 | Modération | Suspendre, reprendre ou clôturer **toute** la campagne (`staff_suspend`, `staff_reinstate`, `staff_close`) | Retirer un seul contenu |
 
@@ -161,14 +161,14 @@ Réf. : CDC §4.2 ; doc10 Media ; règle 10 ; lot 2. Applications : `campaigns`,
 
 **Règles métier**
 - Correctif de l'existant. `qa-testeur` reproduit d'abord les deux défauts du §2.
-- Retirer une photo réduit l'exposition : ce geste reste permis dans tous les états de la campagne.
+- Retirer une photo réduit l'exposition : ce geste reste permis après la clôture par l'ONG ou à l'échéance. Il est refusé quand le personnel a suspendu ou clôturé la campagne : la photo peut être la preuve du motif (audit du 25/12/2026).
 
 **Critères d'acceptation**
 - [ ] CA-1. Étant donné un fichier image de plus de 5 Mo, quand l'ONG l'envoie, alors la réponse est 400 avec une erreur sur `image`, et rien n'est enregistré.
 - [ ] CA-2. Étant donné une image de plus de 16 Mpx, un PDF renommé en `.jpg` ou un fichier tronqué, quand l'ONG l'envoie, alors la réponse est 400 sur `image`, jamais 500.
 - [ ] CA-3. Étant donné une photo contenant une position GPS, quand elle est enregistrée, alors le fichier servi ne contient ni EXIF ni GPS.
 - [ ] CA-4. Étant donné une campagne avec une photo, quand l'ONG la remplace ou la retire, alors l'ancien fichier est absent du stockage après validation de la transaction. Si la transaction échoue, il est toujours là.
-- [ ] CA-5. Étant donné une campagne `CLOSED` ou `SUSPENDED`, quand un OWNER retire la photo, alors la réponse est 200. S'il tente d'en envoyer une nouvelle, elle est 409 `campaign_not_editable`.
+- [ ] CA-5. Étant donné une campagne `CLOSED` par l'ONG ou à son échéance, quand un OWNER retire la photo, alors la réponse est 200. S'il tente d'en envoyer une nouvelle, elle est 409 `campaign_not_editable`. Étant donné une campagne `SUSPENDED`, ou `CLOSED` par le personnel (`closed_by_staff`), le retrait est lui aussi refusé en 409 `campaign_not_editable` et le fichier reste (audit du 25/12/2026).
 - [ ] CA-6. Étant donné une campagne sans photo, quand le public ouvre sa fiche, alors un visuel neutre s'affiche, sans image cassée.
 - [ ] CA-7. Étant donné un retrait, alors `AuditLog` contient l'auteur, l'action et la campagne.
 

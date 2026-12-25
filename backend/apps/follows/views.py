@@ -129,6 +129,7 @@ class OrganizationPostsViewSet(PublicReadMixin, viewsets.ViewSet):
         return self.cacheable(request, response)
 
     def create(self, request, pk):
+        services.ensure_can_post(request.user, pk)  # avant `is_valid`, qui décode la photo
         body = PostBodySerializer(data=request.data)
         body.is_valid(raise_exception=True)
         post = services.create_post(

@@ -13,6 +13,7 @@ from apps.moderation.models import AuditLog
 from .factories import make_test_image
 
 INVALID_IMAGE = "Fichier image invalide."
+DAMAGED_EXIF = b'Exif\x00\x00bloc abime'  # en-tête TIFF illisible : Pillow lève une `SyntaxError` en PNG et en WebP
 
 
 def _truncated_jpeg():
@@ -43,6 +44,8 @@ REFUSED_IMAGES = {
     'pas une image': (
         lambda: SimpleUploadedFile('photo.jpg', b'%PDF-1.4 faux', content_type='image/jpeg'), "Transférez une image valide"),
     'tronquée': (_truncated_jpeg, INVALID_IMAGE),
+    'EXIF abîmé, PNG': (lambda: make_test_image('photo.png', fmt='PNG', exif=DAMAGED_EXIF), INVALID_IMAGE),
+    'EXIF abîmé, WebP': (lambda: make_test_image('photo.webp', fmt='WEBP', exif=DAMAGED_EXIF), INVALID_IMAGE),
 }
 
 
@@ -129,10 +132,13 @@ class EditablePhotoContract(RefusedImagesMixin):
         exif[0x010E] = 'secret'
         exif.get_ifd(0x8825)[1] = 'S'  # bloc GPS
         record = self.new_record()
-        self.assertEqual(self.patch_photo(record, make_test_image(exif=exif.tobytes())).status_code, 200)
-        record.refresh_from_db()
-        with default_storage.open(record.image.name) as stored, Image.open(stored) as image:
-            self.assertEqual((image.format, dict(image.getexif())), ('WEBP', {}))
+        # Pillow tolère un EXIF abîmé dans un JPEG : la photo est acceptée, et ce bloc retiré comme les autres.
+        for block in (exif.tobytes(), DAMAGED_EXIF):
+            with self.subTest(exif=block[:12]):
+                self.assertEqual(self.patch_photo(record, make_test_image(exif=block)).status_code, 200)
+                record.refresh_from_db()
+                with default_storage.open(record.image.name) as stored, Image.open(stored) as image:
+                    self.assertEqual((image.format, 'exif' in image.info), ('WEBP', False))
 
     def test_replaced_file_is_deleted_after_the_commit_only(self):
         record, name = self.with_photo()

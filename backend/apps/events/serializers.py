@@ -2,6 +2,7 @@
 from decimal import Decimal
 
 from django.utils import timezone
+from django.utils.functional import cached_property
 from rest_framework import serializers
 
 from apps.catalog import services as catalog_services
@@ -81,6 +82,11 @@ class EventPresenter:
             self.types[ticket_type.event_id].append(ticket_type)
         self.committed = services.committed_by_type([t.pk for rows in self.types.values() for t in rows])
 
+    @cached_property
+    def _ticketing_switched_off(self):
+        """Lu une fois par page, et seulement pour les fiches : les cartes n'en dépendent pas."""
+        return services.ticketing_switched_off()
+
     def _remaining(self, ticket_type):
         return max(ticket_type.quota - sum(self.committed[ticket_type.pk]), 0)
 
@@ -136,7 +142,8 @@ class EventPresenter:
             'previous_starts_at': iso(event.previous_starts_at),
             'cancellation_message': event.cancellation_message,
             'ticketing_available': (config.ticketing_enabled
-                                    and event.status in event.ON_SALE_STATUSES and event.ends_at > timezone.now()),
+                                    and event.status in event.ON_SALE_STATUSES and event.ends_at > timezone.now()
+                                    and not self._ticketing_switched_off),
             'ticket_types': [self.ticket_type(event, t, config, managed) for t in types],
         }
         if managed:

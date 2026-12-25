@@ -31,6 +31,7 @@ from apps.identity import services as identity_services
 from apps.moderation.services import audit_window as moderation_audit_window
 from apps.moderation.services import record_audit
 from apps.payments import services as payment_services
+from apps.platform_core import features
 from apps.platform_core.registry import PermanentEventError
 from apps.platform_core.services import publish_event
 
@@ -49,12 +50,18 @@ CAP_CHECK_IN = 'event.check_in'  # contrôler les entrées et vérifier un bille
 CAP_VIEW = 'event.view_internal'
 REVENUE_ROLES = ('OWNER', 'ADMIN')
 CALENDAR_LIMIT = 200
+ORDER_SWITCHES = ('events', 'ticketing')  # interrupteurs dont la garde de `platform_core` refuse une commande
 HOLDING_STATUSES = (Ticket.VALID, Ticket.USED)
 _SHORT_CODE = re.compile(r'^TKT-[ABCDEFGHJKMNPQRSTVWXYZ23456789]{8}$')  # alphabet de `new_ticket_code`
 
 
 def get_settings() -> EventsSettings:
     return EventsSettings.get_solo()
+
+
+def ticketing_switched_off() -> bool:
+    """Le personnel a-t-il coupé un interrupteur qui refuse les commandes ? Même lecture que la garde centrale."""
+    return bool(features.disabled_among(ORDER_SWITCHES))
 
 
 def _error(detail, code, status=409, **extra):

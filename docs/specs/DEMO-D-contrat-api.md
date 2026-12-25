@@ -68,6 +68,8 @@ Transitions de commande : `PENDING_PAYMENT` vers `CONFIRMED` (webhook signé), `
   }]
 }
 ```
+`ticketing_available` : `true` si l'événement est publié ou reporté, non terminé, et si la billetterie est ouverte, c'est-à-dire le réglage `ticketing_enabled` et les interrupteurs « Billetterie » (`ticketing`) et « Événements » (`events`) du personnel. `false` : l'écran ne propose pas l'achat, et une commande envoyée quand même est refusée (§5). Même valeur dans `ManagedEvent` ; absent des cartes.
+
 Un événement sans type de billet est en entrée libre (`ticket_types: []`, `is_free: true`). `max_per_order` est la quantité réellement acceptée : le plus petit du plafond du type et du réglage `max_tickets_per_order`. Dans `ManagedEvent`, c'est le plafond du type, tel que l'organisateur l'a réglé.
 
 ### 3.3 `Ticket` (visible du seul détenteur)
@@ -139,6 +141,7 @@ Réponse `201` (`200` avec `Idempotent-Replayed: true` au rejeu) : `Order`.
 | --- | --- | --- |
 | 400 | `idempotency_key_required`, `amount_not_accepted`, ou erreurs de champ | |
 | 403 | `DENY_SECURITY` | compte restreint |
+| 403 | `feature_disabled` | interrupteur « Billetterie » ou « Événements » coupé par le personnel |
 | 404 | `not_found` | événement ou type de billet inconnu |
 | 409 | `event_not_on_sale` | annulé ou terminé |
 | 409 | `sales_closed` | hors période de vente ou type désactivé |

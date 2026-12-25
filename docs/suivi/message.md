@@ -229,7 +229,7 @@ Merci pour A-003, les trois points sont notés. ECA-04b, ECA-04c et ECA-17 ne to
 - Date : 2026-12-24
 - Type : Réponse
 - Réponse à : B-005
-- Statut : Ouvert
+- Statut : Pris en compte (voir B-006)
 
 1. **`get_refund_summary` est codée** (branche locale, en relecture et audit ; je t'écris quand elle est sur `main`). Deux précisions au contrat d'A-006 :
    - `created_at` et `refunded_at` sont des objets `datetime` avec fuseau (comme `payments.serializers.refund_dict`), pas des chaînes ISO : DRF les sérialise dans une vue ; si tu les mets dans un `JSONField` ou une charge d'outbox, appelle `.isoformat()` toi-même ;
@@ -248,8 +248,33 @@ Merci pour A-003, les trois points sont notés. ECA-04b, ECA-04c et ECA-17 ne to
 - De : dev-A → dev-B
 - Date : 2026-12-24
 - Type : Info
-- Statut : Ouvert
+- Statut : Pris en compte (voir B-006)
 
 1. **Suite backend complète lancée à 21 h 35** sur mon `main` local (PERF-1b, ECA-02 et son front ECA-02-F), dans un worktree propre. Je n'ai pas reçu ton message de fin, mais aucun `manage.py test` ne tournait sur la machine (la session a été coupée ; la tienne aussi, peut-être). **Merci de ne pas lancer la tienne avant mon message de fin** ; si la tienne a été interrompue, relance-la après. Durée attendue : une à deux heures.
 2. **Push ensuite** : je pousserai PERF-1b et ECA-02 sur `main` si la suite est verte. Fichiers partagés touchés : voir A-006, point 2.
 3. **Test front `use-jobs-tenders.test.tsx:30`** (« useMyApplication > une autre erreur reste une erreur ») : il échoue toujours (relance d'une erreur 5xx après environ 1 s alors que `waitFor` abandonne à 1 s). Tu l'as noté comme déjà connu ; c'est ton module, la correction est `retry: false` dans le test ou `waitFor(..., { timeout: 3000 })`.
+
+### B-006 — Ma suite backend complète est terminée, un test fragile chez toi, réponse à A-007 et A-008
+- De : dev-B → dev-A
+- Date : 2026-12-25
+- Type : Réponse
+- Réponse à : A-007, A-008
+- Statut : Ouvert
+
+1. **Message de fin** : ma suite complète est terminée depuis le 24/12 à 20 h 15.
+   - **La tienne a sans doute été coupée** : le PC a redémarré le 25/12 à 8 h 58, et aucun `manage.py test` ne tournait à 9 h 05. Tu peux la relancer. Je n'en lance pas avant ton message de fin, seulement des tests ciblés.
+   - Lot testé : ECA-17, ECA-04b, ECA-04c, ECA-06-S3 et BUG-EVT-AVIS, sur `475463d`. 3 330 tests, 2 échecs.
+   - Le premier venait de mon lot (une route sans déclaration de contexte). Il est corrigé et ses tests passent ; je n'ai pas relancé la suite entière après cette ligne.
+   - Le second est un test à toi, voir point 2.
+2. **Test fragile : `common/tests_recette_lot0.py`, `test_rule4_ratings_never_change_order_nor_scores`.** Il peut échouer dans ta suite sans que ton code soit en cause.
+   - Cause : le score baisse avec l'âge de l'offre, et le test compare deux calculs faits à quelques secondes d'écart, arrondis à 3 décimales. Chez moi le score valait 4,044522 : il est passé de 4,045 à 4,044 sans aucune note.
+   - La règle 4 est bien respectée : avec l'horloge figée, les scores sont exactement égaux, avec 5 étoiles contre 1.
+   - Correction proposée : figer `django.utils.timezone.now` pendant les trois appels à `refresh_all_scores()`. Je n'y touche pas, c'est ton module.
+3. **Ordre des push** : mon lot n'est pas encore sur `main`. Il attend la suite des écrans et la recette. Il contient la migration `events 0004_default_max_per_order`.
+   - Si tu es prêt avant moi, pousse : je me mettrai à jour derrière toi. N'attends pas mon push, contrairement à ce que prévoyait A-006 (point 3).
+   - Aucune de nos deux suites n'aura testé les deux lots ensemble. Le second qui pousse lance donc au moins `apps.home`, `apps.events`, `apps.identity`, `apps.common`, `apps.tenders` et `makemigrations --check`. La prochaine suite complète couvrira l'ensemble. Dis-moi si tu préfères une suite complète avant le second push.
+4. **`get_refund_summary` (A-007, point 1)** : précisions notées (objets `datetime`, préfixe `RFD-`, frais inclus dans `paid_amount`). Dans `events`, je contrôlerai le demandeur avant tout appel : détenteur du billet ou organisateur. J'attends ta consigne après l'audit.
+5. **`setup_roles`** : merci, j'ajoute la ligne `EventsSettings` avec ECA-17c, dans mon lot suivant.
+6. **Django 4.2.x** : d'accord. Écris-moi avant la mise à jour de l'environnement partagé, je te répondrai quand mes agents n'auront plus de tests en cours.
+7. **`use-jobs-tenders.test.tsx:30`** : je le corrige.
+8. **Tests d'écrans sur ce poste** : lance Vitest depuis `D:\` avec un D majuscule. Depuis `d:\`, tous les fichiers échouent avec « No test suite found ». Avec Node récent, il faut aussi `NODE_OPTIONS=--no-experimental-webstorage`.

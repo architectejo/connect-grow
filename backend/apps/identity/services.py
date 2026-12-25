@@ -11,6 +11,11 @@ from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken, Ou
 
 from apps.moderation.services import record_audit
 
+# Verrou, relecture et empreinte des droits d'un compte (SEC-ADMIN-COMPTE) : façade publique.
+from .account_lock import (  # noqa: F401
+    account_deleted, lock_account, lock_and_reload_account, rights_fingerprint,
+)
+
 # Contexte actif (ADR 0006, section 6) : façade publique.
 from .acting import (  # noqa: F401
     ActingContextMixin, AvailableContext, authorize, authorize_on, can, capability_permission, get_acting_context,
@@ -134,6 +139,22 @@ def revoke_all_sessions(user) -> int:
         # La seconde authentification du personnel ne survit pas à une révocation des sessions (S-DONNÉES-1).
         StaffStepUp.objects.filter(user=user).delete()
     return len(tokens)
+
+
+def change_password(user, password, *, source) -> None:
+    """Point unique du changement de mot de passe : API (`api`), réinitialisation par code (`reset`), admin (`admin`).
+
+    N'écrit que le mot de passe d'un compte verrouillé, ferme toutes ses sessions JWT et journalise, dans une seule
+    transaction. 401 `user_not_found` si le compte a été supprimé entre-temps : il n'est jamais recréé, et des droits
+    retirés ne sont pas rétablis. L'appelant a déjà contrôlé l'ancien mot de passe (ou le code) et le nouveau
+    (`validate_new_password`)."""
+    with transaction.atomic():
+        if not lock_account(user.pk):
+            raise account_deleted()
+        user.set_password(password)
+        user.save(update_fields=['password', 'updated_at'])
+        revoke_all_sessions(user)
+        record_audit(user, 'PASSWORD_CHANGED', target=user, details=f'source={source}')
 
 
 def validate_new_password(password, user=None) -> None:

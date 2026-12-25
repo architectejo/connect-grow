@@ -20,7 +20,7 @@ from rest_framework import serializers
 
 from apps.common.admin_mixins import SingletonSettingsAdminMixin
 from apps.common.contexts import CONTEXT_ORGANIZATION, ContextDenied
-from apps.common.image_uploads import UploadedImageAdminMixin
+from apps.common.image_uploads import UploadedImageAdminMixin, delete_image_after_commit
 from apps.moderation.services import record_audit
 
 from . import capabilities, services
@@ -32,8 +32,35 @@ from .models import (
 )
 
 
+class AccountConflict(Exception):
+    """Le compte affiché n'est plus celui de la base : rien n'est enregistré."""
+
+    def __init__(self, message, deleted=False):
+        super().__init__(message)
+        self.deleted = deleted
+
+
+class RightsSeenField(forms.CharField):
+    """Champ technique : jamais compté parmi les champs modifiés."""
+
+    widget = forms.HiddenInput
+
+    def has_changed(self, initial, data):
+        return False
+
+
+class UserAdminForm(forms.ModelForm):
+    # Droits du compte à l'affichage : les cases d'une page affichée avant un retrait de droits les rendraient.
+    rights_seen = RightsSeenField(required=False, label='')
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.initial['rights_seen'] = services.rights_fingerprint(self.instance)
+
+
 @admin.register(User)
 class UserAdmin(UploadedImageAdminMixin, admin.ModelAdmin):
+    form = UserAdminForm
     uploaded_image = 'photo'
     list_display = ('email', 'phone', 'phone_verified', 'full_name', 'is_staff')
     list_filter = ('is_staff', 'phone_verified')
@@ -50,31 +77,63 @@ class UserAdmin(UploadedImageAdminMixin, admin.ModelAdmin):
             return self.ALWAYS_READONLY
         return self.ALWAYS_READONLY + self.SUPERUSER_ONLY
 
+    def get_fields(self, request, obj=None):
+        fields = super().get_fields(request, obj)
+        if self.has_change_permission(request, obj):
+            return fields
+        return [name for name in fields if name != 'rights_seen']  # consultation seule : rien à enregistrer
+
     def has_add_permission(self, request):
         # Les comptes naissent de l'inscription (mot de passe haché, OTP) ; un compte créé ici
         # n'aurait pas de mot de passe valide.
         return False
 
+    def changeform_view(self, request, object_id=None, form_url='', extra_context=None):
+        try:
+            return super().changeform_view(request, object_id, form_url, extra_context)
+        except AccountConflict as exc:  # transaction annulée : la page est rechargée avec l'état actuel
+            self.message_user(request, str(exc), messages.ERROR)
+            if exc.deleted:
+                return redirect('admin:identity_user_changelist')
+            return redirect('admin:identity_user_change', object_id)
+
+    def _lock_displayed_account(self, obj, form):
+        """Verrouille le compte et le relit. Refuse s'il a été supprimé, ou si ses droits ne sont plus ceux de la page
+        affichée (`AccountConflict`). Les groupes et permissions enregistrés ensuite sont couverts par ce verrou."""
+        current = services.lock_and_reload_account(obj.pk)
+        if current is None:
+            raise AccountConflict("Ce compte vient d'être supprimé : rien n'a été enregistré.", deleted=True)
+        seen = form.cleaned_data.get('rights_seen') or form.initial['rights_seen']
+        if seen != services.rights_fingerprint(current):
+            raise AccountConflict(
+                "Les droits de ce compte ont changé depuis l'affichage de la page : rien n'a été enregistré. "
+                "Vérifiez-les, puis recommencez.")
+        return current
+
     def save_model(self, request, obj, form, change):
-
-        from . import services
-
+        """N'écrit que les champs modifiés d'un compte verrouillé, sans appeler le `save()` complet de `ModelAdmin` : il
+        rétablirait ce qu'une autre requête vient de changer, ou recréerait un compte supprimé."""
+        changed = form.changed_data
         with transaction.atomic():
-            if change and 'is_active' in form.changed_data:
+            if 'is_active' in changed:
                 services.lock_organizations_led_by(obj.pk)  # organisations avant le compte (ADR 0010 §11)
-            super().save_model(request, obj, form, change)
-            if change and 'is_active' in form.changed_data:
+            current = self._lock_displayed_account(obj, form)
+            if not changed:
+                return
+            if self.uploaded_image in changed:
+                delete_image_after_commit(current.photo, f"le compte {obj.pk}")
+            fields = [field.name for field in obj._meta.concrete_fields if field.name in changed]
+            obj.save(update_fields=[*fields, 'updated_at'])
+            if 'is_active' in changed:
                 # Modification directe de `is_active` : la visibilité des offres suit (ADR 0006, A7/A9).
                 services.announce_account_status(obj.pk, obj.is_active, request.user)
-        if change and 'is_active' in form.changed_data and not obj.is_active:
+        if 'is_active' in changed and not obj.is_active:
             # Même effet que `set_account_active` (décision S3, L1-01-B7) : les attentes de confirmation créées par ce
             # compte sont rejetées, après la transaction, organisation par organisation.
             services.reject_awaiting_invitations_of_account(obj.pk, actor=request.user)
-        if change and form.changed_data:
-            record_audit(
-                request.user, 'USER_ADMIN_CHANGED', target=obj,
-                details="Champs modifiés : " + ', '.join(sorted(form.changed_data)),
-            )
+        record_audit(
+            request.user, 'USER_ADMIN_CHANGED', target=obj, details="Champs modifiés : " + ', '.join(sorted(changed)),
+        )
 
     # Données propres au compte, en lecture seule dans leur admin (aucune suppression directe) mais qui partent avec lui
     # (CASCADE) : leur droit de suppression n'est pas exigé, sinon la suppression du compte serait refusée (403), même à

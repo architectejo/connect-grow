@@ -1,6 +1,5 @@
 from django.urls import reverse
 from django.db import IntegrityError, transaction
-from django.db.models import F
 from rest_framework import serializers
 from rest_framework_simplejwt.exceptions import AuthenticationFailed
 from django.contrib.auth.models import update_last_login
@@ -12,6 +11,7 @@ from apps.common.image_uploads import delete_image_after_commit, validate_upload
 from apps.common.serializers import PreloadingListSerializer
 
 from . import legal
+from .account_lock import account_deleted, lock_and_reload_account
 from .models import (
     LEGAL_DOCUMENT_CGU, LEGAL_DOCUMENT_PRIVACY, KycDecision, KycDocument, OtpCode, StaffStepUp, User, normalize_email,
     phone_validator,
@@ -302,11 +302,11 @@ class UserSerializer(CityCommuneNamesMixin, serializers.ModelSerializer):
         fields = [*validated_data, 'updated_at']
         phone_changed = 'phone' in validated_data and self._phone_just_verified
         with transaction.atomic():
-            # Écriture neutre qui verrouille le compte (voir `legal.reaccept`) : la photo relue ensuite est la dernière.
-            if not User.objects.filter(pk=instance.pk).update(is_active=F('is_active')):
-                raise AuthenticationFailed("Ce compte n'existe plus.", 'user_not_found')
+            current = lock_and_reload_account(instance.pk)
+            if current is None:
+                raise account_deleted()
             if 'photo' in validated_data:
-                delete_image_after_commit(User.objects.get(pk=instance.pk).photo, f"le compte {instance.pk}")
+                delete_image_after_commit(current.photo, f"le compte {instance.pk}")
             for attr, value in validated_data.items():
                 setattr(instance, attr, value)
             if self._phone_just_verified:

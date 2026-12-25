@@ -19,11 +19,10 @@ from functools import lru_cache
 from pathlib import Path
 
 from django.db import transaction
-from django.db.models import F
 from django.utils import timezone
-from rest_framework.exceptions import AuthenticationFailed
 
-from .models import LEGAL_DOCUMENT_CGU, LEGAL_DOCUMENT_PRIVACY, LEGAL_TEXT_VERSIONS, LegalAcceptance, User
+from .account_lock import account_deleted, lock_account
+from .models import LEGAL_DOCUMENT_CGU, LEGAL_DOCUMENT_PRIVACY, LEGAL_TEXT_VERSIONS, LegalAcceptance
 
 LEGAL_TEXTS_DIR = Path(__file__).resolve().parent / 'legal_texts'
 LEGAL_ARCHIVE_DIR = LEGAL_TEXTS_DIR / 'archive'
@@ -110,11 +109,10 @@ def reaccept(user, versions):
     """Acceptation, par un compte existant, des versions en vigueur (`{document: version}`, déjà contrôlées). 401 si le
     compte vient d'être supprimé."""
     with transaction.atomic():
-        # Écriture neutre qui verrouille le compte (SQLite ignore `select_for_update` ; sous MySQL, verrou de ligne) : de
-        # deux envois simultanés, le second attend le premier, puis lit ses lignes et n'en ajoute aucune. Aucune ligne
-        # trouvée (Django compte aussi les lignes inchangées, y compris sous MySQL) : le compte a été supprimé entre-temps.
-        if not User.objects.filter(pk=user.pk).update(is_active=F('is_active')):
-            raise AuthenticationFailed("Ce compte n'existe plus.", 'user_not_found')
+        # Compte verrouillé : de deux envois simultanés, le second attend le premier, puis lit ses lignes et n'en ajoute
+        # aucune.
+        if not lock_account(user.pk):
+            raise account_deleted()
         ensure_acceptances(user, versions, source=LegalAcceptance.SOURCE_REACCEPT)
 
 

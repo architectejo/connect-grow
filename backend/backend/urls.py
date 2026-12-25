@@ -5,7 +5,10 @@ from django.conf.urls.static import static
 from rest_framework.permissions import AllowAny
 from drf_spectacular.views import SpectacularAPIView, SpectacularSwaggerView
 
+from apps.identity.admin_password import admin_password_change
+
 urlpatterns = [
+    path('admin/password_change/', admin_password_change),  # avant `admin/`, dont elle remplace la page (SEC-ADMIN-COMPTE)
     path('admin/', admin.site.urls),
     path('api/v1/home/', include('apps.home.urls')),
     path('api/v1/jobs/', include('apps.jobs.urls')),

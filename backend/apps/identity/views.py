@@ -28,7 +28,7 @@ from .serializers import (
     OrganizationKycDocumentSerializer, UserSerializer,
 )
 from .services import (
-    ActingContextMixin, ContactSettingsError, get_acting_context, KycError, decide_kyc_document, get_contact_settings,
+    ActingContextMixin, ContactSettingsError, change_password, get_acting_context, KycError, decide_kyc_document, get_contact_settings,
     get_contexts_for_user, get_unavailable_organizations, governance_block,
     get_document_for_download,
     revoke_all_sessions, set_channel_consent, set_contact_phone, validate_new_password, verify_contact_phone,
@@ -350,11 +350,8 @@ class ChangePasswordView(APIView):
         except serializers.ValidationError as exc:
             return password_error(exc)
 
-        # Mise à jour du mot de passe
-        user.set_password(new_password)
-        user.save(update_fields=['password', 'updated_at'])  # jamais la photo, changée peut-être entre-temps
         # Les sessions ouvertes (autres appareils, jeton volé) ne survivent pas au changement.
-        revoke_all_sessions(user)
+        change_password(user, new_password, source='api')
         return Response({"message": "Mot de passe mis à jour avec succès."}, status=status.HTTP_200_OK)
 
 
@@ -483,9 +480,7 @@ class PasswordResetConfirmView(APIView):
         except serializers.ValidationError as exc:
             return password_error(exc)
 
-        user.set_password(new_password)
-        user.save(update_fields=['password'])
-        revoke_all_sessions(user)
+        change_password(user, new_password, source='reset')
         RESET_FAILURES.success(keys)
         return Response({'message': "Mot de passe mis à jour avec succès."}, status=status.HTTP_200_OK)
 

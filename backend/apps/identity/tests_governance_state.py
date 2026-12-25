@@ -24,6 +24,7 @@ from django.core.cache import cache
 from django.core.management import call_command
 from django.db import NotSupportedError
 from django.test import RequestFactory, TestCase
+from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 
@@ -37,7 +38,7 @@ from apps.platform_core.models import OutboxEvent
 from apps.platform_core.testing import dispatch_outbox_now
 
 from . import capabilities, governance, services
-from .admin import OrganizationAdmin, OrganizationCreationReviewAdmin, UserAdmin
+from .admin import OrganizationAdmin, OrganizationCreationReviewAdmin
 from .models import HighAssuranceCategory, Membership, Organization, PrimaryAdminNomination, User
 
 OWNER, ADMIN, EDITOR, ANALYST, MEMBER = (
@@ -214,13 +215,11 @@ class TransitionTests(Base):
 
     def test_django_admin_deactivation_and_reactivation(self):
         staff = make_user('super', is_staff=True, is_superuser=True)
-        request = RequestFactory().post('/')
-        request.user = staff
-        model_admin = UserAdmin(User, admin.site)
+        self.client.force_login(staff)
         for active, expected in ((False, MISSING), (True, OK)):
-            target = User.objects.get(pk=self.owner.pk)
-            target.is_active = active
-            model_admin.save_model(request, target, mock.Mock(changed_data=['is_active']), True)
+            response = self.client.post(reverse('admin:identity_user_change', args=[self.owner.pk]), {
+                'full_name': self.owner.full_name, 'email': self.owner.email, **({'is_active': 'on'} if active else {})})
+            self.assertEqual(response.status_code, 302, response.content[:300])
             self.assertEqual(self.state(), expected)
 
     def test_completed_nomination_restores_a_stale_state(self):

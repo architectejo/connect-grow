@@ -92,7 +92,8 @@ describe("OrganizationNameChange (E26)", () => {
   it("erreur de lecture : « Réessayer » et aucun formulaire", async () => {
     listFails = true;
     renderPage();
-    expect(await screen.findByRole("button", { name: fr.common.retry })).toBeInTheDocument();
+    // Une panne serveur est relancée une fois, après environ 1 s : le délai par défaut (1 s) ne suffit pas.
+    expect(await screen.findByRole("button", { name: fr.common.retry }, { timeout: 3000 })).toBeInTheDocument();
     expect(screen.queryByRole("radio")).not.toBeInTheDocument();
   });
 

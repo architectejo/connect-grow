@@ -1,5 +1,6 @@
 """Abonné de `support` : prévient le demandeur d'une réponse ou d'un changement de statut (ADR 0003)."""
 from apps.common.utils import parse_uuid
+from apps.identity import services as identity_services
 from apps.notifications import services as notifications_services
 from apps.platform_core.registry import PermanentEventError, subscribe
 
@@ -12,6 +13,8 @@ def notify_requester(event):
     user_id, ticket_id = parse_uuid(payload.get('user_id')), parse_uuid(payload.get('ticket_id'))
     if user_id is None or ticket_id is None:
         raise PermanentEventError("charge utile invalide")
+    if not identity_services.get_existing_account_ids([user_id]):
+        return  # compte supprimé : personne à prévenir, la réponse reste dans la demande
     if payload.get('change') == 'reply':
         title, content = "Réponse du support", "Le support a répondu à votre demande."
     else:

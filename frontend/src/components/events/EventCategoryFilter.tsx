@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useEventCategories } from "@/hooks/use-events";
+import { isCategoryParam } from "@/lib/events";
 
 /** Valeur « toutes » : un slug ne contient jamais d'astérisque. */
 const ALL = "*";
@@ -21,7 +22,7 @@ export function EventCategoryFilter({ value, knownName, onChange }: EventCategor
   const { t } = useTranslation();
   const trigger = useRef<HTMLButtonElement>(null);
   const { data: categories = [], isSuccess, isLoading, isError, isFetching, refetch } = useEventCategories();
-  const selected = categories.find((c) => c.slug === value || c.id === value);
+  const selected = categories.find((c) => isCategoryParam(c, value));
   if (isSuccess && categories.length === 0 && !value) return null;
 
   const retry = async () => {

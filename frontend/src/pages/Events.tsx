@@ -16,7 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/contexts/AuthContext";
 import { useEventCalendar, useEvents } from "@/hooks/use-events";
 import { useCities } from "@/hooks/use-marketplace";
-import { currentMonth, formatDayLabel, groupByDay, isFieldRefused } from "@/lib/events";
+import { currentMonth, formatDayLabel, groupByDay, isCategoryParam, isFieldRefused } from "@/lib/events";
 import { isUuid, organizationFromSearch } from "@/lib/organization-filter";
 import { cn } from "@/lib/utils";
 
@@ -120,7 +120,7 @@ const Events = () => {
   }, [categoryRefused, writeCategory]);
   // Une catégorie désactivée reste filtrable : son nom vient alors des événements trouvés
   const found = view === "list" ? list.data?.events : calendar.data?.days.flatMap((d) => d.events);
-  const categoryName = found?.find((e) => e.category?.slug === category || e.category?.id === category)?.category?.name;
+  const categoryName = found?.find((e) => isCategoryParam(e.category, category))?.category?.name;
 
   return (
     <AppShell>

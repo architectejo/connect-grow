@@ -152,6 +152,12 @@ export function categoryOptions(categories: EventCategory[], current?: EventCate
   return current && !categories.some((c) => c.id === current.id) ? [...categories, current] : categories;
 }
 
+/** La valeur de l'adresse (`?category=`) désigne-t-elle cette catégorie ? Slug ou identifiant, sans tenir compte de la casse, comme le serveur. */
+export function isCategoryParam(category: EventCategoryRef | null | undefined, value: string): boolean {
+  const wanted = value.toLowerCase();
+  return !!category && !!wanted && (category.slug === wanted || category.id.toLowerCase() === wanted);
+}
+
 type FieldRefusal = { response?: { status?: number; data?: unknown } };
 
 /** Le serveur refuse-t-il ce champ (`400 {"<champ>": ["…"]}`) ? */

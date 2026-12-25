@@ -18,6 +18,7 @@ import {
   eventPayload,
   groupByDay,
   isBuyable,
+  isCategoryParam,
   isFieldRefused,
   normalizePrice,
   orderNeedsPolling,
@@ -138,6 +139,12 @@ describe("catégorie (ECA-06-S1)", () => {
     expect(categoryOptions([CULTURE, SPORT], old)).toEqual([CULTURE, SPORT, old]);
     expect(categoryOptions([CULTURE, SPORT], { id: "k1", name: "Culture", slug: "culture" })).toEqual([CULTURE, SPORT]);
     expect(categoryOptions([], null)).toEqual([]);
+  });
+
+  it("reconnaît la catégorie de l'adresse par slug ou identifiant, sans tenir compte de la casse", () => {
+    for (const value of ["sport-fitness", "SPORT-Fitness", "k2", "K2"]) expect(isCategoryParam(SPORT, value)).toBe(true);
+    for (const value of ["", "sport", "k1"]) expect(isCategoryParam(SPORT, value)).toBe(false);
+    expect(isCategoryParam(null, "k2")).toBe(false);
   });
 
   it("reconnaît un champ refusé, et garde le reste du refus", () => {

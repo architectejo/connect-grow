@@ -42,6 +42,12 @@ def _user_id(value):
     return parsed
 
 
+def _existing(user_id_value):
+    """Compte désigné par la charge utile, ou `None` s'il a été supprimé depuis (il n'y a plus personne à prévenir, et
+    l'avis ferait échouer ceux des autres destinataires)."""
+    return next(iter(identity_services.get_existing_account_ids([_user_id(user_id_value)])), None)
+
+
 def _name(user_id_value):
     user_id = _user_id(user_id_value)
     return identity_services.get_full_names([user_id]).get(user_id) or UNKNOWN_USER
@@ -168,9 +174,12 @@ def notify_review_reply(event):
     personne) : le nom du membre qui a écrit la réponse n'est jamais communiqué (ADR 0006, 9.8)."""
     payload = event.payload
     author_id, title = _require(payload, 'review_author_id', 'offer_title')
+    author = _existing(author_id)
+    if author is None:
+        return
     seller = _seller_display_name(payload.get('seller_context_type'), payload.get('seller_context_id'))
     services.notify(
-        user_id=_user_id(author_id), notification_type=services.SYSTEM,
+        user_id=author, notification_type=services.SYSTEM,
         title="Réponse à votre avis",
         content=f"{seller} a répondu à votre avis sur {title}",
         link=_post_link(payload),
@@ -227,6 +236,8 @@ def notify_membership_change(event):
         return
     if payload.get('via') == 'nomination':
         # Rôle changé par l'aboutissement d'une nomination : `notify_primary_admin_nomination` en informe (L1-01-B9).
+        return
+    if _existing(user_id) is None:
         return
     name = _organization_name(organization)
     role = identity_services.get_role_label(payload.get('new_role'))
@@ -339,7 +350,7 @@ def notify_primary_admin_nomination(event):
     recipients.update(value for value in (target, payload.get('initiator_id')) if value)
     recipients.discard(actor)
     team = {str(r) for r in identity_services.get_organization_recipients(organization, CAP_LEAVE)}
-    for recipient in sorted(recipients):
+    for recipient in map(str, identity_services.get_existing_account_ids([_user_id(r) for r in sorted(recipients)])):
         template = (_NOMINATION_TARGET_MESSAGES if recipient == target else {}).get(change, _NOMINATION_MESSAGES[change])
         in_team = recipient in team
         services.notify(
@@ -378,9 +389,10 @@ def notify_invitation_outcome(event):
         _notify_confirmed(event, organization)
     elif change == 'rejected':
         accepted_by = payload.get('accepted_by_id')
-        if accepted_by:
+        accepted_by = _existing(accepted_by) if accepted_by else None
+        if accepted_by is not None:
             services.notify(
-                user_id=_user_id(accepted_by), notification_type=services.SYSTEM, title="Demande non confirmée",
+                user_id=accepted_by, notification_type=services.SYSTEM, title="Demande non confirmée",
                 content=f"Votre demande pour rejoindre « {_organization_name(organization)} » n'a pas été confirmée.",
                 link='/profiles',
             )
@@ -428,7 +440,7 @@ def _notify_confirmed(event, organization):
     name = _organization_name(organization)
     link = f'/organizations/{organization}/team'
     accepted_by = payload.get('accepted_by_id')
-    if accepted_by:
+    if accepted_by and _existing(accepted_by) is not None:
         services.notify(
             user_id=_user_id(accepted_by), notification_type=services.SYSTEM, title="Accès confirmé",
             content=f"Votre accès à « {name} » est confirmé.", link=link,

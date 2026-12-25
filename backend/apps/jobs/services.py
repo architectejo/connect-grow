@@ -349,9 +349,14 @@ def _recruiter_application(user, application_id) -> JobApplication:
 
 
 def set_application_status(user, application_id, new_status) -> JobApplication:
-    _recruiter_application(user, application_id)
+    """Même verrou que `withdraw` : un retrait simultané du candidat n'est jamais écrasé."""
+    _recruiter_application(user, application_id)  # un compte non autorisé ne prend pas le verrou
     with transaction.atomic():
-        application = _recruiter_application(user, application_id)
+        try:
+            lock_row(JobApplication, application_id)
+        except LockTargetMissing:
+            raise application_not_found() from None
+        application = _recruiter_application(user, application_id)  # état et droits relus sous le verrou
         if application.status == JobApplication.STATUS_WITHDRAWN:
             raise _conflict("Cette candidature a été retirée par le candidat.", 'application_withdrawn')
         if application.status != new_status:

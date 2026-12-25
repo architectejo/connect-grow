@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import type { EventStatus } from "@/api/types";
-import { Badge } from "@/components/ui/badge";
+import { badgeVariants } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
 const TONE: Record<EventStatus, string> = {
@@ -14,8 +14,8 @@ const TONE: Record<EventStatus, string> = {
 export function EventStatusBadge({ status, className }: { status: EventStatus; className?: string }) {
   const { t } = useTranslation();
   return (
-    <Badge variant="outline" className={cn("border-transparent", TONE[status], className)}>
+    <span className={cn(badgeVariants({ variant: "outline" }), "border-transparent", TONE[status], className)}>
       {t(`events.status.${status}`)}
-    </Badge>
+    </span>
   );
 }

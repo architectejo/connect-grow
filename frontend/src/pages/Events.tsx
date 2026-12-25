@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { CalendarDays, List, Loader2, Ticket } from "lucide-react";
 import type { City, EventFilters } from "@/api/types";
@@ -58,6 +58,7 @@ const Events = () => {
   const citiesQuery = useCities();
   const cities = citiesQuery.data ?? [];
   const [searchParams, setSearchParams] = useSearchParams();
+  const { search } = useLocation();
   // Filtre posé par la page publique d'une organisation (liste et calendrier)
   const organization = organizationFromSearch(searchParams);
   // La catégorie vit dans l'adresse : le lien se partage et survit au retour arrière
@@ -213,7 +214,7 @@ const Events = () => {
             )}
           </div>
         </div>
-        <div aria-live="polite">{categoryUnknown && <p className="text-sm text-muted-foreground">{t("events.filters.unknownCategory")}</p>}</div>
+        <div aria-live="polite">{categoryUnknown && !category && <p className="text-sm text-muted-foreground">{t("events.filters.unknownCategory")}</p>}</div>
       </div>
 
       {view === "list" ? (
@@ -229,7 +230,7 @@ const Events = () => {
               {t("events.count", { count: list.data?.count ?? 0 })}
             </p>
             <Grid>
-              {list.data?.events.map((event) => <EventCardItem key={event.id} event={event} />)}
+              {list.data?.events.map((event) => <EventCardItem key={event.id} event={event} listSearch={search} />)}
             </Grid>
             {list.hasNextPage && (
               <div className="mt-8 flex justify-center">
@@ -278,7 +279,7 @@ const Events = () => {
                   </h2>
                   <Grid>
                     {day.events.map((event) => (
-                      <EventCardItem key={`${day.date}-${event.id}`} event={event} />
+                      <EventCardItem key={`${day.date}-${event.id}`} event={event} listSearch={search} />
                     ))}
                   </Grid>
                 </section>

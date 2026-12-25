@@ -201,7 +201,8 @@ const events = {
     categoryLoading: "Chargement des catégories…",
     categoryLoadError: "Les catégories n'ont pas pu être chargées.",
     categoryOffline: "Les catégories se chargeront au retour du réseau.",
-    categoryEmpty: "Aucune catégorie n'est proposée pour le moment : vous pouvez enregistrer sans en choisir.",
+    categoryEmpty: "Aucune catégorie n'est proposée pour le moment. Vous pouvez enregistrer, mais la publication attendra qu'une catégorie soit proposée.",
+    categoryEmptyPublished: "Aucune catégorie n'est proposée pour le moment : vous pouvez enregistrer sans en changer.",
     categoryInactive: "{{name}} (n'est plus proposée)",
     save: "Enregistrer",
     create: "Créer le brouillon",
@@ -213,7 +214,7 @@ const events = {
       startsAt: "Indiquez la date et l'heure de début.",
       endsAt: "Indiquez la date et l'heure de fin.",
       endsBeforeStart: "La fin doit être après le début.",
-      category: "Cette catégorie n'est pas acceptée. Choisissez-en une autre.",
+      category: "La catégorie choisie n'est pas acceptée ou n'est plus proposée. Vérifiez ce champ, puis enregistrez de nouveau.",
     },
   },
   types: {
@@ -258,7 +259,7 @@ const events = {
     keep: "Garder l'événement",
     cancelConfirm: "Annuler l'événement",
     viewPublic: "Voir la fiche publique",
-    categoryRequired: "Choisissez une catégorie avant de publier : sélectionnez-la dans « Informations », enregistrez, puis publiez.",
+    categoryRequired: "Choisissez une catégorie avant de publier : sélectionnez-la dans « Informations », enregistrez, puis publiez. Si aucune n'est proposée, la publication attendra qu'il y en ait une.",
     chooseCategory: "Choisir une catégorie",
   },
   summary: {

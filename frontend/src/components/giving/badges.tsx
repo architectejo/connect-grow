@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import type { CampaignStatus, DonationStatus, SubscriptionChargeStatus, SubscriptionStatus } from "@/api/types";
-import { Badge } from "@/components/ui/badge";
+import { Badge, badgeVariants } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
 const GOOD = "bg-success/10 text-success";
@@ -17,9 +17,7 @@ const CHARGE_TONE: Record<SubscriptionChargeStatus, string> = { PENDING_PAYMENT:
 export function CampaignStatusBadge({ status }: { status: CampaignStatus }) {
   const { t } = useTranslation();
   return (
-    <Badge variant="outline" className={cn("border-transparent", CAMPAIGN_TONE[status])}>
-      {t(`campaigns.status.${status}`)}
-    </Badge>
+    <span className={cn(badgeVariants({ variant: "outline" }), "border-transparent", CAMPAIGN_TONE[status])}>{t(`campaigns.status.${status}`)}</span>
   );
 }
 

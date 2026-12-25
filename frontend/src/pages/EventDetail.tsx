@@ -1,4 +1,4 @@
-import { Link, useParams } from "react-router-dom";
+import { Link, useLocation, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, CalendarDays, CalendarPlus, MapPin } from "lucide-react";
 import { ErrorState, ImageWithFallback, ShareMenu, UserAvatar } from "@/components/common";
@@ -22,6 +22,8 @@ import NotFound from "./NotFound";
 const EventDetailPage = () => {
   const { t } = useTranslation();
   const { id = "" } = useParams();
+  // Venu de la liste : ses filtres sont rendus au lien de retour
+  const listSearch = (useLocation().state as { listSearch?: string } | null)?.listSearch;
   const { data: event, isLoading, isError, error, refetch, isFetching } = useEvent(id);
 
   if (isError && httpStatus(error) === 404) return <NotFound />;
@@ -30,7 +32,7 @@ const EventDetailPage = () => {
   return (
     <AppShell>
       <Button asChild variant="ghost" size="sm" className="mb-4 -ml-2">
-        <Link to="/events">
+        <Link to={{ pathname: "/events", search: listSearch }}>
           <ArrowLeft aria-hidden /> {t("events.back")}
         </Link>
       </Button>

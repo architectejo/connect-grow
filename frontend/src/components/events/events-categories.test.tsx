@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider, onlineManager } from "@tanstack/react-query";
 import { configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
 import apiClient from "@/api/client";
@@ -77,18 +77,30 @@ afterEach(() => vi.restoreAllMocks());
 const Location = () => <output data-testid="adresse">{useLocation().search}</output>;
 const address = () => new URLSearchParams(screen.getByTestId("adresse").textContent ?? "");
 
-const renderAt = (path: string, route: string, element: ReactNode) =>
-  render(
-    <MemoryRouter initialEntries={[path]}>
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+const Previous = () => {
+  const navigate = useNavigate();
+  return <button onClick={() => navigate(-1)}>Précédent du navigateur</button>;
+};
+const goBack = () => fireEvent.click(screen.getByRole("button", { name: "Précédent du navigateur" }));
+
+let client: QueryClient;
+/** `path` : une adresse, ou l'historique du navigateur dont la dernière est ouverte. */
+const renderRoutes = (path: string | string[], routes: ReactNode) => {
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return render(
+    <MemoryRouter initialEntries={[path].flat()}>
+      <QueryClientProvider client={client}>
         <Routes>
-          <Route path={route} element={element} />
+          {routes}
           <Route path="*" element={<p>ailleurs</p>} />
         </Routes>
         <Location />
+        <Previous />
       </QueryClientProvider>
     </MemoryRouter>,
   );
+};
+const renderAt = (path: string | string[], route: string, element: ReactNode) => renderRoutes(path, <Route path={route} element={element} />);
 
 describe("formulaire de l'organisateur", () => {
   const field = () => screen.findByLabelText<HTMLSelectElement>("Catégorie");
@@ -195,15 +207,61 @@ describe("formulaire de l'organisateur", () => {
     fireEvent.change(select, { target: { value: "k1" } });
     answers["events/categories/"] = page([SPORT]);
     save();
-    expect(await screen.findByText("Cette catégorie n'est pas acceptée. Choisissez-en une autre.")).toBeInTheDocument();
+    expect(await screen.findByText("La catégorie choisie n'est pas acceptée ou n'est plus proposée. Vérifiez ce champ, puis enregistrez de nouveau.")).toBeInTheDocument();
     expect(select).toBeInvalid();
     expect(select).toHaveFocus();
-    expect(select).toHaveAccessibleDescription(expect.stringContaining("Cette catégorie n'est pas acceptée."));
+    expect(select).toHaveAccessibleDescription(expect.stringContaining("La catégorie choisie n'est pas acceptée"));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument(); // pas de doublon en bas du formulaire
     await waitFor(() => expect(labels(select)).toEqual(["Aucune", SPORT.name]));
     fireEvent.change(select, { target: { value: "k2" } });
     expect(screen.queryByText(/n'est pas acceptée/)).not.toBeInTheDocument();
     expect(select).toBeValid();
+  });
+
+  it.each([
+    ["sans catégorie enregistrée, le champ revient à « Aucune »", null, "", null],
+    ["le champ revient à la catégorie enregistrée", ref(SPORT), "k2", "k2"],
+  ])("catégorie retirée de la liste pendant la saisie, %s : premier envoi retenu, le suivant part sans nouveau choix", async (_name, category, shown, sent) => {
+    const patch = vi.spyOn(apiClient, "patch").mockResolvedValue({ data: managed({ category }) });
+    edit({ category });
+    const select = await field();
+    await waitFor(() => expect(labels(select)).toContain(CULTURE.name));
+    fireEvent.change(select, { target: { value: "k1" } });
+    answers["events/categories/"] = page([SPORT]);
+    await client.invalidateQueries({ queryKey: ["events", "categories"] }); // relecture en arrière-plan
+    await waitFor(() => expect(select.value).toBe(shown));
+    expect(select).toBeInvalid();
+
+    save();
+    expect(select).toHaveFocus();
+    expect(select).toBeInvalid();
+    expect(select).toHaveAccessibleDescription(expect.stringContaining("Vérifiez ce champ, puis enregistrez de nouveau."));
+    expect(patch).not.toHaveBeenCalled();
+
+    save();
+    await waitFor(() => expect(patch).toHaveBeenCalledWith("events/manage/e1/", expect.objectContaining({ category_id: sent })));
+    expect(patch).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(select).toBeValid());
+  });
+
+  it("refus du serveur puis second envoi sans nouveau choix : retenu lui aussi, le troisième part", async () => {
+    const patch = vi.spyOn(apiClient, "patch").mockRejectedValueOnce(refusal({ category_id: ["Catégorie inconnue."] })).mockResolvedValue({ data: managed() });
+    edit();
+    const select = await field();
+    await waitFor(() => expect(labels(select)).toContain(CULTURE.name));
+    fireEvent.change(select, { target: { value: "k1" } });
+    answers["events/categories/"] = page([SPORT]);
+    save();
+    await waitFor(() => expect(labels(select)).toEqual(["Aucune", SPORT.name]));
+    screen.getByLabelText("Titre").focus();
+    save();
+    expect(select).toHaveFocus();
+    expect(patch).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/Vérifiez ce champ, puis enregistrez de nouveau/)).toBeInTheDocument();
+    save();
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
+    expect(patch).toHaveBeenLastCalledWith("events/manage/e1/", expect.objectContaining({ category_id: null }));
+    await waitFor(() => expect(select).toBeValid());
   });
 
   it("refus de plusieurs champs : la catégorie sur son champ, le reste en bas", async () => {
@@ -221,7 +279,7 @@ describe("formulaire de l'organisateur", () => {
     const select = await field();
     await waitFor(() => expect(labels(select)).toContain(CULTURE.name));
     fireEvent.click(screen.getByRole("button", { name: "Publier" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("Choisissez une catégorie avant de publier : sélectionnez-la dans « Informations », enregistrez, puis publiez.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Choisissez une catégorie avant de publier : sélectionnez-la dans « Informations », enregistrez, puis publiez. Si aucune n'est proposée, la publication attendra qu'il y en ait une.");
     fireEvent.click(screen.getByRole("button", { name: "Choisir une catégorie" }));
     expect(select).toHaveFocus();
 
@@ -301,6 +359,33 @@ describe("filtre de la liste et du calendrier", () => {
     await waitFor(() => expect(screen.queryByText(/Cette catégorie n'existe pas ou plus/)).not.toBeInTheDocument());
   });
 
+  it.each(["?category=", "?category=%20%20"])("catégorie vide dans l'adresse (« %s ») : toutes les catégories, sans message", async (search) => {
+    open(search);
+    expect(await screen.findByRole("link", { name: "Concert Démo" })).toBeInTheDocument();
+    expect(callsTo("events/").at(-1)?.params).toEqual({ when: "upcoming" });
+    expect(await filter()).toHaveTextContent("Toutes les catégories");
+    expect(screen.queryByText(/Cette catégorie n'existe pas ou plus/)).not.toBeInTheDocument();
+  });
+
+  it("catégorie en double dans l'adresse : la première compte, un nouveau choix remplace les deux", async () => {
+    open("?category=culture-divertissement&category=sport-fitness");
+    await waitFor(async () => expect(await filter()).toHaveTextContent(CULTURE.name));
+    expect(callsTo("events/").at(-1)?.params).toMatchObject({ category: "culture-divertissement" });
+    await choose(SPORT.name);
+    await waitFor(() => expect(address().getAll("category")).toEqual(["sport-fitness"]));
+  });
+
+  it("Précédent du navigateur : la catégorie d'avant revient, sans le message d'une catégorie inconnue", async () => {
+    answers["events/"] = (params: Record<string, unknown>) => (params.category === "inconnue" ? refusal({ category: ["Catégorie inconnue."] }) : page([card()]));
+    renderAt(["/events?category=culture-divertissement", "/events?category=inconnue"], "/events", <Events />);
+    expect(await screen.findByText(/Cette catégorie n'existe pas ou plus/)).toBeInTheDocument();
+    goBack();
+    await waitFor(async () => expect(await filter()).toHaveTextContent(CULTURE.name));
+    expect(address().get("category")).toBe("culture-divertissement");
+    expect(callsTo("events/").at(-1)?.params).toMatchObject({ category: "culture-divertissement" });
+    expect(screen.queryByText(/Cette catégorie n'existe pas ou plus/)).not.toBeInTheDocument();
+  });
+
   it("autre refus 400 ou panne : l'adresse garde la catégorie, « Réessayer » reste proposé", async () => {
     answers["events/"] = refusal({ city: ["Ville inconnue."] });
     open("?category=culture-divertissement");
@@ -329,6 +414,27 @@ describe("filtre de la liste et du calendrier", () => {
     fireEvent.click(screen.getByRole("button", { name: "Réessayer" }));
     await waitFor(() => expect(screen.queryByText("Catégories indisponibles.")).not.toBeInTheDocument());
     expect(await filter()).toHaveFocus();
+  });
+});
+
+describe("retour de la fiche vers la liste", () => {
+  const back = () => screen.findByRole("link", { name: "Tous les événements" });
+
+  it("venu de la liste : les filtres de l'adresse reviennent avec le lien", async () => {
+    const search = "?organization=11111111-2222-4333-8444-555555555555&category=sport-fitness";
+    answers["events/e1/"] = detail();
+    renderRoutes(`/events${search}`, [<Route key="liste" path="/events" element={<Events />} />, <Route key="fiche" path="/events/:id" element={<EventDetailPage />} />]);
+    fireEvent.click(await screen.findByRole("link", { name: "Concert Démo" }));
+    expect(await back()).toHaveAttribute("href", `/events${search}`);
+    fireEvent.click(await back());
+    expect(await screen.findByRole("combobox", { name: "Catégorie" })).toBeInTheDocument();
+    expect(screen.getByTestId("adresse")).toHaveTextContent(search);
+  });
+
+  it("ouvert par un lien direct : la liste entière", async () => {
+    answers["events/e1/"] = detail();
+    renderAt("/events/e1", "/events/:id", <EventDetailPage />);
+    expect(await back()).toHaveAttribute("href", "/events");
   });
 });
 

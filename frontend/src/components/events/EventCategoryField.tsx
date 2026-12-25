@@ -36,7 +36,7 @@ export function EventCategoryField({ categories, options, value, onChange, curre
   const help = () => {
     if (!data && isError) return t("events.form.categoryLoadError");
     if (!data && fetchStatus === "paused") return t("events.form.categoryOffline");
-    if (data?.length === 0) return t("events.form.categoryEmpty");
+    if (data?.length === 0) return t(published ? "events.form.categoryEmptyPublished" : "events.form.categoryEmpty");
     return chosen?.description || t(published ? "events.form.categoryHelpPublished" : "events.form.categoryHelp");
   };
 

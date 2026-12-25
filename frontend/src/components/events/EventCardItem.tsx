@@ -9,8 +9,14 @@ import { formatClockTime, formatDateTime, formatPrice } from "@/lib/format";
 import { EventCategoryBadge } from "./EventCategoryBadge";
 import { EventStatusBadge } from "./EventStatusBadge";
 
+interface EventCardItemProps {
+  event: EventCard;
+  /** Filtres de l'adresse de la liste (`?category=…`) : la fiche les rend à son lien « Tous les événements ». */
+  listSearch?: string;
+}
+
 /** Carte d'événement : tout le bloc mène à la fiche ; le lien d'agenda reste un second lien distinct (clavier). */
-export function EventCardItem({ event }: { event: EventCard }) {
+export function EventCardItem({ event, listSearch }: EventCardItemProps) {
   const { t } = useTranslation();
   const prices = priceFromLabels(event, formatPrice);
   const place = [event.venue_name, event.commune?.name, event.city.name].filter(Boolean).join(", ");
@@ -26,7 +32,7 @@ export function EventCardItem({ event }: { event: EventCard }) {
           {event.sold_out && <Badge variant="outline">{t("events.soldOut")}</Badge>}
         </div>
         <h3 className="text-lg font-bold leading-snug group-hover:text-primary">
-          <Link to={eventPath(event.id)} className="outline-none after:absolute after:inset-0 after:content-['']">
+          <Link to={eventPath(event.id)} state={listSearch ? { listSearch } : undefined} className="outline-none after:absolute after:inset-0 after:content-['']">
             {event.title}
           </Link>
         </h3>

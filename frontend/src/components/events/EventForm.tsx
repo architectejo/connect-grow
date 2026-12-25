@@ -52,6 +52,7 @@ export function EventForm({ event, isPending, error, onSubmit }: EventFormProps)
   // Une catégorie choisie puis désactivée pendant la saisie n'est plus dans la liste : on revient à celle de l'événement
   const categoryGone = !!draft.categoryId && !options.some((c) => c.id === draft.categoryId);
   const categoryId = categoryGone ? (event?.category?.id ?? "") : draft.categoryId;
+  const [categoryReplaced, setCategoryReplaced] = useState(false); // repli signalé, en attente d'un nouvel envoi
   const [seenError, setSeenError] = useState<unknown>(null); // refus déjà corrigé par un nouveau choix
   const categoryRefused = error !== seenError && isFieldRefused(error, "category_id");
   const { refetch: refetchCategories } = categories;
@@ -67,8 +68,15 @@ export function EventForm({ event, isPending, error, onSubmit }: EventFormProps)
     e.preventDefault();
     setSubmitted(true);
     if (Object.keys(validateEventDraft(draft, locked)).length > 0 || isPending || !online) return;
-    set("categoryId", categoryId);
-    onSubmit(eventPayload({ ...draft, categoryId }, image, locked));
+    setCategoryReplaced(categoryGone);
+    if (categoryGone) {
+      // Le champ a changé tout seul : rien ne part avant que l'organisateur l'ait vu. L'envoi suivant vaut accord, même
+      // sans nouveau choix (choisir « Aucune » quand elle est déjà affichée ne déclenche aucun `change`).
+      set("categoryId", categoryId);
+      document.getElementById(CATEGORY_FIELD_ID)?.focus();
+      return;
+    }
+    onSubmit(eventPayload(draft, image, locked));
   };
 
   const field = (id: keyof EventDraft, key: keyof typeof errors) => ({
@@ -105,10 +113,11 @@ export function EventForm({ event, isPending, error, onSubmit }: EventFormProps)
         current={event?.category}
         published={locked}
         disabled={isPending}
-        invalid={categoryRefused || categoryGone}
+        invalid={categoryRefused || categoryGone || categoryReplaced}
         className={SELECT_CLASS}
         onChange={(id) => {
           set("categoryId", id);
+          setCategoryReplaced(false);
           setSeenError(error);
         }}
       />

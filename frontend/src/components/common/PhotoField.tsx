@@ -124,6 +124,7 @@ export function PhotoField({ id, label, saved, file = null, onFile, removal, inv
         </p>
       ) : (
         !file &&
+        saved && // réponse perdue mais photo bien retirée : la relecture le montre, l'erreur ne vaut plus
         removal?.error && (
           <p id={errorId} role="alert" className="text-sm font-medium text-destructive">
             {removal.error}

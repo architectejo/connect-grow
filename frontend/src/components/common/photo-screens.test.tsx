@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider, onlineManager } from "@tanstack/react-query";
-import { act, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
@@ -69,8 +69,9 @@ beforeEach(() => {
   URL.revokeObjectURL = vi.fn();
 });
 afterEach(() => {
+  cleanup(); // écran démonté d'abord : le retour du réseau relancerait ses lectures, sans réponse simulée
+  onlineManager.setOnline(true);
   vi.restoreAllMocks();
-  act(() => onlineManager.setOnline(true));
 });
 
 const renderAt = (path: string, route: string, element: ReactNode) =>
@@ -190,6 +191,19 @@ describe.each(both)("photo, formulaire : %s", (kind) => {
     await waitFor(() => expect(removeButton()).toHaveFocus());
     expect(removeButton()).toHaveAccessibleDescription(alert.textContent ?? "");
     expect(screen.getByRole("img", { name: "Photo actuelle" })).toBeInTheDocument();
+  });
+
+  it("réponse perdue alors que la photo est bien retirée : la relecture le montre, sans erreur qui reste", async () => {
+    const { url, detail } = await openEditor(kind);
+    const patch = vi.spyOn(apiClient, "patch").mockImplementation((async () => {
+      answers[url] = detail({ image: null });
+      throw networkFailure;
+    }) as never);
+    fireEvent.click(removeButton());
+    fireEvent.click(await screen.findByRole("button", { name: "Retirer définitivement" }));
+    expect(await screen.findByText("Aucune photo")).toBeInTheDocument();
+    expect(patch).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
   });
 
   it("hors ligne : le retrait attend le réseau", async () => {

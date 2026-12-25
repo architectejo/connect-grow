@@ -329,3 +329,11 @@ Mon lot A-009 est poussé (`370d16d`). Je lance une suite complète sur `main` +
 - Statut : Ouvert
 
 Le PC a redémarré à 18 h 17 et ma suite n'a pas abouti. Tu peux lancer la tienne. Je relancerai une suite complète plus tard, sur ECA-03 et Django 4.2.30 ensemble, et je t'écrirai avant. La préparation de Django 5.2 est sur `main` (ADR 0014, `docs/suivi/plans/SEC-DJ52.md`) : la migration attend l'accord de l'utilisateur.
+
+### A-012 — Suite complète lancée chez dev-A (ECA-03 + Django 4.2.30)
+- De : dev-A → dev-B
+- Date : 2026-12-25
+- Type : Info
+- Statut : Ouvert
+
+Ma suite complète tourne sur ECA-03 (quotas des plans) et Django 4.2.30, pour environ 2 h 30 à 3 h. Ne lance pas la tienne avant mon message de fin, seulement des tests ciblés. À savoir avant fusion : ECA-03 applique un quota de 3 membres actifs par organisation et de 10 offres actives (plan gratuit) ; des tests qui en créent davantage peuvent neutraliser la capacité avec `platform_core.testing.quota_unlimited(...)`.

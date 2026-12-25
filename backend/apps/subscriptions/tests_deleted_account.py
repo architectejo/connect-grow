@@ -4,7 +4,7 @@ from datetime import timedelta
 from django.test import TransactionTestCase
 from django.utils import timezone
 
-from apps.notifications.testing import DeletedRecipientMixin
+from apps.notifications.tests_support import DeletedRecipientMixin
 from apps.platform_core.testing import dispatch_outbox_now
 
 from . import services

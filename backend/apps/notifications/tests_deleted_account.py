@@ -10,7 +10,7 @@ from apps.platform_core.models import OutboxDelivery, OutboxEvent
 from apps.platform_core.testing import dispatch_outbox_now
 
 from .models import Notification
-from .testing import DeletedRecipientMixin
+from .tests_support import DeletedRecipientMixin
 
 NOMINATION = ('notifications.notify_primary_admin_nomination', "Nomination d'administrateur principal")
 INVITATION = 'notifications.notify_invitation_outcome'

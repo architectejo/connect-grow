@@ -8,7 +8,7 @@ from django.test.utils import CaptureQueriesContext
 
 from apps.identity import services as identity_services
 from apps.identity.models import Membership, Organization
-from apps.notifications.testing import DeletedRecipientMixin
+from apps.notifications.tests_support import DeletedRecipientMixin
 from apps.platform_core.testing import dispatch_outbox_now
 
 from . import services

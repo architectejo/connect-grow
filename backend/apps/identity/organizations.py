@@ -29,7 +29,7 @@ from apps.common.contexts import (
     CONTEXT_ORGANIZATION, CONTEXT_PROVIDER, CONTEXT_USER, DENY_PERMISSION, DENY_RELATION, DENY_SECURITY, ContextDenied,
 )
 from apps.common.exception_handler import CodedAPIException
-from apps.common.images import reencode_image, validate_image_pixels, validate_image_upload_size
+from apps.common.image_uploads import validate_uploaded_image
 from apps.common.utils import parse_uuid
 from apps.moderation import services as moderation_services
 from apps.moderation.services import record_audit
@@ -674,16 +674,11 @@ def _check_logo(logo, errors):
         errors['logo'] = _error("Le logo doit être un fichier image.", 'invalid_logo')
         return
     try:
-        validate_image_upload_size(logo)
-        validate_image_pixels(logo)
-        # Décodage réel (une image tronquée ou corrompue passe les contrôles d'en-tête) : refus ici en 400,
-        # jamais une erreur au moment de l'écriture.
-        reencode_image(logo)
+        # Décodage réel (une image tronquée ou abîmée passe les contrôles d'en-tête) : refus ici en 400, jamais une erreur
+        # au moment de l'écriture.
+        validate_uploaded_image(logo)
     except DjangoValidationError as exc:
         errors['logo'] = [ErrorDetail(m, code='invalid_logo') for m in exc.messages]
-    finally:
-        if hasattr(logo, 'seek'):
-            logo.seek(0)
 
 
 def _validate_creation_input(name, org_type, description, nif, category_ids, city_id, commune_id, logo):

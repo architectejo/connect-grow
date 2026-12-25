@@ -5,14 +5,15 @@ from unittest import mock
 from django.core.cache import cache
 from django.core.files.base import ContentFile
 from django.core.files.storage import FileSystemStorage, default_storage
-from django.db import transaction
+from django.db import connection, transaction
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.common.factories import make_test_image
-from apps.common.testing_images import RefusedImagesMixin
+from apps.common.testing_images import DAMAGED_EXIF, RefusedImagesMixin
 from apps.jobs.models import JobApplication, JobOffer
 from apps.moderation.models import Sanction
 
@@ -118,8 +119,22 @@ class ProfilePhotoTests(PhotoBase):
                 stale = User.objects.get(pk=self.user.pk)
                 self.assertEqual(self.patch_photo(make_test_image()).status_code, 200)
                 name = self.current()
-                self.assertEqual(write(stale).status_code, 200)
+                response = write(stale)
+                self.assertEqual(response.status_code, 200)
                 self.assert_kept(name)
+                if case == 'nom':  # la réponse désigne la photo actuelle, pas celle qui vient d'être effacée
+                    self.assertTrue(response.json()['photo'].endswith(name), response.json()['photo'])
+
+    def test_a_failed_decoding_is_logged_without_personal_data(self):
+        """Fichier abîmé ou panne du serveur : le refus se ressemble, le journal permet de les distinguer."""
+        damaged = make_test_image('marie-kabongo.png', fmt='PNG', exif=DAMAGED_EXIF)
+        with self.assertLogs('apps.common.image_uploads', 'WARNING') as logs:
+            self.assertEqual(self.patch_photo(damaged).status_code, 400)
+        with mock.patch('apps.common.image_uploads.reencode_image', side_effect=MemoryError('marie-kabongo.png')), \
+                self.assertLogs('apps.common.image_uploads', 'WARNING') as failure:
+            self.assertEqual(self.patch_photo(make_test_image('marie-kabongo.jpg')).status_code, 400)
+        self.assertIn('MemoryError', failure.output[0])
+        self.assertNotIn('marie', ''.join(logs.output + failure.output).lower())
 
     def test_two_simultaneous_replacements_leave_a_single_file(self):
         stale = User.objects.get(pk=self.user.pk)
@@ -199,6 +214,14 @@ class AccountDeletionPhotoTests(PhotoBase):
         with self.captureOnCommitCallbacks(execute=True):
             stale.delete()
         self.assertFalse(default_storage.exists(name))
+
+    def test_the_account_is_locked_before_its_photo_is_read(self):
+        with CaptureQueriesContext(connection) as queries:
+            self.user.delete()
+        statements = [query['sql'] for query in queries.captured_queries]
+        read = next(i for i, sql in enumerate(statements) if sql.startswith('SELECT') and '"identity_user"."photo"' in sql)
+        locks = [i for i, sql in enumerate(statements) if sql.startswith('UPDATE "identity_user" SET "is_active"')]
+        self.assertTrue(locks and locks[0] < read, statements[:read + 1])
 
     def test_a_storage_failure_is_logged_without_personal_data(self):
         with mock.patch.object(FileSystemStorage, 'delete', side_effect=OSError('disque')):

@@ -315,6 +315,7 @@ class UserSerializer(CityCommuneNamesMixin, serializers.ModelSerializer):
             instance.save(update_fields=fields)
             if phone_changed:
                 StaffStepUp.objects.filter(user=instance).delete()
+            instance.refresh_from_db()  # la réponse montre le compte actuel, jamais l'adresse d'une photo déjà effacée
         return instance
 
 

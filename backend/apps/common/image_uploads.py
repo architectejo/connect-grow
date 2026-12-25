@@ -21,7 +21,10 @@ def validate_uploaded_image(file):
         reencode_image(file)
     except ValidationError:
         raise
-    except Exception as exc:  # Pillow lève aussi `SyntaxError` (EXIF abîmé), `struct.error`... : le fichier est en cause
+    except Exception as exc:  # Pillow lève aussi `SyntaxError` (EXIF abîmé), `struct.error`...
+        # Le fichier est presque toujours en cause ; une panne du serveur (mémoire, bibliothèque) se lit dans ce journal.
+        # Ni nom de fichier, ni message de l'exception : ils peuvent citer une donnée personnelle.
+        logger.warning("Image refusée, décodage impossible : %s", type(exc).__name__)
         raise ValidationError("Fichier image invalide.", code='invalid_image') from exc
     finally:
         file.seek(0)

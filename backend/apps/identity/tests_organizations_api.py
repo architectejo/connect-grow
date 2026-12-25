@@ -13,6 +13,7 @@ from rest_framework.throttling import SimpleRateThrottle
 from apps.catalog.models import Category, City, Commune
 from apps.common.contexts import CONTEXT_ORGANIZATION, DENY_OBJECT_STATE, DENY_PERMISSION, DENY_RELATION, DENY_SECURITY
 from apps.common.factories import make_test_image
+from apps.common.testing_images import DAMAGED_EXIF
 from apps.moderation.models import AuditLog, Sanction
 from apps.platform_core.models import OutboxEvent
 
@@ -71,7 +72,7 @@ def join(org, user, role=OWNER, status=Membership.STATUS_ACTIVE):
 
 
 def truncated_images():
-    """PNG et JPEG valides coupés en deux : l'en-tête est lisible, le décodage échoue."""
+    """PNG et JPEG valides coupés en deux, PNG et WebP au bloc EXIF abîmé : l'en-tête est lisible, le décodage échoue."""
     import io
 
     from django.core.files.uploadedfile import SimpleUploadedFile
@@ -86,6 +87,8 @@ def truncated_images():
     return {
         'png': SimpleUploadedFile('l.png', png[:len(png) // 2], content_type='image/png'),
         'jpeg': SimpleUploadedFile('l.jpg', jpeg[:len(jpeg) // 2], content_type='image/jpeg'),
+        'EXIF abîmé, png': make_test_image('l.png', fmt='PNG', exif=DAMAGED_EXIF),
+        'EXIF abîmé, webp': make_test_image('l.webp', fmt='WEBP', exif=DAMAGED_EXIF),
     }
 
 

@@ -24,9 +24,9 @@ def guard_user_removal(sender, instance, **kwargs):
 
 @receiver(pre_delete, sender=User, dispatch_uid='identity.delete_account_photo')
 def delete_account_photo(sender, instance, **kwargs):
-    """Règle 10. Photo relue en base : le compte a pu la changer depuis que `instance` a été chargée (action en masse). Un
-    refus de `guard_user_removal` annule la transaction, donc l'effacement."""
-    current = User.objects.filter(pk=instance.pk).only('photo').first()
+    """Règle 10. Compte verrouillé puis relu : la photo a pu changer depuis que `instance` a été chargée (action en masse),
+    et ne changera plus avant la suppression. Un refus de `guard_user_removal` annule la transaction, donc l'effacement."""
+    current = services.lock_and_reload_account(instance.pk)
     if current is not None:
         delete_image_after_commit(current.photo, f"le compte {instance.pk}")
 

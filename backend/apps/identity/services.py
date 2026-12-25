@@ -292,6 +292,27 @@ def get_full_names(ids: Iterable) -> dict:
     return dict(User.objects.filter(id__in=wanted).values_list('id', 'full_name'))
 
 
+ACCOUNT_BATCH = 500  # comptes vérifiés par requête (le nombre de paramètres SQL est limité)
+
+
+def get_existing_account_ids(ids: Iterable) -> list:
+    """Comptes de cette liste qui existent encore, sans doublon et dans l'ordre reçu (une requête par lot).
+
+    À appeler avant de notifier un compte connu par son seul identifiant (abonné, demandeur, charge utile d'un
+    événement) : `Notification.user` est une clé étrangère et une livraison de l'outbox est une seule transaction, un
+    seul compte supprimé la ferait échouer pour tous les destinataires. Un compte désactivé existe encore : il est
+    rendu."""
+    from apps.common.utils import parse_uuid
+
+    from .models import User
+
+    wanted = [parsed for parsed in dict.fromkeys(parse_uuid(i) for i in ids) if parsed is not None]
+    existing = set()
+    for start in range(0, len(wanted), ACCOUNT_BATCH):
+        existing.update(User.objects.filter(id__in=wanted[start:start + ACCOUNT_BATCH]).values_list('id', flat=True))
+    return [account_id for account_id in wanted if account_id in existing]
+
+
 def acts_for_context(user_id, context_type, context_id) -> bool:
     """Vrai si ce compte agit pour le contexte désigné (ADR 0006, 7.1) : `USER` = soi-même ; `PROVIDER` =
     titulaire du profil (même archivé) ; `ORGANIZATION` = membre ACTIF, de tout rôle, d'une organisation sans

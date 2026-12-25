@@ -2,6 +2,7 @@
 
 (Module nommé `subscribers` pour éviter `apps.subscriptions.events`.)
 """
+from apps.identity import services as identity_services
 from apps.notifications import services as notifications_services
 from apps.platform_core.registry import subscribe
 
@@ -25,11 +26,14 @@ def reevaluate_on_refund(event):
 
 @subscribe('subscriptions.renewal_reminder_due', name='subscriptions.notify_renewal_reminder')
 def notify_renewal_reminder(event):
-    """Rappel de renouvellement : une notification personnelle, jamais un prélèvement (texte sans donnée personnelle)."""
+    """Rappel de renouvellement : une notification personnelle, jamais un prélèvement (texte sans donnée personnelle).
+    Abonné au compte supprimé : personne à prévenir, l'événement est traité sans erreur."""
     info = services.reminder_info(event.payload)
     if info is None:
         return
     subscriber_id, plan_name, days_left, subscription_id = info
+    if not identity_services.get_existing_account_ids([subscriber_id]):
+        return
     when = "demain" if days_left <= 1 else f"dans {days_left} jours"
     notifications_services.notify(
         user_id=subscriber_id, notification_type=notifications_services.SYSTEM,

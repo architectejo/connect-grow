@@ -146,7 +146,8 @@ class Command(BaseCommand):
             self._show_repair(item, dry_run)
         cases = [item for item in report if item.outcome != TARGETED]
         if not cases:
-            self.stdout.write("Aucune autre ligne de réglages orpheline." if report
+            targeted = any(item.outcome == TARGETED for item in report)
+            self.stdout.write("Aucune ligne orpheline sur les autres réglages." if targeted
                               else "Aucune ligne de réglages orpheline.")
             return
         repaired = sum(1 for item in cases if item.outcome == REPAIRED)

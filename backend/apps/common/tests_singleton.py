@@ -520,7 +520,7 @@ class AdoptAndDiscardTests(CommandTestCase):
         save.assert_called_once()  # par le `save()` du modèle : ses crochets s'exécutent
         self.assertIn('adoptée', output)
         self.assertIn('report_processing_target_hours : 48 -> 12', output)
-        self.assertIn('Aucune autre ligne de réglages orpheline', output)
+        self.assertIn('Aucune ligne orpheline sur les autres réglages.', output)
         self.assertEqual(list(ModerationSettings.objects.values_list('pk', flat=True)), [SINGLETON])
         row = ModerationSettings.get_solo()
         self.assertEqual((row.report_processing_target_hours, row.fictitious_contact_daily_limit), (12, 3))
@@ -787,6 +787,8 @@ class TargetedModelsAreLeftToTheExplicitActionTests(CommandTestCase):
             self.assertIn("relancer avec --dry-run", text)
             self.assertNotIn('réparé', text)
             self.assertNotIn('CHANGEMENTS SENSIBLES', text)
+            self.assertIn('Aucune ligne orpheline sur les autres réglages.', text)
+            self.assertNotIn('Aucune autre ligne', text)
         self.assertEqual(list(EntitlementsSettings.objects.values_list('pk', flat=True)), [off.pk])  # B intacte
         self.assertFalse(AuditLog.objects.filter(action='SETTINGS_SINGLETON_REPAIRED').exists())
         # Lancement suivant : la ligne restante relève de la passe automatique (changement sensible : accord exigé).
@@ -920,48 +922,93 @@ class OrphanRowsCheckTests(TestCase):
 
 
 class LockedReadAndOriginTests(CommandTestCase):
-    """F2 : la ligne unique est relue sous verrou dans la transaction de l'écriture. F1 : l'acteur est déclaré ; le
-    journal enregistre aussi le compte système et la machine."""
+    """F2 : l'orpheline et la ligne unique sont relues sous verrou dans la transaction de l'écriture ; les tests
+    rendent un objet périmé (lu, puis modifié en base) et vérifient que la valeur recopiée et journalisée est la
+    nouvelle. F1 : l'acteur est déclaré ; le journal enregistre aussi le compte système et la machine."""
 
     LABEL = 'moderation.ModerationSettings'
 
-    def test_the_old_value_logged_is_the_one_overwritten_even_if_changed_after_the_simulation(self):
-        from apps.common.management.commands import repair_singleton_settings as command
+    @staticmethod
+    def stale_load_orphan(change):
+        """`load_orphan` qui lit l'orpheline, applique `change` en base, puis rend l'objet lu (périmé)."""
+        real = singletons.load_orphan
 
+        def stale(label, orphan_id):
+            model, orphan = real(label, orphan_id)
+            change(model.objects.filter(pk=orphan.pk))
+            return model, orphan
+
+        return mock.patch.object(singletons, 'load_orphan', side_effect=stale)
+
+    @staticmethod
+    def spy_select_for_update():
+        return mock.patch.object(models.QuerySet, 'select_for_update', autospec=True,
+                                 side_effect=models.QuerySet.select_for_update)
+
+    @staticmethod
+    def locked(spy, model):
+        return [call for call in spy.call_args_list if call.args[0].model is model]
+
+    def test_the_singleton_row_is_read_with_select_for_update(self):
+        ModerationSettings.objects.create(report_processing_target_hours=48)
+        with self.spy_select_for_update() as spy:
+            singletons._singleton_row(ModerationSettings)
+            self.assertEqual(self.locked(spy, ModerationSettings), [])
+            row = singletons._singleton_row(ModerationSettings, for_update=True)
+        self.assertEqual(len(self.locked(spy, ModerationSettings)), 1)
+        self.assertEqual(row.pk, SINGLETON)
+
+    def test_adopt_copies_and_logs_the_orphan_values_read_under_lock(self):
         ModerationSettings.objects.create(report_processing_target_hours=48)
         orphan = make_orphan(ModerationSettings, report_processing_target_hours=12)
-        real_pass = command.repair_singleton_rows
+        with self.stale_load_orphan(lambda rows: rows.update(report_processing_target_hours=24)), \
+                self.spy_select_for_update() as spy:
+            item = singletons.adopt_orphan(self.LABEL, orphan.pk, actor=self.actor)
+        self.assertEqual(len(self.locked(spy, ModerationSettings)), 2)  # l'orpheline, puis la ligne unique
+        self.assertEqual(item.changes, ['report_processing_target_hours : 48 -> 24'])
+        self.assertEqual(ModerationSettings.get_solo().report_processing_target_hours, 24)
+        details = AuditLog.objects.get(action='SETTINGS_ORPHAN_ADOPTED').details
+        self.assertIn('report_processing_target_hours : 48 -> 24', details)
+        self.assertNotIn('-> 12', details)
 
-        def concurrent_change(**kwargs):
-            if kwargs.get('dry_run'):  # entre la simulation et l'écriture : modification par le back-office
-                ModerationSettings.objects.filter(pk=SINGLETON).update(report_processing_target_hours=60)
-            return real_pass(**kwargs)
+    def test_adopt_refuses_cleanly_when_the_orphan_disappears_before_the_lock(self):
+        orphan = make_orphan(ModerationSettings, report_processing_target_hours=12)
+        with self.stale_load_orphan(lambda rows: rows.delete()):
+            with self.assertRaises(singletons.RepairError) as raised:
+                singletons.adopt_orphan(self.LABEL, orphan.pk, actor=self.actor)
+        self.assertEqual(str(raised.exception), f'{self.LABEL} : aucune ligne {orphan.pk} (supprimée entre-temps).')
+        self.assertFalse(ModerationSettings.objects.exists())  # ligne unique non créée
+        self.assertFalse(AuditLog.objects.filter(action='SETTINGS_ORPHAN_ADOPTED').exists())
 
-        with mock.patch.object(command, 'repair_singleton_rows', side_effect=concurrent_change), \
-                mock.patch.object(singletons, '_singleton_row', wraps=singletons._singleton_row) as read:
-            output = self.run_command('--adopt', f'{self.LABEL}={orphan.pk}')
-        self.assertIn(mock.call(ModerationSettings, for_update=True), read.call_args_list)
-        self.assertIn('report_processing_target_hours : 60 -> 12', output)
-        self.assertIn('report_processing_target_hours : 60 -> 12',
-                      AuditLog.objects.get(action='SETTINGS_ORPHAN_ADOPTED').details)
+    def test_discard_logs_the_values_read_under_lock(self):
+        orphan = make_orphan(ModerationSettings, report_processing_target_hours=12)
+        with self.stale_load_orphan(lambda rows: rows.update(report_processing_target_hours=24)):
+            singletons.discard_orphan(self.LABEL, orphan.pk, actor=self.actor)
+        details = AuditLog.objects.get(action='SETTINGS_ORPHAN_DISCARDED').details
+        self.assertIn('report_processing_target_hours=24', details)
+        self.assertNotIn('report_processing_target_hours=12', details)
+        self.assertFalse(ModerationSettings.objects.exists())
 
     def test_the_automatic_pass_copies_the_orphan_values_read_under_lock(self):
-        from apps.common.management.commands import repair_singleton_settings as command
-
         orphan = make_orphan(ModerationSettings, report_processing_target_hours=12)
-        real_pass = command.repair_singleton_rows
+        real = singletons._orphans
 
-        def concurrent_change(**kwargs):
-            if kwargs.get('dry_run'):  # l'orpheline est modifiée entre la simulation et l'écriture
-                ModerationSettings.objects.filter(pk=orphan.pk).update(report_processing_target_hours=24)
-            return real_pass(**kwargs)
+        def stale(model):  # lues, puis modifiées en base avant l'écriture : objets périmés
+            rows = real(model)
+            if model is ModerationSettings:
+                model.objects.filter(pk=orphan.pk).update(report_processing_target_hours=24)
+            return rows
 
-        with mock.patch.object(command, 'repair_singleton_rows', side_effect=concurrent_change), \
-                mock.patch.object(singletons, '_singleton_row', wraps=singletons._singleton_row) as read:
-            self.run_command()
-        self.assertIn(mock.call(ModerationSettings, for_update=True), read.call_args_list)
+        with mock.patch.object(singletons, '_orphans', side_effect=stale):
+            report = {item.label: item for item in singletons.repair_singleton_rows(actor=self.actor)}
+        item = report[self.LABEL]
+        self.assertEqual(item.outcome, singletons.REPAIRED)
+        self.assertTrue(any(change.endswith('-> 24') for change in item.changes), item.changes)
         self.assertEqual(ModerationSettings.get_solo().report_processing_target_hours, 24)
-        self.assertIn('-> 24', AuditLog.objects.get(action='SETTINGS_SINGLETON_REPAIRED').details)
+        details = AuditLog.objects.get(action='SETTINGS_SINGLETON_REPAIRED').details
+        self.assertIn('report_processing_target_hours : ', details)
+        self.assertIn('-> 24', details)
+        self.assertNotIn('-> 12', details)
 
     def test_the_automatic_pass_backs_off_if_the_singleton_appears_before_the_write(self):
         orphan = make_orphan(ModerationSettings, report_processing_target_hours=12)
@@ -978,23 +1025,6 @@ class LockedReadAndOriginTests(CommandTestCase):
                          [('moderation.ModerationSettings', singletons.CONFLICT)])
         self.assertTrue(ModerationSettings.objects.filter(pk=orphan.pk).exists())
         self.assertFalse(AuditLog.objects.filter(action='SETTINGS_SINGLETON_REPAIRED').exists())
-
-    def test_discard_logs_the_values_read_under_lock(self):
-        from apps.common.management.commands import repair_singleton_settings as command
-
-        orphan = make_orphan(ModerationSettings, report_processing_target_hours=12)
-        real_discard = command.discard_orphan
-
-        def concurrent_change(label, orphan_id, **kwargs):
-            if kwargs.get('dry_run'):
-                ModerationSettings.objects.filter(pk=orphan.pk).update(report_processing_target_hours=24)
-            return real_discard(label, orphan_id, **kwargs)
-
-        with mock.patch.object(command, 'discard_orphan', side_effect=concurrent_change):
-            self.run_command('--discard', f'{self.LABEL}={orphan.pk}')
-        self.assertIn('report_processing_target_hours=24',
-                      AuditLog.objects.get(action='SETTINGS_ORPHAN_DISCARDED').details)
-        self.assertFalse(ModerationSettings.objects.filter(pk=orphan.pk).exists())
 
     def test_every_entry_records_the_system_account_and_the_machine(self):
         ModerationSettings.objects.create(report_processing_target_hours=48)

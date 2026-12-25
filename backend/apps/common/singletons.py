@@ -30,6 +30,7 @@ REPAIRED, CONFLICT, AMBIGUOUS, INVALID, TARGETED, ADOPTED, DISCARDED = (
     'repaired', 'conflict', 'ambiguous', 'invalid', 'targeted', 'adopted', 'discarded')
 ORIGIN = 'origine=commande repair_singleton_settings'
 
+
 def _any_change(old, new):
     return old != new
 
@@ -399,7 +400,10 @@ def adopt_orphan(label, orphan_id, *, actor=None, allow_sensitive=False, dry_run
     `dry_run` : valeurs comparées, validées et droits vérifiés (si l'acteur est donné), rien n'est écrit."""
     model, orphan = load_orphan(label, orphan_id)
     with transaction.atomic():  # relues sous verrou : l'ancienne valeur journalisée est celle qui est écrasée
-        orphan = model.objects.select_for_update().get(pk=orphan.pk)
+        pk = orphan.pk
+        orphan = model.objects.select_for_update().filter(pk=pk).first()
+        if orphan is None:  # supprimée entre la lecture et le verrou
+            raise RepairError(f"{label} : aucune ligne {pk} (supprimée entre-temps).")
         return _transfer(
             model, orphan, _singleton_row(model, for_update=True), outcome=ADOPTED,
             audit_action='SETTINGS_ORPHAN_ADOPTED',

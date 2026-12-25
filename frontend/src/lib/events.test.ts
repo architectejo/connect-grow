@@ -329,7 +329,7 @@ describe("choix de billets conservé (inscription ou connexion)", () => {
 
 describe("refus de la corbeille (ECA-06-S7)", () => {
   it.each([
-    [409, "event_has_orders", /commandes.*Annulez-le plutôt/],
+    [409, "event_has_orders", /commandes.*ne peut pas être supprimé/],
     [409, "event_was_published", /reste dans la corbeille jusqu'à sa suppression automatique/],
     [409, "event_not_in_trash", /n'est plus dans la corbeille/],
     [409, "event_ended", /terminé/],

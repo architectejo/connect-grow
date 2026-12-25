@@ -160,7 +160,7 @@ const events = {
     ticket_type_locked: "Le prix et la devise ne se changent plus après la première commande.",
     quota_below_committed: "Le nombre de places ne peut pas être inférieur aux billets déjà vendus ou réservés.",
     ticket_type_limit_reached: "Le nombre maximal de types de billets est atteint.",
-    event_has_orders: "Cet événement a déjà reçu des commandes : il ne peut pas être supprimé. Annulez-le plutôt.",
+    event_has_orders: "Cet événement a déjà reçu des commandes : il ne peut pas être supprimé.",
     event_was_published: "Cet événement a déjà été publié : il ne peut pas être supprimé tout de suite. Il reste dans la corbeille jusqu'à sa suppression automatique.",
     event_not_in_trash: "Cet événement n'est plus dans la corbeille. Rechargez la page.",
     event_ended: "Cet événement est terminé : il ne peut plus être remis en ligne.",

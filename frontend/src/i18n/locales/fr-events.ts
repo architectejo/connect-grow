@@ -134,6 +134,7 @@ const events = {
   errors: {
     network: "Connexion impossible. Vérifiez votre réseau puis réessayez.",
     permission: "Votre rôle dans ce profil ne permet pas cette action.",
+    cancelPermission: "Votre rôle ne permet pas d'annuler cet événement. Quand des billets ont été émis, seul un administrateur principal ou un administrateur de l'organisation peut le faire : demandez-le à l'un d'eux.",
     restricted: "Votre compte est restreint : cette action est momentanément impossible.",
     idempotency_key_required: "La demande n'a pas pu être envoyée. Réessayez.",
     amount_not_accepted: "Le montant est calculé par le serveur et ne peut pas être modifié.",

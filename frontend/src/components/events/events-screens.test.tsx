@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
@@ -13,6 +13,7 @@ import EventsManage from "@/pages/EventsManage";
 import MyTickets from "@/pages/MyTickets";
 import type { ManagedEvent } from "@/api/types";
 import { CheckInScanner } from "./CheckInScanner";
+import { EventActions } from "./EventActions";
 import { TicketTypesPanel } from "./TicketTypesPanel";
 
 const state = vi.hoisted(() => ({
@@ -324,6 +325,15 @@ describe("espace organisateur", () => {
     expect(await screen.findByText("Concert Démo")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Créer un événement" })).toHaveAttribute("href", "/events/manage/new");
     expect(screen.getByRole("link", { name: "Contrôler les entrées" })).toHaveAttribute("href", "/events/manage/e1/scan");
+  });
+
+  it("annulation refusée à un éditeur, des billets étant émis : le refus dit qui peut annuler", async () => {
+    state.active = { type: "ORGANIZATION", id: "o1", name: "Démo Scène", role: "EDITOR", confirmed: true, capabilities: ["event.view_internal", "event.edit", "event.cancel"] };
+    vi.spyOn(apiClient, "post").mockRejectedValue({ isAxiosError: true, response: { status: 403, data: { detail: "Refus.", code: "DENY_PERMISSION" }, headers: {} } });
+    renderAt("/", "/", <EventActions event={{ ...detail(), published_at: null, cancelled_at: null } as unknown as ManagedEvent} />);
+    fireEvent.click(screen.getByRole("button", { name: "Annuler l'événement" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Annuler l'événement" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/seul un administrateur principal ou un administrateur de l'organisation peut le faire/);
   });
 
   it("type de billets : le nom est limité à 60 caractères, comme l'API, et le message le dit", async () => {

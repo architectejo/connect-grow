@@ -299,12 +299,15 @@ const EVENT_CODES = [
   "not_found",
 ] as const;
 
-/** Texte français d'un refus, d'après le code d'erreur et non le `detail` du serveur. */
-export function describeEventError(error: unknown): string {
+/**
+ * Texte français d'un refus, d'après le code d'erreur et non le `detail` du serveur. `action` : l'annulation refusée dit qui
+ * peut la faire, car un éditeur a le droit d'annuler tant qu'aucun billet n'est émis.
+ */
+export function describeEventError(error: unknown, action?: EventAction): string {
   const t = i18n.t.bind(i18n);
   if (isNetworkError(error)) return t("events.errors.network");
   const code = apiErrorCode(error);
-  if (code === "DENY_PERMISSION") return t("events.errors.permission");
+  if (code === "DENY_PERMISSION") return t(action === "cancel" ? "events.errors.cancelPermission" : "events.errors.permission");
   if (code === "DENY_SECURITY") return t("events.errors.restricted");
   const known = EVENT_CODES.find((c) => c === code);
   if (known) {

@@ -151,7 +151,7 @@ export function EventActions({ event }: { event: ManagedEvent }) {
           </div>
           {cancel.isError && (
             <Alert variant="destructive" role="alert">
-              <AlertDescription>{describeEventError(cancel.error)}</AlertDescription>
+              <AlertDescription>{describeEventError(cancel.error, "cancel")}</AlertDescription>
             </Alert>
           )}
           <AlertDialogFooter>

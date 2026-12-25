@@ -41,6 +41,7 @@ from apps.common.contexts import CONTEXT_ORGANIZATION, DENY_PERMISSION, DENY_SEC
 from apps.common.utils import parse_uuid
 from apps.moderation import services as moderation_services
 from apps.moderation.services import record_audit
+from apps.platform_core import quotas
 
 from . import capabilities
 from .models import (
@@ -51,6 +52,7 @@ from .organizations import (
     _authorize_member, _effective_owner_ids, _ensure_under_hard_limit, _get_organization, _lock_organization,
     _require_reauthentication, is_organization_operational, is_under_creation_review, record_account_review_refusal,
     _unavailable_user_error, _validate_scope, get_identity_settings, membership_scope, publish_invitation_change,
+    REFUSAL_TEAM_QUOTA, ensure_team_room, journal_limit_reached, team_full_error, team_has_room,
 )
 from .throttles import FailureLimiter
 
@@ -213,8 +215,13 @@ def create_invitation(actor, organization_id, role, label='', scope=None, after_
     ressaisie : aucun droit n'est ouvert à ce stade (ADR 0010 §6.2). Plafond d'invitations en attente non échues par
     organisation (réglage), compté sous verrou. L'autorisation précède la validation du corps.
     `after_authorization` : crochet appelé juste après l'autorisation réussie (quota par organisation de la vue :
-    un non-membre ne le consomme jamais)."""
-    with transaction.atomic():
+    un non-membre ne le consomme jamais).
+
+    Équipe pleine (quota `CAP-TEAM-MEMBER`, ECA-03 Q3) : contrôle d'INFORMATION, après l'autorisation et la
+    validation du corps, 403 `DENY_ENTITLEMENT` journalisé hors transaction, pour ne pas inviter dans le vide. Le
+    contrôle qui fait foi reste celui de l'activation ; les invitations déjà en attente restent valables et ne
+    comptent pas dans l'usage."""
+    with journal_limit_reached(actor, organization_id, 'create_invitation'), transaction.atomic():
         organization = _lock_organization(organization_id)
         actor_membership = _authorize_member(actor, organization, 'org.manage_members')
         if is_under_creation_review(organization):
@@ -239,6 +246,7 @@ def create_invitation(actor, organization_id, role, label='', scope=None, after_
                 status.HTTP_400_BAD_REQUEST,
             )
         label = _clean_label(label)
+        ensure_team_room(organization)
         settings_row = get_identity_settings()
         now = timezone.now()
         # Invitations OUVERTES non échues (décision S3) : en attente d'acceptation ou de confirmation.
@@ -528,8 +536,10 @@ def _accept_locked(user, invitation) -> InvitationAcceptance:
     """Corps transactionnel de l'acceptation, dans l'ordre exact de l'ADR 0008 §5.1 (3), amendé par l'ADR 0010 §6.2.
     Toute levée de `_Refusal` annule la transaction, donc la prise de l'invitation : elle reste `PENDING`.
 
-    Rôle sans confirmation : `PENDING -> ACCEPTED` et appartenance active. Rôle `ADMIN` : `PENDING ->
-    AWAITING_CONFIRMATION` (personne, date, échéance de confirmation) et AUCUNE appartenance, donc aucun droit."""
+    Rôle sans confirmation : `PENDING -> ACCEPTED` et appartenance active, si l'équipe a une place (quota
+    `CAP-TEAM-MEMBER`, sinon 409 neutre `team_full`). Rôle `ADMIN` : `PENDING -> AWAITING_CONFIRMATION` (personne,
+    date, échéance de confirmation) et AUCUNE appartenance, donc aucun droit ni place occupée : le quota est appliqué à
+    la confirmation."""
     try:
         organization = _lock_organization(invitation.organization_id)
     except ContextDenied:
@@ -599,12 +609,19 @@ def _accept_locked(user, invitation) -> InvitationAcceptance:
             confirmation_expires_at=confirmation_expires_at, confirmation_code=code,
         )
 
+    # Quota d'équipe (ECA-03 Q3), en dernier : l'invité n'apprend rien du plan (409 `team_full`, sans chiffres) et
+    # l'invitation reste `PENDING`, de nouveau acceptable après une hausse de la limite ou un départ.
+    if not team_has_room(organization):
+        raise _Refusal(REFUSAL_TEAM_QUOTA, team_full_error())
     inviter = User.objects.get(pk=invitation.created_by_id)
     try:
         membership = _activate_membership(
             user, organization, user, invitation.role, added_by=inviter, via='invitation',
             invited_by=invitation.created_by_id, scope=membership_scope(invitation),
         )
+    except quotas.EntitlementDenied:
+        # Filet : le corps chiffré de `EntitlementDenied` n'est jamais renvoyé à l'invité (contrat de la passerelle).
+        raise _Refusal(REFUSAL_TEAM_QUOTA, team_full_error())
     except OrganizationError as error:
         raise _Refusal('already_member', error)
     _audit_invitation(
@@ -776,7 +793,10 @@ def confirm_invitation(
     ressaisie), comparé à temps constant APRÈS la ressaisie et sous verrou. Faux ou mal formé (pas exactement six
     chiffres) : 400 `confirmation_code_invalid`,
     compteur de l'invitation incrémenté (la trace et le compteur sont conservés : l'erreur est levée après la
-    transaction) ; au 5e code faux, l'invitation est rejetée et la réponse est 409 `confirmation_code_exhausted`."""
+    transaction) ; au 5e code faux, l'invitation est rejetée et la réponse est 409 `confirmation_code_exhausted`.
+
+    Équipe pleine (quota `CAP-TEAM-MEMBER`, ECA-03 Q3, vérifié à l'activation) : 403 `DENY_ENTITLEMENT`, corps complet,
+    journalisé hors transaction ; tout est annulé, l'invitation reste en attente de confirmation."""
     organization = _get_organization(organization_id)
     _resolve_awaiting(actor, organization, invitation_id, timezone.now())
     if _code_is_missing(code):
@@ -784,7 +804,7 @@ def confirm_invitation(
     _require_reauthentication(actor, organization, confirm, password, REAUTH_CONFIRM_ADMIN_INVITATION)
     code_error = None
     try:
-        with transaction.atomic():
+        with journal_limit_reached(actor, organization_id, 'confirm_invitation'), transaction.atomic():
             organization = _lock_organization(organization_id)
             now = timezone.now()
             invitation, basis = _resolve_awaiting(actor, organization, invitation_id, now)

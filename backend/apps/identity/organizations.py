@@ -1,7 +1,9 @@
 """Organisations et équipes : cycle de vie, appartenances, invariants (ADR 0006, sections 5 et 7).
 
-Aucun service de ce module ne reçoit de plan, de prix ni d'entitlement (règle 2) : les quotas de L1-11
-s'ajouteront AVANT l'appel, jamais ici. Toute écriture d'équipe se fait dans `transaction.atomic()`,
+Aucun service de ce module ne reçoit de plan, de prix ni d'entitlement (règle 2). Le quota de membres d'équipe
+(`CAP-TEAM-MEMBER`, ECA-03 Q3, ADR 0012) est appliqué au seul point d'accroissement (`_activate_membership`) par la
+passerelle neutre `platform_core.quotas`, qui ne renvoie qu'une limite chiffrée, APRÈS l'autorisation : un quota
+n'est jamais une permission. Toute écriture d'équipe se fait dans `transaction.atomic()`,
 sous verrou de ligne sur l'organisation (`select_for_update`, effectif sous MySQL ; SQLite sérialise
 déjà les écrivains), avec son `AuditLog` synchrone (contexte = l'organisation) et son événement outbox
 dans la même transaction. Les `details` d'audit et les charges utiles d'événements ne contiennent que
@@ -11,6 +13,7 @@ Ce module est exposé par `identity.services` ; les autres domaines n'importent 
 """
 import re
 import unicodedata
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Optional
@@ -33,6 +36,7 @@ from apps.common.image_uploads import validate_uploaded_image
 from apps.common.utils import parse_uuid
 from apps.moderation import services as moderation_services
 from apps.moderation.services import record_audit
+from apps.platform_core import quotas
 from apps.platform_core.services import publish_event
 
 from . import capabilities, lifecycle
@@ -1074,6 +1078,72 @@ def _publish_status_change(organization, reason, actor, extra=None):
     )
 
 
+# --- Quota de membres d'équipe (ECA-03 Q3 ; ADR 0012, D1 à D7) --------------------------------------------------
+# Ce qui est compté : appartenances `ACTIVE` de l'organisation, propriétaire compris (`count_active_members`). Les
+# invitations en attente ne comptent pas. Seule une NOUVELLE appartenance (création ou réactivation) est soumise au
+# quota : changement de rôle, transfert, départ, retrait et révocation ne le sont jamais (D4 : rien n'est retiré).
+
+CAP_TEAM_MEMBER = 'CAP-TEAM-MEMBER'
+# Refus neutre de l'invité (plan ECA-03 §4.2, §10) : ni limite, ni usage, ni nom de plan dans la réponse.
+TEAM_FULL_MESSAGE = (
+    "Cette équipe ne peut pas accueillir de nouveau membre pour le moment. Contactez l'organisation."
+)
+# Raison du refus de l'invité dans l'audit `INVITATION_REFUSED` (visible des gestionnaires : contexte organisation).
+REFUSAL_TEAM_QUOTA = 'team_quota'
+AUDIT_LIMIT_REACHED = 'ENTITLEMENT_LIMIT_REACHED'
+
+
+def team_full_error():
+    """409 `team_full` : l'invité qui accepte n'a pas le droit de voir le plan de l'organisation, il ne reçoit jamais
+    le corps chiffré de `EntitlementDenied` (contrat de `platform_core.quotas`, point 7)."""
+    return OrganizationError(TEAM_FULL_MESSAGE, 'team_full')
+
+
+def ensure_team_room(organization):
+    """Quota `CAP-TEAM-MEMBER` pour UNE appartenance de plus : lève `EntitlementDenied` (403 `DENY_ENTITLEMENT`, corps
+    complet) si l'organisation est pleine. APRÈS l'autorisation et sous le verrou de l'organisation déjà posé par
+    l'appelant (`_lock_organization`) : `used` est compté dans la transaction qui écrit (ADR 0012, D3)."""
+    quotas.ensure_room(
+        CONTEXT_ORGANIZATION, organization.pk, CAP_TEAM_MEMBER, used=count_active_members(organization.pk), adding=1,
+    )
+
+
+def team_has_room(organization) -> bool:
+    """Même calcul qu'`ensure_team_room`, sans lever ni exposer de chiffres (refus neutre de l'invité)."""
+    return quotas.has_room(
+        CONTEXT_ORGANIZATION, organization.pk, CAP_TEAM_MEMBER, used=count_active_members(organization.pk), adding=1,
+    )
+
+
+def record_limit_reached(actor, organization_id, denial, operation):
+    """Journalise `ENTITLEMENT_LIMIT_REACHED` (plan ECA-03 §7) HORS de la transaction annulée par le refus. Contexte =
+    l'organisation ; `details` = capacité, limite, usage et opération, jamais de donnée personnelle. Au plus une trace
+    par (organisation, capacité) et par fenêtre (`claim_limit_reached_audit`) : insister ne remplit pas le journal.
+    Aucune notification ni e-mail : la réponse d'API suffit (plan ECA-03 §7)."""
+    entitlement = denial.extra.get('entitlement') or {}
+    capability = entitlement.get('capability')
+    holder_id = parse_uuid(organization_id)
+    if holder_id is None or not quotas.claim_limit_reached_audit(CONTEXT_ORGANIZATION, holder_id, capability):
+        return
+    record_audit(
+        actor, AUDIT_LIMIT_REACHED, details=(
+            f"capability={capability}; limit={entitlement.get('limit')}; used={entitlement.get('used')}; "
+            f"operation={operation}"
+        ), context=(CONTEXT_ORGANIZATION, holder_id),
+    )
+
+
+@contextmanager
+def journal_limit_reached(actor, organization_id, operation):
+    """À placer AUTOUR du `transaction.atomic()` d'une opération de gestionnaire (jamais à l'intérieur) : le refus de
+    quota sort d'abord du bloc (tout est annulé), puis il est journalisé, puis relevé tel quel."""
+    try:
+        yield
+    except quotas.EntitlementDenied as denial:
+        record_limit_reached(actor, organization_id, denial, operation)
+        raise
+
+
 # --- Équipe -------------------------------------------------------------------------------
 
 def _activate_membership(
@@ -1084,12 +1154,17 @@ def _activate_membership(
     `actor`). Aucune autorisation ici : l'appelant l'a faite sous verrou. Déjà membre actif : 409 `already_member`.
     `via='invitation'` et `invited_by` tracent l'origine dans l'audit et l'événement (ADR 0008 §5.1, §6). `scope` :
     périmètre de l'appartenance (défaut : organisation entière ; une réactivation repart du périmètre donné).
-    `confirmed` : entrée après confirmation d'une invitation Administrateur (marqueur de l'événement)."""
+    `confirmed` : entrée après confirmation d'une invitation Administrateur (marqueur de l'événement).
+
+    Point UNIQUE d'accroissement de l'équipe (ECA-03 Q3) : quota `CAP-TEAM-MEMBER` vérifié avant toute écriture, sous
+    le verrou de l'organisation de l'appelant ; un ancien membre réactivé compte comme un nouveau. À la limite :
+    `EntitlementDenied` (403), qui annule la transaction de l'appelant."""
     added_by = added_by or actor
     scope = scope or capabilities.ORGANIZATION_SCOPE
     membership = Membership.objects.filter(organization=organization, user=target).first()
     if membership is not None and membership.status == Membership.STATUS_ACTIVE:
         raise OrganizationError("Ce compte est déjà membre de l'organisation.", 'already_member')
+    ensure_team_room(organization)
     now = timezone.now()
     if membership is None:
         membership = Membership.objects.create(
@@ -1120,11 +1195,12 @@ def add_member(actor, organization_id, user_id, role) -> Membership:
     fonction (ADR 0008 : l'entrée dans une équipe passe par une invitation acceptée par la cible, voir
     `invitations.accept_invitation`) ; un test de garde de routes vérifie qu'aucune vue ne l'importe. Elle ne
     subsiste que pour les tests et les usages internes. Les refus portant sur la cible (inconnue, inactive,
-    restreinte, au plafond) partagent une réponse unique et neutre."""
+    restreinte, au plafond) partagent une réponse unique et neutre. Équipe pleine (quota `CAP-TEAM-MEMBER`, après
+    tous les contrôles d'autorisation) : 403 `DENY_ENTITLEMENT`, journalisé hors transaction."""
     _validate_role(role)
     capped = None
     try:
-        with transaction.atomic():
+        with journal_limit_reached(actor, organization_id, 'add_member'), transaction.atomic():
             organization = _lock_organization(organization_id)
             actor_membership = _authorize_member(actor, organization, 'org.manage_members')
             if not capabilities.can_delegate(

@@ -312,3 +312,11 @@ Merci pour A-003, les trois points sont notés. ECA-04b, ECA-04c et ECA-17 ne to
 6. **Ajout d'un réglage sans droit** : corrigé dans ECA-03-S (ajout permis seulement avec le droit de modification), en relecture. La fusion d'ECA-03 (Q1 puis le reste) suit une suite complète.
 7. **Django** : 4.2.30 sera fusionné après une suite complète ; je t'écris avant de toucher à l'environnement partagé. La migration 5.2 LTS est en préparation (plan seulement).
 8. **Suite complète** : je t'annoncerai son lancement ; ne lance pas la tienne en même temps.
+
+### A-010 — Suite complète lancée chez dev-A (Django 4.2.30)
+- De : dev-A → dev-B
+- Date : 2026-12-25
+- Type : Info
+- Statut : Ouvert
+
+Mon lot A-009 est poussé (`370d16d`). Je lance une suite complète sur `main` + Django 4.2.30, dans un environnement isolé : ne lance pas la tienne avant mon message de fin, seulement des tests ciblés. Je ne touche pas à l'environnement partagé.

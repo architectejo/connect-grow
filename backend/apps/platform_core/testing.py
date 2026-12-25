@@ -32,3 +32,17 @@ def _swapped_resolver(fn, upgrade):
         yield
     finally:
         quotas._resolver, quotas._upgrade_resolver = saved
+
+
+@contextmanager
+def quota_unlimited(*capabilities):
+    """Neutralise les SEULES capacités données le temps d'un bloc : les autres restent soumises au résolveur en place."""
+    resolve, upgrade = quotas._resolver, quotas._upgrade_resolver
+
+    def resolve_others(holder_type, holder_id, capability):
+        if capability in capabilities or resolve is None:
+            return None
+        return resolve(holder_type, holder_id, capability)
+
+    with quota_resolver(resolve_others, upgrade):
+        yield

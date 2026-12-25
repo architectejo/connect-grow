@@ -82,6 +82,8 @@ class SeedDemoTests(TestCase):
     def test_runs_twice_without_duplicates(self):
         output = _run(password=PASSWORD)
         self.assertNotIn(PASSWORD, output)
+        # Aucune équipe de démonstration ne dépasse le socle gratuit (quota `CAP-TEAM-MEMBER`, ECA-03 Q3).
+        self.assertNotIn('non ajouté', output)
         first = _counts()
 
         self.assertEqual(first['Organization'], 5)

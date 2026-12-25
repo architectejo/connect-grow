@@ -7,7 +7,7 @@ from rest_framework.test import APIRequestFactory
 from rest_framework.views import APIView
 
 from . import quotas
-from .testing import quota_resolver
+from .testing import quota_resolver, quota_unlimited
 
 HOLDER = ('ORGANIZATION', '00000000-0000-0000-0000-000000000001')
 CAP = 'CAP-PUB-LISTING'
@@ -119,6 +119,13 @@ class GatewayTests(SimpleTestCase):
         with quota_resolver(lambda *a: quotas.Limit(limit=1)):
             self.assertFalse(quotas.has_room(*HOLDER, CAP, used=1))
         self.assertIsNone(quotas._resolver)  # état du bloc ouvert par `setUp`, restauré à l'identique
+
+    def test_quota_unlimited_neutralizes_only_the_listed_capability(self):
+        with quota_resolver(lambda *a: quotas.Limit(limit=1)):
+            with quota_unlimited(CAP):
+                self.assertTrue(quotas.has_room(*HOLDER, CAP, used=1))
+                self.assertFalse(quotas.has_room(*HOLDER, 'CAP-AUTRE', used=1))
+            self.assertFalse(quotas.has_room(*HOLDER, CAP, used=1))  # restauré à la sortie
 
     def test_error_body_is_neutral_and_exact(self):
         class Boom(APIView):

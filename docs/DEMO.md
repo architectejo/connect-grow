@@ -55,8 +55,9 @@ Connexion par e-mail, mot de passe commun.
 | `demo.chantal`, `demo.david`, `demo.esther` | Particuliers (acheteurs) |
 | `demo.prestataire` | Prestataire individuel « Patrick Services Démo » |
 | `demo.gerant.tech` | Administrateur principal, « Démo Fleuve Informatique » (entreprise) |
-| `demo.admin.tech`, `demo.editeur.tech`, `demo.analyste.tech` | Administrateur, Éditeur, Analyste de la même organisation |
+| `demo.admin.tech`, `demo.editeur.tech` | Administrateur, Éditeur de la même organisation |
 | `demo.gerant.mode` | Administrateur principal, « Boutique Exemple Mabele » |
+| `demo.analyste.tech` | Analyste, « Boutique Exemple Mabele » (l'équipe de « Démo Fleuve Informatique » atteint déjà les 3 membres du plan gratuit) |
 | `demo.gerant.ong` | Administrateur principal, « ONG Exemple Avenir » |
 | `demo.membre.ong` | Membre de l'ONG |
 | `demo.gerant.auto` | Administrateur principal, « Garage Fictif Tembo » |
@@ -75,7 +76,7 @@ Les comptes du personnel ont le mot de passe commun (`--password`) et l'accès a
 3. **Annuaire et page d'organisation** (`/businesses`) : « Démo Fleuve Informatique » (publications, offres, abonnés, note).
 4. **Particulier** (`demo.alice`) : favoris, suivi (`/following`), notifications de publications, messagerie (`/messages`).
 5. **Administrateur principal** (`demo.gerant.tech`) : choisir le contexte de l'organisation, tableau de bord (graphiques de vues, contacts), équipe et rôles, demandes reçues, publications, promotion active (`/billing`).
-6. **Droits par rôle** : se connecter en `demo.analyste.tech` (statistiques sans publication) puis `demo.membre.ong` (espace interne seulement).
+6. **Droits par rôle** : se connecter en `demo.analyste.tech`, contexte « Boutique Exemple Mabele » (statistiques sans publication), puis `demo.membre.ong` (espace interne seulement).
 7. **Achat d'une promotion en direct** (`demo.gerant.auto`) : « Promouvoir » depuis une offre, numéro de test terminé par `0001` (succès) ou `0002` (échec), par exemple `+243000000001` ; suivre le paiement jusqu'à la confirmation.
 8. **Plans** (`/plans`) : prix et quotas **de démonstration**, non validés par le client.
 
@@ -125,7 +126,7 @@ Scénario (deux navigateurs, ou une fenêtre privée) :
 
 1. Fenêtre A : `demo.alice`, ouvrir une offre de « Démo Fleuve Informatique », envoyer un message, puis aller sur `/messages` et ouvrir la conversation.
 2. Fenêtre B : `demo.gerant.tech`, choisir le contexte de l'organisation, ouvrir `/messages` : répondre. La réponse apparaît chez Alice **sans recharger**, sous le nom de l'organisation ; la pastille des messages et la cloche se mettent à jour.
-3. `demo.admin.tech` voit la même boîte d'équipe (un message lu par un membre est lu pour l'équipe). `demo.editeur.tech` et `demo.analyste.tech` n'y ont pas accès.
+3. `demo.admin.tech` voit la même boîte d'équipe (un message lu par un membre est lu pour l'équipe). `demo.editeur.tech` n'y a pas accès.
 4. Repli : arrêter puis relancer le serveur ; le bandeau « Réception en direct indisponible » s'affiche, puis la connexion revient seule. Sans WebSocket, la conversation s'actualise toutes les 5 s.
 
 Limites : **une seule instance** de serveur (couche de diffusion en mémoire) ; ce qui est créé par un autre processus (commande cron, `fake_provider_deliver`) n'est pas poussé en direct, il apparaît à l'actualisation périodique.

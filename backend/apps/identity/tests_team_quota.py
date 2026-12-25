@@ -218,6 +218,34 @@ class InviteeQuotaTests(QuotaBase):
         self.assertEqual((refused.actor, refused.target_id), (self.invitee, invitation.pk))
         self.assertFalse(self.limit_traces().exists())  # trace gestionnaire seulement
 
+    def test_retries_on_a_full_team_leave_one_trace_per_invitation_and_window(self):
+        invitation, token = self.invitation_while_room()
+        self.limit += 1
+        other, other_token = self.make()
+        self.limit -= 1
+        traces = AuditLog.objects.filter(action='INVITATION_REFUSED', details__endswith='reason=team_quota')
+        for _ in range(3):
+            self.assertEqual(self.accept(token).json(), TEAM_FULL)  # la réponse ne change pas
+        self.assertEqual(traces.get().target_id, invitation.pk)
+        self.assertEqual(self.accept(other_token).status_code, 409)  # autre invitation : sa propre trace
+        self.assertEqual(
+            sorted(traces.values_list('target_id', flat=True)), sorted([invitation.pk, other.pk]),
+        )
+        cache.clear()  # fenêtre écoulée
+        self.assertEqual(self.accept(token).status_code, 409)
+        self.assertEqual(traces.filter(target_id=invitation.pk).count(), 2)
+
+    def test_the_window_of_one_reason_does_not_silence_another(self):
+        invitation, token = self.invitation_while_room()
+        self.assertEqual(self.accept(token).status_code, 409)
+        User.objects.filter(pk=self.invitee.pk).update(phone_verified=False)
+        unverified = team.login(User.objects.get(pk=self.invitee.pk))
+        self.assertDenied(self.accept(token, unverified), 'phone_verification_required', 403)
+        reasons = AuditLog.objects.filter(action='INVITATION_REFUSED', target_id=invitation.pk)
+        self.assertEqual(
+            sorted(entry.details.rsplit('reason=', 1)[1] for entry in reasons), ['phone_unverified', 'team_quota'],
+        )
+
     def test_acceptable_again_after_the_limit_is_raised(self):
         invitation, token = self.invitation_while_room()
         self.assertEqual(self.accept(token).json(), TEAM_FULL)

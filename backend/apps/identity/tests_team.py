@@ -18,7 +18,7 @@ from apps.common.contexts import DENY_OBJECT_STATE, DENY_PERMISSION, DENY_RELATI
 from apps.moderation.models import AuditLog, Sanction
 from apps.notifications.models import Notification
 from apps.platform_core.models import OutboxEvent
-from apps.platform_core.testing import dispatch_outbox_now, quota_resolver
+from apps.platform_core.testing import dispatch_outbox_now, quota_unlimited
 
 from . import capabilities, organizations, services
 from .models import Membership, Organization, User
@@ -63,15 +63,13 @@ def login(user):
 @override_settings(CACHES=LOCMEM_CACHE)
 class TeamBase(TestCase):
     # L'équipe de base compte 4 membres actifs, au-delà du socle gratuit semé (3 membres, `payments` 0003) : les tests
-    # d'équipe tournent sans résolveur de quotas (échec ouvert, contrat de `platform_core.quotas`). Le quota d'équipe
+    # d'équipe tournent sans le quota `CAP-TEAM-MEMBER` (les autres capacités restent appliquées). Le quota d'équipe
     # (ECA-03 Q3) est vérifié par `tests_team_quota`, qui remet `quotas_off` à faux.
     quotas_off = True
 
     def setUp(self):
         if self.quotas_off:
-            swap = quota_resolver(None)
-            swap.__enter__()
-            self.addCleanup(swap.__exit__, None, None, None)
+            self.enterContext(quota_unlimited(organizations.CAP_TEAM_MEMBER))
         cache.clear()
         self.org = Organization.objects.create(name='Atelier Équipe', org_type='ENTREPRISE')
         self.users, self.memberships = {}, {}

@@ -43,7 +43,7 @@ ROLE_LABELS = {
     'gerant.events': "Administrateur principal, Démo Scène Events",
     'admin.tech': "Administrateur, Démo Fleuve Informatique",
     'editeur.tech': "Éditeur, Démo Fleuve Informatique",
-    'analyste.tech': "Analyste, Démo Fleuve Informatique",
+    'analyste.tech': "Analyste, Boutique Exemple Mabele",
     'membre.ong': "Membre, ONG Exemple Avenir",
     'support': "Personnel : groupe Support (demandes d'aide)",
     'finance': "Personnel : groupe Finance (paiements, remboursements)",
@@ -56,7 +56,7 @@ ORGANIZATIONS = (
         'key': 'tech', 'owner': 'gerant.tech', 'name': "Démo Fleuve Informatique", 'type': 'ENTREPRISE',
         'commune': 'Gombe', 'categories': ('electronique', 'services'), 'color': (23, 92, 211),
         'description': "Entreprise fictive de démonstration : vente et réparation de matériel informatique.",
-        'team': (('admin.tech', 'ADMIN'), ('editeur.tech', 'EDITOR'), ('analyste.tech', 'ANALYST')),
+        'team': (('admin.tech', 'ADMIN'), ('editeur.tech', 'EDITOR')),
         'posts': (
             "Nouvel arrivage d'ordinateurs portables reconditionnés, testés dans notre atelier.",
             "Notre atelier de réparation est ouvert du lundi au samedi, de 8 h à 17 h.",
@@ -67,7 +67,7 @@ ORGANIZATIONS = (
         'key': 'mode', 'owner': 'gerant.mode', 'name': "Boutique Exemple Mabele", 'type': 'BOUTIQUE',
         'commune': 'Kasa-Vubu', 'categories': ('mode',), 'color': (193, 74, 44),
         'description': "Boutique fictive de démonstration : pagnes, couture sur mesure et accessoires.",
-        'team': (),
+        'team': (('analyste.tech', 'ANALYST'),),
         'posts': (
             "La nouvelle collection de pagnes est en boutique.",
             "Couture sur mesure : comptez une semaine pour un ensemble complet.",

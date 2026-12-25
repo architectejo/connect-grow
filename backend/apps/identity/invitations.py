@@ -637,17 +637,22 @@ def accept_invitation(user, token) -> InvitationAcceptance:
     Rôle `ADMIN` : l'invitation passe en attente de confirmation, sans appartenance (contrat §7.4.5, réponse 202).
     Jamais de changement de rôle d'un membre existant (409 `already_member`, l'invitation reste `PENDING`). Voir
     `_accept_locked` pour l'ordre des contrôles. Les refus identifiés sont journalisés hors transaction
-    (`INVITATION_REFUSED`)."""
+    (`INVITATION_REFUSED`) ; `team_quota` une seule fois par invitation et par fenêtre de 10 minutes."""
     invitation = _find_invitation(user, token)
     try:
         with transaction.atomic():
             result = _accept_locked(user, invitation)
     except _Refusal as refusal:
-        record_audit(
-            user, 'INVITATION_REFUSED', target=invitation, details=(
-                f"organization={invitation.organization_id}; reason={refusal.reason}"
-            ), context=(CONTEXT_ORGANIZATION, invitation.organization_id),
-        )
+        # Équipe pleine : l'invitation reste `PENDING` et l'invité peut réessayer sans fin, d'où une seule trace par
+        # (invitation, raison) et par fenêtre (même anti-inondation que `ENTITLEMENT_LIMIT_REACHED`).
+        if refusal.reason != REFUSAL_TEAM_QUOTA or quotas.claim_limit_reached_audit(
+            'organization_invitation', invitation.pk, refusal.reason,
+        ):
+            record_audit(
+                user, 'INVITATION_REFUSED', target=invitation, details=(
+                    f"organization={invitation.organization_id}; reason={refusal.reason}"
+                ), context=(CONTEXT_ORGANIZATION, invitation.organization_id),
+            )
         if refusal.reason == ACCOUNT_REVIEW_HARD_LIMIT:
             record_account_review_refusal(user, ACCOUNT_REVIEW_HARD_LIMIT)  # file du personnel (S5)
         raise refusal.error

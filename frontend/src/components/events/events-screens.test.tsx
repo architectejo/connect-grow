@@ -344,6 +344,24 @@ describe("espace organisateur", () => {
     expect(await screen.findByText("Indiquez un nom (60 caractères au plus).")).toBeInTheDocument();
   });
 
+  it.each([
+    [6, "Max. par commande laissé vide : 6 billets au plus par commande."],
+    [1, "Max. par commande laissé vide : 1 billet au plus par commande."],
+  ])("type de billets : plafond par défaut du serveur (%i) annoncé avant l'ajout, sans être envoyé", async (default_max_per_order, text) => {
+    const event = { ...detail(), published_at: null, cancelled_at: null, ticket_types: [], default_max_per_order } as unknown as ManagedEvent;
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ data: event });
+    renderAt("/", "/", <TicketTypesPanel event={event} canEdit />);
+    fireEvent.click(screen.getByRole("button", { name: "Ajouter un type" }));
+    expect(screen.getByLabelText("Max. par commande")).toHaveAccessibleDescription(text);
+    expect(screen.getByLabelText("Max. par commande")).toHaveValue("");
+    fireEvent.change(screen.getByLabelText("Nom"), { target: { value: "Standard" } });
+    fireEvent.change(screen.getByLabelText("Prix"), { target: { value: "10" } });
+    fireEvent.change(screen.getByLabelText("Places"), { target: { value: "100" } });
+    fireEvent.click(screen.getByRole("button", { name: "Ajouter" }));
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(post.mock.calls[0][1]).not.toHaveProperty("max_per_order");
+  });
+
   it("type de billets : plafond laissé vide annoncé sans inventer de nombre, puis celui du serveur affiché", async () => {
     const type = { id: "t9", name: "Standard", description: "", price: "10.00", currency: "USD", is_free: false, remaining: 100, sold_out: false, max_per_order: 7, sales_start: null, sales_end: null, on_sale: true, quota: 100, sold: 0, held: 0, is_active: true };
     const managed = (ticket_types: unknown[]) => ({ ...detail(), published_at: null, cancelled_at: null, ticket_types }) as unknown as ManagedEvent;
@@ -352,7 +370,7 @@ describe("espace organisateur", () => {
     fireEvent.click(screen.getByRole("button", { name: "Ajouter un type" }));
     const max = screen.getByLabelText("Max. par commande");
     expect(max).toHaveAccessibleDescription(expect.stringContaining("le plafond par défaut de la plateforme s'applique"));
-    expect(max).toHaveAccessibleDescription(expect.not.stringMatching(/\d/));
+    expect(max).toHaveAccessibleDescription(expect.not.stringMatching(/\d/)); // serveur qui ne donne pas encore la valeur
     fireEvent.change(screen.getByLabelText("Nom"), { target: { value: "Standard" } });
     fireEvent.change(screen.getByLabelText("Prix"), { target: { value: "10" } });
     fireEvent.change(screen.getByLabelText("Places"), { target: { value: "100" } });

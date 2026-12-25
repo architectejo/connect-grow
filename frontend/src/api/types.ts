@@ -1268,6 +1268,8 @@ export interface ManagedTicketType extends EventTicketType {
 export interface ManagedEvent extends Omit<EventDetail, "ticket_types"> {
     published_at: string | null;
     cancelled_at: string | null;
+    /** Plafond par commande que recevra un type de billet créé sans `max_per_order`. Absent d'un serveur antérieur à ECA-17c. */
+    default_max_per_order?: number;
     ticket_types: ManagedTicketType[];
 }
 

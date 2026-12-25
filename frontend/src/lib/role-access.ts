@@ -26,6 +26,7 @@ export const CAPABILITY_GROUPS: Readonly<Record<string, AccessGroup>> = {
   "event.publish": "events",
   "event.edit": "events",
   "event.cancel": "events",
+  "event.delete": "events",
   "event.check_in": "events",
   "review.reply": "reviews",
   "contact.view_requesters": "contact",

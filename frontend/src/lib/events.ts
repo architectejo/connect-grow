@@ -297,6 +297,11 @@ const EVENT_CODES = [
   "quota_below_committed",
   "ticket_type_limit_reached",
   "no_valid_ticket",
+  "event_has_orders",
+  "event_was_published",
+  "event_not_in_trash",
+  "event_ended",
+  "confirmation_required",
   "not_found",
 ] as const;
 

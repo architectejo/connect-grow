@@ -21,11 +21,11 @@ describe("groupCapabilities (spec D2 §9.2)", () => {
     expect(result.others).toBe(0);
   });
 
-  it("les cinq accès aux événements ont leur thème, après les offres, et ne sont plus comptés dans « autres » (ECA-06-S3)", () => {
-    const result = groupCapabilities(["event.cancel", "event.check_in", "event.edit", "event.publish", "event.view_internal", "offer.publish", "review.reply"]);
+  it("les six accès aux événements ont leur thème, après les offres, et ne sont plus comptés dans « autres » (ECA-06-S3)", () => {
+    const result = groupCapabilities(["event.cancel", "event.check_in", "event.delete", "event.edit", "event.publish", "event.view_internal", "offer.publish", "review.reply"]);
     expect(result.groups).toEqual([
       { group: "offers", codes: ["offer.publish"] },
-      { group: "events", codes: ["event.view_internal", "event.publish", "event.edit", "event.cancel", "event.check_in"] },
+      { group: "events", codes: ["event.view_internal", "event.publish", "event.edit", "event.cancel", "event.delete", "event.check_in"] },
       { group: "reviews", codes: ["review.reply"] },
     ]);
     expect(result.others).toBe(0);

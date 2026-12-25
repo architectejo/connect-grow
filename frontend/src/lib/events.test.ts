@@ -14,6 +14,7 @@ import {
   clampQuantity,
   cleanScannedToken,
   currentMonth,
+  describeEventError,
   displayTotal,
   eventPayload,
   groupByDay,
@@ -323,5 +324,19 @@ describe("choix de billets conservé (inscription ou connexion)", () => {
     expect(read("type=autre&qty=2")).toEqual({ typeId: "", quantity: 1 });
     expect(read("qty=2")).toEqual({ typeId: "", quantity: 1 });
     expect(read("type=t1&qty=2", [type({ sold_out: true })])).toEqual({ typeId: "", quantity: 1 });
+  });
+});
+
+describe("refus de la corbeille (ECA-06-S7)", () => {
+  it.each([
+    [409, "event_has_orders", /commandes.*Annulez-le plutôt/],
+    [409, "event_was_published", /reste dans la corbeille jusqu'à sa suppression automatique/],
+    [409, "event_not_in_trash", /n'est plus dans la corbeille/],
+    [409, "event_ended", /terminé/],
+    [400, "confirmation_required", /Confirmez la suppression définitive/],
+  ])("%i %s : texte français propre aux événements, jamais le détail du serveur", (status, code, text) => {
+    const message = describeEventError({ isAxiosError: true, response: { status, data: { detail: "Détail du serveur", code }, headers: {} } });
+    expect(message).toMatch(text);
+    expect(message).not.toMatch(/Détail du serveur|mot de passe/);
   });
 });

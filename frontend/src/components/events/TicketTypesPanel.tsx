@@ -226,7 +226,7 @@ export function TicketTypesPanel({ event, canEdit }: { event: ManagedEvent; canE
           isPending={create.isPending}
           error={create.error}
           idPrefix="new-type"
-          maxHint={t("events.types.maxDefault")}
+          maxHint={event.default_max_per_order ? t("events.types.maxDefault", { count: event.default_max_per_order }) : t("events.types.maxDefaultUnknown")}
           submitLabel={t("events.types.create")}
           onSubmit={(draft) => create.mutate(ticketTypePayload(draft) as TicketTypeBody, { onSuccess: () => setAdding(false) })}
           onCancel={() => setAdding(false)}

@@ -1929,6 +1929,7 @@ const fr = {
       event_publish: "Créer et publier des événements",
       event_edit: "Modifier et reporter les événements",
       event_cancel: "Annuler des événements (administrateurs seulement dès qu'un billet est émis)",
+      event_delete: "Mettre des événements à la corbeille, les restaurer ou les supprimer",
       event_check_in: "Contrôler les entrées et vérifier les billets",
       review_reply: "Répondre aux avis",
       contact_view_requesters: "Voir qui a demandé à contacter l'organisation",

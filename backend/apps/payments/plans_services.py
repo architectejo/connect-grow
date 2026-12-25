@@ -285,8 +285,10 @@ def get_effective_limits(holder_type, holder_id, now=None, *, codes=None, with_u
             'over_limit': bool(limit is not None and used is not None and used > limit),
             'ui_state': 'FREE' if is_free else 'INCLUDED',
             'provisional': pvc.is_provisional,
+            # Limite indéterminée (ligne mal saisie) : rien à dépasser, donc rien à proposer.
             'upgrade_available': (
-                upgrade_ranks.get(code, (0, 0)) > _rank(decision.entry) if upgrade_ranks is not None else None),
+                None if upgrade_ranks is None
+                else not decision.misconfigured and upgrade_ranks.get(code, (0, 0)) > _rank(decision.entry)),
             'enforced': (enforced and pvc.capability.limit_type == Capability.LIMIT_COUNT
                          and not decision.misconfigured),
             'resets_at': ent.expires_at if (ent and code == CAP_PROMO_CREDIT) else None,
@@ -356,8 +358,9 @@ def _decide(code, entries, holder_type) -> Optional[_Decision]:
     """Limite effective d'après les lignes du socle gratuit et des droits effectifs (`_limit_sources`), ou `None` si la
     capacité ne s'applique pas à ce titulaire (inactive, ou réservée aux organisations).
 
-    - Une ligne mal saisie d'un droit PAYÉ rend la limite indéterminée (`misconfigured`) : elle ne ramène jamais son
-      titulaire au socle gratuit ni à un autre plan moins généreux.
+    - Une ligne valide « illimité » l'emporte toujours, même à côté d'une ligne mal saisie : rien n'est appliqué.
+    - Sinon, une ligne mal saisie d'un droit PAYÉ rend la limite indéterminée (`misconfigured`) : elle ne ramène
+      jamais son titulaire au socle gratuit ni à un autre plan moins généreux.
     - Une ligne mal saisie du socle gratuit est ignorée, comme si elle n'existait pas : une ligne valide d'un droit
       payé s'applique ; sans autre ligne valide, la limite est indéterminée (`misconfigured`).
     - Sinon, la meilleure ligne (`_rank` : illimité, puis le plus grand nombre ou le plus haut niveau ; à rang égal, le
@@ -367,6 +370,9 @@ def _decide(code, entries, holder_type) -> Optional[_Decision]:
     malformed = [entry for entry in entries if _is_malformed(entry[0])]
     paid_malformed = [entry for entry in malformed if entry[3] is not None]
     valid = [entry for entry in entries if not _is_malformed(entry[0])]
+    unlimited = [entry for entry in valid if entry[0].unlimited]
+    if unlimited:
+        return _Decision(unlimited[0], limit=None, unlimited=True)
     if paid_malformed or not valid:
         return _Decision((paid_malformed or malformed)[0], limit=None, unlimited=False, misconfigured=True)
     best = max(valid, key=_rank)

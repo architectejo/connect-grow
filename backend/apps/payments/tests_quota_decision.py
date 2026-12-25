@@ -60,6 +60,7 @@ class SummaryAndGatewayAgreeTests(PlanBase):
         item = self.summary_item()
         self.assertEqual((item['limit'], item['unlimited'], item['enforced']), (None, False, False))
         self.assertEqual((item['ui_state'], item['remaining'], item['over_limit']), ('FREE', None, False))
+        self.assertIs(item['upgrade_available'], False)  # limite indéterminée : rien à proposer
         with self.assertLogs(LOGGER, level='ERROR'):
             self.assertTrue(self.gateway(10_000))
         self.assert_same_answer(item)
@@ -74,6 +75,7 @@ class SummaryAndGatewayAgreeTests(PlanBase):
         self.assertEqual((item['limit'], item['unlimited'], item['enforced']), (None, False, False))
         self.assertEqual(item['ui_state'], 'INCLUDED')
         self.assertEqual(item['source']['product_code'], 'PLAN_PRO_DEMO')
+        self.assertIs(item['upgrade_available'], False)  # alors que PLAN_PREMIUM_DEMO offre l'illimité
         with self.assertLogs(LOGGER, level='ERROR'):
             self.assertTrue(self.gateway(10_000))
         self.assert_same_answer(item)
@@ -100,6 +102,18 @@ class SummaryAndGatewayAgreeTests(PlanBase):
         self.assertEqual((item['limit'], item['enforced']), (0, True))
         with self.assertLogs(LOGGER, level='ERROR'):
             self.assertFalse(self.gateway(0))
+        self.assert_same_answer(item)
+
+    def test_a_valid_unlimited_line_wins_over_a_malformed_paid_line(self):
+        free_line().update(limit_int=None, unlimited=True)
+        self.pay_and_activate()
+        pro_line().update(limit_int=None, unlimited=False)
+        item = self.summary_item()
+        self.assertEqual((item['limit'], item['unlimited'], item['enforced']), (None, True, True))
+        self.assertEqual(item['ui_state'], 'FREE')  # la ligne illimitée du socle
+        with self.assertLogs(LOGGER, level='ERROR'):  # la ligne mal saisie reste signalée
+            self.assertEqual(quotas.get_limit(ORG, self.org.pk, CAP_PUB),
+                             quotas.Limit(limit=None, unlimited=True, provisional=item['provisional']))
         self.assert_same_answer(item)
 
     def test_unlimited(self):

@@ -229,7 +229,10 @@ def delete_post(user, organization_id, post_id) -> None:
 def claim_post_notification_recipients(context_type, context_id) -> list:
     """Comptes à notifier d'une nouvelle publication, UNE FOIS par fenêtre et par abonnement (anti-spam) : abonnements
     avec `notify_posts` dont la dernière notification est absente ou plus ancienne que la fenêtre. Marque aussitôt
-    `last_notified_at` ; à appeler dans la transaction qui crée les notifications. Cible non publique : personne."""
+    `last_notified_at` ; à appeler dans la transaction qui crée les notifications. Cible non publique : personne.
+
+    Un suivi dont le compte n'existe plus est ignoré et n'est pas marqué : il ferait échouer l'avis de tous les autres
+    (`identity.services.get_existing_account_ids`)."""
     if get_public_target(context_type, context_id) is None:
         return []
     now = timezone.now()
@@ -239,6 +242,8 @@ def claim_post_notification_recipients(context_type, context_id) -> list:
         .filter(Q(last_notified_at__isnull=True) | Q(last_notified_at__lte=threshold))
         .values_list('pk', 'user_id')
     )
+    existing = set(identity_services.get_existing_account_ids(user_id for _, user_id in rows))
+    rows = [(pk, user_id) for pk, user_id in rows if user_id in existing]
     for start in range(0, len(rows), CLAIM_CHUNK):
         Follow.objects.filter(pk__in=[pk for pk, _ in rows[start:start + CLAIM_CHUNK]]).update(last_notified_at=now)
     return [user_id for _, user_id in rows]

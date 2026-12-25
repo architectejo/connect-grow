@@ -623,3 +623,38 @@ Le contrôle des entrées est donc refusé en fermeture et en suspension, comme 
 Décision du chef de projet : sous cette mesure, l'ajout est refusé (`DENY_RESTRICTION`) ; la lecture de la liste et la révocation passent `ignore_restrictions=True`, car l'une n'agit pas et l'autre retire un droit. Ce paramètre ne saute que le contrôle des mesures ciblées : la suspension totale, le cycle de vie, l'état du compte et le rôle s'appliquent toujours.
 
 **Différence signalée, non tranchée ici.** La section 4.2 refuse sous cette même mesure le **retrait** d'un membre, parce qu'elle sert pendant un conflit d'autorité : un administrateur ne doit pas écarter les autres. Révoquer un contrôleur reste permis, donc un administrateur en conflit peut priver un événement de ses contrôleurs, sans pouvoir en désigner d'autres. Portée limitée : les propriétaires, administrateurs et éditeurs contrôlent toujours par leur rôle, et chaque révocation est journalisée. À revoir avec L1-02e.
+
+## 19. Amendement 2 (25/12/2026) : classement des capacités `job.*` et `campaign.*` (ECA-09-S1, ECA-11-S1)
+
+Rédaction : architecte-technique. Complète les sections 4.2 et 18. Matrice des rôles et règle du `PATCH` : ADR 0006 §23. Détail, preuves et déploiement : `docs/suivi/plans/CAPACITES-JOB-CAMPAIGN.md`.
+
+**Statut.** 19.1 : retenu, aucun droit ne change. 19.2 : **proposé**. Chacun des deux points attend l'accord du chef de projet et peut être accepté seul.
+
+### 19.1 Classement hérité (étape 1, comportement identique)
+
+| Mesure | Effet sur `job.*` | Effet sur `campaign.*` |
+|---|---|---|
+| `FULL_SUSPENSION` | toutes refusées (`DENY_SECURITY`) | toutes refusées (`DENY_SECURITY`) |
+| `PUBLICATION_BLOCK` | `job.publish`, `job.edit`, `job.withdraw` refusées | aucun |
+| `PROFILE_EDIT_BLOCK` | aucun | `campaign.publish`, `campaign.edit`, `campaign.withdraw`, `campaign.view_donors` refusées |
+| Les cinq autres | aucun | aucun |
+
+Cycle de vie : `ACTIVE` et `DORMANT`, toutes ; `CLOSING`, `job.view_internal` et `campaign.view_internal` seulement ; `ARCHIVED` et `ERASED`, aucune.
+
+Ce classement reproduit les emprunts. Il s'écarte de la section 4.2 sur deux points, que 19.2 propose de corriger.
+
+### 19.2 Classement proposé (étape 2, comportement modifié)
+
+1. **`job.withdraw` n'est plus retirée par `PUBLICATION_BLOCK`.** La section 4.2 permet toujours de réduire l'exposition. La section 4.4 admet sous cette mesure l'action requise `REMOVE_CONTENT`, qui doit être réalisable : pour un emploi, elle ne l'est pas aujourd'hui. Publier, modifier et rouvrir restent refusés.
+2. **Les campagnes suivent `PUBLICATION_BLOCK`, et plus `PROFILE_EDIT_BLOCK`.** `campaign.publish` et `campaign.edit` passent d'une mesure à l'autre ; `campaign.withdraw` et `campaign.view_donors` ne sont plus retirées par aucune mesure ciblée. Une mesure n'a ainsi que l'effet que son nom annonce, et le blocage de gouvernance (D6 a) empêche une ONG sans Administrateur principal de lancer une collecte.
+
+**Pour une ONG déjà sous mesure, avec le point 2 :**
+
+- sous `PUBLICATION_BLOCK` : elle ne peut plus créer, publier, modifier ni prolonger une campagne. Elle peut toujours clôturer, mettre les dons en pause, retirer la photo et lire les dons reçus. Ses campagnes actives restent en ligne et **continuent de recevoir des dons** ; pour arrêter la collecte, le personnel suspend la campagne ;
+- sous `PROFILE_EDIT_BLOCK` seul : elle retrouve tous ces gestes, dont le droit de lancer une collecte.
+
+**Conséquences pour le personnel.** Relire les restrictions en vigueur avant la mise en service. Aucune conversion automatique : la liste des origines système est fermée (D6). Pendant un conflit d'autorité (section 14, L1-02e), ajouter `PUBLICATION_BLOCK` si l'ONG ne doit pas collecter.
+
+**Options écartées.** Laisser le classement hérité : deux mesures gardent un effet non annoncé. Bloquer les campagnes par les deux mesures : aucune ONG ne regagnerait de droit, mais `PROFILE_EDIT_BLOCK` garderait cet effet non annoncé.
+
+**Signalé, non traité.** En `CLOSING`, une ONG ne peut plus clôturer sa campagne, alors qu'une campagne active retient la finalisation (registre d'obligations, 6.4). Issues : échéance, clôture par le personnel, annulation de la fermeture.

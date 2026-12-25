@@ -853,3 +853,44 @@ La règle 2 interdit qu'un **plan** ouvre une permission. Ici, le droit naît d'
 - **À trancher avant d'activer les périmètres `CITY` ou `UNIT`** (ADR 0010 §4.8). `authorize_on` rend le même `DENY_PERMISSION` pour un rôle insuffisant et pour un périmètre qui ne couvre pas l'événement. La désignation lèverait donc aussi le second, alors que l'ADR 0010 veut le périmètre fermé par défaut. Sans effet en V1 : seul `ORGANIZATION` est accepté.
 - Si `RoleAssignment` est livrée un jour, `authorize_check_in()` est le seul lecteur à réécrire.
 - Restent ouvertes : Q-ECA-06-8 (contrôleurs extérieurs) et Q-ECA-06-13 (contrôle quand la vente est coupée, en fermeture ou en suspension).
+
+## 23. Amendement 6 (25/12/2026) : capacités `job.*` et `campaign.*` (ECA-09-S1, ECA-11-S1)
+
+Rédaction et choix techniques : architecte-technique, à la demande du chef de projet. Réf. : `docs/suivi/plans/CAPACITES-JOB-CAMPAIGN.md` (contrat complet, points d'appel, preuves), CDC §3.12, §3.13 et §4.2. Complète les sections 5 et 22. Le classement par mesure et par cycle de vie est dans l'ADR 0011 §19.
+
+### 23.1 Matrice
+
+**Contexte.** `jobs` emprunte `offer.*` pour les offres et `contact.manage_channels` pour les candidatures et les CV. `campaigns` emprunte `offer.view_internal` et `org.edit_profile`. Régler un moyen de contact ouvre donc les CV, et modifier le profil ouvre la collecte. **Décision :** chaque module a ses capacités. Mêmes colonnes qu'au §22.1.
+
+| Capacité | O | A | E | An | M | Remplace, dans le module |
+|---|---|---|---|---|---|---|
+| `job.view_internal` | O | O | O | O | N | `offer.view_internal` |
+| `job.publish` | O | O | O | N | N | `offer.publish`, et `offer.edit` pour publier ou rouvrir |
+| `job.edit` | O | O | O | N | N | `offer.edit` |
+| `job.withdraw` (fermer, dépublier, supprimer) | O | O | O | N | N | `offer.edit` |
+| `job.view_applications` (liste et CV) | O | O | N | N | N | `contact.manage_channels` |
+| `job.manage_applications` (statut) | O | O | N | N | N | `contact.manage_channels` |
+| `campaign.view_internal` | O | O | O | O | N | `offer.view_internal` |
+| `campaign.publish` (créer, publier) | O | O | N | N | N | `org.edit_profile` |
+| `campaign.edit` | O | O | N | N | N | `org.edit_profile` |
+| `campaign.withdraw` (clôturer, mettre en pause, retirer la photo) | O | O | N | N | N | `org.edit_profile` |
+| `campaign.view_donors` | O | O | N | N | N | `org.edit_profile` |
+
+- **Aucun droit ne change** avec ce découpage, mesures comprises. Un témoin par module, écrit et vert avant le renommage, puis inchangé, le prouve.
+- Les capacités empruntées restent en place pour leurs autres usages.
+- Contextes `USER` et `PROVIDER` : elles s'ajoutent aux capacités « de contenu ». Le contexte `USER` a besoin de `campaign.view_internal` : le don contrôle l'état du compte avec elle. Aucun droit n'est ouvert : `jobs` n'accepte que `ORGANIZATION`, `campaigns` exige en plus une ONG.
+- La matrice dépend du rôle, pas du type d'organisation. Une boutique porte donc `campaign.*` ; le serveur la refuse (`403 ngo_required`) et le front ne l'affiche pas.
+
+### 23.2 Une modification prend la capacité de son geste
+
+Un même `PATCH` peut réduire l'exposition ou l'augmenter. Règle fermée : ce qui n'est pas reconnu comme un retrait demande `*.edit`.
+
+- **Emploi** : `job.withdraw` si le corps ne contient que `status` et fait passer une offre `PUBLISHED` ou `CLOSED` à `CLOSED` ou `DRAFT`. Publier ou rouvrir demande `job.edit` **et** `job.publish`. `DRAFT` vers `CLOSED` aussi : la fiche publique sert les offres fermées, ce geste **expose** un brouillon.
+- **Campagne** : `campaign.withdraw` si le corps ne contient que `donations_enabled` à `false` ou `image` à `null`.
+- Le choix est fait sous le verrou, avec l'état relu de l'objet.
+
+**Options écartées.** `ignore_restrictions=True` sur `*.edit`, comme la mise en pause d'une annonce : le front ne pourrait pas distinguer les deux gestes. Des routes dédiées : contrat plus large, et l'application en cache utilise déjà `PATCH`.
+
+### 23.3 Déploiement et règle 2
+
+Comme au §22.2 : serveur, puis front ; retour arrière dans l'ordre inverse. Aucune migration, aucune route nouvelle. Aucun plan n'est lu : test avec et sans plan. `job.manage_recruiters` (désignation par offre, ECA-09-S6) arrivera avec sa story.

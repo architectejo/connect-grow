@@ -15,7 +15,7 @@ from typing import Iterable, Optional
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db import IntegrityError, OperationalError, transaction
+from django.db import OperationalError, transaction
 from django.db.models import Case, Count, ExpressionWrapper, F, FloatField, Max, Q, Value, When
 from django.utils import timezone
 from rest_framework.exceptions import NotFound
@@ -419,16 +419,15 @@ _LIFECYCLE_STATE = ('status', 'is_active', 'is_deleted', 'deleted_at', 'is_hidde
 
 
 def _seller_quota_lock(context_type, context_id):
-    """Identifiant du verrou de quota du contexte vendeur, créé au besoin AVANT la transaction (même schéma que
-    `payments.plans_services.holder_lock`) : deux premières opérations simultanées se rejoignent sur la contrainte
-    d'unicité. Appelé avec le contexte actif déjà autorisé par la vue, ou avec le contexte d'une offre existante."""
-    try:
-        with transaction.atomic():
-            lock, _ = SellerQuotaLock.objects.get_or_create(
-                seller_context_type=context_type, seller_context_id=context_id,
-            )
-    except IntegrityError:
-        lock = SellerQuotaLock.objects.get(seller_context_type=context_type, seller_context_id=context_id)
+    """Identifiant du verrou de quota du contexte vendeur, créé au besoin AVANT la transaction qui écrit. Appelé avec
+    le contexte actif déjà autorisé par la vue, ou avec le contexte d'une offre existante.
+
+    Pas de `transaction.atomic()` autour : `get_or_create` lit en mode autocommit, puis insère dans sa propre
+    transaction dont l'insertion est la première instruction (SQLite attend alors le verrou d'écriture au lieu de
+    répondre « database is locked », ce qu'il fait quand une transaction différée qui a déjà lu veut écrire). Deux
+    premières opérations simultanées se rejoignent sur la contrainte d'unicité : `get_or_create` intercepte
+    l'`IntegrityError` et relit la ligne gagnante, hors de toute transaction (donc visible aussi sous MySQL)."""
+    lock, _ = SellerQuotaLock.objects.get_or_create(seller_context_type=context_type, seller_context_id=context_id)
     return lock.pk
 
 
@@ -513,6 +512,8 @@ def update_offer(offer: Offer, *, actor, changes: dict) -> Offer:
     }
     with transaction.atomic():
         authorize_offer(actor, offer, CAP_EDIT)
+        if not Offer.objects.filter(pk=offer.pk).exists():
+            raise NotFound("Annonce introuvable.")  # supprimée entre la lecture de la vue et l'écriture
         for field, value in changes.items():
             setattr(offer, field, value)
         # Seuls les champs modifiés sont écrits : une instance lue avant une pause ou une mise en corbeille
@@ -582,8 +583,10 @@ def unpause_offer(offer: Offer, *, actor) -> bool:
             authorize_offer(actor, offer, CAP_EDIT)
             _refuse_if_hidden(offer)
             if offer.expires_at and offer.expires_at < timezone.now():
+                # Échue : hors ligne, elle ne doit plus occuper de place (même si elle était encore active).
                 offer.status = Offer.STATUS_EXPIRED
-                offer.save(update_fields=['status', 'updated_at'])
+                offer.is_active = False
+                offer.save(update_fields=['status', 'is_active', 'updated_at'])
                 return False
             adding = int(not offer.is_deleted) - int(_occupies_a_place(offer))
             _ensure_listing_room(offer.seller_context_type, offer.seller_context_id, adding)

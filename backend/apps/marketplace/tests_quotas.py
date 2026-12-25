@@ -19,6 +19,7 @@ import sqlite3
 import tempfile
 import threading
 import time
+import unittest
 import uuid
 from contextlib import contextmanager
 from datetime import timedelta
@@ -26,10 +27,11 @@ from unittest import mock
 
 from django.contrib import admin as django_admin
 from django.core.cache import cache
-from django.db import connections
+from django.db import connection, connections
 from django.test import RequestFactory, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
+from rest_framework.exceptions import NotFound
 
 from apps.catalog.models import Category, City, Commune
 from apps.common.contexts import ContextDenied
@@ -283,6 +285,58 @@ class ListingQuotaTests(QuotaBase):
                     data=self.offer_data(**{field: value}),
                 )
         self.assertEqual(Offer.objects.count(), 0)
+
+
+    def test_updating_an_offer_deleted_meanwhile_answers_404(self):
+        offer = self.make_offer()
+        stale = Offer.objects.get(pk=offer.pk)
+        Offer.objects.filter(pk=offer.pk).delete()
+        with self.assertRaises(NotFound):
+            services.update_offer(stale, actor=self.seller, changes={'price': 12})
+        self.assertFalse(AuditLog.objects.filter(action='OFFER_UPDATED').exists())
+
+    def test_resuming_an_elapsed_offer_that_was_still_active_frees_its_place(self):
+        # Offre encore active mais échue (le cron d'expiration n'est pas passé) : la reprise la marque expirée ET hors
+        # ligne, sinon elle occuperait une place sans fin.
+        self.fill(self.LIMIT - 1)
+        elapsed = self.make_offer(expires_at=past())
+        self.assertEqual(self.used(), self.LIMIT)
+        response = self.act(self.seller, 'offer-unpause', elapsed)
+        self.assertEqual((response.status_code, response.json()['status']), (400, Offer.STATUS_EXPIRED))
+        elapsed.refresh_from_db()
+        self.assertEqual((elapsed.status, elapsed.is_active), (Offer.STATUS_EXPIRED, False))
+        self.assertEqual(self.used(), self.LIMIT - 1)
+        self.assertEqual(self.create(self.seller).status_code, 201)
+
+
+class StaleInstanceTests(QuotaBase):
+    """L'état du cycle de vie est relu SOUS le verrou (`_reload_lifecycle`) : une instance lue avant une pause ou une
+    reprise concurrente ne fausse jamais le nombre de places ajoutées."""
+
+    def test_renewing_from_a_stale_active_instance_is_refused_once_the_offer_was_paused(self):
+        self.fill(self.LIMIT - 1)
+        offer = self.make_offer()
+        stale = Offer.objects.get(pk=offer.pk)  # lue active
+        services.pause_offer(Offer.objects.get(pk=offer.pk), actor=self.seller)
+        self.make_offer()  # la place libérée est reprise
+        self.assertEqual(self.used(), self.LIMIT)
+        with self.assertRaises(quotas.EntitlementDenied):
+            services.renew_offer(stale, actor=self.seller)
+        self.assertEqual(self.used(), self.LIMIT)
+        offer.refresh_from_db()
+        self.assertEqual((offer.status, offer.is_active), (Offer.STATUS_PAUSED, False))
+
+    def test_restoring_from_a_stale_paused_instance_is_refused_once_the_offer_was_resumed(self):
+        offer = self.make_offer(status=Offer.STATUS_PAUSED, is_active=False, is_deleted=True,
+                                deleted_at=timezone.now())
+        stale = Offer.objects.get(pk=offer.pk)  # lue en pause et en corbeille
+        services.unpause_offer(Offer.objects.get(pk=offer.pk), actor=self.seller)  # active, toujours en corbeille
+        self.fill()  # toutes les places prises
+        with self.assertRaises(quotas.EntitlementDenied):
+            services.restore_from_trash(stale, actor=self.seller)
+        self.assertEqual(self.used(), self.LIMIT)
+        offer.refresh_from_db()
+        self.assertTrue(offer.is_deleted)
 
 
 class SellerQuotaLockTests(QuotaBase):
@@ -604,6 +658,7 @@ class FileDatabaseTestCase(TransactionTestCase):
         shutil.rmtree(cls._file_dir, ignore_errors=True)
 
 
+@unittest.skipUnless(connection.vendor == 'sqlite', "copie fichier d'une base de test SQLite")
 @override_settings(CACHES=LOCMEM)
 class ListingQuotaConcurrencyTests(FileDatabaseTestCase):
     LIMIT = 3
@@ -629,8 +684,8 @@ class ListingQuotaConcurrencyTests(FileDatabaseTestCase):
             actor=self.seller, context_type='USER', context_id=self.seller.pk, data=self.data(title),
         )
 
-    def test_simultaneous_creations_on_the_last_place_let_exactly_one_through(self):
-        limit = quotas.Limit(limit=self.LIMIT)
+    def race(self, limit, prefill):
+        """`prefill` créations en série, puis `WORKERS` créations simultanées ; renvoie les issues des fils."""
         real_count = services.count_active_offers
 
         def slow_count(*args, **kwargs):
@@ -652,9 +707,10 @@ class ListingQuotaConcurrencyTests(FileDatabaseTestCase):
             finally:
                 connections.close_all()
 
-        with quota_resolver(lambda holder_type, holder_id, capability: limit if capability == CAP else None):
-            for number in range(self.LIMIT - 1):
-                self.create(f'Offre déjà en ligne numéro {number}')  # crée aussi la ligne du verrou
+        resolved = quotas.Limit(limit=limit)
+        with quota_resolver(lambda holder_type, holder_id, capability: resolved if capability == CAP else None):
+            for number in range(prefill):
+                self.create(f'Offre déjà en ligne numéro {number}')
             with mock.patch.object(services, 'count_active_offers', slow_count):
                 threads = [threading.Thread(target=work, args=(n,)) for n in range(self.WORKERS)]
                 for thread in threads:
@@ -662,6 +718,10 @@ class ListingQuotaConcurrencyTests(FileDatabaseTestCase):
                 for thread in threads:
                     thread.join(timeout=120)
         self.assertFalse(any(thread.is_alive() for thread in threads), "fils bloqués")
+        return results
+
+    def test_simultaneous_creations_on_the_last_place_let_exactly_one_through(self):
+        results = self.race(self.LIMIT, prefill=self.LIMIT - 1)  # la ligne du verrou existe déjà
         self.assertEqual(sorted(results), ['created'] + ['denied'] * (self.WORKERS - 1))
         self.assertEqual(services.count_active_offers('USER', self.seller.pk), self.LIMIT)
         self.assertEqual(Offer.objects.count(), self.LIMIT)
@@ -670,3 +730,19 @@ class ListingQuotaConcurrencyTests(FileDatabaseTestCase):
         # Refus journalisé malgré l'annulation des transactions (validées pour de bon ici), une seule fois.
         entry = AuditLog.objects.get(action=LIMIT_REACHED)
         self.assertEqual(entry.details, f'capability={CAP}; limit={self.LIMIT}; used={self.LIMIT}; operation=create_offer')
+
+    def test_first_ever_simultaneous_creations_share_one_lock_row_without_error(self):
+        # Aucune ligne de verrou au départ : tous les fils la créent en même temps (jamais « database is locked »).
+        self.assertFalse(SellerQuotaLock.objects.exists())
+        real_save = SellerQuotaLock.save
+
+        def slow_save(lock, *args, **kwargs):
+            time.sleep(0.1)  # tous les fils ont lu « absente » avant la première insertion
+            return real_save(lock, *args, **kwargs)
+
+        with mock.patch.object(SellerQuotaLock, 'save', slow_save):
+            results = self.race(1, prefill=0)
+        self.assertEqual(sorted(results), ['created'] + ['denied'] * (self.WORKERS - 1))
+        self.assertEqual(Offer.objects.count(), 1)
+        lock = SellerQuotaLock.objects.get()
+        self.assertEqual((lock.seller_context_type, lock.seller_context_id, lock.lock_seq), ('USER', self.seller.pk, 1))

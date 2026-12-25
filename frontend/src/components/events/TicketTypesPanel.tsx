@@ -33,12 +33,14 @@ interface TypeFormProps {
   isPending: boolean;
   error: unknown;
   idPrefix: string;
+  /** Ce que devient le plafond par commande si le champ reste vide. */
+  maxHint: string;
   submitLabel: string;
   onSubmit: (draft: TicketTypeDraft) => void;
   onCancel?: () => void;
 }
 
-function TicketTypeForm({ initial, priceLocked, isPending, error, idPrefix, submitLabel, onSubmit, onCancel }: TypeFormProps) {
+function TicketTypeForm({ initial, priceLocked, isPending, error, idPrefix, maxHint, submitLabel, onSubmit, onCancel }: TypeFormProps) {
   const { t } = useTranslation();
   const online = useOnlineStatus();
   const [draft, setDraft] = useState(initial);
@@ -103,10 +105,11 @@ function TicketTypeForm({ initial, priceLocked, isPending, error, idPrefix, subm
         </div>
         <div className="space-y-1.5">
           <Label htmlFor={`${idPrefix}-max`}>{t("events.types.maxPerOrder")}</Label>
-          <Input id={`${idPrefix}-max`} inputMode="numeric" value={draft.maxPerOrder} disabled={isPending} {...aria("maxPerOrder")} onChange={(e) => set("maxPerOrder", e.target.value)} className="h-11" />
+          <Input id={`${idPrefix}-max`} inputMode="numeric" value={draft.maxPerOrder} disabled={isPending} {...aria("maxPerOrder")} aria-describedby={`${errors.maxPerOrder ? `${idPrefix}-maxPerOrder-error ` : ""}${idPrefix}-max-help`} onChange={(e) => set("maxPerOrder", e.target.value)} className="h-11" />
           {err("maxPerOrder")}
         </div>
       </div>
+      <p id={`${idPrefix}-max-help`} className="text-xs text-muted-foreground">{maxHint}</p>
       <p className="text-xs text-muted-foreground">{priceLocked ? t("events.types.priceLocked") : t("events.types.freeHint")}</p>
       {!!error && (
         <Alert variant="destructive" role="alert">
@@ -144,6 +147,7 @@ function TypeRow({ event, type, canEdit }: { event: ManagedEvent; type: ManagedT
           </p>
           <p className="text-sm font-medium tabular-nums">{type.is_free ? t("events.free") : formatPrice(type.price, type.currency)}</p>
           <p className="text-xs text-muted-foreground">{t("events.types.counts", { sold: type.sold, held: type.held, remaining, quota: type.quota })}</p>
+          <p className="text-xs text-muted-foreground">{t("events.types.perOrder", { count: type.max_per_order })}</p>
         </div>
         {canEdit && (
           <div className="flex items-center gap-3">
@@ -176,6 +180,7 @@ function TypeRow({ event, type, canEdit }: { event: ManagedEvent; type: ManagedT
           isPending={update.isPending}
           error={update.error}
           idPrefix={`type-${type.id}`}
+          maxHint={t("events.types.maxKept")}
           submitLabel={t("events.types.save")}
           onSubmit={(draft) => update.mutate({ typeId: type.id, body: ticketTypePayload(draft, type.sold > 0 || type.held > 0) }, { onSuccess: () => setEditing(false) })}
           onCancel={() => setEditing(false)}
@@ -221,6 +226,7 @@ export function TicketTypesPanel({ event, canEdit }: { event: ManagedEvent; canE
           isPending={create.isPending}
           error={create.error}
           idPrefix="new-type"
+          maxHint={t("events.types.maxDefault")}
           submitLabel={t("events.types.create")}
           onSubmit={(draft) => create.mutate(ticketTypePayload(draft) as TicketTypeBody, { onSuccess: () => setAdding(false) })}
           onCancel={() => setAdding(false)}

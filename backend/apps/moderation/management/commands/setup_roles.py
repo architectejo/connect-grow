@@ -43,6 +43,7 @@ ADMINISTRATOR_EXTRA_PERMISSIONS = {
     'visibility.rankingsettings': ['view', 'change'],
     'visibility.visibilitysettings': ['view', 'change'],
     'marketplace.marketplacesettings': ['view', 'change'],
+    'events.eventssettings': ['view', 'change'],
     'moderation.auditlog': ['view'],  # journal en lecture seule : jamais modifiable
     'reviews.reviewsettings': ['view', 'change'],
     'moderation.moderationsettings': ['view', 'change'],

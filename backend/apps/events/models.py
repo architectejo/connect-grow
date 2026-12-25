@@ -25,33 +25,38 @@ def new_ticket_code():
 class EventsSettings(SingletonSettingsModel):
     """Réglages et interrupteur de la billetterie, modifiables dans le back-office (règle 11)."""
 
-    ticketing_enabled = models.BooleanField(default=True, help_text="Interrupteur : vente et inscription aux billets.")
+    ticketing_enabled = models.BooleanField(
+        "Billetterie ouverte", default=True, help_text="Interrupteur : vente et inscription aux billets.",
+    )
     reservation_minutes = models.PositiveSmallIntegerField(
-        default=15, validators=[MinValueValidator(1), MaxValueValidator(120)],
+        "Durée de réservation (minutes)", default=15, validators=[MinValueValidator(1), MaxValueValidator(120)],
         help_text="Durée de réservation d'une place non payée.",
     )
     max_tickets_per_order = models.PositiveSmallIntegerField(
-        default=10, validators=[MinValueValidator(1), MaxValueValidator(100)],
+        "Maximum de billets par commande", default=10, validators=[MinValueValidator(1), MaxValueValidator(100)],
     )
     default_max_per_order = models.PositiveSmallIntegerField(
-        default=5, validators=[MinValueValidator(1), MaxValueValidator(100)],
+        "Plafond par défaut d'un nouveau type de billets", default=5,
+        validators=[MinValueValidator(1), MaxValueValidator(100)],
         help_text="Plafond de billets par commande donné à un nouveau type de billets quand l'organisateur n'en choisit "
                   "pas. Ramené au maximum par commande s'il le dépasse ; les types existants ne changent pas.",
     )
     max_pending_orders = models.PositiveSmallIntegerField(
-        default=3, validators=[MinValueValidator(1), MaxValueValidator(20)],
+        "Maximum de commandes en attente", default=3, validators=[MinValueValidator(1), MaxValueValidator(20)],
         help_text="Commandes en attente de paiement par compte et par événement.",
     )
     max_ticket_types = models.PositiveSmallIntegerField(
-        default=10, validators=[MinValueValidator(1), MaxValueValidator(50)],
+        "Maximum de types de billets par événement", default=10, validators=[MinValueValidator(1), MaxValueValidator(50)],
     )
     check_in_opens_hours_before = models.PositiveSmallIntegerField(
-        default=12, validators=[MinValueValidator(1), MaxValueValidator(72)],
+        "Ouverture du contrôle avant le début (heures)", default=12,
+        validators=[MinValueValidator(1), MaxValueValidator(72)],
         help_text="Les scans à l'entrée sont refusés plus de N heures avant le début (le billet n'est pas consommé).",
     )
 
     verify_per_hour_per_account = models.PositiveIntegerField(
-        default=600, validators=[MinValueValidator(1), MaxValueValidator(100000)],
+        "Vérifications de billets par compte et par heure", default=600,
+        validators=[MinValueValidator(1), MaxValueValidator(100000)],
         help_text="Vérifications d'authenticité de billets (sans validation d'entrée) par compte et par heure.",
     )
 

@@ -1,0 +1,44 @@
+"""ECA-17c : réglages de la billetterie libellés en français et ouverts aux administrateurs."""
+from django.contrib.auth.models import Group, Permission
+from django.core.management import call_command
+from django.forms.models import model_to_dict
+from django.test import TestCase
+from django.urls import reverse
+
+from apps.identity.models import User
+from apps.moderation.models import AuditLog
+
+from .models import EventsSettings
+
+
+class SettingsBackOfficeTests(TestCase):
+    def setUp(self):
+        call_command('setup_roles', verbosity=0)
+
+    def test_only_administrators_can_change_the_ticketing_settings(self):
+        granted = {
+            group.name: set(group.permissions.filter(content_type__app_label='events').values_list('codename', flat=True))
+            for group in Group.objects.all()}
+        self.assertEqual(granted.pop('Administrateur'), {'view_eventssettings', 'change_eventssettings'})
+        self.assertTrue(granted)
+        self.assertFalse(any(granted.values()), granted)
+        self.assertTrue(Permission.objects.filter(codename='delete_eventssettings').exists())  # existe, non accordée
+
+    def test_an_administrator_changes_a_setting_and_it_is_audited(self):
+        staff = User.objects.create_user(email='adm@example.com', password='x', full_name='Admin', is_staff=True)
+        staff.groups.add(Group.objects.get(name='Administrateur'))
+        self.client.force_login(staff)
+        row = EventsSettings.get_solo()
+        url = reverse('admin:events_eventssettings_change', args=[row.pk])
+        self.assertContains(self.client.get(url), "Plafond par défaut d&#x27;un nouveau type de billets")
+        response = self.client.post(url, {**model_to_dict(row), 'max_tickets_per_order': 6})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(EventsSettings.get_solo().max_tickets_per_order, 6)
+        self.assertIn('max_tickets_per_order : 10 -> 6',
+                      AuditLog.objects.get(action='SETTINGS_CHANGED', actor=staff).details)
+
+    def test_every_setting_has_a_french_label(self):
+        inherited = {'id', 'created_at', 'updated_at'}
+        automatic = [field.name for field in EventsSettings._meta.fields
+                     if field.name not in inherited and field.verbose_name == field.name.replace('_', ' ')]
+        self.assertEqual(automatic, [])

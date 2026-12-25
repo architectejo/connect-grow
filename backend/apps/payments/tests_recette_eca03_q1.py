@@ -7,16 +7,14 @@ unique (orphelines au back-office, `repair_singleton_settings`), journal des err
 
 Ces tests complètent ceux du développeur (`platform_core/tests_quotas.py`, `payments/tests_quotas.py`,
 `common/tests_singleton.py`) sans les dupliquer : ils passent par le registre des contrôles, l'URL réelle du
-back-office et l'ensemble des 18 modèles de réglages. Les tests marqués `expectedFailure` reproduisent une anomalie du
-rapport de recette : ils deviendront des « succès inattendus » (donc des échecs) quand l'anomalie sera corrigée, et
-le décorateur devra alors être retiré.
+back-office et l'ensemble des 18 modèles de réglages. Les deux anomalies du rapport de recette (crochet `upgrade`
+remplaçable, `used` négatif accepté) sont corrigées par ECA-03-S : leurs tests passent sans `expectedFailure`.
 """
 import dataclasses
 import inspect
 import io
 import json
 import re
-import unittest
 import uuid
 from datetime import timedelta
 from unittest import mock
@@ -172,11 +170,10 @@ class RecetteECA03Q1PasserelleTests(SimpleTestCase):
         params = inspect.signature(quotas.EntitlementDenied.__init__).parameters
         self.assertEqual(list(params), ['self', 'capability', 'limit', 'used', 'upgrade_available'])
 
-    @unittest.expectedFailure
     def test_eca03_q1_anomalie_resolveur_unique_le_crochet_upgrade_est_remplacable(self):
-        """ANOMALIE (mineure) : `register_limit_resolver` refuse un autre résolveur mais remplace sans bruit le
-        crochet `upgrade` quand on réenregistre la même fonction ; `register_limit_resolver(_resolve_limit)` sans
-        `upgrade` retire même le crochet (upgrade_available toujours faux)."""
+        """ANOMALIE (mineure, corrigée par ECA-03-S, A2) : `register_limit_resolver` refusait un autre résolveur mais
+        remplaçait sans bruit le crochet `upgrade` quand on réenregistrait la même fonction ; sans `upgrade`, il
+        retirait même le crochet (upgrade_available toujours faux)."""
         def resolver(*a):
             return quotas.Limit(limit=1)
 
@@ -187,10 +184,9 @@ class RecetteECA03Q1PasserelleTests(SimpleTestCase):
         with self.assertRaises(RuntimeError):
             quotas.register_limit_resolver(resolver, upgrade=None)
 
-    @unittest.expectedFailure
     def test_eca03_q1_anomalie_used_negatif_accepte(self):
-        """ANOMALIE (mineure) : `used` négatif (erreur de l'appelant, comme un type faux) passe le contrôle et
-        ouvre le quota : limite 0, `used=-1`, `adding=1` -> aucune erreur."""
+        """ANOMALIE (mineure, corrigée par ECA-03-S, A1) : `used` négatif (erreur de l'appelant, comme un type faux)
+        passait le contrôle et ouvrait le quota : limite 0, `used=-1`, `adding=1` -> aucune erreur."""
         self.use(quotas.Limit(limit=0))
         with self.assertRaises((TypeError, ValueError)):
             quotas.ensure_room(*HOLDER, CAP_PUB, used=-1, adding=1)

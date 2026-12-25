@@ -8,8 +8,10 @@ elle lit `marketplace` pour les offres actives. Règle 7 : un droit ne devient A
 par `payments.services` (sens unique : le moteur ne connaît pas les plans).
 """
 import logging
+from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
+from typing import Optional
 
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
@@ -262,26 +264,31 @@ def get_effective_limits(holder_type, holder_id, now=None, *, codes=None, with_u
     que lorsqu'un module propriétaire expose l'occupation réelle (offres actives, membres d'équipe).
     `codes` restreint le calcul à ces capacités ; `with_usage=False` évite toute requête d'occupation ;
     `with_upgrade=True` calcule `upgrade_available` (catalogue vendable en cache 60 s), sinon il vaut `None`.
-    `enforced` n'est vrai que pour une capacité de type compte, interrupteur des quotas actif."""
+    `enforced` n'est vrai que pour une capacité de type compte, interrupteur des quotas actif, dont la limite est
+    correctement saisie. La limite vient de `_decide`, comme celle du résolveur de la passerelle : le récapitulatif ne
+    peut pas annoncer une limite que la passerelle n'applique pas (une ligne mal saisie décisive donne `limit` nul,
+    `unlimited` faux, `enforced` faux, comme une ligne absente : échec ouvert, ADR 0012 D1)."""
     enforced = quotas_enforced()
     upgrade_ranks = _upgrade_ranks(holder_type) if with_upgrade else None
     limits = {}
     for code, entries in _limit_sources(holder_type, holder_id, now, codes).items():
-        if not _applies(code, entries, holder_type):
+        decision = _decide(code, entries, holder_type)
+        if decision is None:
             continue
-        best = max(entries, key=_rank)
-        pvc, product, version, ent, is_free = best
+        pvc, product, version, ent, is_free = decision.entry
         used = _usage(code, holder_type, holder_id) if with_usage else None
-        limit = None if pvc.unlimited else pvc.limit_int
+        limit = decision.limit
         limits[code] = {
             'code': code, 'label': pvc.capability.label, 'limit_type': pvc.capability.limit_type, 'limit': limit,
-            'unlimited': pvc.unlimited, 'level': pvc.level_code or None, 'used': used,
+            'unlimited': decision.unlimited, 'level': pvc.level_code or None, 'used': used,
             'remaining': (max(limit - used, 0) if limit is not None and used is not None else None),
             'over_limit': bool(limit is not None and used is not None and used > limit),
             'ui_state': 'FREE' if is_free else 'INCLUDED',
             'provisional': pvc.is_provisional,
-            'upgrade_available': (upgrade_ranks.get(code, (0, 0)) > _rank(best)) if upgrade_ranks is not None else None,
-            'enforced': enforced and pvc.capability.limit_type == Capability.LIMIT_COUNT,
+            'upgrade_available': (
+                upgrade_ranks.get(code, (0, 0)) > _rank(decision.entry) if upgrade_ranks is not None else None),
+            'enforced': (enforced and pvc.capability.limit_type == Capability.LIMIT_COUNT
+                         and not decision.misconfigured),
             'resets_at': ent.expires_at if (ent and code == CAP_PROMO_CREDIT) else None,
             'source': {'product_code': product.code, 'product_name': version.name, 'version': version.version,
                        'expires_at': ent.expires_at if ent else None},
@@ -331,6 +338,42 @@ def _is_malformed(pvc) -> bool:
     return pvc.capability.limit_type == Capability.LIMIT_COUNT and not pvc.unlimited and pvc.limit_int is None
 
 
+@dataclass(frozen=True)
+class _Decision:
+    """Limite effective d'une capacité pour un titulaire : SOURCE UNIQUE du récapitulatif (`get_effective_limits`) et
+    du résolveur de la passerelle (`_resolve_limit`), qui ne peuvent donc plus diverger.
+
+    `entry` : ligne `(ligne, produit, version, droit | None, socle ?)` que décrit le récapitulatif (libellé, niveau,
+    `provisional`, `source`, `ui_state`). `misconfigured` : la limite décisive est mal saisie ; elle est traitée comme
+    une ligne absente (échec ouvert, ADR 0012 D1) : `limit` nul, `unlimited` faux, jamais appliquée."""
+    entry: tuple
+    limit: Optional[int]
+    unlimited: bool
+    misconfigured: bool = False
+
+
+def _decide(code, entries, holder_type) -> Optional[_Decision]:
+    """Limite effective d'après les lignes du socle gratuit et des droits effectifs (`_limit_sources`), ou `None` si la
+    capacité ne s'applique pas à ce titulaire (inactive, ou réservée aux organisations).
+
+    - Une ligne mal saisie d'un droit PAYÉ rend la limite indéterminée (`misconfigured`) : elle ne ramène jamais son
+      titulaire au socle gratuit ni à un autre plan moins généreux.
+    - Une ligne mal saisie du socle gratuit est ignorée, comme si elle n'existait pas : une ligne valide d'un droit
+      payé s'applique ; sans autre ligne valide, la limite est indéterminée (`misconfigured`).
+    - Sinon, la meilleure ligne (`_rank` : illimité, puis le plus grand nombre ou le plus haut niveau ; à rang égal, le
+      socle). Le contrôle `payments.W001` signale toute ligne mal saisie."""
+    if not _applies(code, entries, holder_type):
+        return None
+    malformed = [entry for entry in entries if _is_malformed(entry[0])]
+    paid_malformed = [entry for entry in malformed if entry[3] is not None]
+    valid = [entry for entry in entries if not _is_malformed(entry[0])]
+    if paid_malformed or not valid:
+        return _Decision((paid_malformed or malformed)[0], limit=None, unlimited=False, misconfigured=True)
+    best = max(valid, key=_rank)
+    pvc = best[0]
+    return _Decision(best, limit=None if pvc.unlimited else pvc.limit_int, unlimited=pvc.unlimited)
+
+
 _REPORTED_CONFIGURATION_ERRORS = set()  # (cas, capacité) déjà journalisés par ce processus
 
 
@@ -348,7 +391,9 @@ def _resolve_limit(holder_type, holder_id, capability):
     """Résolveur enregistré auprès de `platform_core.quotas` : limite effective d'une capacité de type compte, ou
     `None` (laisser passer) si les quotas sont désactivés ou si aucune ligne n'existe. `None` aussi pour les crédits
     de promotion : mode FLOW, appliqués par `payments` lui-même (ECA-03 Q4), jamais par la passerelle.
-    Trois requêtes au plus (interrupteur, droits, lignes) ; ni catalogue vendable ni occupation."""
+    La limite vient de `_decide`, comme celle du récapitulatif ; une limite mal saisie donne `Limit(limit=None)` (la
+    passerelle laisse passer, contrat point 5). Trois requêtes au plus (interrupteur, droits, lignes) ; ni catalogue
+    vendable ni occupation."""
     if capability == CAP_PROMO_CREDIT or (capability in ORGANIZATION_ONLY and holder_type != CONTEXT_ORGANIZATION):
         return None
     if not quotas_enforced():
@@ -360,9 +405,9 @@ def _resolve_limit(holder_type, holder_id, capability):
             "Quota %s non appliqué : aucune ligne de limite (socle gratuit absent ou incomplet, voir payments.W001).",
             capability)
         return None
-    if not _applies(capability, entries, holder_type) or entries[0][0].capability.limit_type != Capability.LIMIT_COUNT:
+    decision = _decide(capability, entries, holder_type)
+    if decision is None or entries[0][0].capability.limit_type != Capability.LIMIT_COUNT:
         return None
-    best = max(entries, key=_rank)
     malformed = [entry for entry in entries if _is_malformed(entry[0])]
     if malformed:
         _pvc, product, version, _ent, _is_free = malformed[0]
@@ -370,13 +415,8 @@ def _resolve_limit(holder_type, holder_id, capability):
             'malformed', capability,
             "Quota %s mal configuré : version %s de %s sans limite ni « illimité » (voir payments.W001).",
             capability, version.version, product.code)
-    # Échec ouvert (contrat, point 5) : une ligne mal saisie d'un droit payé ne ramène jamais son titulaire au socle
-    # gratuit, et un socle mal saisi ne bloque personne.
-    if _is_malformed(best[0]) or any(entry[3] is not None for entry in malformed):
-        return quotas.Limit(limit=None, provisional=best[0].is_provisional)
-    pvc = best[0]
     return quotas.Limit(
-        limit=None if pvc.unlimited else pvc.limit_int, unlimited=pvc.unlimited, provisional=pvc.is_provisional)
+        limit=decision.limit, unlimited=decision.unlimited, provisional=decision.entry[0].is_provisional)
 
 
 def _upgrade_on_denial(holder_type, holder_id, capability, limit) -> bool:

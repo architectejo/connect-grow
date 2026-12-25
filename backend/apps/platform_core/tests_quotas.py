@@ -65,9 +65,8 @@ class GatewayTests(SimpleTestCase):
         calls = []
         quotas._resolver = lambda *a: calls.append(a)
         quotas.ensure_room(*HOLDER, CAP, used=99, adding=0)
-        quotas.ensure_room(*HOLDER, CAP, used=99, adding=-1)
         self.assertTrue(quotas.has_room(*HOLDER, CAP, used=99, adding=0))
-        self.assertEqual(calls, [])
+        self.assertEqual(calls, [])  # un `adding` négatif est refusé (A1) : `tests_quota_guards`
 
     def test_upgrade_hook_is_called_only_on_denial_with_the_blocking_limit(self):
         calls = []

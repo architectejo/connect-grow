@@ -11,7 +11,8 @@ CONTRAT D'USAGE (pour les modules propriétaires des objets comptés)
 2. La passerelle NE COMPTE PAS : l'appelant fournit `used` (entier), calculé à la source (sa propre table) DANS la
    transaction qui écrit, SOUS un verrou de son domaine (`lock_row` en première instruction). Sans ce verrou,
    deux requêtes simultanées pourraient dépasser la limite.
-3. `adding` = nombre d'unités que l'opération ajoute (0 ou moins : rien à vérifier, retour immédiat).
+3. `adding` = nombre d'unités que l'opération ajoute (0 : rien à vérifier, retour immédiat). `used` ou `adding`
+   négatif est une erreur de l'appelant (`ValueError`), comme un type faux (`TypeError`), même sans résolveur.
 4. N'appeler que pour un ACCROISSEMENT. Pause, vente, suppression, départ, expiration ne sont jamais bloqués.
 5. Échec ouvert : sans résolveur, sans ligne de limite pour la capacité, avec une limite illimitée ou sans valeur
    (`Limit(limit=None)`, y compris une ligne mal saisie d'un plan payé), ou si les quotas sont désactivés au
@@ -77,15 +78,23 @@ _upgrade_resolver: Optional[UpgradeResolver] = None
 
 def register_limit_resolver(fn: LimitResolver, *, upgrade: Optional[UpgradeResolver] = None) -> None:
     """Enregistre LE résolveur des limites et, facultativement, le crochet `upgrade` (un plan vendable offre-t-il
-    davantage ?), appelé seulement au refus. Un seul résolveur : remplacer un résolveur déjà enregistré par un autre
-    lève `RuntimeError` (deux modules qui se disputent les quotas sont une erreur de câblage) ; réenregistrer la même
-    fonction est permis (`AppConfig.ready()` rejoué). Aucun retrait possible ici : les tests passent par
+    davantage ?), appelé seulement au refus. Enregistrement unique : une fois posé, le couple (résolveur, crochet) ne
+    peut être ni remplacé ni effacé. Un autre résolveur, ou le même avec un autre crochet (ou sans crochet), lève
+    `RuntimeError` (deux modules qui se disputent les quotas sont une erreur de câblage) ; réenregistrer exactement le
+    même couple est permis (`AppConfig.ready()` rejoué). Aucun retrait possible ici : les tests passent par
     `platform_core.testing.quota_resolver`, qui restaure l'état à la sortie."""
     global _resolver, _upgrade_resolver
     if not callable(fn):
         raise TypeError("Le résolveur de quotas doit être une fonction.")
-    if _resolver is not None and _resolver is not fn:
-        raise RuntimeError("Un résolveur de quotas est déjà enregistré : il ne peut pas être remplacé.")
+    if upgrade is not None and not callable(upgrade):
+        raise TypeError("Le crochet `upgrade` des quotas doit être une fonction.")
+    if _resolver is not None:
+        if _resolver is fn and _upgrade_resolver is upgrade:
+            return
+        if _resolver is not fn:
+            raise RuntimeError("Un résolveur de quotas est déjà enregistré : il ne peut pas être remplacé.")
+        raise RuntimeError("Le crochet `upgrade` du résolveur de quotas est déjà fixé : il ne peut être ni remplacé "
+                           "ni effacé.")
     _resolver, _upgrade_resolver = fn, upgrade
 
 
@@ -96,15 +105,19 @@ def get_limit(holder_type, holder_id, capability) -> Optional[Limit]:
 
 
 def _require_int(name, value):
+    """Entier positif ou nul : un type faux lève `TypeError`, une valeur négative `ValueError` (erreur de l'appelant,
+    qui ouvrirait sinon le quota sans bruit)."""
     if isinstance(value, bool) or not isinstance(value, int):
         raise TypeError(f"`{name}` doit être un entier (reçu : {type(value).__name__}).")
+    if value < 0:
+        raise ValueError(f"`{name}` ne peut pas être négatif (reçu : {value}).")
 
 
 def _blocking_limit(holder_type, holder_id, capability, used, adding) -> Optional[Limit]:
     """Limite qui refuse l'opération, ou `None` si elle passe (contrat points 3 et 5)."""
     _require_int('used', used)
     _require_int('adding', adding)
-    if adding <= 0:
+    if adding == 0:
         return None
     resolved = get_limit(holder_type, holder_id, capability)
     if resolved is None or resolved.unlimited or resolved.limit is None:

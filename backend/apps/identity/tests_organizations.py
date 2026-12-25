@@ -18,6 +18,7 @@ from apps.common.contexts import (
 )
 from apps.moderation.models import AuditLog, Sanction
 from apps.platform_core.models import OutboxEvent
+from apps.platform_core.testing import quota_resolver
 
 from . import capabilities, services
 from .models import (
@@ -153,6 +154,12 @@ class ContextConstantsTests(SimpleTestCase):
 
 class TeamTestBase(TestCase):
     def setUp(self):
+        # L'équipe construite ici (4 membres actifs par `add_member`) dépasse le socle gratuit semé (3 membres,
+        # `payments` 0003) : ces tests tournent sans résolveur de quotas (échec ouvert). Le quota d'équipe (ECA-03 Q3)
+        # est vérifié par `tests_team_quota`.
+        swap = quota_resolver(None)
+        swap.__enter__()
+        self.addCleanup(swap.__exit__, None, None, None)
         self.owner = make_user('owner')
         self.admin = make_user('admin')
         self.editor = make_user('editor')

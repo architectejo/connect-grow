@@ -22,7 +22,7 @@ from apps.identity.testing import LEGAL_ACCEPTANCE_PAYLOAD
 from apps.marketplace.models import Offer
 from apps.moderation.models import AuditLog, Sanction
 from apps.notifications.models import Notification
-from apps.platform_core.testing import dispatch_outbox_now
+from apps.platform_core.testing import dispatch_outbox_now, quota_resolver
 from apps.reviews.models import Review
 from apps.reviews.tests import GOOD
 
@@ -322,7 +322,10 @@ class RoleMatrixTests(RecetteBase):
         owner, admin, editor = self.team[OWNER], self.team[ADMIN], self.team[EDITOR]
         newcomer = User.objects.create_user(email='nv@example.com', password='x', full_name='Nom Nouveau', phone_verified=True)
         S = identity_services
-        S.add_member(owner, self.org.pk, newcomer.pk, ANALYST)
+        # Équipe de 4 au-delà du socle gratuit semé (3) : ce scénario d'audit ne porte pas sur le quota d'équipe
+        # (ECA-03 Q3, `identity.tests_team_quota`).
+        with quota_resolver(None):
+            S.add_member(owner, self.org.pk, newcomer.pk, ANALYST)
         S.change_member_role(admin, self.org.pk, newcomer.pk, EDITOR)
         S.revoke_member(admin, self.org.pk, newcomer.pk)
         S.leave_organization(editor, self.org.pk)

@@ -19,6 +19,7 @@ from rest_framework.test import APIClient
 
 from apps.common.contexts import CONTEXT_ORGANIZATION, CONTEXT_USER, DENY_PERMISSION, ContextDenied
 from apps.moderation.models import AuditLog
+from apps.platform_core.testing import quota_resolver
 
 from . import capabilities, organizations, services
 from .capabilities import (
@@ -320,7 +321,9 @@ class ScopeServiceTests(TestCase):
 
     def test_member_is_invitable_since_invitations_v2(self):
         """Invitations v2 (L1-01-B7, ADR 0010 D4) : `MEMBER` est invitable (inversion du test de B6)."""
-        invitation, _ = services.create_invitation(self.owner, self.org.pk, MEMBER)
+        # Équipe de 3 = socle gratuit semé : le quota d'équipe (ECA-03 Q3, `tests_team_quota`) n'est pas l'objet ici.
+        with quota_resolver(None):
+            invitation, _ = services.create_invitation(self.owner, self.org.pk, MEMBER)
         self.assertEqual((invitation.role, invitation.status), (MEMBER, 'PENDING'))
 
 

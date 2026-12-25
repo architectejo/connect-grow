@@ -433,6 +433,7 @@ SCHEDULED_COMMANDS = {
     'open_tender_submissions',
     'purge_offer_trash', 'expire_offers', 'lift_expired_sanctions',
     'purge_otp_codes', 'refresh_daily_contacts', 'refresh_visibility_scores', 'purge_offer_views', 'dispatch_outbox', 'purge_outbox',
+    'purge_kyb_files',  # pièces d'organisation : sans effet tant qu'aucune durée n'est réglée
     'sync_seller_visibility', 'expire_invitations', 'sync_organization_governance',
     'sync_organization_restrictions', 'process_organization_lifecycle',
     'expire_payments', 'poll_refunds', 'reconcile_payments', 'expire_entitlements', 'expire_promotions',

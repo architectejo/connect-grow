@@ -1,8 +1,11 @@
 """Purge des FICHIERS des pièces d'organisation après la durée de conservation (règle 11, règle 12).
 
-La durée vient de `IdentitySettings.kyb_file_retention_days` (0 = illimité, valeur par défaut tant que le client
-n'a pas répondu, LEG-PRV). Seul le fichier est supprimé : la ligne et la décision restent, donc les claims
-de vérification sont inchangés. Chaque purge est journalisée. À lancer par cron (quotidien)."""
+La durée vient de `IdentitySettings.kyb_file_retention_days`. Valeur par défaut : 0, aucune durée réglée, la commande
+ne purge rien. Ce n'est pas une règle de conservation : la réponse Q4 du client refuse une conservation illimitée et
+demande des durées configurables, validées juridiquement. Elles restent à fixer avant la production (L1-24).
+
+Seul le fichier est supprimé : la ligne et la décision restent, donc les claims de vérification sont inchangés. Chaque
+purge est journalisée. Lancée par cron chaque nuit."""
 from datetime import timedelta
 
 from django.core.management.base import BaseCommand
@@ -24,7 +27,7 @@ class Command(BaseCommand):
         days = IdentitySettings.get_solo().kyb_file_retention_days
         if days <= 0:
             if options['verbosity'] > 0:
-                self.stdout.write("Conservation illimitée (0 jour) : rien à purger.")
+                self.stdout.write("Aucune durée de conservation réglée (0 jour) : rien n'est purgé, durée à fixer.")
             return
         limit = timezone.now() - timedelta(days=days)
         queryset = KycDocument.objects.filter(

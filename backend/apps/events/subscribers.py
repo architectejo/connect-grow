@@ -10,7 +10,6 @@ from apps.notifications import services as notifications_services
 from apps.platform_core.registry import subscribe
 
 from . import services
-from .models import Event
 
 HOLDER_BATCH = 500  # comptes vérifiés par requête (le nombre de paramètres SQL est limité)
 
@@ -38,7 +37,7 @@ def _notify_holders(domain_event, title, holders_of, templates):
 
     Un détenteur au compte supprimé est ignoré : `Notification.user` est une clé étrangère et la livraison est une
     seule transaction, un seul compte absent priverait tous les autres de l'avis."""
-    event = Event.objects.filter(pk=parse_uuid(domain_event.payload.get('event_id'))).first()
+    event = services.live_events().filter(pk=parse_uuid(domain_event.payload.get('event_id'))).first()
     if event is None:
         return
     date = f'{timezone.localtime(event.starts_at):%d/%m/%Y à %H:%M}'

@@ -6,9 +6,11 @@ Règles tenues ici :
 - quota vérifié sous le verrou de la ligne de l'événement (`lock_row`, première instruction) : pas de survente ;
 - annulation : billets invalidés et DEMANDES de remboursement (événement `events.ticket_refund_required`) ; aucun
   argent n'est remboursé sans approbation du personnel financier ;
+- corbeille : `live_events()` est le point de départ de toute lecture ; un événement commandé ne se supprime pas ;
 - aucune commission (règle 6) : le montant payé est `prix x quantité`, reversé au bénéficiaire par le fournisseur ;
 - autres domaines : uniquement leurs `services.py`.
 """
+import logging
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -25,7 +27,7 @@ from apps.common.contexts import (
 )
 from apps.common.exception_handler import CodedAPIException
 from apps.common.image_uploads import delete_image_after_commit
-from apps.common.locking import lock_row
+from apps.common.locking import LockTargetMissing, lock_row
 from apps.common.utils import day_bounds, parse_uuid
 from apps.identity import services as identity_services
 from apps.moderation.services import audit_window as moderation_audit_window
@@ -38,18 +40,22 @@ from apps.platform_core.services import publish_event
 from . import tokens
 from .models import Event, EventCategory, EventsSettings, Ticket, TicketOrder, TicketType
 
+logger = logging.getLogger(__name__)
+
 PURPOSE_TICKET = 'ticket'
 ORGANIZER_TYPES = (CONTEXT_ORGANIZATION, CONTEXT_PROVIDER)
-# Capacités propres aux événements, déclarées dans `identity.capabilities`. Aucune mesure ciblée ne retire `CAP_CANCEL` ni
-# `CAP_CHECK_IN` : annuler un événement (réduire l'exposition) et contrôler les entrées de billets déjà vendus restent
-# possibles si la publication est bloquée.
+# Capacités propres aux événements, déclarées dans `identity.capabilities`. Aucune mesure ciblée ne retire `CAP_CANCEL`,
+# `CAP_DELETE` ni `CAP_CHECK_IN` : annuler ou retirer un événement (réduire l'exposition) et contrôler les entrées de
+# billets déjà vendus restent possibles si la publication est bloquée.
 CAP_CREATE = 'event.publish'  # créer un brouillon et le publier
 CAP_EDIT = 'event.edit'
 CAP_CANCEL = 'event.cancel'
+CAP_DELETE = 'event.delete'  # corbeille : y mettre, restaurer, supprimer définitivement
 CAP_CHECK_IN = 'event.check_in'  # contrôler les entrées et vérifier un billet
 CAP_VIEW = 'event.view_internal'
 REVENUE_ROLES = ('OWNER', 'ADMIN')
 CALENDAR_LIMIT = 200
+PURGE_BATCH = 200
 ORDER_SWITCHES = ('events', 'ticketing')  # interrupteurs dont la garde de `platform_core` refuse une commande
 HOLDING_STATUSES = (Ticket.VALID, Ticket.USED)
 _SHORT_CODE = re.compile(r'^TKT-[ABCDEFGHJKMNPQRSTVWXYZ23456789]{8}$')  # alphabet de `new_ticket_code`
@@ -74,9 +80,14 @@ def _field_error(field, message):
 
 # --- Lecture publique -----------------------------------------------------------------------------------------
 
+def live_events():
+    """Événements hors corbeille : SEUL point de départ des lectures (public, gestion, vente)."""
+    return Event.objects.filter(deleted_at__isnull=True)
+
+
 def public_queryset():
     """Événements publiés ou reportés d'organisateurs publics."""
-    queryset = Event.objects.filter(status__in=Event.ON_SALE_STATUSES)
+    queryset = live_events().filter(status__in=Event.ON_SALE_STATUSES)
     # Organisations : sous-requête côté base (aucune liste d'identifiants relue à chaque appel, PERF-1).
     visible = Q(organizer_context_type=CONTEXT_ORGANIZATION,
                 organizer_context_id__in=identity_services.public_organization_ids_queryset())
@@ -94,7 +105,7 @@ def public_queryset():
 
 def get_public_event(event_id) -> Event:
     """Fiche publique : publié, reporté, ou annulé après publication. Même 404 neutre pour tout refus."""
-    event = Event.objects.filter(pk=event_id, published_at__isnull=False).first()
+    event = live_events().filter(pk=event_id, published_at__isnull=False).first()
     if event is None or event.status == Event.DRAFT or not identity_services.is_seller_context_public(
             event.organizer_context_type, event.organizer_context_id):
         raise NotFound("Événement introuvable.")
@@ -208,7 +219,7 @@ def ensure_organizer_context(ctx):
 
 
 def find_event(context_type, context_id, title):
-    return Event.objects.filter(
+    return live_events().filter(
         organizer_context_type=context_type, organizer_context_id=context_id, title=title).first()
 
 
@@ -216,9 +227,20 @@ def find_ticket_type_by_name(event_id, name):
     return TicketType.objects.filter(event_id=event_id, name=name).first()
 
 
-def get_managed_event(user, event_id, capability):
-    """`(événement, contexte)` d'après le contexte DÉTENTEUR de l'événement (jamais l'en-tête). 404 pour un tiers."""
-    event = Event.objects.filter(pk=event_id).first()
+def managed_events(ctx, trashed=False):
+    """Événements du contexte : liste de gestion ou, à part, corbeille (dernier arrivé d'abord)."""
+    if trashed:
+        events = Event.objects.filter(deleted_at__isnull=False).order_by('-deleted_at', 'id')
+    else:
+        events = live_events().order_by('-starts_at', 'id')
+    return events.filter(organizer_context_type=ctx.type, organizer_context_id=ctx.id)
+
+
+def get_managed_event(user, event_id, capability, trashed=False):
+    """`(événement, contexte)` d'après le contexte DÉTENTEUR de l'événement (jamais l'en-tête). 404 pour un tiers et
+    pour un événement en corbeille. `trashed=None` (vivants et corbeille) est réservé aux services de la corbeille."""
+    events = Event.objects.all() if trashed is None else live_events()
+    event = events.filter(pk=event_id).first()
     if event is None:
         raise NotFound("Événement introuvable.")
     try:
@@ -231,12 +253,18 @@ def get_managed_event(user, event_id, capability):
     return event, ctx
 
 
-def _locked_managed_event(user, event_id, capability):
+def _lock_event(event_id):
+    """Première instruction de la transaction. Un événement supprimé entre-temps est introuvable, pas une erreur 500."""
+    try:
+        lock_row(Event, event_id)
+    except LockTargetMissing:
+        raise NotFound("Événement introuvable.") from None
+
+
+def _locked_managed_event(user, event_id, capability, trashed=False):
     """Dans une transaction : verrou de l'événement puis autorisation refaite (écriture sensible)."""
-    if not Event.objects.filter(pk=event_id).exists():
-        raise NotFound("Événement introuvable.")
-    lock_row(Event, event_id)
-    return get_managed_event(user, event_id, capability)
+    _lock_event(event_id)
+    return get_managed_event(user, event_id, capability, trashed)
 
 
 def _audit(actor, action, target, event, details=''):
@@ -410,6 +438,107 @@ def _require_refund(order, reason, *, payment_id=None, requested_by_id=None):
     })
 
 
+# --- Corbeille (ECA-06-S7) -----------------------------------------------------------------------------------------
+
+def _refuse_if_ordered(event):
+    """Toute commande compte, même annulée, expirée ou gratuite : elle garde la trace d'une vente, et un paiement peut
+    encore être confirmé. Un billet appartient toujours à une commande."""
+    if event.orders.exists():
+        raise _error("Des billets de cet événement ont été commandés : il ne peut pas être supprimé, seulement annulé.",
+                     'event_has_orders')
+
+
+def _locked_trashed_event(user, event_id) -> Event:
+    event, _ = _locked_managed_event(user, event_id, CAP_DELETE, trashed=None)
+    if event.deleted_at is None:
+        raise _error("Cet événement n'est pas dans la corbeille.", 'event_not_in_trash')
+    return event
+
+
+def move_to_trash(user, event_id) -> Event:
+    """L'événement disparaît partout sauf de la corbeille ; son statut ne change pas."""
+    with transaction.atomic():
+        event, _ = _locked_managed_event(user, event_id, CAP_DELETE, trashed=None)
+        if event.deleted_at is not None:
+            return event  # rejeu : sans effet
+        _refuse_if_ordered(event)
+        event.deleted_at = timezone.now()
+        event.save(update_fields=['deleted_at', 'updated_at'])
+        _audit(user, 'EVENT_TRASHED', event, event, f'status={event.status}')
+    return event
+
+
+def restore_from_trash(user, event_id) -> Event:
+    """Rend l'état d'avant. Un événement en vente redevient public : c'est une publication, elle en exige le droit."""
+    with transaction.atomic():
+        event = _locked_trashed_event(user, event_id)
+        if event.status in Event.ON_SALE_STATUSES:
+            identity_services.authorize_on(
+                user, event.organizer_context_type, event.organizer_context_id, CAP_CREATE)
+            if event.ends_at <= timezone.now():
+                raise _error("Cet événement est terminé : il ne peut plus être remis en ligne.", 'event_ended')
+        event.deleted_at = None
+        event.save(update_fields=['deleted_at', 'updated_at'])
+        _audit(user, 'EVENT_RESTORED', event, event, f'status={event.status}')
+    return event
+
+
+def delete_permanently(user, event_id, confirmed) -> None:
+    with transaction.atomic():
+        event = _locked_trashed_event(user, event_id)
+        if confirmed is not True:
+            raise _error("Confirmez la suppression définitive.", 'confirmation_required', 400)
+        _erase(event, user, 'EVENT_DELETED')
+
+
+def _erase(event, actor, action):
+    """Sous le verrou. L'audit reste ; les commandes et les billets, protégés aussi par la base (`PROTECT`), n'existent
+    pas ici. L'affiche est effacée une fois la transaction validée."""
+    _refuse_if_ordered(event)
+    types = event.ticket_types.count()
+    _audit(actor, action, event, event, f'status={event.status}; ticket_types={types}')
+    delete_image_after_commit(event.image, f"l'événement {event.pk}")
+    event.ticket_types.all().delete()
+    event.delete()
+
+
+def trash_due(now=None):
+    """Événements dont le délai de corbeille, tel que réglé aujourd'hui, est écoulé."""
+    limit = (now or timezone.now()) - timedelta(days=get_settings().trash_retention_days)
+    return Event.objects.filter(deleted_at__lte=limit)
+
+
+def _purge_one(event_id, due) -> bool:
+    with transaction.atomic():
+        try:
+            lock_row(Event, event_id)
+        except LockTargetMissing:
+            return False  # supprimé par l'organisateur entre-temps
+        event = due.filter(pk=event_id).first()
+        if event is None:
+            return False  # restauré entre-temps
+        _erase(event, None, 'EVENT_PURGED')
+    return True
+
+
+def purge_trash(now=None) -> tuple:
+    """`(supprimés, échecs)`. Une transaction par événement : un échec est journalisé, n'arrête pas les suivants et sera
+    repris au passage d'après. Lots parcourus par clé croissante : un échec ne fait pas boucler."""
+    due, purged, failed, last = trash_due(now), 0, 0, None
+    while True:
+        batch = due if last is None else due.filter(pk__gt=last)
+        ids = list(batch.order_by('pk').values_list('pk', flat=True)[:PURGE_BATCH])
+        if not ids:
+            return purged, failed
+        for event_id in ids:
+            try:
+                purged += _purge_one(event_id, due)
+            except Exception:  # un événement en défaut ne doit pas bloquer la purge des autres
+                failed += 1
+                logger.exception("Purge de l'événement %s impossible", event_id)
+        last = ids[-1]
+
+
 # --- Types de billets ------------------------------------------------------------------------------------------
 
 def _check_ticket_type(values):
@@ -498,7 +627,8 @@ class OrderResult:
 
 
 def find_ticket_type(event_id, ticket_type_id) -> TicketType:
-    ticket_type = TicketType.objects.filter(pk=ticket_type_id, event_id=event_id).first()
+    ticket_type = TicketType.objects.filter(
+        pk=ticket_type_id, event_id=event_id, event__in=live_events()).first()
     if ticket_type is None:
         raise NotFound("Type de billet introuvable.")
     return ticket_type
@@ -541,7 +671,7 @@ def create_order(*, user, event_id, ticket_type_id, quantity, idempotency_key, m
         payment_services.precheck_payment(purpose_type=PURPOSE_TICKET, currency=ticket_type.currency, method=method)
 
     with transaction.atomic():
-        lock_row(Event, event.pk)
+        _lock_event(event.pk)
         existing = TicketOrder.objects.filter(buyer_id=user.pk, idempotency_key=idempotency_key).first()
         if existing is None:
             order = _reserve(user, event.pk, ticket_type.pk, quantity, idempotency_key, config)
@@ -561,7 +691,9 @@ def order_limit(ticket_type, config) -> int:
 def _reserve(user, event_id, ticket_type_id, quantity, idempotency_key, config) -> TicketOrder:
     """Sous le verrou de l'événement : état, période de vente, plafonds et quota, relus puis écrits."""
     now = timezone.now()
-    event = Event.objects.get(pk=event_id)
+    event = live_events().filter(pk=event_id).first()
+    if event is None:
+        raise NotFound("Événement introuvable.")  # mis à la corbeille avant le verrou
     ticket_type = TicketType.objects.get(pk=ticket_type_id)
     if event.status not in Event.ON_SALE_STATUSES or event.ends_at <= now:
         raise _error("Les billets de cet événement ne sont pas en vente.", 'event_not_on_sale')

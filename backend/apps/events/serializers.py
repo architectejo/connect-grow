@@ -1,4 +1,5 @@
 """Entrées (validation DRF) et représentations JSON (dictionnaires explicites : rien d'autre ne sort)."""
+from datetime import timedelta
 from decimal import Decimal
 
 from django.utils import timezone
@@ -66,6 +67,11 @@ def _absolute(request, path):
     return request.build_absolute_uri(path) if path else None
 
 
+def _is_open(event):
+    """L'événement peut encore vendre : en ligne et non terminé."""
+    return event.deleted_at is None and event.status in event.ON_SALE_STATUSES and event.ends_at > timezone.now()
+
+
 class EventPresenter:
     """Prépare en lot les référentiels, organisateurs et compteurs d'une page d'événements (pas de N+1 externe)."""
 
@@ -126,8 +132,7 @@ class EventPresenter:
             # Public : la quantité que l'achat acceptera ; organisateur : le plafond qu'il a réglé.
             'max_per_order': ticket_type.max_per_order if managed else services.order_limit(ticket_type, config),
             'sales_start': iso(ticket_type.sales_start), 'sales_end': iso(ticket_type.sales_end),
-            'on_sale': (event.status in event.ON_SALE_STATUSES and event.ends_at > timezone.now()
-                        and services.is_on_sale(ticket_type)),
+            'on_sale': _is_open(event) and services.is_on_sale(ticket_type),
         }
         if managed:
             sold, held = self.committed[ticket_type.pk]
@@ -141,13 +146,14 @@ class EventPresenter:
             **self.card(event), 'description': event.description, 'address': event.address,
             'previous_starts_at': iso(event.previous_starts_at),
             'cancellation_message': event.cancellation_message,
-            'ticketing_available': (config.ticketing_enabled
-                                    and event.status in event.ON_SALE_STATUSES and event.ends_at > timezone.now()
+            'ticketing_available': (config.ticketing_enabled and _is_open(event)
                                     and not self._ticketing_switched_off),
             'ticket_types': [self.ticket_type(event, t, config, managed) for t in types],
         }
         if managed:
-            data.update(published_at=iso(event.published_at), cancelled_at=iso(event.cancelled_at))
+            purge_at = event.deleted_at and event.deleted_at + timedelta(days=config.trash_retention_days)
+            data.update(published_at=iso(event.published_at), cancelled_at=iso(event.cancelled_at),
+                        deleted_at=iso(event.deleted_at), purge_at=iso(purge_at))
         return data
 
 

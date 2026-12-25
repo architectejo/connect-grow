@@ -16,7 +16,6 @@ from apps.payments import services as payment_services
 from apps.payments.api_helpers import PurchaseThrottle, idempotency_key, no_store, ok, payment_input, replayed
 
 from . import ics, services
-from .models import Event
 from .serializers import (
     CancelInput, EventInput, EventPresenter, OrderInput, PostponeInput, TicketTypeInput, category_dict, order_dict,
     ticket_dict,
@@ -218,7 +217,7 @@ class TicketDetailView(_PersonalView):
 # --- Organisateur ------------------------------------------------------------------------------------------------
 
 def _managed(request, event, status=200):
-    event = Event.objects.get(pk=event.pk)
+    event.refresh_from_db()  # valeurs enregistrées, telles que la base les rend
     return ok(EventPresenter(request, [event]).detail(event, managed=True), status=status)
 
 
@@ -227,25 +226,37 @@ class _ObjectView(APIView):
     permission_classes = [permissions.IsAuthenticated]
 
 
+def _managed_page(view, trashed=False):
+    ctx = services.ensure_organizer_context(view.acting_context)
+    identity_services.authorize(ctx, services.CAP_VIEW)
+    queryset = services.managed_events(ctx, trashed)
+    if view.request.query_params.get('status'):
+        queryset = queryset.filter(status=view.request.query_params['status'])
+
+    def render(events):
+        presenter = EventPresenter(view.request, events)
+        return [presenter.detail(event, managed=True) for event in events]
+    return no_store(_page(view, queryset, render))
+
+
 class ManageListCreateView(identity_services.ActingContextMixin, APIView):
     """`X-Context` : organisation ou prestataire pour le compte duquel on liste et on crée."""
 
     def get(self, request):
-        ctx = services.ensure_organizer_context(self.acting_context)
-        identity_services.authorize(ctx, services.CAP_VIEW)
-        queryset = Event.objects.filter(organizer_context_type=ctx.type, organizer_context_id=ctx.id)
-        if request.query_params.get('status'):
-            queryset = queryset.filter(status=request.query_params['status'])
-
-        def render(events):
-            presenter = EventPresenter(request, events)
-            return [presenter.detail(event, managed=True) for event in events]
-        return no_store(_page(self, queryset.order_by('-starts_at', 'id'), render))
+        return _managed_page(self)
 
     def post(self, request):
         ctx = services.ensure_organizer_context(self.acting_context)
         event = services.create_event(request.user, ctx, _validated(EventInput, request.data))
         return _managed(request, event, status=201)
+
+
+class TrashListView(identity_services.ActingContextMixin, APIView):
+    """`X-Context` : corbeille de l'organisation ou du prestataire."""
+    http_method_names = ['get', 'head', 'options']
+
+    def get(self, request):
+        return _managed_page(self, trashed=True)
 
 
 class ManageDetailView(_ObjectView):
@@ -283,6 +294,29 @@ class CancelView(_ObjectView):
         services.get_managed_event(request.user, pk, services.CAP_CANCEL)
         values = _validated(CancelInput, request.data)
         return _managed(request, services.cancel(request.user, pk, values.get('message', '')))
+
+
+class TrashView(_ObjectView):
+    http_method_names = ['post', 'options']
+
+    def post(self, request, pk):
+        return _managed(request, services.move_to_trash(request.user, pk))
+
+
+class RestoreView(_ObjectView):
+    http_method_names = ['post', 'options']
+
+    def post(self, request, pk):
+        return _managed(request, services.restore_from_trash(request.user, pk))
+
+
+class DeleteView(_ObjectView):
+    http_method_names = ['post', 'options']
+
+    def post(self, request, pk):
+        data = request.data if isinstance(request.data, dict) else {}
+        services.delete_permanently(request.user, pk, confirmed=data.get('confirm'))
+        return no_store(Response(status=204))
 
 
 class TicketTypeCreateView(_ObjectView):

@@ -77,6 +77,7 @@ CAPABILITIES = {
     'event.publish': _NOT_ANALYST,
     'event.edit': _NOT_ANALYST,
     'event.cancel': _NOT_ANALYST,
+    'event.delete': _NOT_ANALYST,  # corbeille (ECA-06-S7)
     'event.check_in': _NOT_ANALYST,
     'review.reply': _NOT_ANALYST,
     'contact.view_requesters': _NOT_ANALYST,
@@ -259,7 +260,7 @@ PUBLIC_HIDING_MEASURES = (MEASURE_FULL_SUSPENSION, MEASURE_PUBLIC_VISIBILITY_HID
 
 # Capacités retirées aux MEMBRES par chaque mesure CIBLÉE (la suspension totale a sa propre règle, ci-dessous).
 # Réduire l'exposition reste toujours permis : `offer.delete` et la mise en pause ne sont jamais retirées.
-# De même `event.cancel`, et `event.check_in` : les billets déjà émis doivent pouvoir être honorés à l'entrée.
+# De même `event.cancel` et `event.delete`, et `event.check_in` : les billets déjà émis doivent pouvoir être honorés à l'entrée.
 MEASURE_BLOCKED_CAPABILITIES = {
     MEASURE_FULL_SUSPENSION: frozenset(),
     MEASURE_PUBLICATION_BLOCK: frozenset({'offer.publish', 'offer.edit', 'event.publish', 'event.edit'}),
@@ -275,7 +276,7 @@ MEASURE_BLOCKED_CAPABILITIES = {
 UNRESTRICTABLE_CAPABILITIES = frozenset({
     'org.view_internal', CAP_ORG_LEAVE, 'org.archive', 'org.verification_submit', 'org.view_restrictions',
     'org.request_name_change', 'org.confirm_activity', 'offer.view_internal', 'offer.delete', 'contact.view_requesters', 'contact.manage_channels', 'stats.view',
-    'event.view_internal', 'event.cancel', 'event.check_in',
+    'event.view_internal', 'event.cancel', 'event.delete', 'event.check_in',
 })
 
 # Entrées d'un ACHETEUR ou d'un tiers vers une organisation (ADR 0011 §6.1, contrat L1-17 §5) et mesures qui les refusent.

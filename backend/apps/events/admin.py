@@ -67,7 +67,7 @@ class EventCategoryAdmin(admin.ModelAdmin):
 
 @admin.register(Event)
 class EventAdmin(_ReadOnly):
-    list_display = ('title', 'status', 'category', 'starts_at', 'organizer_context_type')
+    list_display = ('title', 'status', 'deleted_at', 'category', 'starts_at', 'organizer_context_type')
     list_filter = ('status', 'category')
     list_select_related = ('category',)  # l'admin ne joint pas de lui-même une clé étrangère qui accepte le nul
     search_fields = ('title',)

@@ -98,6 +98,7 @@ class GateMatrixTests(SimpleTestCase):
         # Réduire l'exposition reste toujours permis (ADR 0011 §4.2).
         self.assertIn('offer.delete', capabilities.UNRESTRICTABLE_CAPABILITIES)
         self.assertIn('event.cancel', capabilities.UNRESTRICTABLE_CAPABILITIES)
+        self.assertIn('event.delete', capabilities.UNRESTRICTABLE_CAPABILITIES)
         self.assertIn('event.check_in', capabilities.UNRESTRICTABLE_CAPABILITIES)  # billets déjà émis
         self.assertIn('org.leave', capabilities.UNRESTRICTABLE_CAPABILITIES)
 

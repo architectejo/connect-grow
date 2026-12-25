@@ -10,7 +10,7 @@ from apps.payments import tests_plans as plans
 
 from . import services
 
-MANAGER = ['event.cancel', 'event.check_in', 'event.edit', 'event.publish', 'event.view_internal']
+MANAGER = ['event.cancel', 'event.check_in', 'event.delete', 'event.edit', 'event.publish', 'event.view_internal']
 EXPECTED = {'OWNER': MANAGER, 'ADMIN': MANAGER, 'EDITOR': MANAGER, 'ANALYST': ['event.view_internal'], 'MEMBER': []}
 
 
@@ -47,5 +47,5 @@ class OwnCapabilitiesTests(SimpleTestCase):
         constants = {name: value for name, value in vars(services).items() if name.startswith('CAP_')}
         self.assertEqual(constants, {
             'CAP_VIEW': 'event.view_internal', 'CAP_CREATE': 'event.publish', 'CAP_EDIT': 'event.edit',
-            'CAP_CANCEL': 'event.cancel', 'CAP_CHECK_IN': 'event.check_in',
+            'CAP_CANCEL': 'event.cancel', 'CAP_CHECK_IN': 'event.check_in', 'CAP_DELETE': 'event.delete',
         })

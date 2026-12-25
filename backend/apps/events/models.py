@@ -57,6 +57,12 @@ class EventsSettings(SingletonSettingsModel):
         help_text="Les scans à l'entrée sont refusés plus de N heures avant le début (le billet n'est pas consommé).",
     )
 
+    trash_retention_days = models.PositiveSmallIntegerField(
+        "Conservation dans la corbeille (jours)", default=30,
+        validators=[MinValueValidator(1), MaxValueValidator(365)],
+        help_text="Un événement resté plus longtemps dans la corbeille est supprimé définitivement la nuit suivante. Le "
+                  "délai s'applique aussi aux événements qui y sont déjà.",
+    )
     verify_per_hour_per_account = models.PositiveIntegerField(
         "Vérifications de billets par compte et par heure", default=600,
         validators=[MinValueValidator(1), MaxValueValidator(100000)],
@@ -173,7 +179,10 @@ class Event(BaseModel):
     cancelled_at = models.DateTimeField(null=True, blank=True)
     cancellation_message = models.CharField(max_length=500, blank=True, default='')
     calendar_sequence = models.PositiveIntegerField(default=0)  # SEQUENCE du fichier .ics
-    lock_seq = models.PositiveIntegerField(default=0)  # verrou de ligne : quota, annulation
+    lock_seq = models.PositiveIntegerField(default=0)  # verrou de ligne : quota, annulation, corbeille
+    # Corbeille : nul = vivant. Indépendant du statut, que la restauration retrouve (règle 8). Le gestionnaire par défaut
+    # ne filtre pas : les lectures passent par `services.live_events()`.
+    deleted_at = models.DateTimeField("dans la corbeille depuis", null=True, blank=True)
 
     class Meta:
         ordering = ['starts_at', 'id']
@@ -181,6 +190,7 @@ class Event(BaseModel):
             models.Index(fields=['city_id', 'status', 'starts_at'], name='event_city_status_date'),
             models.Index(fields=['organizer_context_type', 'organizer_context_id'], name='event_organizer'),
             models.Index(fields=['status', 'ends_at'], name='event_status_end'),
+            models.Index(fields=['deleted_at'], name='event_deleted'),
         ]
 
     def save(self, *args, **kwargs):

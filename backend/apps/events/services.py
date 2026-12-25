@@ -853,7 +853,7 @@ def valid_tickets_for_pdf(user_id, *, ticket_id=None, order_id=None) -> list:
     if not known:
         raise NotFound(missing)
     valid = list(tickets.filter(status=Ticket.VALID, order__status=TicketOrder.CONFIRMED)
-                 .select_related('event', 'ticket_type', 'order'))
+                 .select_related('event', 'ticket_type', 'order').order_by('sequence'))
     if not valid:
         raise _error("Aucun billet valide à télécharger.", 'no_valid_ticket')
     return valid

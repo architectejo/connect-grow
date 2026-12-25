@@ -169,6 +169,8 @@ class DownloadTests(PdfBase):
     def test_only_the_valid_tickets_of_an_order_are_printed(self):  # CA-5
         order = self.paid_ticket(self.kind, quantity=3)
         used, *valid = order.tickets.order_by('sequence')
+        for ticket in (used, *valid):  # émis à des instants distincts : les pages suivent le rang, pas la date
+            Ticket.objects.filter(pk=ticket.pk).update(created_at=order.created_at + timedelta(seconds=ticket.sequence))
         self.scan(self.event, self.token(used))
         pages = self.pages(order)
         self.assertEqual(len(pages), 2)

@@ -31,9 +31,9 @@ def check_quota_configuration(app_configs, databases=None, **kwargs):
         return []
     return [Warning(
         "Quotas de plans non appliqués faute de configuration : " + '; '.join(problems) + '.',
-        hint="Publier un produit gratuit actif portant une ligne de limite pour chaque quota, donner à chaque ligne "
-             "de type compte une limite ou « illimité » (back-office : produits et versions), ou désactiver "
-             "« enforce_quotas » dans les réglages des quotas.",
+        hint="Garder un seul produit gratuit actif, publié, portant une ligne de limite pour chaque quota, donner à "
+             "chaque ligne de type compte une limite ou « illimité » (back-office : produits et versions), ou "
+             "désactiver « enforce_quotas » dans les réglages des quotas.",
         id='payments.W001',
     )]
 
@@ -52,7 +52,8 @@ def check_provisional_quotas(app_configs, databases=None, **kwargs):
         return []
     return [Warning(
         f"Des quotas de plans appliqués sont encore provisoires : {', '.join(codes)}.",
-        hint="Faire valider les valeurs par le client puis passer is_provisional à faux, "
-             "ou désactiver « enforce_quotas » dans les réglages des quotas.",
+        hint="Une version publiée ne se modifie pas : faire valider les valeurs par le client, publier une nouvelle "
+             "version définitive (is_provisional à faux) et y migrer les droits, ou désactiver « enforce_quotas » "
+             "dans les réglages des quotas.",
         id='payments.W002',
     )]

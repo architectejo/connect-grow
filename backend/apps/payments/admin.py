@@ -135,10 +135,12 @@ class ProductVersionAdmin(AuditedAdmin):
     inlines = [VersionCapabilityInline, VersionPriceInline]
 
     def has_change_permission(self, request, obj=None):
-        return obj is None or obj.status == models.ProductVersion.STATUS_DRAFT
+        return (obj is None or obj.status == models.ProductVersion.STATUS_DRAFT) and super().has_change_permission(
+            request, obj)
 
     def has_delete_permission(self, request, obj=None):
-        return obj is not None and obj.status == models.ProductVersion.STATUS_DRAFT
+        return (obj is not None and obj.status == models.ProductVersion.STATUS_DRAFT
+                and super().has_delete_permission(request, obj))
 
 
 @admin.register(models.Purchase)

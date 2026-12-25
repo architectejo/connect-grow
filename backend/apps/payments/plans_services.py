@@ -160,10 +160,11 @@ def _effective_entitlements(holder_type, holder_id, now=None):
 
 def _free_versions():
     """Versions candidates au socle gratuit : la première est la version publiée la plus récente du premier produit
-    gratuit actif (ordre des clés)."""
+    gratuit actif dans l'ordre du back-office (`sort_order`, puis code, comme `list_plans`). Plusieurs produits
+    gratuits actifs sont une erreur de configuration signalée par `payments.W001`."""
     return ProductVersion.objects.filter(
         product__is_free=True, product__is_active=True, status=ProductVersion.STATUS_PUBLISHED,
-    ).order_by('product_id', '-version')
+    ).order_by('product__sort_order', 'product__code', '-version')
 
 
 def _free_version_id():
@@ -291,10 +292,12 @@ def get_effective_limits(holder_type, holder_id, now=None, *, codes=None, with_u
 
 
 def _rank(entry):
+    """Rang d'une ligne de limite, selon le TYPE de la capacité : niveau pour `LEVEL`, nombre sinon ; illimité en
+    tête. Une ligne `COUNT` ne porte jamais de `level_code` (refusé par `ProductVersionCapability.clean`)."""
     pvc = entry[0]
     if pvc.unlimited:
         return (2, 0)
-    if pvc.level_code:
+    if pvc.capability.limit_type == Capability.LIMIT_LEVEL:
         return (1, LEVEL_ORDER.index(pvc.level_code) if pvc.level_code in LEVEL_ORDER else -1)
     return (1, pvc.limit_int or 0)
 
@@ -328,6 +331,19 @@ def _is_malformed(pvc) -> bool:
     return pvc.capability.limit_type == Capability.LIMIT_COUNT and not pvc.unlimited and pvc.limit_int is None
 
 
+_REPORTED_CONFIGURATION_ERRORS = set()  # (cas, capacité) déjà journalisés par ce processus
+
+
+def _report_configuration_error_once(kind, capability, message, *args):
+    """Journalise une seule fois par processus et par (cas, capacité) : une configuration incomplète ne doit pas
+    remplir le journal à chaque requête (le contrôle `payments.W001` la signale aussi au déploiement)."""
+    key = (kind, capability)
+    if key in _REPORTED_CONFIGURATION_ERRORS:
+        return
+    _REPORTED_CONFIGURATION_ERRORS.add(key)
+    logger.error(message, *args)
+
+
 def _resolve_limit(holder_type, holder_id, capability):
     """Résolveur enregistré auprès de `platform_core.quotas` : limite effective d'une capacité de type compte, ou
     `None` (laisser passer) si les quotas sont désactivés ou si aucune ligne n'existe. `None` aussi pour les crédits
@@ -338,18 +354,27 @@ def _resolve_limit(holder_type, holder_id, capability):
     if not quotas_enforced():
         return None
     entries = _limit_sources(holder_type, holder_id, codes={capability}).get(capability)
-    if not entries or not _applies(capability, entries, holder_type):
+    if not entries:
+        _report_configuration_error_once(
+            'missing', capability,
+            "Quota %s non appliqué : aucune ligne de limite (socle gratuit absent ou incomplet, voir payments.W001).",
+            capability)
         return None
-    if entries[0][0].capability.limit_type != Capability.LIMIT_COUNT:
+    if not _applies(capability, entries, holder_type) or entries[0][0].capability.limit_type != Capability.LIMIT_COUNT:
         return None
-    for pvc, product, version, _ent, _is_free in entries:
-        if _is_malformed(pvc):
-            logger.error(
-                "Quota mal configuré : %s, version %s de %s, sans limite ni « illimité » (voir payments.W001).",
-                capability, version.version, product.code)
-    pvc = max(entries, key=_rank)[0]
-    if _is_malformed(pvc):
-        return quotas.Limit(limit=None, provisional=pvc.is_provisional)  # échec ouvert : laisse passer
+    best = max(entries, key=_rank)
+    malformed = [entry for entry in entries if _is_malformed(entry[0])]
+    if malformed:
+        _pvc, product, version, _ent, _is_free = malformed[0]
+        _report_configuration_error_once(
+            'malformed', capability,
+            "Quota %s mal configuré : version %s de %s sans limite ni « illimité » (voir payments.W001).",
+            capability, version.version, product.code)
+    # Échec ouvert (contrat, point 5) : une ligne mal saisie d'un droit payé ne ramène jamais son titulaire au socle
+    # gratuit, et un socle mal saisi ne bloque personne.
+    if _is_malformed(best[0]) or any(entry[3] is not None for entry in malformed):
+        return quotas.Limit(limit=None, provisional=best[0].is_provisional)
+    pvc = best[0]
     return quotas.Limit(
         limit=None if pvc.unlimited else pvc.limit_int, unlimited=pvc.unlimited, provisional=pvc.is_provisional)
 
@@ -393,8 +418,9 @@ def provisional_enforced_limits() -> list:
 
 def quota_configuration_problems() -> list:
     """Configurations qui OUVRENT un quota sans bruit (`payments.W001`, ADR 0012 D1) : aucun socle gratuit publié,
-    ligne active de type compte absente du socle pour un quota appliqué par la passerelle, ligne de type compte sans
-    limite ni « illimité ». Vide si l'interrupteur est coupé (aucun quota appliqué) ; il est lu sans créer la ligne."""
+    plusieurs produits gratuits actifs, ligne active de type compte absente du socle pour un quota appliqué par la
+    passerelle, ligne de type compte applicable (même portée que `payments.W002`) sans limite ni « illimité ».
+    Vide si l'interrupteur est coupé (aucun quota appliqué) ; il est lu sans créer la ligne."""
     if not _enforcement_switch_without_creating():
         return []
     problems = []
@@ -402,6 +428,11 @@ def quota_configuration_problems() -> list:
     if free_version is None:
         problems.append("aucun produit gratuit actif n'a de version publiée (socle des quotas absent)")
     else:
+        free_codes = sorted(set(_free_versions().values_list('product__code', flat=True)))
+        if len(free_codes) > 1:
+            problems.append(
+                f"plusieurs produits gratuits actifs ({', '.join(free_codes)}) : seul "
+                f"{free_version.product.code} sert de socle (ordre du back-office)")
         present = set(ProductVersionCapability.objects.filter(
             version=free_version, capability__is_active=True, capability__limit_type=Capability.LIMIT_COUNT,
         ).values_list('capability__code', flat=True))
@@ -409,8 +440,8 @@ def quota_configuration_problems() -> list:
             f"{code} absent du socle gratuit ({free_version.product.code} v{free_version.version})"
             for code in BASELINE_COUNT_CAPABILITIES if code not in present)
     malformed = ProductVersionCapability.objects.filter(
-        capability__is_active=True, capability__limit_type=Capability.LIMIT_COUNT, limit_int__isnull=True,
-        unlimited=False,
+        _applicable_lines_scope(), capability__is_active=True, capability__limit_type=Capability.LIMIT_COUNT,
+        limit_int__isnull=True, unlimited=False,
     ).order_by('capability__code', 'version__product__code', 'version__version').values_list(
         'capability__code', 'version__product__code', 'version__version')
     problems.extend(

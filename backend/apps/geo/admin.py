@@ -1,12 +1,10 @@
 from django.contrib import admin
 
+from apps.common.admin_mixins import SingletonSettingsAdminMixin
+
 from .models import GeoSettings
 
 
 @admin.register(GeoSettings)
-class GeoSettingsAdmin(admin.ModelAdmin):
-    def has_add_permission(self, request):
-        return not GeoSettings.objects.exists()
-
-    def has_delete_permission(self, request, obj=None):
-        return False
+class GeoSettingsAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
+    """Réglages géographiques (règle 11) : ligne unique, création et modifications journalisées (règle 12)."""

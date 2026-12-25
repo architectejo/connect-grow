@@ -71,14 +71,19 @@ class ProductVersionCapability(BaseModel):
         constraints = [models.UniqueConstraint(fields=['version', 'capability'], name='uniq_version_capability')]
 
     def clean(self):
-        """Une ligne de type compte porte une limite ou « illimité » : sans l'une ni l'autre, le quota s'ouvrirait
-        sans bruit (échec ouvert de la passerelle, ADR 0012 D1)."""
+        """Une ligne de type compte porte une limite ou « illimité » (sans l'une ni l'autre, le quota s'ouvrirait sans
+        bruit : échec ouvert de la passerelle, ADR 0012 D1) et jamais de niveau (le rang se lit selon le type)."""
         super().clean()
-        if (self.capability_id and self.capability.limit_type == Capability.LIMIT_COUNT
-                and not self.unlimited and self.limit_int is None):
-            raise ValidationError({
-                'limit_int': "Indiquez une limite ou cochez « illimité » : une capacité de type compte en exige une.",
-            })
+        if not self.capability_id or self.capability.limit_type != Capability.LIMIT_COUNT:
+            return
+        errors = {}
+        if not self.unlimited and self.limit_int is None:
+            errors['limit_int'] = (
+                "Indiquez une limite ou cochez « illimité » : une capacité de type compte en exige une.")
+        if self.level_code:
+            errors['level_code'] = "Une capacité de type compte n'a pas de niveau : laissez ce champ vide."
+        if errors:
+            raise ValidationError(errors)
 
 
 class ProductPrice(BaseModel):

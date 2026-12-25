@@ -21,6 +21,7 @@ from rest_framework import serializers
 from apps.common.admin_mixins import SingletonSettingsAdminMixin
 from apps.common.contexts import CONTEXT_ORGANIZATION, ContextDenied
 from apps.common.image_uploads import UploadedImageAdminMixin, delete_image_after_commit
+from apps.common.singletons import is_orphan_row
 from apps.moderation.services import record_audit
 
 from . import capabilities, services
@@ -955,6 +956,8 @@ class IdentitySettingsAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
         return request.user.has_perm('identity.change_identitysettings')
 
     def has_change_permission(self, request, obj=None):
+        if is_orphan_row(obj):  # ligne orpheline : lecture seule, réglée par `repair_singleton_settings`
+            return False
         return self._may_change_review_settings(request) or self._may_change_other_settings(request)
 
     def get_readonly_fields(self, request, obj=None):

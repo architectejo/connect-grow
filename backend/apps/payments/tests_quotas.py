@@ -41,7 +41,21 @@ def free_line(code):
     return ProductVersionCapability.objects.filter(version__product__code='FREE', capability__code=code)
 
 
+def pro_line(code):
+    return ProductVersionCapability.objects.filter(version__product__code='PLAN_PRO_DEMO', capability__code=code)
+
+
+LOGGER = 'apps.payments.plans_services'
+
+
 class ResolverTests(PlanBase):
+    def setUp(self):
+        super().setUp()
+        # Chaque test repart d'un journal vierge : les erreurs de configuration ne sont journalisées qu'une fois.
+        reported = mock.patch.object(plans_services, '_REPORTED_CONFIGURATION_ERRORS', set())
+        reported.start()
+        self.addCleanup(reported.stop)
+
     def test_resolver_is_registered_and_reads_the_free_baseline(self):
         resolved = quotas.get_limit(ORG, self.org.pk, 'CAP-PUB-LISTING')
         self.assertEqual(resolved, quotas.Limit(limit=10, unlimited=False, provisional=True))
@@ -72,13 +86,23 @@ class ResolverTests(PlanBase):
     def test_enforcement_is_on_by_default(self):
         self.assertTrue(EntitlementsSettings.get_solo().enforce_quotas)
 
-    def test_missing_limit_line_lets_it_pass(self):
+    def test_missing_limit_line_lets_it_pass_and_is_logged_once(self):
         ProductVersionCapability.objects.filter(capability__code='CAP-PUB-LISTING').delete()
-        quotas.ensure_room(ORG, self.org.pk, 'CAP-PUB-LISTING', used=10_000)
+        with self.assertLogs(LOGGER, level='ERROR') as logs:
+            quotas.ensure_room(ORG, self.org.pk, 'CAP-PUB-LISTING', used=10_000)
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn('CAP-PUB-LISTING', logs.output[0])
+        self.assertIn('aucune ligne de limite', logs.output[0])
+        with self.assertNoLogs(LOGGER, level='ERROR'):  # une fois par processus et par capacité
+            quotas.ensure_room(ORG, self.org.pk, 'CAP-PUB-LISTING', used=10_000)
+        with self.assertLogs(LOGGER, level='ERROR'):  # une autre capacité a son propre signalement
+            quotas.ensure_room(ORG, self.org.pk, 'CAP-INCONNUE', used=10_000)
 
     def test_unknown_capability_and_non_count_capability_pass(self):
-        quotas.ensure_room(ORG, self.org.pk, 'CAP-INCONNUE', used=10_000)
-        quotas.ensure_room(ORG, self.org.pk, 'CAP-ANALYTICS', used=10_000)  # niveau, pas un compte
+        with self.assertLogs(LOGGER, level='ERROR'):
+            quotas.ensure_room(ORG, self.org.pk, 'CAP-INCONNUE', used=10_000)
+        with self.assertNoLogs(LOGGER, level='ERROR'):
+            quotas.ensure_room(ORG, self.org.pk, 'CAP-ANALYTICS', used=10_000)  # niveau : rien à signaler
 
     def test_promotion_credits_never_go_through_the_gateway(self):
         # Mode FLOW (ECA-03 Q4) : `payments` applique lui-même le solde de crédits.
@@ -103,12 +127,57 @@ class ResolverTests(PlanBase):
         self.pay_and_activate()
         self.assertEqual(quotas.get_limit('USER', self.owner.pk, 'CAP-PUB-LISTING').limit, 10)
 
-    def test_a_malformed_count_line_is_logged_and_fails_open(self):
+    def test_a_malformed_count_line_is_logged_once_and_fails_open(self):
         free_line('CAP-PUB-LISTING').update(limit_int=None, unlimited=False)
-        with self.assertLogs('apps.payments.plans_services', level='ERROR') as logs:
+        with self.assertLogs(LOGGER, level='ERROR') as logs:
             quotas.ensure_room(ORG, self.org.pk, 'CAP-PUB-LISTING', used=10_000)
         self.assertIn('CAP-PUB-LISTING', logs.output[0])
         self.assertIn('FREE', logs.output[0])
+        with self.assertNoLogs(LOGGER, level='ERROR'):
+            quotas.ensure_room(ORG, self.org.pk, 'CAP-PUB-LISTING', used=10_000)
+
+    def test_a_malformed_paid_line_never_brings_its_holder_back_to_the_free_baseline(self):
+        self.pay_and_activate()
+        pro_line('CAP-PUB-LISTING').update(limit_int=None, unlimited=False)
+        with self.assertLogs(LOGGER, level='ERROR') as logs:
+            resolved = quotas.get_limit(ORG, self.org.pk, 'CAP-PUB-LISTING')
+        self.assertEqual(resolved, quotas.Limit(limit=None, unlimited=False, provisional=True))  # et non 10 (socle)
+        self.assertIn('PLAN_PRO_DEMO', logs.output[0])
+        quotas.ensure_room(ORG, self.org.pk, 'CAP-PUB-LISTING', used=10_000)
+
+    def test_a_malformed_baseline_line_does_not_hide_a_valid_paid_line(self):
+        self.pay_and_activate()
+        free_line('CAP-PUB-LISTING').update(limit_int=None, unlimited=False)
+        with self.assertLogs(LOGGER, level='ERROR'):
+            self.assertEqual(quotas.get_limit(ORG, self.org.pk, 'CAP-PUB-LISTING').limit, 50)
+
+    def test_the_baseline_is_the_first_free_product_in_back_office_order(self):
+        # Plusieurs produits gratuits actifs (signalé par `payments.W001`) : même ordre que la liste des plans.
+        other = Product.objects.create(code='AAA_FREE', is_free=True)  # même `sort_order` que FREE : le code départage
+        version = ProductVersion.objects.create(
+            product=other, version=1, status=ProductVersion.STATUS_PUBLISHED, name='Autre gratuit')
+        ProductVersionCapability.objects.create(
+            version=version, capability=Capability.objects.get(code='CAP-PUB-LISTING'), limit_int=3)
+        self.assertEqual(quotas.get_limit(ORG, self.org.pk, 'CAP-PUB-LISTING').limit, 3)
+        Product.objects.filter(code='AAA_FREE').update(sort_order=9)
+        self.assertEqual(quotas.get_limit(ORG, self.org.pk, 'CAP-PUB-LISTING').limit, 10)
+
+
+class RankTests(SimpleTestCase):
+    """Le rang d'une ligne se lit selon le TYPE de sa capacité (niveau ou nombre), jamais selon les champs remplis."""
+
+    def rank(self, limit_type, **values):
+        capability = Capability(code='CAP-X', label='X', limit_type=limit_type)
+        return plans_services._rank((ProductVersionCapability(capability=capability, **values),))
+
+    def test_count_lines_rank_by_number_even_with_a_stray_level(self):
+        self.assertEqual(self.rank(Capability.LIMIT_COUNT, limit_int=5, level_code='ADVANCED'), (1, 5))
+        self.assertEqual(self.rank(Capability.LIMIT_COUNT, limit_int=None), (1, 0))
+        self.assertEqual(self.rank(Capability.LIMIT_COUNT, unlimited=True), (2, 0))
+
+    def test_level_lines_rank_by_level(self):
+        self.assertEqual(self.rank(Capability.LIMIT_LEVEL, level_code='STANDARD'), (1, 1))
+        self.assertEqual(self.rank(Capability.LIMIT_LEVEL, level_code='', limit_int=99), (1, -1))
 
 
 class ResolverCostTests(PlanBase):
@@ -156,6 +225,11 @@ class CatalogValidationTests(PlanBase):
         with self.assertRaises(ValidationError) as raised:
             self.line('CAP-PUB-LISTING', limit_int=None, unlimited=False).full_clean()
         self.assertIn('limit_int', raised.exception.message_dict)
+
+    def test_a_count_line_refuses_a_level(self):
+        with self.assertRaises(ValidationError) as raised:
+            self.line('CAP-PUB-LISTING', limit_int=5, level_code='ADVANCED').full_clean()
+        self.assertIn('level_code', raised.exception.message_dict)
 
     def test_valid_lines_pass(self):
         self.line('CAP-PUB-LISTING', limit_int=0).full_clean()
@@ -267,10 +341,12 @@ class OrderAndBoundaryTests(PlanBase):
 
 
 class DomainBoundaryTests(SimpleTestCase):
-    """ADR 0012 (Conséquences) : `payments` -> `marketplace` / `identity` reste à sens unique. Ni import absolu, ni
-    relatif, ni `import_module` / `__import__`, ni `get_model('payments', …)`, ni chemin `apps.payments…` en clair."""
+    """ADR 0012 (Conséquences) : `payments` -> `marketplace` / `identity` reste à sens unique, et la passerelle
+    `platform_core` reste neutre. Ni import absolu, ni relatif, ni `import_module` / `__import__`, ni
+    `get_model('payments', …)`, ni chemin `apps.payments…` en clair."""
 
     PAYMENTS = re.compile(r'^(apps\.)?payments(\.|$)')
+    GATEWAY_FORBIDDEN = re.compile(r'^(apps\.)?(payments|marketplace|identity)(\.|$)')
 
     @staticmethod
     def sources(label):
@@ -313,6 +389,16 @@ class DomainBoundaryTests(SimpleTestCase):
                 for target in self.targets(path, tree):
                     if self.PAYMENTS.match(target):
                         offenders.append(f'{os.path.relpath(path, APPS_DIR)}: {target}')
+        self.assertEqual(offenders, [])
+
+    def test_platform_core_imports_neither_payments_marketplace_nor_identity(self):
+        offenders, scanned = [], 0
+        for path, tree in self.sources('platform_core'):
+            scanned += 1
+            for target in self.targets(path, tree):
+                if self.GATEWAY_FORBIDDEN.match(target):
+                    offenders.append(f'{os.path.relpath(path, APPS_DIR)}: {target}')
+        self.assertGreater(scanned, 5)  # quotas.py, services.py, etc. : le dossier a bien été lu
         self.assertEqual(offenders, [])
 
     def test_the_scanner_sees_every_import_form(self):
@@ -373,6 +459,48 @@ class SettingsAdminTests(PlanBase):
         self.assertIn('enforce_quotas : True -> False', AuditLog.objects.get(action='SETTINGS_CHANGED').details)
 
 
+class ProductVersionAdminTests(PlanBase):
+    """Un brouillon reste soumis aux permissions Django du modèle : la règle « publiée = lecture seule » s'AJOUTE aux
+    permissions, elle ne les remplace pas."""
+
+    def setUp(self):
+        super().setUp()
+        from django.contrib.admin.sites import site
+        from django.test import RequestFactory
+
+        from .admin import ProductVersionAdmin
+
+        self.admin = ProductVersionAdmin(ProductVersion, site)
+        self.draft = ProductVersion.objects.create(
+            product=Product.objects.get(code='PLAN_PRO_DEMO'), version=9, name='Brouillon')
+        self.published = ProductVersion.objects.get(product__code='PLAN_PRO_DEMO', version=1)
+        self.request = RequestFactory().get('/admin/')
+
+    def staff(self, email, *codenames):
+        from django.contrib.auth.models import Permission
+
+        user = User.objects.create_user(email=email, password='x', full_name='Personnel', is_staff=True)
+        user.user_permissions.set(Permission.objects.filter(content_type__app_label='payments', codename__in=codenames))
+        self.request.user = User.objects.get(pk=user.pk)  # nouvelle instance : cache des permissions vide
+        return self.request
+
+    def test_a_draft_needs_the_change_and_delete_permissions(self):
+        request = self.staff('lecture@example.com', 'view_productversion')
+        self.assertFalse(self.admin.has_change_permission(request, self.draft))
+        self.assertFalse(self.admin.has_delete_permission(request, self.draft))
+        self.assertFalse(self.admin.has_change_permission(request))
+        request = self.staff('catalogue@example.com', 'change_productversion', 'delete_productversion')
+        self.assertTrue(self.admin.has_change_permission(request, self.draft))
+        self.assertTrue(self.admin.has_delete_permission(request, self.draft))
+
+    def test_a_published_version_stays_read_only_even_for_a_superuser(self):
+        self.request.user = User.objects.create_superuser(email='su@example.com', password='x', full_name='S')
+        self.assertTrue(self.admin.has_change_permission(self.request, self.draft))
+        self.assertFalse(self.admin.has_change_permission(self.request, self.published))
+        self.assertFalse(self.admin.has_delete_permission(self.request, self.published))
+        self.assertFalse(self.admin.has_delete_permission(self.request))
+
+
 class ConfigurationCheckTests(PlanBase):
     """`payments.W001` : configurations qui ouvrent un quota sans bruit (échec ouvert, ADR 0012 D1)."""
 
@@ -398,12 +526,35 @@ class ConfigurationCheckTests(PlanBase):
         Product.objects.filter(code='FREE').update(is_active=False)
         self.assertIn('aucun produit gratuit', self.run_check()[0].msg)
 
-    def test_warns_on_a_count_line_without_limit_nor_unlimited(self):
-        ProductVersionCapability.objects.filter(
-            version__product__code='PLAN_PRO_DEMO', capability__code='CAP-PUB-LISTING').update(limit_int=None)
+    def test_warns_on_an_applicable_count_line_without_limit_nor_unlimited(self):
+        Product.objects.filter(code='PLAN_PRO_DEMO').update(is_demo=False)  # vendable en production : dans la portée
+        pro_line('CAP-PUB-LISTING').update(limit_int=None)
         message = self.run_check()[0].msg
         self.assertIn('CAP-PUB-LISTING', message)
         self.assertIn('PLAN_PRO_DEMO', message)
+
+    def test_warns_on_a_malformed_baseline_line(self):
+        free_line('CAP-TEAM-MEMBER').update(limit_int=None)
+        self.assertIn('CAP-TEAM-MEMBER sans limite', self.run_check()[0].msg)
+
+    def test_ignores_malformed_lines_out_of_the_scope_of_w002(self):
+        pro_line('CAP-PUB-LISTING').update(limit_int=None)  # plan de démonstration : jamais vendu en production
+        self.assertEqual(self.run_check(), [])
+        pro_line('CAP-PUB-LISTING').update(limit_int=50)
+        Product.objects.filter(code='PLAN_PRO_DEMO').update(is_demo=False)
+        draft = ProductVersion.objects.create(product=Product.objects.get(code='PLAN_PRO_DEMO'), version=9, name='B')
+        ProductVersionCapability.objects.create(
+            version=draft, capability=Capability.objects.get(code='CAP-PUB-LISTING'), limit_int=None)
+        self.assertEqual(self.run_check(), [])  # brouillon : ne s'applique à personne
+
+    def test_warns_with_several_free_products_and_names_the_baseline(self):
+        other = Product.objects.create(code='ZZ_FREE', is_free=True, sort_order=5)
+        ProductVersion.objects.create(
+            product=other, version=1, status=ProductVersion.STATUS_PUBLISHED, name='Autre gratuit')
+        warnings = self.run_check()
+        self.assertEqual([w.id for w in warnings], ['payments.W001'])
+        self.assertIn('plusieurs produits gratuits actifs (FREE, ZZ_FREE)', warnings[0].msg)
+        self.assertIn('seul FREE sert de socle', warnings[0].msg)
 
     def test_silent_when_quotas_are_switched_off_or_without_database(self):
         free_line('CAP-TEAM-MEMBER').delete()
@@ -434,6 +585,9 @@ class ProductionCheckTests(PlanBase):
             warnings = self.run_check()
         self.assertEqual([w.id for w in warnings], ['payments.W002'])
         self.assertIn('CAP-PUB-LISTING', warnings[0].msg)
+        # Une version publiée ne se modifie pas : le conseil ne propose jamais de décocher « provisoire » sur place.
+        self.assertIn('publier une nouvelle version définitive', warnings[0].hint)
+        self.assertIn('y migrer les droits', warnings[0].hint)
 
     def test_the_free_baseline_counts_even_if_marked_demo(self):
         # Le socle gratuit semé est `is_demo` mais s'applique à tous : ses valeurs provisoires sont signalées.

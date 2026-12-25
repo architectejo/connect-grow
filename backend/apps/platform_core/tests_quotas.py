@@ -7,6 +7,7 @@ from rest_framework.test import APIRequestFactory
 from rest_framework.views import APIView
 
 from . import quotas
+from .testing import quota_resolver
 
 HOLDER = ('ORGANIZATION', '00000000-0000-0000-0000-000000000001')
 CAP = 'CAP-PUB-LISTING'
@@ -14,19 +15,13 @@ CAP = 'CAP-PUB-LISTING'
 
 class GatewayTests(SimpleTestCase):
     def setUp(self):
-        saved = (quotas._resolver, quotas._upgrade_resolver)
-
-        def restore():
-            quotas.register_limit_resolver(None)
-            if saved[0] is not None:
-                quotas.register_limit_resolver(saved[0], upgrade=saved[1])
-
-        self.addCleanup(restore)
-        quotas.register_limit_resolver(None)
+        self.registered = (quotas._resolver, quotas._upgrade_resolver)
+        swap = quota_resolver(None)  # aucun résolveur ; celui de `payments` est restauré à la fin du test
+        swap.__enter__()
+        self.addCleanup(swap.__exit__, None, None, None)
 
     def resolver(self, limit, upgrade=None):
-        quotas.register_limit_resolver(None)
-        quotas.register_limit_resolver(lambda *a: limit, upgrade=upgrade)
+        quotas._resolver, quotas._upgrade_resolver = (lambda *a: limit), upgrade
 
     def test_without_resolver_everything_passes(self):
         quotas.ensure_room(*HOLDER, CAP, used=10_000)
@@ -68,7 +63,7 @@ class GatewayTests(SimpleTestCase):
 
     def test_adding_zero_never_checks(self):
         calls = []
-        quotas.register_limit_resolver(lambda *a: calls.append(a))
+        quotas._resolver = lambda *a: calls.append(a)
         quotas.ensure_room(*HOLDER, CAP, used=99, adding=0)
         quotas.ensure_room(*HOLDER, CAP, used=99, adding=-1)
         self.assertTrue(quotas.has_room(*HOLDER, CAP, used=99, adding=0))
@@ -106,22 +101,25 @@ class GatewayTests(SimpleTestCase):
         with self.assertRaises(TypeError):
             quotas.has_room(*HOLDER, CAP, used=1, adding=None)
 
-    def test_a_registered_resolver_cannot_be_replaced(self):
+    def test_a_registered_resolver_cannot_be_replaced_nor_removed(self):
         def first(*a):
             return None
 
         quotas.register_limit_resolver(first)
-        quotas.register_limit_resolver(first)  # même fonction : sans effet
+        quotas.register_limit_resolver(first)  # même fonction (`ready()` rejoué) : sans effet
         with self.assertRaises(RuntimeError):
             quotas.register_limit_resolver(lambda *a: None)
+        with self.assertRaises(TypeError):
+            quotas.register_limit_resolver(None)  # aucun retrait hors de `platform_core.testing.quota_resolver`
         self.assertIs(quotas._resolver, first)
-        quotas.register_limit_resolver(None)  # retrait explicite (tests)
-        self.assertIsNone(quotas._resolver)
 
-    def test_gateway_never_counts_by_itself(self):
-        import inspect
-        self.assertIn('used', inspect.signature(quotas.ensure_room).parameters)
-        self.assertNotIn('import', inspect.getsource(quotas.ensure_room))
+    def test_the_registered_resolver_is_the_one_of_payments_and_the_helper_restores_it(self):
+        resolver, upgrade = self.registered
+        self.assertEqual((resolver.__module__, resolver.__name__), ('apps.payments.plans_services', '_resolve_limit'))
+        self.assertEqual(upgrade.__name__, '_upgrade_on_denial')
+        with quota_resolver(lambda *a: quotas.Limit(limit=1)):
+            self.assertFalse(quotas.has_room(*HOLDER, CAP, used=1))
+        self.assertIsNone(quotas._resolver)  # état du bloc ouvert par `setUp`, restauré à l'identique
 
     def test_error_body_is_neutral_and_exact(self):
         class Boom(APIView):

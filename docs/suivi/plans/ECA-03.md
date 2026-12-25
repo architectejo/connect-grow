@@ -35,7 +35,7 @@ class EntitlementDenied(CodedAPIException)   # 403, code DENY_ENTITLEMENT, extra
 
 Précisions issues de la relecture de Q1 (le contrat de référence est la docstring de `platform_core/quotas.py`) : un seul résolveur (le remplacer lève `RuntimeError`) ; `used` et `adding` doivent être des entiers ; `has_room` sert au refus neutre de l'invité (`team_full`, Q3) ; `CAP-PROMO-CREDIT` ne passe pas par la passerelle (le résolveur renvoie `None`, Q4 lève `EntitlementDenied` lui-même) ; une opération qui passe coûte 3 requêtes (interrupteur, droits, lignes de limite), `upgrade_available` n'étant calculé qu'au refus.
 
-- `payments.apps.PaymentsConfig.ready()` enregistre un résolveur qui appelle `plans_services.get_effective_limits` (une seule capacité, sans requête d'usage).
+- `payments.apps.PaymentsConfig.ready()` enregistre le résolveur `plans_services._resolve_limit`, qui lit `plans_services._limit_sources` (une seule capacité : droits effectifs et lignes de limite, socle gratuit compris) et non `get_effective_limits` (réservé au récapitulatif) : ni occupation, ni catalogue vendable. Une ligne de type compte mal saisie (ni limite ni « illimité ») d'un droit payé renvoie `Limit(limit=None)` (échec ouvert, jamais retour au socle gratuit) ; ligne absente ou mal saisie sont journalisées une fois par processus et par capacité, et signalées par `payments.W001`.
 - `ensure_room` : si `EntitlementsSettings.enforce_quotas` est faux, pas de résolveur, capacité sans ligne, ou `unlimited` : retour. Sinon, si `used + adding > limit` : lève `EntitlementDenied`. Si `adding == 0` : retour immédiat.
 - `used` est fourni par l'appelant, **sous son propre verrou** (jamais calculé par la passerelle).
 - `upgrade_available` : vrai si au moins un plan vendable (`is_purchasable`) pour ce type de titulaire offre une limite supérieure ou illimitée pour la capacité. Calculé par le résolveur (payments), mis en cache 60 s comme `plans/`.
@@ -110,7 +110,7 @@ Journal via `moderation.services.record_audit`, contexte = titulaire :
 | `ENTITLEMENT_LIMIT_REACHED` | refus d'un accroissement | `capability=…; limit=…; used=…; operation=create_offer\|renew_offer\|…` ; écrit **hors** transaction annulée ; au plus une trace par (contexte, capacité) et par 10 minutes (cache) pour éviter l'inondation |
 | `PROMOTION_CREDIT_USED` | crédit consommé | `promotion=<uuid>; entitlement=<uuid>; remaining=<n>` |
 | `PROMOTION_CREDIT_RELEASED` | restitution par le personnel | idem + `reason_code` |
-| `QUOTAS_ENFORCEMENT_CHANGED` | bascule de `enforce_quotas` | via `record_settings_change` existant |
+| `SETTINGS_CHANGED` | bascule de `enforce_quotas` au back-office | écrit par `record_settings_change` (admin `EntitlementsSettingsAdmin`, mixin des réglages à ligne unique) : `entitlementssettings : enforce_quotas : True -> False` ; la création de la ligne au back-office écrit `SETTINGS_CREATED` avec ses valeurs initiales. Pas d'action dédiée : même trace que tout autre réglage |
 
 Un refus de quota ne crée ni notification ni e-mail (pas de pression) : seule la réponse d'API et l'affichage d'interface informent.
 

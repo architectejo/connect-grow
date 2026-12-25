@@ -42,11 +42,24 @@ python manage.py seed_event_categories    # catégories d'événements
 Les réglages du back-office (`*Settings`) n'ont qu'une ligne, de clé fixe. Avant ECA-03 Q1, le bouton « Ajouter » de l'admin pouvait créer une ligne de clé aléatoire, jamais lue par l'application (ligne orpheline : le réglage saisi restait sans effet). Une fois, sur chaque base existante (développement, démonstration, production), après `migrate` :
 
 ```bash
-python manage.py repair_singleton_settings --dry-run   # liste ce qui serait réparé, n'écrit rien
+python manage.py repair_singleton_settings --dry-run   # affiche ce qui serait fait et les valeurs de chaque ligne, n'écrit rien
 python manage.py repair_singleton_settings
 ```
 
-Pour chaque réglage : si la ligne de clé fixe manque et qu'une seule orpheline existe, elle y est recopiée puis supprimée (entrée `SETTINGS_SINGLETON_REPAIRED` dans le journal d'audit) ; si la ligne fixe et des orphelines coexistent, ou s'il y a plusieurs orphelines, rien n'est écrasé : la commande les liste, à trancher à la main dans le back-office. Elle est idempotente (un second passage ne fait rien).
+Pour chaque réglage : si la ligne de clé fixe manque et qu'une seule orpheline existe, elle y est recopiée puis supprimée (entrée `SETTINGS_SINGLETON_REPAIRED` dans le journal d'audit). Si la ligne fixe et des orphelines coexistent (`CONFLICT`), ou s'il y a plusieurs orphelines sans ligne fixe (`AMBIGUOUS`), rien n'est écrasé ni choisi : la commande affiche les valeurs de chaque ligne (aussi avec `--dry-run`) et la commande à lancer pour trancher. Si une requête crée la ligne fixe pendant la réparation, ce réglage est classé `CONFLICT` sans arrêter les autres. La commande est idempotente (un second passage ne fait rien).
+
+Trancher un cas (options répétables, toutes vérifiées avant la première écriture, puis exécutées dans une seule transaction) :
+
+```bash
+python manage.py repair_singleton_settings --dry-run --adopt visibility.RankingSettings=<clé>   # montre « ancienne -> nouvelle » par champ
+python manage.py repair_singleton_settings --adopt visibility.RankingSettings=<clé>
+python manage.py repair_singleton_settings --discard moderation.ModerationSettings=<clé>
+```
+
+- `--adopt app.Modele=<clé>` : les valeurs de l'orpheline remplacent celles de la ligne fixe (créée au besoin), enregistrée par le `save()` du modèle après validation ; le crochet de l'admin est appelé s'il existe (ex. recalcul du classement pour `RankingSettings`) ; chaque champ est journalisé « ancienne -> nouvelle » (`SETTINGS_ORPHAN_ADOPTED`), puis l'orpheline est supprimée.
+- `--discard app.Modele=<clé>` : l'orpheline est supprimée, ses valeurs journalisées (`SETTINGS_ORPHAN_DISCARDED`). La ligne fixe n'est jamais supprimée.
+
+Ces entrées du journal n'ont pas d'acteur : leur détail commence par `origine=commande repair_singleton_settings`. Au back-office, une orpheline reste consultable en lecture seule ; enregistrer une orpheline par le code lève `OrphanSettingsRowError`.
 
 Contrôles des quotas de plans (`payments.W001` configuration incomplète, `payments.W002` valeurs provisoires en production) : ils lisent la base, donc ne s'affichent qu'avec `migrate` ou `python manage.py check --database default`.
 

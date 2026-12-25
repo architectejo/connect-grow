@@ -31,6 +31,10 @@ class BaseModel(models.Model):
         abstract = True
 
 
+class OrphanSettingsRowError(RuntimeError):
+    """Écriture refusée d'une ligne de réglages dont la clé n'est pas `SINGLETON_ID` (ligne orpheline)."""
+
+
 class SingletonSettingsModel(BaseModel):
     """Ligne de réglages unique, modifiable dans le back-office (règle 11).
 
@@ -44,10 +48,16 @@ class SingletonSettingsModel(BaseModel):
         abstract = True
 
     def save(self, *args, **kwargs):
-        """Toujours la ligne `SINGLETON_ID` : une création par le back-office (clé aléatoire par défaut) donnerait
-        sinon une ligne orpheline, jamais lue par `get_solo`. Une seconde création lève `IntegrityError` (l'admin
-        n'offre l'ajout que si la ligne n'existe pas)."""
-        self.pk = self.SINGLETON_ID
+        """Une CRÉATION va toujours à la ligne `SINGLETON_ID` : par le back-office (clé aléatoire par défaut), elle
+        donnerait sinon une ligne orpheline, jamais lue par `get_solo` ; une seconde création lève `IntegrityError`
+        (l'admin n'offre l'ajout que si la ligne manque). Une ligne orpheline déjà en base n'est JAMAIS enregistrée :
+        la rediriger écraserait la ligne effective sans trace ni crochet du modèle (`OrphanSettingsRowError`)."""
+        if self._state.adding:
+            self.pk = self.SINGLETON_ID
+        elif self.pk != self.SINGLETON_ID:
+            raise OrphanSettingsRowError(
+                f"Ligne de réglages orpheline ({self._meta.label}, {self.pk}) : lancer "
+                "`python manage.py repair_singleton_settings`.")
         super().save(*args, **kwargs)
 
     @classmethod

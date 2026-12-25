@@ -1,17 +1,14 @@
 from django.contrib import admin
 
 from apps.common.image_uploads import UploadedImageAdminMixin
+from apps.common.admin_mixins import SingletonSettingsAdminMixin
 
 from .models import Follow, FollowSettings, Post
 
 
 @admin.register(FollowSettings)
-class FollowSettingsAdmin(admin.ModelAdmin):
-    def has_add_permission(self, request):
-        return not FollowSettings.objects.exists()
-
-    def has_delete_permission(self, request, obj=None):
-        return False
+class FollowSettingsAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
+    """Réglages du suivi (règle 11) : ligne unique, création et modifications journalisées (règle 12)."""
 
 
 @admin.register(Follow)

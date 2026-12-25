@@ -14,8 +14,9 @@ CONTRAT D'USAGE (pour les modules propriétaires des objets comptés)
 3. `adding` = nombre d'unités que l'opération ajoute (0 ou moins : rien à vérifier, retour immédiat).
 4. N'appeler que pour un ACCROISSEMENT. Pause, vente, suppression, départ, expiration ne sont jamais bloqués.
 5. Échec ouvert : sans résolveur, sans ligne de limite pour la capacité, avec une limite illimitée ou sans valeur
-   (`Limit(limit=None)`), ou si les quotas sont désactivés au back-office (le résolveur renvoie alors `None`),
-   l'opération passe. `payments.W001` signale les configurations qui ouvrent ainsi un quota sans bruit.
+   (`Limit(limit=None)`, y compris une ligne mal saisie d'un plan payé), ou si les quotas sont désactivés au
+   back-office (le résolveur renvoie alors `None`), l'opération passe. `payments.W001` signale les configurations
+   qui ouvrent ainsi un quota sans bruit ; le résolveur les journalise une fois par processus.
 6. `EntitlementDenied` (403, code `DENY_ENTITLEMENT`) annule la transaction de l'appelant ; ne jamais
    l'attraper pour le transformer en refus de permission. Son texte `detail` est générique et SANS chiffres : le
    front fabrique son message depuis le bloc `entitlement` (ADR 0012, D7).
@@ -74,15 +75,15 @@ _resolver: Optional[LimitResolver] = None
 _upgrade_resolver: Optional[UpgradeResolver] = None
 
 
-def register_limit_resolver(fn: Optional[LimitResolver], *, upgrade: Optional[UpgradeResolver] = None) -> None:
+def register_limit_resolver(fn: LimitResolver, *, upgrade: Optional[UpgradeResolver] = None) -> None:
     """Enregistre LE résolveur des limites et, facultativement, le crochet `upgrade` (un plan vendable offre-t-il
     davantage ?), appelé seulement au refus. Un seul résolveur : remplacer un résolveur déjà enregistré par un autre
     lève `RuntimeError` (deux modules qui se disputent les quotas sont une erreur de câblage) ; réenregistrer la même
-    fonction est permis (`AppConfig.ready()` rejoué). `None` retire le résolveur et le crochet (tests)."""
+    fonction est permis (`AppConfig.ready()` rejoué). Aucun retrait possible ici : les tests passent par
+    `platform_core.testing.quota_resolver`, qui restaure l'état à la sortie."""
     global _resolver, _upgrade_resolver
-    if fn is None:
-        _resolver, _upgrade_resolver = None, None
-        return
+    if not callable(fn):
+        raise TypeError("Le résolveur de quotas doit être une fonction.")
     if _resolver is not None and _resolver is not fn:
         raise RuntimeError("Un résolveur de quotas est déjà enregistré : il ne peut pas être remplacé.")
     _resolver, _upgrade_resolver = fn, upgrade

@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from apps.platform_core import features
 
+from . import services
 from .models import EventsSettings, TicketOrder
 from .tests import EventsBase
 
@@ -48,6 +49,11 @@ class TicketingSwitchTests(EventsBase):
         self.assert_available(True)
         EventsSettings.objects.update_or_create(pk=EventsSettings.SINGLETON_ID, defaults={'ticketing_enabled': False})
         self.assert_available(False)
+
+    def test_the_switches_read_are_those_that_block_an_order(self):
+        """Un interrupteur ajouté à la garde centrale doit l'être ici aussi, sinon la fiche mentirait de nouveau."""
+        path = reverse('events-order-create', args=[self.event.pk])
+        self.assertEqual(sorted(services.ORDER_SWITCHES), sorted(features.feature_for_path(path, 'POST')))
 
     def switch_reads(self, client, url, header=None, **params):
         with CaptureQueriesContext(connection) as queries:

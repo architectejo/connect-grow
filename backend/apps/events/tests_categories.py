@@ -5,10 +5,12 @@ import uuid
 from datetime import timedelta
 from io import StringIO
 
+from django.contrib import admin
 from django.contrib.auth.models import Permission
 from django.core.management import call_command
 from django.db import IntegrityError, connection, transaction
-from django.test import Client
+from django.db.models import ProtectedError
+from django.test import Client, RequestFactory
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
@@ -317,6 +319,28 @@ class BackOfficeTests(CategoriesBase):
         self.assertEqual(self.change(self.culture, is_active=None).status_code, 302)
         self.assertEqual(self.names(), ['Sport'])
         self.assertEqual(self.anon.get(LIST).json()['results'][0]['category']['slug'], 'culture')
+
+    def test_a_bulk_deletion_refused_by_the_database_leaves_no_audit_line(self):
+        """Course : un événement prend la catégorie après le contrôle de l'admin, `PROTECT` refuse au dernier moment."""
+        self.create_event(category_id=str(self.culture.pk))
+        request = RequestFactory().post(self.INDEX)
+        request.user = self.staff
+        with self.assertRaises(ProtectedError):
+            admin.site._registry[EventCategory].delete_queryset(request, EventCategory.objects.all())
+        self.assertEqual((EventCategory.objects.count(), self.details('EVENT_CATEGORY_DELETED')), (3, []))
+
+    def test_the_list_of_events_costs_the_same_whatever_their_number(self):
+        self.staff.user_permissions.add(Permission.objects.get(codename='view_event'))
+
+        def cost():
+            with CaptureQueriesContext(connection) as queries:
+                self.assertContains(self.back_office.get(reverse('admin:events_event_changelist')), 'Culture')
+            return len(queries)
+        self.create_event(category_id=str(self.culture.pk))
+        one = cost()
+        for _ in range(3):
+            self.create_event(category_id=str(self.culture.pk))
+        self.assertEqual(cost(), one)
 
     def test_an_unused_category_is_deleted_and_audited(self):
         self.assertEqual(self.delete(self.culture).status_code, 302)

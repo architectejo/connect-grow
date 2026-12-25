@@ -17,8 +17,8 @@ class SettingsBackOfficeTests(TestCase):
 
     def test_only_administrators_can_change_the_ticketing_settings(self):
         granted = {
-            group.name: set(group.permissions.filter(
-                content_type__app_label='events', content_type__model='eventssettings').values_list('codename', flat=True))
+            group.name: set(group.permissions.filter(content_type__app_label='events')
+                            .exclude(content_type__model='eventcategory').values_list('codename', flat=True))
             for group in Group.objects.all()}
         self.assertEqual(granted.pop('Administrateur'), {'view_eventssettings', 'change_eventssettings'})
         self.assertTrue(granted)

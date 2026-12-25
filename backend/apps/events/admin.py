@@ -1,6 +1,7 @@
 """Back-office : réglages de la billetterie et catégories (journalisés) ; événements, commandes et billets en
 consultation."""
 from django.contrib import admin
+from django.db import transaction
 
 from apps.common.admin_mixins import SingletonSettingsAdminMixin
 from apps.moderation.services import record_audit
@@ -57,6 +58,7 @@ class EventCategoryAdmin(admin.ModelAdmin):
         record_audit(request.user, 'EVENT_CATEGORY_DELETED', target=obj, details=f'{obj.name} ({obj.slug})')
         super().delete_model(request, obj)
 
+    @transaction.atomic  # suppression refusée par `PROTECT` : aucune ligne d'audit ne reste
     def delete_queryset(self, request, queryset):
         for obj in queryset:
             record_audit(request.user, 'EVENT_CATEGORY_DELETED', target=obj, details=f'{obj.name} ({obj.slug})')
@@ -67,6 +69,7 @@ class EventCategoryAdmin(admin.ModelAdmin):
 class EventAdmin(_ReadOnly):
     list_display = ('title', 'status', 'category', 'starts_at', 'organizer_context_type')
     list_filter = ('status', 'category')
+    list_select_related = ('category',)  # l'admin ne joint pas de lui-même une clé étrangère qui accepte le nul
     search_fields = ('title',)
 
 

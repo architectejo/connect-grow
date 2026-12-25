@@ -134,7 +134,8 @@ describe("E19 : Restrictions, administrateur (org.view_restrictions)", () => {
   it("5xx : erreur avec « Réessayer »", async () => {
     restrictionsError = { response: { status: 500, data: {}, headers: {} } };
     renderAt(ORG_ID);
-    expect(await screen.findByRole("button", { name: /Réessayer/ })).toBeInTheDocument();
+    // Une panne serveur est relancée une fois, après environ 1 s : le délai par défaut (1 s) ne suffit pas.
+    expect(await screen.findByRole("button", { name: /Réessayer/ }, { timeout: 3000 })).toBeInTheDocument();
   });
 
   it("DENY_RELATION : « accès refusé » ; DENY_PERMISSION : une relecture des profils, puis vue réduite", async () => {

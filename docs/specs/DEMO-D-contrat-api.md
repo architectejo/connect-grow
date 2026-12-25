@@ -13,14 +13,15 @@ Préfixe : `/api/v1/events/`. Dates ISO 8601 avec décalage. Montants en chaîne
 | Publier | mêmes rôles, d'après le contexte détenteur de l'événement | `event.publish` |
 | Modifier, reporter, types de billets | mêmes rôles | `event.edit` |
 | Annuler | mêmes rôles ; s'il existe un billet valide ou utilisé : propriétaire, administrateur, prestataire | `event.cancel` |
+| Mettre à la corbeille, restaurer, supprimer définitivement | mêmes rôles ; restaurer un événement publié ou reporté exige aussi `event.publish` | `event.delete` |
 | Contrôler les entrées, vérifier un billet | mêmes rôles | `event.check_in` |
-| Lire mes événements, le bilan | membres sauf `MEMBER` ; recettes : propriétaire, administrateur, prestataire | `event.view_internal` |
+| Lire mes événements, la corbeille, le bilan | membres sauf `MEMBER` ; recettes : propriétaire, administrateur, prestataire | `event.view_internal` |
 
 Le front lit ces codes dans les listes `capabilities` et `restricted_capabilities` de `accounts/contexts/`, seule source des capacités exerçables. Dans `organizations/<id>/internal/`, `capabilities` est la liste brute du rôle : retirer `restricted_capabilities` avant d'afficher une action. Ils remplacent, pour les événements seulement, les codes `offer.*` empruntés jusqu'ici (ECA-06-S3) ; `offer.*` reste servi pour les annonces. Aucun plan payant n'ouvre ni ne ferme une capacité (règle 2).
 
 État de l'organisation :
-- publication bloquée : `event.publish` et `event.edit` sont retirées (`403 DENY_RESTRICTION`, avec `measure`) ; lire, annuler, contrôler et vérifier restent permis ;
-- fermeture en cours : seules la fiche gérée et le bilan restent lisibles ; toute autre action, liste `GET manage/` comprise, reçoit `403 DENY_OBJECT_STATE` ;
+- publication bloquée : `event.publish` et `event.edit` sont retirées (`403 DENY_RESTRICTION`, avec `measure`) ; lire, annuler, mettre à la corbeille, contrôler et vérifier restent permis ;
+- fermeture en cours : seules la fiche gérée et le bilan restent lisibles ; toute autre action, listes `GET manage/` et `GET manage/trash/` comprises, reçoit `403 DENY_OBJECT_STATE` ;
 - archivée : `403 DENY_OBJECT_STATE` partout ; suspension totale : `403 DENY_SECURITY` partout.
 
 Un tiers qui vise un événement par une route `manage/<id>/` reçoit `404` ; `GET` et `POST manage/` avec l'`X-Context` d'une organisation dont il n'est pas membre : `403 DENY_RELATION`. Un rôle insuffisant reçoit `403 DENY_PERMISSION`. Suspension, fermeture et archivage sont contrôlés avant le rôle ; la publication bloquée, après.
@@ -162,7 +163,7 @@ Réponse `201` (`200` avec `Idempotent-Replayed: true` au rejeu) : `Order`.
 ## 6. Organisateur (`/events/manage/`)
 
 ### `ManagedEvent` = `EventDetail` plus
-`published_at`, `cancelled_at`, et dans chaque type de billet : `quota`, `sold`, `held`, `is_active`.
+`published_at`, `cancelled_at`, `deleted_at`, `purge_at` (les deux derniers sont nuls hors corbeille, §6.1), et dans chaque type de billet : `quota`, `sold`, `held`, `is_active`.
 
 | Route | Corps | Réponse |
 | --- | --- | --- |
@@ -192,6 +193,25 @@ Erreurs : `403 organizer_context_required` (contexte personnel) ; `409` `organiz
 Catégorie (`category_id`, UUID ou `null`) : contrôlée seulement si elle change. Inconnue ou désactivée : `400` sur `category_id` ; un événement garde sa catégorie désactivée depuis. La retirer (`null`) n'est possible que sur un brouillon. Elle deviendra obligatoire à la publication avec ECA-06-S1b (`400` sur `category_id`).
 
 Photo (`image`) : `400` sur `image` si elle est trop lourde, trop grande, illisible ou d'un format refusé. La remplacer ou la retirer (`image: null`) efface l'ancien fichier. Envoyé seul, ce retrait reste accepté pour un événement annulé ou terminé.
+
+### 6.1 Corbeille (ECA-06-S7)
+
+| Route | Réponse |
+| --- | --- |
+| `GET manage/trash/` (`X-Context`, `?status=`) | page de `ManagedEvent`, dernier arrivé d'abord |
+| `POST manage/<id>/trash/` | `ManagedEvent` ; déjà en corbeille : `200`, sans effet |
+| `POST manage/<id>/restore/` | `ManagedEvent`, dans son statut d'avant |
+| `POST manage/<id>/delete/` corps `{"confirm": true}` | `204`. L'événement, ses types de billets et sa photo sont effacés ; le journal d'audit reste |
+
+Un événement en corbeille garde son statut mais disparaît de toutes les sorties publiques et de `GET manage/` ; toute autre route répond `404`. `purge_at` est la date à partir de laquelle il est supprimé définitivement, la nuit suivante : `deleted_at` plus le réglage `trash_retention_days`, recalculé à chaque lecture.
+
+| Statut | `code` | Cas |
+| --- | --- | --- |
+| 400 | `confirmation_required` | `confirm` absent ou différent de `true` (booléen JSON) |
+| 403 | `DENY_RESTRICTION` | restauration d'un événement publié ou reporté, publication bloquée |
+| 409 | `event_has_orders` | au moins une commande, quel que soit son état, billet gratuit compris : proposer l'annulation |
+| 409 | `event_not_in_trash` | restauration ou suppression définitive d'un événement qui n'est pas en corbeille |
+| 409 | `event_ended` | restauration d'un événement publié ou reporté déjà terminé |
 
 ## 7. Contrôle des entrées
 
@@ -227,10 +247,12 @@ Aucune donnée sur le détenteur. `429` (code `throttled`) avec `Retry-After`, a
 
 ## 8. Réglages (back-office)
 
-`EventsSettings` : `ticketing_enabled`, `reservation_minutes` (15), `max_tickets_per_order` (10), `default_max_per_order` (5), `max_pending_orders` (3), `max_ticket_types` (10), `check_in_opens_hours_before` (12, de 1 à 72), `verify_per_hour_per_account` (600). La vente payante exige aussi l'interrupteur `ticket` de `payments` (éteint par défaut, allumé par `seed_demo`) et un fournisseur capable de reverser directement au bénéficiaire (seul le faux fournisseur le simule aujourd'hui).
+`EventsSettings` : `ticketing_enabled`, `reservation_minutes` (15), `max_tickets_per_order` (10), `default_max_per_order` (5), `max_pending_orders` (3), `max_ticket_types` (10), `check_in_opens_hours_before` (12, de 1 à 72), `verify_per_hour_per_account` (600), `trash_retention_days` (30, de 1 à 365). La vente payante exige aussi l'interrupteur `ticket` de `payments` (éteint par défaut, allumé par `seed_demo`) et un fournisseur capable de reverser directement au bénéficiaire (seul le faux fournisseur le simule aujourd'hui).
 
 `EventCategory` (nom, ordre, description, proposée ou non) : le nom est unique sans tenir compte de la casse, le slug ne change plus après la création, une catégorie utilisée ne se supprime pas mais se désactive. Audit : `EVENT_CATEGORY_CREATED`, `EVENT_CATEGORY_UPDATED`, `EVENT_CATEGORY_DELETED`. Départ : `seed_event_categories`.
 
+Purge de la corbeille : commande `purge_event_trash`, chaque nuit à 2 h 12 ; `--dry-run` liste sans supprimer. Audit : `EVENT_TRASHED`, `EVENT_RESTORED`, `EVENT_DELETED`, `EVENT_PURGED` (sans acteur).
+
 ## 9. Hors périmètre de cette démo
 
-Sous-catégories d'événements, lien en ligne, événement privé, vues semaine, image QR / PDF / e-mail côté serveur, contrôle hors ligne, membres désignés au contrôle, corbeille.
+Sous-catégories d'événements, lien en ligne, événement privé, vues semaine, image QR / PDF / e-mail côté serveur, contrôle hors ligne, membres désignés au contrôle.

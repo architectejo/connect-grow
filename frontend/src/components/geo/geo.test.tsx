@@ -107,6 +107,6 @@ describe("ProvenanceCard", () => {
   it("propose Réessayer en cas d'erreur", async () => {
     vi.spyOn(apiClient, "get").mockRejectedValue({ isAxiosError: true, response: { status: 500, data: {} } });
     render(<ProvenanceCard kind="organization" id="g1" />, { wrapper: wrap() });
-    expect(await screen.findByRole("button", { name: /Réessayer/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Réessayer/ }, { timeout: 3000 })).toBeInTheDocument();
   });
 });

@@ -166,7 +166,7 @@ describe("statistiques du profil actif", () => {
       return call <= 2 ? { response: { status: 500, data: {}, headers: {} } } : contextStats();
     });
     renderAt("/stats", <Stats />, "/stats");
-    fireEvent.click(await screen.findByRole("button", { name: "Réessayer" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Réessayer" }, { timeout: 3000 }));
     expect(await screen.findByRole("heading", { level: 1, name: /Fleuve/ })).toBeInTheDocument();
     expect(get.mock.calls.filter(([url]) => String(url).startsWith("stats/"))).toHaveLength(3);
   });

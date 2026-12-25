@@ -645,13 +645,20 @@ class RatingsDoNotRankTests(RecetteBase):
         for rater in raters:  # mêmes contacts (engagement) sur les deux offres : seules les notes diffèreront
             self.make_contact(self.offer, rater)
             self.make_contact(offer_b, rater)
-        marketplace_services.refresh_all_scores()
+        # Horloge figée pour les trois calculs : la récence baisse avec l'âge de l'offre.
+        frozen = timezone.now()
+
+        def refresh():
+            with mock.patch('django.utils.timezone.now', return_value=frozen):
+                marketplace_services.refresh_all_scores()
+
+        refresh()
         before = self.snapshot()
         self.assertEqual(len(before), 2)
         for rater in raters:
             self.make_review(offer=self.offer, user=rater, offer_rating=5, seller_rating=5)
             self.make_review(offer=offer_b, user=rater, offer_rating=1, seller_rating=1)
-        marketplace_services.refresh_all_scores()
+        refresh()
         self.assertEqual(self.snapshot(), before)  # même ordre, mêmes scores, avis 5 étoiles contre 1 étoile
 
         # Les notes sont bien lues par ailleurs (le test ne passe pas à vide).
@@ -663,7 +670,7 @@ class RatingsDoNotRankTests(RecetteBase):
         # Inverser les notes ne change rien non plus.
         Review.objects.filter(offer_id=self.offer.id).update(offer_rating=1, seller_rating=1)
         Review.objects.filter(offer_id=offer_b.id).update(offer_rating=5, seller_rating=5)
-        marketplace_services.refresh_all_scores()
+        refresh()
         self.assertEqual(self.snapshot(), before)
 
     def test_rule4_no_rating_based_ordering_is_honoured(self):

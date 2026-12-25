@@ -728,8 +728,10 @@ class HolderNoticeTests(EventsBase):
         self.add_type(self.event, price='0', quota=10, name='Gratuit')
         self.paid, self.free = (self.event.ticket_types.get(price=price) for price in (10, 0))
 
-    def refunded_ticket(self):
+    def refunded_ticket(self, scanned=False):
         order = self.paid_ticket(self.paid)
+        if scanned:
+            order.tickets.update(status=Ticket.USED)
         services.on_refund_changed({
             'purpose_type': 'ticket', 'purpose_id': str(order.pk), 'refund_status': 'REFUNDED', 'is_full': True})
         order.refresh_from_db()
@@ -759,6 +761,11 @@ class HolderNoticeTests(EventsBase):
         text = self.postpone()
         self.assertEqual(self.notices(), [])
         self.assertEqual(self.notices(self.fan2), [f'{text} Votre billet reste valable.'])
+
+    def test_postponement_is_not_announced_to_a_buyer_refunded_after_the_scan(self):
+        self.refunded_ticket(scanned=True)
+        self.postpone()
+        self.assertEqual(self.notices(), [])
 
     def test_postponement_with_a_refunded_order_and_a_valid_one(self):
         self.refunded_ticket()
@@ -800,6 +807,24 @@ class HolderNoticeTests(EventsBase):
         self.cancel()
         self.assertEqual(self.notices(), [self.CANCELLED_WITH_REFUND])
         self.assertEqual(TicketOrder.objects.filter(refund_requested_at__isnull=False).count(), 1)
+
+    def test_cancellation_after_a_postponement(self):
+        self.paid_ticket(self.paid)
+        text = self.postpone()
+        self.cancel()
+        self.assertCountEqual(self.notices(), [f'{text} Votre billet reste valable.', self.CANCELLED_WITH_REFUND])
+
+    def test_cancellation_after_a_partial_refund_asks_for_the_rest(self):
+        order = self.paid_ticket(self.paid)
+        Refund.objects.create(
+            payment=Payment.objects.get(), amount=Decimal('4.00'), currency='USD', status=states.R_REFUNDED,
+            reason_code='geste', idempotency_key='partiel')
+        services.on_refund_changed({
+            'purpose_type': 'ticket', 'purpose_id': str(order.pk), 'refund_status': 'REFUNDED', 'is_full': False})
+        self.assertEqual(order.tickets.get().status, Ticket.VALID)
+        self.cancel()
+        self.assertEqual(self.notices(), [self.CANCELLED_WITH_REFUND])
+        self.assertEqual(Refund.objects.get(status=states.R_REQUESTED).amount, Decimal('6.00'))
 
     def test_cancellation_with_a_free_and_a_paid_ticket_announces_the_refund_request(self):
         self.free_ticket()

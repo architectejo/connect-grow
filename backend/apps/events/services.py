@@ -656,8 +656,10 @@ def tickets_of(user_id):
 
 
 def holders_after_postponement(event_id) -> dict:
-    """`{détenteur: il lui reste un billet valide}` (sinon, déjà scanné). Un billet annulé ou remboursé ne compte pas."""
-    rows = Ticket.objects.filter(event_id=event_id, status__in=HOLDING_STATUSES).values_list('holder_id')
+    """`{détenteur: il lui reste un billet valide}` (sinon, déjà scanné). Un billet annulé ou remboursé ne compte pas ;
+    un billet scanné puis remboursé garde l'état `USED`, d'où le contrôle de la commande."""
+    rows = (Ticket.objects.filter(event_id=event_id, status__in=HOLDING_STATUSES)
+            .exclude(order__status_reason='refunded').values_list('holder_id'))
     return {holder: valid > 0 for holder, valid in rows.annotate(n=Count('id', filter=Q(status=Ticket.VALID)))}
 
 

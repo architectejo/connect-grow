@@ -159,6 +159,17 @@ Réponse `201` (`200` avec `Idempotent-Replayed: true` au rejeu) : `Order`.
 | `GET /events/orders/<id>/` | `Order` ; `404` si ce n'est pas la mienne |
 | `GET /events/tickets/` (`?event=<id>`, `?status=`) | page de `Ticket` |
 | `GET /events/tickets/<id>/` | `Ticket` ; `404` si ce n'est pas le mien |
+| `GET /events/tickets/<id>/pdf/` | Le billet en PDF, `billet-TKT-XXXXXXXX.pdf` |
+| `GET /events/orders/<id>/pdf/` | Tous les billets `VALID` de la commande, une page par billet, `billets-<8 premiers caractères de l'id>.pdf` |
+
+**PDF (ECA-05a).** Réservé au détenteur : l'organisateur et son équipe reçoivent `404 not_found`, comme tout autre compte. Le fichier est produit à la demande et jamais conservé ; son QR porte le même `qr_token` que l'écran. Il ne contient ni nom, ni téléphone, ni e-mail, ni prix. Envoyer `Accept: application/pdf, application/json` : avec `application/pdf` seul, la réponse est `406`. En-têtes : `Content-Disposition: attachment`, `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`.
+
+| Statut | `code` | Cas |
+| --- | --- | --- |
+| 401 | `not_authenticated` | sans jeton |
+| 404 | `not_found` | billet ou commande absent, ou d'un autre compte |
+| 409 | `no_valid_ticket` | billet utilisé ou annulé ; commande non confirmée ou sans billet valide |
+| 429 | `throttled` | plus de 60 PDF par heure et par compte, les deux routes confondues |
 
 ## 6. Organisateur (`/events/manage/`)
 

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, startTransition, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -33,15 +33,19 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export const ME_QUERY_KEY = ["accounts", "me"] as const;
 
+/** « Tous les appareils » : attente maximale du serveur avant la purge locale (réseau faible). */
+const LOGOUT_ALL_TIMEOUT_MS = 5000;
+
 const authHeader = (access: string | null) => (access ? { headers: { Authorization: `Bearer ${access}` } } : undefined);
 
 /**
- * Révoque la session côté serveur. Les jetons sont lus avant la purge locale et l'en-tête est fixé ici.
+ * Révoque la session côté serveur. Les jetons sont lus au moment de l'appel (la purge locale suit) et l'en-tête est fixé ici.
  * - `logout/` n'a besoin que du refresh token : toute erreur est ignorée (la purge locale suffit).
  * - `logout-all/` exige un accès valide : sur 401, UN rafraîchissement puis UN rejeu. Renvoie false
  *   si les autres appareils n'ont pas pu être déconnectés, pour que l'appelant le dise à l'utilisateur.
+ *   Après `signal` (attente dépassée, jetons purgés), plus rien n'est lancé : le jeton rangé serait celui d'un autre compte.
  */
-async function requestServerLogout(all = false): Promise<boolean> {
+async function requestServerLogout(all = false, signal?: AbortSignal): Promise<boolean> {
   const access = tokenStorage.getAccess();
   const refresh = tokenStorage.getRefresh();
   if (!all) {
@@ -59,11 +63,11 @@ async function requestServerLogout(all = false): Promise<boolean> {
     await send(access ?? (await refreshSession()) ?? "");
     return true;
   } catch (error) {
-    if (httpStatus(error) !== 401) return false;
+    if (httpStatus(error) !== 401 || signal?.aborted) return false;
   }
   try {
     const fresh = await refreshSession();
-    if (!fresh) return false;
+    if (!fresh || signal?.aborted) return false;
     await send(fresh);
     return true;
   } catch {
@@ -97,15 +101,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     tokenStorage.clearSessionData();
     clearLegacyNotices();
     guestToken.clearAll();
-    // Session expirée ou fermée ailleurs : pas d'appel API possible, mais le navigateur ne doit plus rien recevoir.
-    // (À la déconnexion volontaire, l'abonnement est déjà révoqué côté serveur et local avant cet appel.)
-    void releasePushSubscription();
     // Jeton d'invitation rangé dans l'onglet : jamais réutilisable par le compte suivant (L1-01-F2, audit S2).
     // Couvre la déconnexion, la session expirée et la déconnexion depuis un autre onglet.
     clearInvitationToken();
   }, []);
 
-  // Referme la session dans cet onglet et vide le cache en mémoire : aucune donnée privée n'y survit
+  // Referme la session dans cet onglet et vide le cache en mémoire : aucune donnée privée n'y survit.
+  // L'appelant s'occupe de l'abonnement push (`releasePushSubscription`), avec ou sans appel au serveur.
   const closeTab = useCallback(() => {
     forgetSession();
     setHasToken(false);
@@ -114,30 +116,46 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Purge locale complète, jetons compris : ferme la session dans tous les onglets. Sans appel serveur.
   const clearSession = useCallback(() => {
+    void releasePushSubscription(); // pas d'appel API possible, mais le navigateur ne doit plus rien recevoir
     tokenStorage.clear();
     closeTab();
   }, [closeTab]);
 
-  // Déconnexion voulue : le serveur révoque d'abord le refresh token, puis on purge sans l'attendre
-  // (réseau faible, ou serveur injoignable : l'utilisateur est déconnecté ici dans tous les cas).
+  // Déconnexion voulue : les appels partent avec les jetons lus ici, puis on purge aussitôt, sans attendre le serveur.
+  // Sinon, un onglet fermé dans la foulée laisserait la session ouverte à la personne suivante.
   const logout = useCallback(
     async (options?: { all?: boolean }) => {
-      // Appareil push : révoqué côté serveur AVANT la purge du jeton (l'en-tête est fixé ici), borné à ~2 s.
+      const purge = () => {
+        tokenStorage.clear();
+        // Même rendu que le changement de page demandé par l'appelant (transition du routeur) : sinon la page réservée,
+        // encore affichée, renverrait d'abord vers la connexion.
+        startTransition(closeTab);
+      };
+      // Appareil push : révoqué côté serveur puis dans le navigateur (l'en-tête est fixé ici)
       const access = tokenStorage.getAccess();
       const pushCleanup = releasePushSubscription((endpoint) =>
         apiClient.delete("interactions/push/devices/", { data: { endpoint }, ...authHeader(access) }),
       );
       if (options?.all) {
-        const [done] = await Promise.all([requestServerLogout(true), pushCleanup]);
-        clearSession();
+        // Seul le serveur peut fermer les autres appareils : on l'attend, mais pas indéfiniment
+        const late = new AbortController();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const deadline = new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => {
+            late.abort();
+            resolve(false);
+          }, LOGOUT_ALL_TIMEOUT_MS);
+        });
+        const [done] = await Promise.all([Promise.race([requestServerLogout(true, late.signal), deadline]), pushCleanup]);
+        clearTimeout(timer);
+        purge();
         if (!done) toast.error(i18n.t("auth.logoutAllFailed"));
         return;
       }
       void requestServerLogout(false);
-      await pushCleanup;
-      clearSession();
+      purge();
     },
-    [clearSession],
+    [closeTab],
   );
 
   // Démarrage sans session : un abonnement push resté dans le navigateur (session expirée, autre onglet) est retiré.
@@ -145,11 +163,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (!tokenStorage.getAccess()) void releasePushSubscription();
   }, []);
 
-  // Session expirée (signalée par le client API)
+  // Session expirée (signalée par le client API). Sans session, rien à fermer : un refus tardif, après la déconnexion, ne
+  // doit pas effacer ce que le visiteur a ouvert depuis (invitation, code de suivi).
   useEffect(() => {
+    if (!hasToken) return;
     window.addEventListener(AUTH_EXPIRED_EVENT, clearSession);
     return () => window.removeEventListener(AUTH_EXPIRED_EVENT, clearSession);
-  }, [clearSession]);
+  }, [hasToken, clearSession]);
 
   // Session changée dans un autre onglet. Un onglet gelé ne reçoit l'événement `storage` qu'à son réveil, ou jamais :
   // on compare donc aussi au retour sur l'onglet et au retour depuis l'historique. Ici, les jetons ne sont que lus.
@@ -158,7 +178,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const current = tokenStorage.getAccess();
       const own = tabToken.current;
       if (current === own || isReloading.current) return; // un seul rechargement, même s'il tarde (réseau faible)
-      if (!current) return closeTab(); // déconnexion : même purge qu'ici
+      if (!current) {
+        // Déconnexion : même purge qu'ici
+        void releasePushSubscription();
+        return closeTab();
+      }
       if (own && !sameAccount(current, own)) {
         // Un autre compte est connecté : rien de l'ancien ne doit rester, ni à l'écran ni en mémoire (saisies, profil,
         // connexions). Seul un rechargement le garantit ; l'écran est retiré avant, sinon une page avec une saisie en
@@ -198,6 +222,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const previous = tabToken.current ?? tokenStorage.getAccess();
       const isOtherAccount = !!previous && !sameAccount(previous, data.access);
       if (isOtherAccount) {
+        void releasePushSubscription();
         forgetSession();
         activeContextStore.reset();
       }

@@ -1,7 +1,8 @@
-import { AxiosError, type AxiosAdapter, type AxiosResponse, type InternalAxiosRequestConfig } from "axios";
+import axios, { AxiosError, type AxiosAdapter, type AxiosResponse, type InternalAxiosRequestConfig } from "axios";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONTEXT_DENIED_EVENT, activeContextStore, toSelection, type ContextDeniedDetail } from "@/lib/active-context";
 import { tokenStorage } from "@/lib/tokens";
+import { jwt } from "@/test/jwt";
 import type { AvailableContext } from "@/api/types";
 import fixture from "./__fixtures__/contexts.json";
 import apiClient, { resetRefreshState } from "./client";
@@ -91,6 +92,29 @@ describe("en-tête X-Context du client API", () => {
     activeContextStore.set(null);
     await apiClient.get("marketplace/stats/dashboard/");
     expect(seen.map((call) => call.header)).toEqual([`ORGANIZATION:${shop.id}`, `PROVIDER:${provider.id}`, undefined]);
+  });
+
+  it.each([
+    ["organisation puis prestataire", shop, provider, `ORGANIZATION:${shop.id}`],
+    ["organisation puis profil personnel", shop, null, `ORGANIZATION:${shop.id}`],
+    ["profil personnel puis organisation", null, shop, undefined],
+  ])("rejeu après rafraîchissement du jeton, profil changé entre-temps (%s) : l'en-tête d'origine est gardé", async (_label, before, after, header) => {
+    const select = (context: AvailableContext | null) => activeContextStore.set(context && toSelection(personal.id, context));
+    tokenStorage.set(jwt(personal.id, 1), "refresh-1");
+    select(before);
+    vi.spyOn(axios, "post").mockImplementation(async () => {
+      select(after); // l'utilisateur change de profil pendant le rafraîchissement
+      return { data: { access: jwt(personal.id, 2), refresh: "refresh-2" } };
+    });
+    respond = (config) =>
+      seen.length > 1 ? ok(config) : Promise.reject(new AxiosError("401", "401", config, null, { status: 401, data: {}, headers: {}, config, statusText: "" } as AxiosResponse));
+
+    await apiClient.post("marketplace/posts/", { titre: "offre" });
+
+    expect(seen.map((call) => call.header)).toEqual([header, header]);
+    // La requête suivante, elle, suit bien le nouveau profil
+    await apiClient.get("marketplace/stats/dashboard/");
+    expect(headerOf(2)).toBe(after ? `${after.type}:${after.id}` : undefined);
   });
 
   describe("refus DENY_*", () => {

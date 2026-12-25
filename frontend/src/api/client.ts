@@ -20,14 +20,16 @@ const apiClient = axios.create({
 });
 
 // Ajoute le jeton JWT à chaque requête, sauf si l'appelant a fixé l'en-tête (déconnexion : jeton lu avant la purge)
-apiClient.interceptors.request.use((config) => {
+apiClient.interceptors.request.use((config: RetriableConfig) => {
   const token = tokenStorage.getAccess();
   if (token && !isPublicAuthEndpoint(config.url) && !config.headers.has("Authorization")) {
     config.headers.Authorization = `Bearer ${token}`;
   }
   // Profil actif (ADR 0006 §6.4) : l'en-tête n'accompagne que les appels « de mon profil » de la liste blanche,
   // et seulement hors profil personnel. Jamais pour contact, avis, favoris, signalement : ils sont toujours personnels.
-  const contextHeader = activeContextHeader();
+  // Un rejeu garde l'en-tête d'origine, ou son absence : si le profil a changé pendant le rafraîchissement du jeton, l'action
+  // partirait sinon au nom d'un autre profil que celui affiché quand elle a été demandée.
+  const contextHeader = config._retry ? null : activeContextHeader();
   if (contextHeader && token && isContextScopedRequest(config.method, config.url, config.params)) {
     config.headers[CONTEXT_HEADER] = contextHeader;
   }

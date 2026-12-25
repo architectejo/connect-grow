@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook, screen, waitFor } from "@testing-library/react";
-import axios from "axios";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import axios, { type AxiosAdapter, type InternalAxiosRequestConfig } from "axios";
+import { MemoryRouter, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import apiClient, { resetRefreshState } from "@/api/client";
@@ -135,6 +136,53 @@ describe("déconnexion", () => {
     expect(tokenStorage.getRefresh()).toBeNull();
   });
 
+  it("logout-all : serveur muet, l'attente est bornée ; une réponse tardive ne lance plus rien au nom d'un compte", async () => {
+    let answer!: (error: unknown) => void;
+    vi.spyOn(apiClient, "post").mockReturnValue(new Promise((_, reject) => (answer = reject)) as never);
+    const refresh = vi.spyOn(axios, "post").mockResolvedValue({ data: { access: "acces-2", refresh: "refresh-2" } });
+    const { result } = renderHook(() => useAuth(), { wrapper });
+    await waitFor(() => expect(result.current.user).not.toBeNull());
+    vi.useFakeTimers();
+    try {
+      act(() => void result.current.logout({ all: true }));
+      await act(async () => void (await vi.advanceTimersByTimeAsync(5000)));
+      expect([tokenStorage.getAccess(), tokenStorage.getRefresh()]).toEqual([null, null]);
+      expect(result.current.isAuthenticated).toBe(false);
+      expect(toast.error).toHaveBeenCalledWith(expect.stringContaining("Déconnexion locale uniquement"));
+
+      tokenStorage.set("acces-B", "refresh-B"); // la personne suivante s'est connectée
+      answer({ response: { status: 401 } });
+      await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+      expect(refresh).not.toHaveBeenCalled();
+      expect(tokenStorage.getRefresh()).toBe("refresh-B");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("depuis une page réservée : l'utilisateur arrive sur la page demandée, sans passer par la connexion", async () => {
+    vi.spyOn(apiClient, "post").mockResolvedValue({ data: {} });
+    const Reserved = () => {
+      const { isAuthenticated, logout } = useAuth();
+      const navigate = useNavigate();
+      if (!isAuthenticated) return <Navigate to="/login" replace />;
+      return <button onClick={() => { void logout(); navigate("/"); }}>quitter</button>;
+    };
+    render(
+      <MemoryRouter initialEntries={["/settings"]} future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <Routes>
+          <Route path="/settings" element={<Reserved />} />
+          <Route path="/login" element={<p>connexion</p>} />
+          <Route path="/" element={<p>accueil</p>} />
+        </Routes>
+      </MemoryRouter>,
+      { wrapper },
+    );
+    fireEvent.click(screen.getByText("quitter"));
+    expect(await screen.findByText("accueil")).toBeInTheDocument();
+    expect(tokenStorage.getAccess()).toBeNull();
+  });
+
   describe("appareil push à la déconnexion", () => {
     const install = (subscription: unknown) => {
       Object.defineProperty(window, "PushManager", { value: class {}, configurable: true });
@@ -150,14 +198,11 @@ describe("déconnexion", () => {
       Reflect.deleteProperty(window, "Notification");
     });
 
-    it("supprime l'appareil côté serveur puis désabonne le navigateur, avant la purge du jeton", async () => {
+    it("supprime l'appareil côté serveur puis désabonne le navigateur", async () => {
       const unsubscribe = vi.fn().mockResolvedValue(true);
       install({ endpoint: "https://push.example/a", unsubscribe });
       vi.spyOn(apiClient, "post").mockResolvedValue({ data: {} });
-      const del = vi.spyOn(apiClient, "delete").mockImplementation(async () => {
-        expect(tokenStorage.getAccess()).toBe("acces-1"); // jeton encore présent
-        return { data: {} };
-      });
+      const del = vi.spyOn(apiClient, "delete").mockResolvedValue({ data: {} });
       const { result } = renderHook(() => useAuth(), { wrapper });
       await waitFor(() => expect(result.current.user).not.toBeNull());
 
@@ -169,6 +214,36 @@ describe("déconnexion", () => {
       });
       expect(unsubscribe).toHaveBeenCalled();
       expect(tokenStorage.getAccess()).toBeNull();
+    });
+
+    it("jetons retirés aussitôt, sans attendre le serveur ; les deux appels partent avec les jetons capturés", async () => {
+      const unsubscribe = vi.fn().mockResolvedValue(true);
+      install({ endpoint: "https://push.example/a", unsubscribe });
+      const { result } = renderHook(() => useAuth(), { wrapper });
+      await waitFor(() => expect(result.current.user).not.toBeNull());
+      // Au niveau du réseau : l'intercepteur ne doit ni retirer ni remplacer l'en-tête, jetons déjà purgés
+      const sent: unknown[] = [];
+      const answers: (() => void)[] = [];
+      const adapter = apiClient.defaults.adapter;
+      apiClient.defaults.adapter = ((config: InternalAxiosRequestConfig) => {
+        sent.push([config.url, config.headers.Authorization, JSON.parse(config.data as string), tokenStorage.getAccess()]);
+        return new Promise((done) => answers.push(() => done({ data: {}, status: 200, statusText: "", headers: {}, config })));
+      }) as AxiosAdapter;
+      try {
+        act(() => {
+          void result.current.logout();
+          expect([tokenStorage.getAccess(), tokenStorage.getRefresh()]).toEqual([null, null]);
+        });
+        expect(result.current.isAuthenticated).toBe(false);
+        await waitFor(() => expect(sent).toHaveLength(2));
+        expect(sent).toContainEqual(["accounts/logout/", "Bearer acces-1", { refresh: "refresh-1" }, null]);
+        expect(sent).toContainEqual(["interactions/push/devices/", "Bearer acces-1", { endpoint: "https://push.example/a" }, null]);
+        expect(unsubscribe).not.toHaveBeenCalled(); // d'abord le serveur
+        answers.forEach((answer) => answer());
+        await waitFor(() => expect(unsubscribe).toHaveBeenCalledTimes(1));
+      } finally {
+        apiClient.defaults.adapter = adapter;
+      }
     });
 
     it("« Tout déconnecter » nettoie aussi l'appareil", async () => {
@@ -267,6 +342,18 @@ describe("déconnexion", () => {
       await waitFor(() => expect(result.current.isAuthenticated).toBe(false));
       expect(readInvitationToken()).toBeNull();
       expect(readInvitationToken("u-2")).toBeNull();
+    });
+
+    it("déjà déconnecté : un refus tardif (jeton périmé) n'efface pas l'invitation ouverte depuis", async () => {
+      vi.spyOn(apiClient, "post").mockResolvedValue({ data: {} });
+      const { result } = renderHook(() => useAuth(), { wrapper });
+      await waitFor(() => expect(result.current.user).not.toBeNull());
+      await act(async () => result.current.logout());
+      storeInvitationToken(TOKEN);
+      act(() => {
+        window.dispatchEvent(new Event(AUTH_EXPIRED_EVENT));
+      });
+      expect(readInvitationToken()).toBe(TOKEN);
     });
 
     it("effacé par une déconnexion depuis un autre onglet", async () => {

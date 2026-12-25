@@ -507,10 +507,13 @@ class RecetteECA03Q1ReglagesTests(PlanBase):
         self.assertEqual(_settings_snapshot(), before)
         self.assertEqual((AuditLog.objects.count(), OutboxEvent.objects.count()), (audits, events))
         self.assertIn('9 réglage(s) à réparer (simulation', output)
-        self.run_command()
+        with self.assertRaises(CommandError):  # ECA-03-S : toute écriture exige un acteur
+            self.run_command()
+        self.assertEqual(_settings_snapshot(), before)
+        self.run_command('--actor', self.superuser.email)
         repaired = AuditLog.objects.filter(action='SETTINGS_SINGLETON_REPAIRED')
         self.assertEqual(repaired.count(), 9)
-        self.assertTrue(all(entry.actor_id is None for entry in repaired))
+        self.assertTrue(all(entry.actor_id == self.superuser.pk for entry in repaired))
         for index, model in enumerate(models):
             with self.subTest(model=model._meta.label):
                 pks = set(model.objects.values_list('pk', flat=True))
@@ -525,11 +528,15 @@ class RecetteECA03Q1ReglagesTests(PlanBase):
         label = f'payments.EntitlementsSettings={orphan.pk}'
         output = self.run_command('--dry-run', '--adopt', label)
         self.assertIn('enforce_quotas : True -> False', output)
+        self.assertIn('BASCULES SENSIBLES', output)  # ECA-03-S : arrêt des quotas, signalé en tête
         self.assertTrue(plans_services.quotas_enforced())
         self.assertFalse(AuditLog.objects.exists())
+        with self.assertRaises(CommandError):  # ECA-03-S : bascule sensible refusée sans accord explicite
+            self.run_command('--actor', self.superuser.email, '--adopt', label)
+        self.assertTrue(plans_services.quotas_enforced())
         with mock.patch.object(EntitlementsSettings, 'full_clean', autospec=True,
                                side_effect=EntitlementsSettings.full_clean) as full_clean:
-            output = self.run_command('--adopt', label)
+            output = self.run_command('--actor', self.superuser.email, '--allow-sensitive', '--adopt', label)
         self.assertTrue(full_clean.called)
         self.assertIn('enforce_quotas : True -> False', output)
         entry = AuditLog.objects.get(action='SETTINGS_ORPHAN_ADOPTED')
@@ -542,8 +549,9 @@ class RecetteECA03Q1ReglagesTests(PlanBase):
     def test_eca03_q1_adopt_refuse_des_valeurs_invalides_sans_rien_ecrire(self):
         singleton = IdentitySettings.get_solo()
         orphan = _make_orphan(IdentitySettings, max_memberships_hard_limit=10)  # minimum 50
-        with self.assertRaises(CommandError):
-            self.run_command('--adopt', f'identity.IdentitySettings={orphan.pk}')
+        with self.assertRaises(CommandError) as raised:
+            self.run_command('--actor', self.superuser.email, '--adopt', f'identity.IdentitySettings={orphan.pk}')
+        self.assertIn('refusées par le modèle', str(raised.exception))  # la validation, avant les droits
         self.assertEqual(IdentitySettings.get_solo().max_memberships_hard_limit,
                          singleton.max_memberships_hard_limit)
         self.assertTrue(IdentitySettings.objects.filter(pk=orphan.pk).exists())

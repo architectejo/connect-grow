@@ -39,27 +39,35 @@ python manage.py seed_event_categories    # catégories d'événements
 
 ## Après déploiement : réglages à ligne unique (ECA-03 Q1)
 
-Les réglages du back-office (`*Settings`) n'ont qu'une ligne, de clé fixe. Avant ECA-03 Q1, le bouton « Ajouter » de l'admin pouvait créer une ligne de clé aléatoire, jamais lue par l'application (ligne orpheline : le réglage saisi restait sans effet). Une fois, sur chaque base existante (développement, démonstration, production), après `migrate` :
+Les réglages du back-office (`*Settings`) n'ont qu'une ligne, de clé fixe. Avant ECA-03 Q1, le bouton « Ajouter » de l'admin pouvait créer une ligne de clé aléatoire, jamais lue par l'application (ligne orpheline : le réglage saisi restait sans effet). Le contrôle Django `common.W001` (affiché par `migrate` et `python manage.py check --database default`) liste les réglages qui en ont encore. Au back-office, la ligne fixe ne peut être créée (bouton « Ajouter ») que si elle manque et par un compte qui a le droit de modifier ce réglage ; ouvrir une page n'écrit rien.
+
+Une fois, sur chaque base existante (développement, démonstration, production), après `migrate`, **toujours d'abord en simulation** :
 
 ```bash
-python manage.py repair_singleton_settings --dry-run   # affiche ce qui serait fait et les valeurs de chaque ligne, n'écrit rien
-python manage.py repair_singleton_settings
+python manage.py repair_singleton_settings --dry-run                                  # n'écrit rien ; aucun acteur requis
+python manage.py repair_singleton_settings --dry-run --actor admin@exemple.cd          # vérifie aussi les droits de l'acteur
+python manage.py repair_singleton_settings --actor admin@exemple.cd                   # écrit
 ```
 
-Pour chaque réglage : si la ligne de clé fixe manque et qu'une seule orpheline existe, elle y est recopiée puis supprimée (entrée `SETTINGS_SINGLETON_REPAIRED` dans le journal d'audit). Si la ligne fixe et des orphelines coexistent (`CONFLICT`), ou s'il y a plusieurs orphelines sans ligne fixe (`AMBIGUOUS`), rien n'est écrasé ni choisi : la commande affiche les valeurs de chaque ligne (aussi avec `--dry-run`) et la commande à lancer pour trancher. Si une requête crée la ligne fixe pendant la réparation, ce réglage est classé `CONFLICT` sans arrêter les autres. La commande est idempotente (un second passage ne fait rien).
+- **`--actor <e-mail>` est obligatoire pour toute écriture** (seul `--dry-run` s'en passe). Le compte doit exister, être actif, faire partie du personnel (`is_staff`) et avoir la permission `change_<modèle>` de chaque réglage écrit, plus, champ par champ, le même droit qu'au back-office : les seuils de revue de création d'`IdentitySettings` (`max_memberships_hard_limit`, `org_creation_review_*`) exigent `identity.change_creation_review_settings`, détenue par le groupe « Vérification » (un superutilisateur hors de ce groupe est refusé, ADR 0010 D8). Sinon : refus, rien n'est écrit. Il est l'acteur de chaque entrée du journal d'audit (son e-mail n'y est jamais copié).
+- **Bascules sensibles** : ouverture des canaux Appel / WhatsApp des organisations (`IdentitySettings.org_phone_channels_enabled` faux -> vrai), fin du double contrôle des remboursements (`PaymentsSettings.refund_four_eyes`), arrêt des paiements (`PaymentsSettings.payments_enabled`) ou des quotas (`EntitlementsSettings.enforce_quotas`). Elles sont affichées en tête de la simulation et refusées sans l'option explicite `--allow-sensitive`.
+- Tout est d'abord simulé (modèle, clé, validation, droits, bascules sensibles) : un refus n'écrit rien. Puis tout s'exécute dans une seule transaction (tout ou rien).
 
-Trancher un cas (options répétables, toutes vérifiées avant la première écriture, puis exécutées dans une seule transaction) :
+Passe automatique, pour chaque réglage : si la ligne de clé fixe manque et qu'une seule orpheline existe, ses valeurs deviennent celles de la ligne fixe **par le même chemin que `--adopt`** (validation du modèle, son `save()` et ses crochets, crochet de l'admin, droits de l'acteur, bascules sensibles), puis l'orpheline est supprimée (entrée `SETTINGS_SINGLETON_REPAIRED`, chaque champ « valeur par défaut -> valeur de l'orpheline » : tant que la ligne fixe manque, l'application lit les valeurs par défaut). Si la ligne fixe et des orphelines coexistent (`CONFLICT`), s'il y a plusieurs orphelines sans ligne fixe (`AMBIGUOUS`) ou si les valeurs de l'orpheline sont refusées par le modèle (`INVALID`), rien n'est écrasé ni choisi : la commande affiche les valeurs de chaque ligne (aussi avec `--dry-run`) et la commande à lancer pour trancher. Si une requête crée la ligne fixe pendant la réparation, ce réglage est classé `CONFLICT` sans arrêter les autres. La commande est idempotente (un second passage ne fait rien).
+
+Trancher un cas (options répétables) :
 
 ```bash
 python manage.py repair_singleton_settings --dry-run --adopt visibility.RankingSettings=<clé>   # montre « ancienne -> nouvelle » par champ
-python manage.py repair_singleton_settings --adopt visibility.RankingSettings=<clé>
-python manage.py repair_singleton_settings --discard moderation.ModerationSettings=<clé>
+python manage.py repair_singleton_settings --actor admin@exemple.cd --adopt visibility.RankingSettings=<clé>
+python manage.py repair_singleton_settings --actor admin@exemple.cd --discard moderation.ModerationSettings=<clé>
+python manage.py repair_singleton_settings --actor admin@exemple.cd --allow-sensitive --adopt payments.EntitlementsSettings=<clé>
 ```
 
-- `--adopt app.Modele=<clé>` : les valeurs de l'orpheline remplacent celles de la ligne fixe (créée au besoin), enregistrée par le `save()` du modèle après validation ; le crochet de l'admin est appelé s'il existe (ex. recalcul du classement pour `RankingSettings`) ; chaque champ est journalisé « ancienne -> nouvelle » (`SETTINGS_ORPHAN_ADOPTED`), puis l'orpheline est supprimée.
+- `--adopt app.Modele=<clé>` : les valeurs de l'orpheline remplacent celles de la ligne fixe (créée au besoin), enregistrée par le `save()` du modèle après validation ; le crochet de l'admin est appelé s'il existe (ex. recalcul du classement pour `RankingSettings`) ; chaque champ est journalisé « ancienne -> nouvelle » (`SETTINGS_ORPHAN_ADOPTED`), puis l'orpheline est supprimée. Si la ligne fixe est créée par une autre requête entre la lecture et l'écriture, la commande s'arrête sans rien écrire (« ligne unique créée entre-temps ») : la relancer.
 - `--discard app.Modele=<clé>` : l'orpheline est supprimée, ses valeurs journalisées (`SETTINGS_ORPHAN_DISCARDED`). La ligne fixe n'est jamais supprimée.
 
-Ces entrées du journal n'ont pas d'acteur : leur détail commence par `origine=commande repair_singleton_settings`. Au back-office, une orpheline reste consultable en lecture seule ; enregistrer une orpheline par le code lève `OrphanSettingsRowError`.
+Ces entrées du journal ont pour acteur le compte de `--actor` ; leur détail commence par `origine=commande repair_singleton_settings` et mentionne toute bascule sensible autorisée. Au back-office, une orpheline reste consultable en lecture seule ; enregistrer une orpheline par le code lève `OrphanSettingsRowError`.
 
 Contrôles des quotas de plans (`payments.W001` configuration incomplète, `payments.W002` valeurs provisoires en production) : ils lisent la base, donc ne s'affichent qu'avec `migrate` ou `python manage.py check --database default`.
 

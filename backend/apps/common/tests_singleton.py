@@ -1,31 +1,36 @@
 """Réglages à ligne unique (`SingletonSettingsModel`, `SingletonSettingsAdminMixin`) : jamais de ligne orpheline,
-ajout au back-office seulement si la ligne manque, création journalisée avec ses valeurs initiales, réparation des
-bases existantes (`repair_singleton_settings`) (règles 11, 12)."""
+ajout au back-office seulement si la ligne manque et pour qui peut modifier le réglage, création journalisée avec ses
+valeurs initiales, réparation des bases existantes (`repair_singleton_settings`) avec un acteur, ses droits et
+l'accord explicite des bascules sensibles, contrôle `common.W001` (règles 10, 11, 12 ; ECA-03 Q1 et ECA-03-S)."""
 import io
 import uuid
 from datetime import timedelta
 from unittest import mock
 
+from django.contrib import admin as django_admin
 from django.contrib.admin.sites import site
 from django.contrib.auth.models import Group, Permission
+from django.core.checks import Tags, run_checks
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, OperationalError, models, transaction
 from django.forms import modelform_factory
 from django.test import RequestFactory, TestCase
+from django.urls import reverse
 from django.utils import timezone
 
 from apps.identity.admin import IdentitySettingsAdmin
-from apps.identity.models import IdentitySettings, User
+from apps.identity.models import ContactConsent, IdentitySettings, Organization, User
 from apps.moderation.admin import ModerationSettingsAdmin
 from apps.moderation.models import AuditLog, ModerationSettings
-from apps.payments.models import EntitlementsSettings
+from apps.payments.models import EntitlementsSettings, PaymentsSettings
 from apps.platform_core.models import OutboxEvent
 from apps.visibility.models import RankingSettings
 
 from . import singletons
+from .admin_mixins import SingletonSettingsAdminMixin
 from .models import OrphanSettingsRowError
-from .singletons import singleton_models
+from .singletons import SENSITIVE_SWITCHES, singleton_models
 
 SINGLETON = ModerationSettings.SINGLETON_ID
 
@@ -35,6 +40,25 @@ def make_orphan(model, **values):
     row = model(id=uuid.uuid4(), **values)
     model.objects.bulk_create([row])
     return model.objects.get(pk=row.pk)
+
+
+def permission(label):
+    app_label, codename = label.split('.')
+    return Permission.objects.get(content_type__app_label=app_label, codename=codename)
+
+
+def staff_member(email, *perms, groups=(), superuser=False, **extra):
+    """Compte du personnel, avec des permissions (`app.codename`) et des groupes (`setup_roles`)."""
+    factory = User.objects.create_superuser if superuser else User.objects.create_user
+    values = {'is_staff': True, **extra} if not superuser else extra
+    user = factory(email=email, password='x', full_name='Personnel', **values)
+    user.user_permissions.add(*(permission(p) for p in perms))
+    user.groups.add(*(Group.objects.get(name=name) for name in groups))
+    return User.objects.get(pk=user.pk)  # cache des permissions vidé
+
+
+def settings_snapshot(*models_):
+    return {m._meta.label: list(m.objects.order_by('pk').values()) for m in models_}
 
 
 class SingletonModelTests(TestCase):
@@ -97,12 +121,14 @@ class SingletonAdminTests(TestCase):
         self.assertFalse(self.admin.has_add_permission(self.request()))
         self.assertFalse(self.admin.has_delete_permission(self.request()))
 
-    def test_add_still_requires_the_add_permission(self):
-        staff = User.objects.create_user(email='staff@example.com', password='x', full_name='S', is_staff=True)
+    def test_add_requires_the_change_permission_and_the_add_permission_is_not_enough(self):
+        # V7 (ECA-03-S) : créer la ligne, c'est fixer tous les réglages ; le rôle Administrateur n'a pas `add`.
+        staff = staff_member('staff@example.com')
         self.assertFalse(self.admin.has_add_permission(self.request(staff)))
-        staff.user_permissions.add(Permission.objects.get(codename='add_moderationsettings'))
-        staff = User.objects.get(pk=staff.pk)  # cache des permissions vidé
-        self.assertTrue(self.admin.has_add_permission(self.request(staff)))
+        adder = staff_member('adder@example.com', 'moderation.add_moderationsettings')
+        self.assertFalse(self.admin.has_add_permission(self.request(adder)))
+        changer = staff_member('changer@example.com', 'moderation.change_moderationsettings')
+        self.assertTrue(self.admin.has_add_permission(self.request(changer)))
 
     def test_creation_is_audited_with_every_initial_value(self):
         form = self.form()  # valeurs par défaut : `changed_data` vide, la création doit pourtant laisser une trace
@@ -148,6 +174,51 @@ class SingletonAdminTests(TestCase):
         self.assertFalse(AuditLog.objects.filter(action__startswith='SETTINGS_').exists())
 
 
+class EverySettingsAdminTests(TestCase):
+    """V6 et V7 (ECA-03-S), pour TOUS les modèles de `singleton_models()`."""
+
+    def test_every_settings_model_has_an_admin_built_on_the_mixin(self):
+        models_ = singleton_models()
+        self.assertGreaterEqual(len(models_), 18)
+        for model in models_:
+            with self.subTest(model=model._meta.label):
+                model_admin = django_admin.site._registry.get(model)
+                self.assertIsNotNone(model_admin, "réglage absent du back-office")
+                self.assertIsInstance(model_admin, SingletonSettingsAdminMixin)
+
+    def test_a_staff_member_without_rights_cannot_open_the_add_page_and_nothing_is_written(self):
+        staff = staff_member('sans-droit@example.com')
+        self.client.force_login(staff)
+        for model in singleton_models():
+            label = model._meta.label
+            with self.subTest(model=label):
+                model.objects.all().delete()  # table vide : l'ajout serait offert à qui en a le droit
+                url = reverse(f'admin:{model._meta.app_label}_{model._meta.model_name}_add')
+                self.assertEqual(self.client.get(url).status_code, 403)
+                self.assertEqual(self.client.post(url, {'_save': 'Enregistrer'}).status_code, 403)
+                self.assertFalse(model.objects.exists())  # pas d'écriture, ni sur GET ni sur POST
+        self.assertFalse(AuditLog.objects.filter(action__startswith='SETTINGS_').exists())
+
+    def test_an_administrator_with_the_change_right_creates_the_row_and_it_is_audited(self):
+        call_command('setup_roles', verbosity=0)
+        administrator = staff_member('administrateur@example.com', groups=['Administrateur'])
+        self.assertFalse(administrator.has_perm('moderation.add_moderationsettings'))  # le rôle n'a pas `add`
+        ModerationSettings.objects.all().delete()
+        self.client.force_login(administrator)
+        url = reverse('admin:moderation_moderationsettings_add')
+        self.assertEqual(self.client.get(url).status_code, 200)
+        self.assertFalse(ModerationSettings.objects.exists())  # ouvrir la page n'écrit rien
+        response = self.client.post(url, {
+            'report_processing_target_hours': 48, 'fictitious_contact_daily_limit': 20, '_save': 'Enregistrer'})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(list(ModerationSettings.objects.values_list('pk', 'report_processing_target_hours')),
+                         [(SINGLETON, 48)])
+        entry = AuditLog.objects.get(action='SETTINGS_CREATED')
+        self.assertEqual((entry.actor, entry.target_id), (administrator, SINGLETON))
+        self.assertIn('report_processing_target_hours=48', entry.details)
+        self.assertEqual(self.client.get(url).status_code, 403)  # la ligne existe : plus d'ajout
+
+
 class IdentitySettingsOrphanAdminTests(TestCase):
     """`IdentitySettingsAdmin` a sa propre règle de modification (séparation des fonctions, ADR 0010 D8) : une
     orpheline y reste aussi en lecture seule, sans rien changer à la séparation pour la ligne unique."""
@@ -159,9 +230,7 @@ class IdentitySettingsOrphanAdminTests(TestCase):
         self.orphan = make_orphan(IdentitySettings)
 
     def member_of(self, group, email):
-        user = User.objects.create_user(email=email, password='x', full_name='Personnel', is_staff=True)
-        user.groups.add(Group.objects.get(name=group))
-        return User.objects.get(pk=user.pk)
+        return staff_member(email, groups=[group])
 
     def request(self, user):
         request = RequestFactory().get('/admin/')
@@ -192,19 +261,26 @@ class IdentitySettingsOrphanAdminTests(TestCase):
                          self.singleton.org_creation_review_threshold)
 
 
-class RepairSingletonSettingsTests(TestCase):
-    """Bases existantes : lignes créées par « Ajouter » avant que `save` ne force la clé (UUID aléatoire)."""
+class CommandTestCase(TestCase):
+    ACTOR = 'reparateur@example.com'
 
     def setUp(self):
         ModerationSettings.objects.all().delete()
+        self.actor = staff_member(self.ACTOR, superuser=True)
+
+    def run_command(self, *args, actor=True):
+        out = io.StringIO()
+        if actor and '--dry-run' not in args:
+            args = ('--actor', self.ACTOR, *args)
+        call_command('repair_singleton_settings', *args, stdout=out, no_color=True)
+        return out.getvalue()
+
+
+class RepairSingletonSettingsTests(CommandTestCase):
+    """Bases existantes : lignes créées par « Ajouter » avant que `save` ne force la clé (UUID aléatoire)."""
 
     def orphan(self, **values):
         return make_orphan(ModerationSettings, **values)
-
-    def run_command(self, *args):
-        out = io.StringIO()
-        call_command('repair_singleton_settings', *args, stdout=out)
-        return out.getvalue()
 
     def test_every_settings_model_is_covered(self):
         labels = {model._meta.label for model in singleton_models()}
@@ -217,17 +293,20 @@ class RepairSingletonSettingsTests(TestCase):
         ModerationSettings.objects.filter(pk=orphan.pk).update(created_at=created)
         output = self.run_command()
         self.assertIn('moderation.ModerationSettings : réparé', output)
+        self.assertIn('report_processing_target_hours : 72 -> 12', output)  # différence avec les valeurs par défaut
         self.assertEqual(list(ModerationSettings.objects.values_list('pk', flat=True)),
                          [ModerationSettings.SINGLETON_ID])
         row = ModerationSettings.get_solo()
         self.assertEqual((row.report_processing_target_hours, row.fictitious_contact_daily_limit), (12, 3))
         self.assertEqual(row.created_at, created)  # horodatage d'origine conservé
         entry = AuditLog.objects.get(action='SETTINGS_SINGLETON_REPAIRED')
-        self.assertIsNone(entry.actor)
+        self.assertEqual(entry.actor, self.actor)
         self.assertTrue(entry.details.startswith('origine=commande repair_singleton_settings'))
         self.assertEqual(entry.target_id, ModerationSettings.SINGLETON_ID)
         self.assertIn(str(orphan.pk), entry.details)
-        self.assertIn('report_processing_target_hours=12', entry.details)
+        self.assertIn('report_processing_target_hours : 72 -> 12', entry.details)
+        self.assertIn('fictitious_contact_daily_limit : 20 -> 3', entry.details)
+        self.assertNotIn(self.ACTOR, entry.details)  # l'acteur est la clé étrangère, jamais son e-mail
 
     def test_it_is_idempotent(self):
         self.orphan(report_processing_target_hours=12)
@@ -268,7 +347,7 @@ class RepairSingletonSettingsTests(TestCase):
         self.assertFalse(AuditLog.objects.filter(action='SETTINGS_SINGLETON_REPAIRED').exists())
 
     def test_an_integrity_error_marks_the_model_in_conflict_without_stopping_the_others(self):
-        # Course : `get_solo()` d'une requête crée la ligne unique entre la lecture et la recopie.
+        # Course : `get_solo()` d'une requête crée la ligne unique entre la lecture et l'écriture.
         ModerationSettings.objects.create(report_processing_target_hours=48)
         orphan = self.orphan(report_processing_target_hours=12)
         EntitlementsSettings.objects.all().delete()
@@ -281,27 +360,153 @@ class RepairSingletonSettingsTests(TestCase):
                 return None  # la ligne unique n'était pas encore là à la lecture
             return real(model)
 
-        with mock.patch.object(singletons, '_singleton_row', side_effect=racing):
-            output = self.run_command()
-        self.assertIn('moderation.ModerationSettings : ligne unique présente', output)
+        with mock.patch.object(singletons, '_singleton_row', side_effect=racing), transaction.atomic():
+            report = {item.label: item for item in singletons.repair_singleton_rows(
+                actor=self.actor, allow_sensitive=True)}
+        self.assertEqual(raced, [ModerationSettings])
+        self.assertEqual(report['moderation.ModerationSettings'].outcome, singletons.CONFLICT)
         self.assertEqual(ModerationSettings.get_solo().report_processing_target_hours, 48)
         self.assertTrue(ModerationSettings.objects.filter(pk=orphan.pk).exists())
-        self.assertIn('payments.EntitlementsSettings : réparé', output)
+        self.assertEqual(report['payments.EntitlementsSettings'].outcome, singletons.REPAIRED)
         self.assertFalse(EntitlementsSettings.get_solo().enforce_quotas)
 
 
-class AdoptAndDiscardTests(TestCase):
-    """`--adopt` / `--discard` : trancher explicitement un cas `CONFLICT` ou `AMBIGUOUS`."""
+class AutomaticPassSameWayAsAdoptTests(CommandTestCase):
+    """V3 (ECA-03-S) : la passe automatique passe par le chemin de `--adopt` (validation, `save()`, crochet de
+    l'admin, différence avec les valeurs par défaut, droits de l'acteur, bascules sensibles)."""
+
+    def setUp(self):
+        super().setUp()
+        RankingSettings.objects.all().delete()
+
+    def test_validation_save_and_the_admin_hook_run(self):
+        make_orphan(RankingSettings, weight_views=2.5)
+        original_save, original_clean = RankingSettings.save, RankingSettings.full_clean
+        with mock.patch.object(RankingSettings, 'save', autospec=True, side_effect=original_save) as save, \
+                mock.patch.object(RankingSettings, 'full_clean', autospec=True, side_effect=original_clean) as clean:
+            output = self.run_command()
+        save.assert_called_once()
+        self.assertTrue(clean.called)
+        self.assertIn('visibility.RankingSettings : réparé', output)
+        self.assertEqual(RankingSettings.get_solo().weight_views, 2.5)
+        event = OutboxEvent.objects.get(event_type='visibility.ranking_settings_changed')
+        self.assertEqual(event.payload, {'changed': ['weight_views']})  # recalcul du classement déclenché
+        entry = AuditLog.objects.get(action='SETTINGS_SINGLETON_REPAIRED')
+        self.assertEqual(entry.actor, self.actor)
+        self.assertIn('weight_views : 1.0 -> 2.5', entry.details)
+
+    def test_values_refused_by_the_model_are_reported_and_the_others_are_repaired(self):
+        invalid = make_orphan(ModerationSettings, report_processing_target_hours=9999)  # au-delà de 720
+        make_orphan(RankingSettings, weight_views=2.5)
+        output = self.run_command()
+        self.assertIn('moderation.ModerationSettings : valeurs de l\'orpheline refusées par le modèle', output)
+        self.assertIn(f'--discard moderation.ModerationSettings={invalid.pk}', output)
+        self.assertNotIn(f'--adopt moderation.ModerationSettings={invalid.pk}', output)
+        self.assertEqual(list(ModerationSettings.objects.values_list('pk', flat=True)), [invalid.pk])
+        self.assertEqual(RankingSettings.get_solo().weight_views, 2.5)
+        self.assertIn('1 réglage(s) réparé(s), 1 cas à trancher', output)
+
+    def test_a_sensitive_switch_versus_the_defaults_needs_the_explicit_option(self):
+        EntitlementsSettings.objects.all().delete()
+        orphan = make_orphan(EntitlementsSettings, enforce_quotas=False)  # par défaut : vrai
+        output = self.run_command('--dry-run')
+        self.assertIn('BASCULES SENSIBLES (refusées sans --allow-sensitive)', output)
+        self.assertIn('payments.EntitlementsSettings : enforce_quotas : True -> False', output)
+        with self.assertRaises(CommandError) as raised:
+            self.run_command()
+        self.assertIn('--allow-sensitive', str(raised.exception))
+        self.assertEqual(list(EntitlementsSettings.objects.values_list('pk', flat=True)), [orphan.pk])
+        self.assertFalse(AuditLog.objects.exists())
+        self.run_command('--allow-sensitive')
+        self.assertFalse(EntitlementsSettings.get_solo().enforce_quotas)
+        self.assertIn('bascule sensible autorisée (--allow-sensitive) : enforce_quotas : True -> False',
+                      AuditLog.objects.get(action='SETTINGS_SINGLETON_REPAIRED').details)
+
+    def test_the_actor_needs_the_change_right_on_each_repaired_model(self):
+        make_orphan(RankingSettings, weight_views=2.5)
+        make_orphan(ModerationSettings, report_processing_target_hours=12)
+        staff_member('classement@example.com', 'visibility.change_rankingsettings')
+        with self.assertRaises(CommandError) as raised:
+            self.run_command('--actor', 'classement@example.com', actor=False)
+        self.assertIn('moderation.change_moderationsettings', str(raised.exception))
+        self.assertFalse(RankingSettings.objects.filter(pk=RankingSettings.SINGLETON_ID).exists())  # tout ou rien
+        self.assertFalse(AuditLog.objects.exists())
+        self.assertFalse(OutboxEvent.objects.filter(event_type='visibility.ranking_settings_changed').exists())
+
+
+class ActorTests(CommandTestCase):
+    """V1 (ECA-03-S) : toute écriture exige un acteur du personnel, actif, avec le droit de modifier le réglage."""
 
     LABEL = 'moderation.ModerationSettings'
 
     def setUp(self):
-        ModerationSettings.objects.all().delete()
+        super().setUp()
+        ModerationSettings.objects.create(report_processing_target_hours=48)
+        self.orphan = make_orphan(ModerationSettings, report_processing_target_hours=12)
+        RankingSettings.objects.all().delete()
+        make_orphan(RankingSettings, weight_views=2.5)  # cas de la passe automatique
 
-    def run_command(self, *args):
-        out = io.StringIO()
-        call_command('repair_singleton_settings', *args, stdout=out)
-        return out.getvalue()
+    def assert_nothing_written(self):
+        self.assertEqual(ModerationSettings.get_solo().report_processing_target_hours, 48)
+        self.assertTrue(ModerationSettings.objects.filter(pk=self.orphan.pk).exists())
+        self.assertFalse(RankingSettings.objects.filter(pk=RankingSettings.SINGLETON_ID).exists())
+        self.assertFalse(AuditLog.objects.exists())
+
+    def test_without_actor_every_write_is_refused(self):
+        for args in ((), ('--adopt', f'{self.LABEL}={self.orphan.pk}'), ('--discard', f'{self.LABEL}={self.orphan.pk}'),
+                     ('--allow-sensitive',)):
+            with self.subTest(args=args), self.assertRaises(CommandError) as raised:
+                self.run_command(*args, actor=False)
+            self.assertIn('--actor', str(raised.exception))
+        self.assert_nothing_written()
+
+    def test_dry_run_needs_no_actor_and_never_writes(self):
+        for args in (('--dry-run',), ('--dry-run', '--adopt', f'{self.LABEL}={self.orphan.pk}'),
+                     ('--dry-run', '--actor', self.ACTOR, '--allow-sensitive', '--discard',
+                      f'{self.LABEL}={self.orphan.pk}')):
+            with self.subTest(args=args):
+                self.run_command(*args, actor=False)
+        self.assert_nothing_written()
+
+    def test_unknown_inactive_or_non_staff_accounts_are_refused_without_echoing_the_email(self):
+        staff_member('inactif@example.com', 'moderation.change_moderationsettings', is_active=False)
+        User.objects.create_user(email='client@example.com', password='x', full_name='Client')
+        for email, reason in (('inconnu@example.com', 'aucun compte'), ('inactif@example.com', 'désactivé'),
+                              ('client@example.com', 'personnel')):
+            with self.subTest(email=email), self.assertRaises(CommandError) as raised:
+                self.run_command('--actor', email, '--adopt', f'{self.LABEL}={self.orphan.pk}', actor=False)
+            self.assertIn(reason, str(raised.exception))
+            self.assertNotIn(email, str(raised.exception))
+        self.assert_nothing_written()
+
+    def test_a_staff_member_without_the_change_permission_is_refused(self):
+        staff_member('lecteur@example.com', 'moderation.view_moderationsettings', 'moderation.add_moderationsettings',
+                     'visibility.change_rankingsettings')
+        for args in (('--adopt', f'{self.LABEL}={self.orphan.pk}'), ('--discard', f'{self.LABEL}={self.orphan.pk}')):
+            with self.subTest(args=args), self.assertRaises(CommandError) as raised:
+                self.run_command('--actor', 'lecteur@example.com', *args, actor=False)
+            self.assertIn('moderation.change_moderationsettings', str(raised.exception))
+        with self.assertRaises(CommandError):  # aussi en simulation, si l'acteur est donné
+            self.run_command('--dry-run', '--actor', 'lecteur@example.com', '--discard',
+                             f'{self.LABEL}={self.orphan.pk}', actor=False)
+        self.assert_nothing_written()
+
+    def test_a_staff_member_with_the_change_permission_is_the_actor_of_every_entry(self):
+        actor = staff_member('Moderation.Lead@Example.com', 'moderation.change_moderationsettings',
+                             'visibility.change_rankingsettings')
+        self.run_command('--actor', ' MODERATION.lead@example.com ', '--discard', f'{self.LABEL}={self.orphan.pk}',
+                         actor=False)  # casse et espaces : même forme canonique que l'inscription
+        entries = AuditLog.objects.filter(action__startswith='SETTINGS_')
+        self.assertEqual(set(entries.values_list('action', flat=True)),
+                         {'SETTINGS_ORPHAN_DISCARDED', 'SETTINGS_SINGLETON_REPAIRED'})
+        self.assertTrue(all(entry.actor_id == actor.pk for entry in entries))
+        self.assertTrue(all(actor.email not in entry.details for entry in entries))
+
+
+class AdoptAndDiscardTests(CommandTestCase):
+    """`--adopt` / `--discard` : trancher explicitement un cas `CONFLICT` ou `AMBIGUOUS`."""
+
+    LABEL = 'moderation.ModerationSettings'
 
     def test_adopt_copies_the_orphan_through_save_audits_each_field_then_deletes_it(self):
         ModerationSettings.objects.create(report_processing_target_hours=48)
@@ -317,7 +522,7 @@ class AdoptAndDiscardTests(TestCase):
         row = ModerationSettings.get_solo()
         self.assertEqual((row.report_processing_target_hours, row.fictitious_contact_daily_limit), (12, 3))
         entry = AuditLog.objects.get(action='SETTINGS_ORPHAN_ADOPTED')
-        self.assertIsNone(entry.actor)
+        self.assertEqual(entry.actor, self.actor)
         self.assertEqual(entry.target_id, SINGLETON)
         self.assertTrue(entry.details.startswith('origine=commande repair_singleton_settings'))
         self.assertIn(str(orphan.pk), entry.details)
@@ -333,6 +538,21 @@ class AdoptAndDiscardTests(TestCase):
         self.assertIn(f'orpheline {second.pk}', output)  # l'autre reste à trancher : la passe la signale
         self.assertIn('ligne unique présente', output)
         self.assertEqual(set(ModerationSettings.objects.values_list('pk', flat=True)), {SINGLETON, second.pk})
+
+    def test_adopt_refuses_cleanly_when_the_singleton_is_created_meanwhile(self):
+        # V2 : `get_solo()` d'une requête crée la ligne unique entre la lecture et `save()`.
+        ModerationSettings.objects.create(report_processing_target_hours=48)
+        orphan = make_orphan(ModerationSettings, report_processing_target_hours=12)
+        with mock.patch.object(singletons, '_singleton_row', return_value=None):
+            with self.assertRaises(CommandError) as raised:
+                self.run_command('--adopt', f'{self.LABEL}={orphan.pk}')
+            with self.assertRaises(singletons.SingletonCreatedMeanwhile):
+                singletons.adopt_orphan(self.LABEL, orphan.pk, actor=self.actor)
+        self.assertIn('créée entre-temps', str(raised.exception))
+        self.assertIn('relancer la commande', str(raised.exception))
+        self.assertEqual(set(ModerationSettings.objects.values_list('pk', 'report_processing_target_hours')),
+                         {(SINGLETON, 48), (orphan.pk, 12)})
+        self.assertFalse(AuditLog.objects.exists())
 
     def test_adopt_calls_the_settings_hook_of_the_admin(self):
         RankingSettings.objects.all().delete()
@@ -357,6 +577,7 @@ class AdoptAndDiscardTests(TestCase):
         output = self.run_command('--dry-run', '--adopt', f'{self.LABEL}={orphan.pk}')
         self.assertIn('serait adoptée', output)
         self.assertIn('report_processing_target_hours : 48 -> 12', output)
+        self.assertNotIn('BASCULES SENSIBLES', output)
         self.assertEqual(ModerationSettings.get_solo().report_processing_target_hours, 48)
         self.assertTrue(ModerationSettings.objects.filter(pk=orphan.pk).exists())
         self.assertFalse(AuditLog.objects.exists())
@@ -364,8 +585,9 @@ class AdoptAndDiscardTests(TestCase):
     def test_adopt_refuses_values_the_model_rejects(self):
         ModerationSettings.objects.create(report_processing_target_hours=48)
         orphan = make_orphan(ModerationSettings, report_processing_target_hours=9999)  # au-delà de 720
-        with self.assertRaises(CommandError):
+        with self.assertRaises(CommandError) as raised:
             self.run_command('--adopt', f'{self.LABEL}={orphan.pk}')
+        self.assertIn('refusées par le modèle', str(raised.exception))
         self.assertEqual(ModerationSettings.get_solo().report_processing_target_hours, 48)
         self.assertTrue(ModerationSettings.objects.filter(pk=orphan.pk).exists())
         self.assertFalse(AuditLog.objects.exists())
@@ -378,7 +600,7 @@ class AdoptAndDiscardTests(TestCase):
         self.assertEqual(list(ModerationSettings.objects.values_list('pk', flat=True)), [SINGLETON])
         self.assertEqual(ModerationSettings.get_solo().report_processing_target_hours, 48)
         entry = AuditLog.objects.get(action='SETTINGS_ORPHAN_DISCARDED')
-        self.assertIsNone(entry.actor)
+        self.assertEqual(entry.actor, self.actor)
         self.assertEqual(entry.target_id, orphan.pk)
         self.assertTrue(entry.details.startswith('origine=commande repair_singleton_settings'))
         self.assertIn('report_processing_target_hours=12', entry.details)
@@ -408,3 +630,148 @@ class AdoptAndDiscardTests(TestCase):
                 self.run_command(*args)
         self.assertEqual(set(ModerationSettings.objects.values_list('pk', flat=True)), {SINGLETON, orphan.pk})
         self.assertFalse(AuditLog.objects.exists())
+
+
+class SensitiveSwitchTests(CommandTestCase):
+    """V1 : bascules sensibles refusées sans `--allow-sensitive`, signalées en tête de la simulation."""
+
+    CASES = (
+        (IdentitySettings, 'org_phone_channels_enabled', False, True),  # ouverture des canaux numéro (règle 10)
+        (PaymentsSettings, 'refund_four_eyes', True, False),
+        (PaymentsSettings, 'payments_enabled', True, False),
+        (EntitlementsSettings, 'enforce_quotas', True, False),
+    )
+
+    def prepare(self, model, name, before, after):
+        model.objects.all().delete()
+        model.objects.create(**{name: before})
+        return make_orphan(model, **{name: after})
+
+    def test_the_declared_switches_exist_and_are_booleans(self):
+        self.assertEqual({(m._meta.label, name) for m, name, _b, _a in self.CASES}, set(SENSITIVE_SWITCHES))
+        for (label, name), target in SENSITIVE_SWITCHES.items():
+            with self.subTest(switch=(label, name)):
+                model = next(m for m in singleton_models() if m._meta.label == label)
+                self.assertIsInstance(model._meta.get_field(name), models.BooleanField)
+                self.assertIsInstance(target, bool)
+
+    def test_each_switch_is_shown_first_refused_then_allowed_explicitly(self):
+        for model, name, before, after in self.CASES:
+            label = model._meta.label
+            with self.subTest(switch=f'{label}.{name}'):
+                orphan = self.prepare(model, name, before, after)
+                spec = f'{label}={orphan.pk}'
+                adopted = AuditLog.objects.filter(action='SETTINGS_ORPHAN_ADOPTED')
+                count = adopted.count()
+                lines = self.run_command('--dry-run', '--adopt', spec).splitlines()
+                self.assertEqual(lines[0], 'BASCULES SENSIBLES (refusées sans --allow-sensitive) :')  # en tête
+                self.assertEqual(lines[1].strip(), f'! {label} : {name} : {before!r} -> {after!r}')
+                snapshot = settings_snapshot(model)
+                with self.assertRaises(CommandError) as raised:
+                    self.run_command('--adopt', spec)
+                self.assertIn('--allow-sensitive', str(raised.exception))
+                self.assertIn(name, str(raised.exception))
+                self.assertEqual(settings_snapshot(model), snapshot)
+                self.assertEqual(adopted.count(), count)
+                self.run_command('--adopt', spec, '--allow-sensitive')
+                self.assertEqual(getattr(model.get_solo(), name), after)
+                entry = adopted.order_by('-created_at').first()
+                self.assertEqual(adopted.count(), count + 1)
+                self.assertEqual((entry.actor, entry.target_id), (self.actor, model.SINGLETON_ID))
+                self.assertIn(f'bascule sensible autorisée (--allow-sensitive) : {name} : {before!r} -> {after!r}',
+                              entry.details)
+
+    def test_the_safe_direction_needs_no_option(self):
+        for model, name, before, after in self.CASES:
+            label = model._meta.label
+            with self.subTest(switch=f'{label}.{name}'):
+                orphan = self.prepare(model, name, after, before)  # on referme, on rétablit la protection
+                output = self.run_command('--dry-run', '--adopt', f'{label}={orphan.pk}')
+                self.assertNotIn('BASCULES SENSIBLES', output)
+                self.run_command('--adopt', f'{label}={orphan.pk}')
+                self.assertEqual(getattr(model.get_solo(), name), before)
+
+
+class IdentitySettingsRepairTests(CommandTestCase):
+    """V1 sur `IdentitySettings` : crochet de `save()` (retrait des consentements) et séparation des fonctions des
+    seuils de revue de création (ADR 0010 D8 : `identity.change_creation_review_settings`, groupe « Vérification »)."""
+
+    LABEL = 'identity.IdentitySettings'
+
+    def setUp(self):
+        super().setUp()
+        call_command('setup_roles', verbosity=0)
+        IdentitySettings.objects.all().delete()
+        self.singleton = IdentitySettings.objects.create(org_phone_channels_enabled=True)
+        self.administrator = staff_member('admin-identite@example.com', groups=['Administrateur'])
+        self.verifier = staff_member('verification@example.com', groups=['Vérification'])
+        self.both = staff_member('admin-et-verif@example.com', groups=['Administrateur', 'Vérification'])
+
+    def adopt(self, actor, orphan, *extra):
+        return self.run_command('--actor', actor.email, '--adopt', f'{self.LABEL}={orphan.pk}', *extra, actor=False)
+
+    def test_closing_the_phone_switch_by_adoption_revokes_the_organization_consents(self):
+        organization = Organization.objects.create(name='Atelier X', org_type='ENTREPRISE')
+        consents = [ContactConsent.objects.create(
+            organization=organization, channel=channel, is_granted=True, text_version='v1', phone_last4='1234',
+            granted_at=timezone.now()) for channel in ('CALL', 'WHATSAPP')]
+        orphan = make_orphan(IdentitySettings, org_phone_channels_enabled=False)
+        self.adopt(self.administrator, orphan)  # fermeture : pas une bascule sensible
+        self.assertFalse(IdentitySettings.get_solo().org_phone_channels_enabled)
+        for consent in consents:
+            consent.refresh_from_db()
+            self.assertFalse(consent.is_granted)
+            self.assertEqual(consent.revoked_reason, ContactConsent.REVOKED_MODERATION)
+        self.assertEqual(AuditLog.objects.filter(action='CONTACT_CHANNEL_CHANGED').count(), 2)
+        entry = AuditLog.objects.get(action='SETTINGS_ORPHAN_ADOPTED')
+        self.assertEqual(entry.actor, self.administrator)
+        self.assertIn('org_phone_channels_enabled : True -> False', entry.details)
+
+    def test_a_creation_review_threshold_needs_the_verification_right(self):
+        threshold = self.singleton.org_creation_review_threshold + 1
+        orphan = make_orphan(IdentitySettings, org_phone_channels_enabled=True, org_creation_review_threshold=threshold)
+        superuser = staff_member('super@example.com', superuser=True)  # pas d'exception : groupe explicite exigé
+        for actor in (self.administrator, superuser):
+            with self.subTest(actor=actor.email), self.assertRaises(CommandError) as raised:
+                self.adopt(actor, orphan)
+            self.assertIn('org_creation_review_threshold', str(raised.exception))
+        with self.assertRaises(CommandError) as raised:  # le groupe Vérification seul n'a pas `change_identitysettings`
+            self.adopt(self.verifier, orphan)
+        self.assertIn('identity.change_identitysettings', str(raised.exception))
+        self.assertEqual(IdentitySettings.get_solo().org_creation_review_threshold, threshold - 1)
+        self.assertTrue(IdentitySettings.objects.filter(pk=orphan.pk).exists())
+        self.assertFalse(AuditLog.objects.filter(action__startswith='SETTINGS_').exists())
+        self.adopt(self.both, orphan)
+        self.assertEqual(IdentitySettings.get_solo().org_creation_review_threshold, threshold)
+        self.assertEqual(AuditLog.objects.get(action='SETTINGS_ORPHAN_ADOPTED').actor, self.both)
+
+    def test_other_identity_settings_need_only_the_administrator_right(self):
+        orphan = make_orphan(IdentitySettings, org_phone_channels_enabled=True, invitation_ttl_days=10)
+        self.adopt(self.administrator, orphan)
+        self.assertEqual(IdentitySettings.get_solo().invitation_ttl_days, 10)
+
+
+class OrphanRowsCheckTests(TestCase):
+    """V5 (ECA-03-S) : `common.W001` signale les réglages qui ont des lignes orphelines."""
+
+    def messages(self, **kwargs):
+        return [m for m in run_checks(tags=[Tags.database], **kwargs) if m.id == 'common.W001']
+
+    def test_silent_without_orphans(self):
+        self.assertEqual(self.messages(databases=['default']), [])
+
+    def test_lists_every_settings_model_with_orphans_and_points_to_the_dry_run(self):
+        make_orphan(ModerationSettings)
+        make_orphan(RankingSettings, weight_views=2.5)
+        messages = self.messages(databases=['default'])
+        self.assertEqual(len(messages), 1)
+        self.assertEqual(messages[0].msg, "Réglages avec des lignes orphelines, sans effet : "
+                                          "moderation.ModerationSettings, visibility.RankingSettings.")
+        self.assertIn('repair_singleton_settings --dry-run', messages[0].hint)
+        self.assertFalse(messages[0].is_serious())  # avertissement, jamais bloquant
+
+    def test_silent_without_database_or_before_migrate(self):
+        make_orphan(ModerationSettings)
+        self.assertEqual(self.messages(), [])  # contrôles de base non demandés
+        with mock.patch.object(singletons, 'models_with_orphan_rows', side_effect=OperationalError('no such table')):
+            self.assertEqual(self.messages(databases=['default']), [])

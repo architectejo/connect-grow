@@ -1,5 +1,5 @@
 """Briques d'administration communes aux domaines."""
-from .singletons import describe_values, is_orphan_row, singleton_row_exists
+from .singletons import admin_request, describe_values, is_orphan_row, singleton_row_exists
 
 
 def record_singleton_created(user, obj):
@@ -19,10 +19,15 @@ class SingletonSettingsAdminMixin:
 
     `on_settings_changed(request, obj, changed)` est appelé après l'enregistrement, dans la
     transaction de l'admin : un domaine y publie un événement de domaine si nécessaire. La commande de réparation
-    l'appelle aussi, avec `request=None`."""
+    l'appelle aussi, avec `request=None`. Elle applique aussi les droits par champ de l'admin
+    (`repair_denied_fields`)."""
 
     def has_add_permission(self, request):
-        return not singleton_row_exists(self.model) and super().has_add_permission(request)
+        """Créer la ligne unique, c'est fixer tous les réglages : permis seulement si elle manque ET que le compte peut
+        modifier ce réglage (`has_change_permission`, qui applique la garde des orphelines et les règles propres au
+        domaine, ex. séparation des fonctions d'`IdentitySettings`). Le droit `add` n'est ni exigé (le rôle
+        Administrateur ne l'a pas) ni suffisant. Aucune ligne n'est créée à l'ouverture d'une page (ECA-03-S, V7)."""
+        return not singleton_row_exists(self.model) and self.has_change_permission(request)
 
     def has_change_permission(self, request, obj=None):
         return not is_orphan_row(obj) and super().has_change_permission(request, obj)
@@ -46,3 +51,11 @@ class SingletonSettingsAdminMixin:
 
     def on_settings_changed(self, request, obj, changed):
         """Point d'extension : rien par défaut."""
+
+    def repair_denied_fields(self, user, obj, changed):
+        """Champs de `changed` que ce compte ne pourrait pas modifier ici (en lecture seule pour lui) : la commande
+        `repair_singleton_settings` refuse alors d'écrire. Mêmes règles qu'au back-office, sans les dupliquer : par
+        exemple, `IdentitySettingsAdmin.get_readonly_fields` réserve les seuils de revue de création au détenteur de
+        `identity.change_creation_review_settings` (`has_verification_permission`, groupe « Vérification »)."""
+        readonly = set(self.get_readonly_fields(admin_request(user), obj))
+        return [name for name in changed if name in readonly]

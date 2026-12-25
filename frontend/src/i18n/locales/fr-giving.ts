@@ -176,6 +176,9 @@ export const campaigns = {
       SUSPENDED: "Cette campagne est suspendue par la plateforme. Les dons sont fermés.",
       CLOSED: "Cette campagne est clôturée. Elle ne peut plus être modifiée.",
     },
+    photo: "Photo",
+    photoStillRemovable: "Sa photo peut encore être retirée de la page publique.",
+    photoKept: "La photo ne peut pas être retirée : l'équipe Connecte+ a suspendu ou clôturé cette campagne et conserve sa photo.",
   },
   form: {
     title: "Titre",
@@ -188,7 +191,6 @@ export const campaigns = {
     endsAt: "Fin",
     endsAtLocked: "Après publication, la date de fin ne peut être que repoussée.",
     timezone: "Heures de Kinshasa.",
-    image: "Image (facultatif)",
     donationsEnabled: "Accepter les dons",
     donationsEnabledHelp: "Décochez pour mettre les dons en pause sans clôturer la campagne.",
     create: "Créer la campagne",

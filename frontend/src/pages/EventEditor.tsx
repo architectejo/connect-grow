@@ -1,7 +1,8 @@
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, CalendarDays } from "lucide-react";
 import { AccessDenied, ErrorState, PageHeader } from "@/components/common";
+import { PhotoField, type PhotoRemoval } from "@/components/common/PhotoField";
 import { EventActions } from "@/components/events/EventActions";
 import { EventForm } from "@/components/events/EventForm";
 import { EventStatusBadge } from "@/components/events/EventStatusBadge";
@@ -12,8 +13,8 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useActiveContext } from "@/contexts/ActiveContextContext";
-import { useCreateEvent, useManagedEvent, useUpdateEvent } from "@/hooks/use-events";
-import { canOrganize } from "@/lib/events";
+import { useCreateEvent, useManagedEvent, useRemoveEventPhoto, useUpdateEvent } from "@/hooks/use-events";
+import { canOrganize, describeEventError } from "@/lib/events";
 import { httpStatus } from "@/lib/errors";
 
 function Create() {
@@ -35,6 +36,7 @@ function Edit({ id }: { id: string }) {
   const { active } = useActiveContext();
   const { data: event, isLoading, isError, error, refetch, isFetching } = useManagedEvent(id);
   const update = useUpdateEvent(id);
+  const removePhoto = useRemoveEventPhoto(id);
 
   if (isLoading) return <Skeleton className="h-96 rounded-2xl" />;
   if (isError && httpStatus(error) === 404) {
@@ -43,6 +45,12 @@ function Edit({ id }: { id: string }) {
   if (isError || !event) return <ErrorState onRetry={() => refetch()} isRetrying={isFetching} />;
 
   const canEdit = canOrganize(active, "edit");
+  const photoRemoval: PhotoRemoval = {
+    run: (done) => removePhoto.mutate(undefined, { onSettled: done }),
+    isPending: removePhoto.isPending,
+    isSuccess: removePhoto.isSuccess,
+    error: removePhoto.isError ? describeEventError(removePhoto.error) : null,
+  };
   return (
     <div className="space-y-6">
       <PageHeader eyebrow={<EventStatusBadge status={event.status} />} title={event.title} className="mb-0" />
@@ -52,9 +60,17 @@ function Edit({ id }: { id: string }) {
         </Alert>
       )}
       {event.status === "CANCELLED" ? (
-        <Alert variant="destructive">
-          <AlertDescription>{t("events.manage.cancelledNote")}</AlertDescription>
-        </Alert>
+        <>
+          <Alert variant="destructive">
+            <AlertDescription>{t("events.manage.cancelledNote")}</AlertDescription>
+          </Alert>
+          {canEdit && (event.image || removePhoto.isSuccess) && (
+            <section aria-label={t("events.manage.photo")} className="space-y-3 rounded-2xl border bg-card p-5 shadow-soft">
+              <PhotoField id="event-image" label={t("events.manage.photo")} saved={event.image} removal={photoRemoval} fallbackIcon={CalendarDays} />
+              {event.image && <p className="text-sm text-muted-foreground">{t("events.manage.photoStillRemovable")}</p>}
+            </section>
+          )}
+        </>
       ) : (
         <div className="grid gap-6 xl:grid-cols-[1fr_420px]">
           <section aria-labelledby="form-title" className="rounded-2xl border bg-card p-5 shadow-soft">
@@ -62,7 +78,7 @@ function Edit({ id }: { id: string }) {
               {t("events.manage.details")}
             </h2>
             {canEdit ? (
-              <EventForm key={event.status} event={event} isPending={update.isPending} error={update.error} onSubmit={(values) => update.mutate(values)} />
+              <EventForm key={event.status} event={event} isPending={update.isPending} error={update.error} photoRemoval={photoRemoval} onSubmit={(values, onSaved) => update.mutate(values, { onSuccess: onSaved })} />
             ) : (
               <p className="text-sm text-muted-foreground">{t("events.manage.readOnly")}</p>
             )}

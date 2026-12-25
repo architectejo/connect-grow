@@ -168,6 +168,21 @@ export function useUpdateCampaign(id: Uuid) {
   });
 }
 
+/**
+ * Retrait de la photo, seul dans la demande : le serveur l'accepte alors même après la clôture par l'ONG ou à l'échéance.
+ * Le fichier est effacé : jamais mis en pause pour partir plus tard. Refus : la campagne est relue, le personnel a pu la suspendre.
+ */
+export function useRemoveCampaignPhoto(id: Uuid) {
+  const queryClient = useQueryClient();
+  const afterWrite = useAfterWrite();
+  return useMutation({
+    networkMode: "always",
+    mutationFn: async () => (await apiClient.patch<ManagedCampaign>(`campaigns/manage/${id}/`, { image: null })).data,
+    onSuccess: afterWrite,
+    onError: () => void queryClient.invalidateQueries({ queryKey: campaignKeys.manageDetail(id) }),
+  });
+}
+
 export function usePublishCampaign(id: Uuid) {
   const afterWrite = useAfterWrite();
   return useMutation({

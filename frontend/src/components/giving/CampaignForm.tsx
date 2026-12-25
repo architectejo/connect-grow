@@ -1,15 +1,16 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { Loader2 } from "lucide-react";
+import { HeartHandshake, Loader2 } from "lucide-react";
 import type { CampaignFormValues, ManagedCampaign } from "@/api/types";
 import { Choices } from "@/components/billing/Choices";
+import { PhotoField, type PhotoRemoval } from "@/components/common/PhotoField";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { useOnlineStatus } from "@/hooks/use-online-status";
-import { toLocalInput } from "@/lib/events";
+import { isFieldRefused, toLocalInput, withoutRefusedField } from "@/lib/events";
 import { CURRENCIES, campaignPayload, describeGivingError, isCampaignLocked, validateCampaignDraft, type CampaignDraft } from "@/lib/giving";
 
 interface CampaignFormProps {
@@ -17,11 +18,13 @@ interface CampaignFormProps {
   campaign?: ManagedCampaign;
   isPending: boolean;
   error: unknown;
-  onSubmit: (values: Partial<CampaignFormValues>) => void;
+  /** `onSaved` : à appeler une fois la campagne enregistrée, la photo choisie devient celle de la fiche. */
+  onSubmit: (values: Partial<CampaignFormValues>, onSaved: () => void) => void;
+  photoRemoval?: PhotoRemoval;
 }
 
 /** Création et modification. Après publication : objectif, devise, titre et début figés ; la fin ne peut que reculer. */
-export function CampaignForm({ campaign, isPending, error, onSubmit }: CampaignFormProps) {
+export function CampaignForm({ campaign, isPending, error, onSubmit, photoRemoval }: CampaignFormProps) {
   const { t } = useTranslation();
   const online = useOnlineStatus();
   const locked = isCampaignLocked(campaign);
@@ -36,6 +39,8 @@ export function CampaignForm({ campaign, isPending, error, onSubmit }: CampaignF
     donationsEnabled: campaign?.donations_enabled ?? true,
   });
   const [image, setImage] = useState<File | null>(null);
+  const [seenPhotoError, setSeenPhotoError] = useState<unknown>(null); // refus déjà corrigé par un nouveau choix
+  const otherError = withoutRefusedField(error, "image");
   const [submitted, setSubmitted] = useState(false);
   const errors = submitted ? validateCampaignDraft(draft, locked) : {};
   const set = <K extends keyof CampaignDraft>(key: K, value: CampaignDraft[K]) => setDraft((d) => ({ ...d, [key]: value }));
@@ -44,7 +49,7 @@ export function CampaignForm({ campaign, isPending, error, onSubmit }: CampaignF
     e.preventDefault();
     setSubmitted(true);
     if (Object.keys(validateCampaignDraft(draft, locked)).length > 0 || isPending || !online) return;
-    onSubmit(campaignPayload(draft, image, locked));
+    onSubmit(campaignPayload(draft, image, locked), () => setImage(null));
   };
 
   const field = (id: string, key: keyof typeof errors, disabled = false) => ({
@@ -110,10 +115,20 @@ export function CampaignForm({ campaign, isPending, error, onSubmit }: CampaignF
       </div>
       <p className="text-xs text-muted-foreground">{locked ? t("campaigns.form.endsAtLocked") : t("campaigns.form.timezone")}</p>
 
-      <div className="space-y-1.5">
-        <Label htmlFor="campaign-image">{t("campaigns.form.image")}</Label>
-        <Input id="campaign-image" type="file" accept="image/*" disabled={isPending} onChange={(e) => setImage(e.target.files?.[0] ?? null)} className="h-auto py-2" />
-      </div>
+      <PhotoField
+        id="campaign-image"
+        label={t("photoField.label")}
+        saved={campaign?.image}
+        file={image}
+        onFile={(file) => {
+          setImage(file);
+          setSeenPhotoError(error);
+        }}
+        removal={photoRemoval}
+        invalid={error !== seenPhotoError && isFieldRefused(error, "image")}
+        disabled={isPending}
+        fallbackIcon={HeartHandshake}
+      />
 
       <div className="space-y-1">
         <label className="flex min-h-11 cursor-pointer items-start gap-3 text-sm">
@@ -123,9 +138,9 @@ export function CampaignForm({ campaign, isPending, error, onSubmit }: CampaignF
         <p id="campaign-donations-help" className="text-xs text-muted-foreground">{t("campaigns.form.donationsEnabledHelp")}</p>
       </div>
 
-      {!!error && (
+      {!!otherError && (
         <Alert variant="destructive" role="alert">
-          <AlertDescription>{describeGivingError(error, draft.currency)}</AlertDescription>
+          <AlertDescription>{describeGivingError(otherError, draft.currency)}</AlertDescription>
         </Alert>
       )}
       {!online && <p className="text-sm text-muted-foreground">{t("common.offlineAction")}</p>}

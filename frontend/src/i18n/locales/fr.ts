@@ -944,6 +944,23 @@ const fr = {
     changeLogo: "Changer le logo",
     photo: "Changer la photo",
   },
+  photoField: {
+    label: "Photo (facultative)",
+    none: "Aucune photo",
+    unreadable: "Aperçu indisponible",
+    savedAlt: "Photo actuelle",
+    chosenAlt: "Photo choisie",
+    pending: "Photo choisie, pas encore enregistrée.",
+    pendingReplace: "Photo choisie, pas encore enregistrée. Elle remplacera la photo actuelle, qui sera effacée.",
+    undo: "Annuler ce choix",
+    remove: "Retirer la photo",
+    removed: "Photo retirée.",
+    refused: "Cette photo est refusée : elle est trop lourde, trop grande, illisible ou d'un format non accepté. Choisissez-en une autre.",
+    confirmTitle: "Retirer cette photo ?",
+    confirmText: "Elle est effacée tout de suite et définitivement, sans attendre l'enregistrement du reste. Un visuel neutre la remplace.",
+    confirm: "Retirer définitivement",
+    keep: "Garder la photo",
+  },
   org: {
     tabs: {
       overview: "Aperçu",

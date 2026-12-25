@@ -232,6 +232,21 @@ export function useUpdateEvent(id: Uuid) {
   });
 }
 
+/**
+ * Retrait de la photo, seul dans la demande : le serveur l'accepte alors même pour un événement annulé ou terminé.
+ * Le fichier est effacé : jamais mis en pause pour partir plus tard, au retour du réseau.
+ */
+export function useRemoveEventPhoto(id: Uuid) {
+  const queryClient = useQueryClient();
+  const afterWrite = useAfterWrite();
+  return useMutation({
+    networkMode: "always",
+    mutationFn: async () => (await apiClient.patch<ManagedEvent>(`events/manage/${id}/`, { image: null })).data,
+    onSuccess: afterWrite,
+    onError: () => void queryClient.invalidateQueries({ queryKey: eventKeys.manageDetail(id) }),
+  });
+}
+
 export function usePublishEvent(id: Uuid) {
   const afterWrite = useAfterWrite();
   return useMutation({

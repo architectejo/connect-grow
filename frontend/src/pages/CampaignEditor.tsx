@@ -1,9 +1,10 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, Loader2, Megaphone, XCircle } from "lucide-react";
+import { ArrowLeft, HeartHandshake, Loader2, Megaphone, XCircle } from "lucide-react";
 import type { ManagedCampaign } from "@/api/types";
 import { AccessDenied, ErrorState, PageHeader } from "@/components/common";
+import { PhotoField, type PhotoRemoval } from "@/components/common/PhotoField";
 import { CampaignStatusBadge } from "@/components/giving/badges";
 import { CampaignForm } from "@/components/giving/CampaignForm";
 import { AccountShell } from "@/components/layout/AccountShell";
@@ -21,11 +22,11 @@ import {
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useActiveContext } from "@/contexts/ActiveContextContext";
-import { useCloseCampaign, useCreateCampaign, useManagedCampaign, useManagedDonations, usePublishCampaign, useUpdateCampaign } from "@/hooks/use-campaigns";
+import { useCloseCampaign, useCreateCampaign, useManagedCampaign, useManagedDonations, usePublishCampaign, useRemoveCampaignPhoto, useUpdateCampaign } from "@/hooks/use-campaigns";
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { httpStatus } from "@/lib/errors";
 import { formatDateTime, formatPrice } from "@/lib/format";
-import { campaignAccess, campaignPath, describeGivingError } from "@/lib/giving";
+import { campaignAccess, campaignPath, describeGivingError, describePhotoRemovalError, isCampaignPhotoKept } from "@/lib/giving";
 
 function Create() {
   const { t } = useTranslation();
@@ -178,6 +179,7 @@ function Edit({ id }: { id: string }) {
   const access = campaignAccess(active);
   const { data: campaign, isLoading, isError, error, refetch, isFetching } = useManagedCampaign(id);
   const update = useUpdateCampaign(id);
+  const removePhoto = useRemoveCampaignPhoto(id);
 
   if (isLoading) return <Skeleton className="h-96 rounded-2xl" />;
   if (isError && httpStatus(error) === 404) {
@@ -192,6 +194,13 @@ function Edit({ id }: { id: string }) {
   if (isError || !campaign) return <ErrorState onRetry={() => refetch()} isRetrying={isFetching} />;
 
   const editable = campaign.status === "DRAFT" || campaign.status === "ACTIVE";
+  const photoKept = isCampaignPhotoKept(campaign);
+  const photoRemoval: PhotoRemoval = {
+    run: (done) => removePhoto.mutate(undefined, { onSettled: done }),
+    isPending: removePhoto.isPending,
+    isSuccess: removePhoto.isSuccess,
+    error: removePhoto.isError ? describePhotoRemovalError(removePhoto.error) : null,
+  };
   return (
     <div className="space-y-6">
       <PageHeader eyebrow={<CampaignStatusBadge status={campaign.status} />} title={campaign.title} className="mb-0" />
@@ -204,9 +213,15 @@ function Edit({ id }: { id: string }) {
         <section aria-labelledby="form-title" className="rounded-2xl border bg-card p-5 shadow-soft">
           <h2 id="form-title" className="mb-4 font-display text-lg font-bold">{t("campaigns.manage.details")}</h2>
           {editable && access.canWrite ? (
-            <CampaignForm key={campaign.status} campaign={campaign} isPending={update.isPending} error={update.error} onSubmit={(values) => update.mutate(values)} />
+            <CampaignForm key={campaign.status} campaign={campaign} isPending={update.isPending} error={update.error} photoRemoval={photoRemoval} onSubmit={(values, onSaved) => update.mutate(values, { onSuccess: onSaved })} />
           ) : (
             <p className="text-sm text-muted-foreground">{editable ? t("campaigns.manage.readOnly") : t(`campaigns.manage.statusNote.${campaign.status === "SUSPENDED" ? "SUSPENDED" : "CLOSED"}`)}</p>
+          )}
+          {!editable && access.canWrite && (campaign.image || removePhoto.isSuccess) && (
+            <div className="mt-5 space-y-3">
+              <PhotoField id="campaign-image" label={t("campaigns.manage.photo")} saved={campaign.image} removal={photoKept ? undefined : photoRemoval} fallbackIcon={HeartHandshake} />
+              {campaign.image && <p className="text-sm text-muted-foreground">{t(photoKept ? "campaigns.manage.photoKept" : "campaigns.manage.photoStillRemovable")}</p>}
+            </div>
           )}
         </section>
         <div className="space-y-6">

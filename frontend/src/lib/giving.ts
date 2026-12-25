@@ -276,6 +276,16 @@ export function describeGivingError(error: unknown, currency?: Currency): string
   return describeApiError(error);
 }
 
+/** Campagne arrêtée par le personnel : sa photo est conservée, l'ONG ne peut plus la retirer (contrat A6). */
+export const isCampaignPhotoKept = (campaign: Pick<ManagedCampaign, "status" | "status_reason">): boolean =>
+  campaign.status === "SUSPENDED" || campaign.status_reason === "closed_by_staff";
+
+/** Refus de retirer la photo. Le retrait seul n'entre en conflit qu'avec une décision du personnel ; une coupure ne parle pas de paiement. */
+export function describePhotoRemovalError(error: unknown): string {
+  if (apiErrorCode(error) === "campaign_not_editable") return i18n.t("campaigns.manage.photoKept");
+  return isNetworkError(error) ? describeApiError(error) : describeGivingError(error);
+}
+
 /** Corps de l'erreur `invalid` d'un champ précis (ex. date de fin déjà passée), pour une phrase dédiée. */
 export function hasFieldError(error: unknown, field: string): boolean {
   const data = (error as { response?: { data?: Record<string, unknown> } } | null)?.response?.data;

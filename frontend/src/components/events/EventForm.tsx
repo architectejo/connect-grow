@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
-import { Loader2 } from "lucide-react";
+import { CalendarDays, Loader2 } from "lucide-react";
 import type { EventFormValues, ManagedEvent } from "@/api/types";
+import { PhotoField, type PhotoRemoval } from "@/components/common/PhotoField";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,14 +19,16 @@ interface EventFormProps {
   event?: ManagedEvent;
   isPending: boolean;
   error: unknown;
-  onSubmit: (values: Partial<EventFormValues>) => void;
+  /** `onSaved` : à appeler une fois l'événement enregistré, la photo choisie devient celle de la fiche. */
+  onSubmit: (values: Partial<EventFormValues>, onSaved: () => void) => void;
+  photoRemoval?: PhotoRemoval;
 }
 
 const SELECT_CLASS =
   "h-12 w-full rounded-xl border bg-card px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60";
 
 /** Création et modification. Après publication, la ville et les dates sont figées : le report passe par son propre écran. */
-export function EventForm({ event, isPending, error, onSubmit }: EventFormProps) {
+export function EventForm({ event, isPending, error, onSubmit, photoRemoval }: EventFormProps) {
   const { t } = useTranslation();
   const online = useOnlineStatus();
   const { data: cities = [] } = useCities();
@@ -45,7 +48,7 @@ export function EventForm({ event, isPending, error, onSubmit }: EventFormProps)
   const [submitted, setSubmitted] = useState(false);
   const errors = submitted ? validateEventDraft(draft, locked) : {};
   const communes = cities.find((c) => c.id === draft.cityId)?.communes ?? [];
-  const otherError = withoutRefusedField(error, "category_id");
+  const otherError = withoutRefusedField(withoutRefusedField(error, "category_id"), "image");
 
   const categories = useEventCategories();
   const options = categoryOptions(categories.data ?? [], event?.category);
@@ -55,6 +58,7 @@ export function EventForm({ event, isPending, error, onSubmit }: EventFormProps)
   const [categoryReplaced, setCategoryReplaced] = useState(false); // repli signalé, en attente d'un nouvel envoi
   const [seenError, setSeenError] = useState<unknown>(null); // refus déjà corrigé par un nouveau choix
   const categoryRefused = error !== seenError && isFieldRefused(error, "category_id");
+  const [seenPhotoError, setSeenPhotoError] = useState<unknown>(null);
   const { refetch: refetchCategories } = categories;
   useEffect(() => {
     if (!categoryRefused) return;
@@ -76,7 +80,7 @@ export function EventForm({ event, isPending, error, onSubmit }: EventFormProps)
       document.getElementById(CATEGORY_FIELD_ID)?.focus();
       return;
     }
-    onSubmit(eventPayload(draft, image, locked));
+    onSubmit(eventPayload(draft, image, locked), () => setImage(null));
   };
 
   const field = (id: keyof EventDraft, key: keyof typeof errors) => ({
@@ -189,10 +193,20 @@ export function EventForm({ event, isPending, error, onSubmit }: EventFormProps)
       </div>
       <p className="text-xs text-muted-foreground">{locked ? t("events.form.datesLocked") : t("events.form.timezone")}</p>
 
-      <div className="space-y-1.5">
-        <Label htmlFor="event-image">{t("events.form.image")}</Label>
-        <Input id="event-image" type="file" accept="image/*" disabled={isPending} onChange={(e) => setImage(e.target.files?.[0] ?? null)} className="h-auto py-2" />
-      </div>
+      <PhotoField
+        id="event-image"
+        label={t("photoField.label")}
+        saved={event?.image}
+        file={image}
+        onFile={(file) => {
+          setImage(file);
+          setSeenPhotoError(error);
+        }}
+        removal={photoRemoval}
+        invalid={error !== seenPhotoError && isFieldRefused(error, "image")}
+        disabled={isPending}
+        fallbackIcon={CalendarDays}
+      />
 
       {!!otherError && (
         <Alert variant="destructive" role="alert">

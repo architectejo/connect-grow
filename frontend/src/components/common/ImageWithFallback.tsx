@@ -25,22 +25,24 @@ export function ImageWithFallback({
   wrapperClassName,
   ...props
 }: ImageWithFallbackProps) {
-  const [status, setStatus] = useState<"loading" | "loaded" | "error">("loading");
+  const [loaded, setLoaded] = useState(false);
+  // L'adresse en échec, et non un simple « en erreur » : une photo remplacée s'affiche dès que sa nouvelle adresse arrive
+  const [failedUrl, setFailedUrl] = useState<string>();
   const url = mediaUrl(src);
 
   return (
     <div className={cn("relative overflow-hidden bg-muted", wrapperClassName)}>
-      {url && status !== "error" ? (
+      {url && url !== failedUrl ? (
         <img
           src={url}
           alt={alt}
           loading="lazy"
           decoding="async"
-          onLoad={() => setStatus("loaded")}
-          onError={() => setStatus("error")}
+          onLoad={() => setLoaded(true)}
+          onError={() => setFailedUrl(url)}
           className={cn(
             "h-full w-full object-cover transition-opacity duration-500",
-            status === "loaded" ? "opacity-100" : "opacity-0",
+            loaded ? "opacity-100" : "opacity-0",
             className,
           )}
           {...props}

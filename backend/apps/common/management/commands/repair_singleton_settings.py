@@ -8,7 +8,8 @@
   journal enregistre aussi le compte système et la machine qui lancent la commande. Compte existant, actif, du
   personnel, ayant la permission `change_<modèle>` de chaque réglage écrit et, pour chaque champ changé, le même
   droit qu'au back-office (ex. les seuils de revue de création d'`IdentitySettings` exigent
-  `identity.change_creation_review_settings`, groupe « Vérification »). Il est l'acteur de chaque entrée du journal d'audit. Sinon : refus, rien n'est écrit.
+  `identity.change_creation_review_settings`, groupe « Vérification »). Il est l'acteur de chaque entrée du journal
+  d'audit. Sinon : refus, rien n'est écrit.
 - `--allow-sensitive` : accord explicite pour les changements sensibles (`apps.common.singletons.SENSITIVE_CHANGES` :
   interrupteurs d'argent et des quotas, protections retirées, canaux et précision de données personnelles, purges ou
   mesures sur les organisations avancées, adresse publique du site). Sans lui : refus.
@@ -26,8 +27,9 @@ Les options `--adopt` / `--discard` sont répétables. La passe automatique ne l
 réglage visé par l'une d'elles dans le même lancement : elle le signale seulement (relancer avec `--dry-run` pour la
 ligne restante). `--dry-run` annonce ainsi exactement ce que le lancement réel écrira. Tout est d'abord simulé
 (modèle, clé, valeurs, droits, changements sensibles) : un refus n'écrit rien. Puis les actions et la passe automatique
-s'exécutent dans UNE transaction (tout ou rien) ; la ligne unique y est relue sous verrou avant d'être écrite. Chaque
-écriture est journalisée dans l'`AuditLog` avec l'acteur, l'origine « commande », le compte système et la machine.
+s'exécutent dans UNE transaction (tout ou rien) ; la ligne unique et l'orpheline y sont relues sous verrou avant
+l'écriture. Chaque écriture est journalisée dans l'`AuditLog` avec l'acteur, l'origine « commande », le compte
+système et la machine.
 """
 import uuid
 

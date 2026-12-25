@@ -325,8 +325,14 @@ def _repair_model(model, *, actor, allow_sensitive, dry_run) -> Optional[Singlet
         return SingletonRepair(label, AMBIGUOUS, ids, rows)
     try:
         with transaction.atomic():  # une ligne unique créée entre-temps n'annule que ce modèle
+            # Relues sous verrou dans la transaction de l'écriture : valeurs recopiées et journalisées à jour.
+            orphan = model.objects.select_for_update().filter(pk=orphans[0].pk).first()
+            if orphan is None:  # supprimée entre-temps : plus rien à réparer
+                return None
+            if _singleton_row(model, for_update=True) is not None:
+                raise SingletonCreatedMeanwhile(label)
             return _transfer(
-                model, orphans[0], None, outcome=REPAIRED, audit_action='SETTINGS_SINGLETON_REPAIRED', actor=actor,
+                model, orphan, None, outcome=REPAIRED, audit_action='SETTINGS_SINGLETON_REPAIRED', actor=actor,
                 allow_sensitive=allow_sensitive, dry_run=dry_run)
     except SingletonCreatedMeanwhile:
         orphans = _orphans(model)
@@ -344,13 +350,13 @@ def repair_singleton_rows(*, actor=None, allow_sensitive=False, dry_run=False, s
     `discard_orphan`) ; plusieurs orphelines sans ligne -> aucun choix arbitraire (`AMBIGUOUS`) ; valeurs refusées
     par le modèle -> rien n'est écrit (`INVALID`). Si la ligne unique est créée entre-temps (`get_solo` d'une requête
     concurrente), ce modèle passe en `CONFLICT` sans arrêter les autres. Un refus de droits ou un changement sensible
-    non autorisée lève `RepairError` (l'appelant annule tout). Idempotent. `dry_run` : rien n'est écrit ni
+    non autorisé lève `RepairError` (l'appelant annule tout). Idempotent. `dry_run` : rien n'est écrit ni
     journalisé ; l'acteur, s'il est donné, est vérifié.
 
     `skip` : étiquettes (`app.Modèle`, casse indifférente) visées par `--adopt` / `--discard` dans le même lancement.
     La passe ne les lit, ne les simule ni ne les écrit : elle les signale seulement (`TARGETED`), en simulation comme
     en écriture, pour que `--dry-run` annonce exactement ce que le lancement réel écrira et que ses droits ou
-    bascules ne fassent jamais refuser l'action explicite."""
+    changements sensibles ne fassent jamais refuser l'action explicite."""
     skipped = {label.lower() for label in skip}
     report = []
     for model in singleton_models():
@@ -413,7 +419,10 @@ def discard_orphan(label, orphan_id, *, actor=None, allow_sensitive=False, dry_r
         return item
     if actor is None:
         raise RepairError(f"{label} : écriture refusée sans acteur (--actor).")
-    with transaction.atomic():
+    with transaction.atomic():  # relue sous verrou : les valeurs journalisées sont celles qui sont supprimées
+        orphan = model.objects.select_for_update().filter(pk=orphan.pk).first()
+        if orphan is None:
+            raise RepairError(f"{label} : aucune ligne {item.orphan_ids[0]} (supprimée entre-temps).")
         record_audit(
             actor, 'SETTINGS_ORPHAN_DISCARDED', target=orphan,
             details=f'{command_origin()} ; {model._meta.model_name} : ligne orpheline {orphan.pk} supprimée ; '

@@ -357,16 +357,16 @@ class RepairSingletonSettingsTests(CommandTestCase):
         make_orphan(EntitlementsSettings, enforce_quotas=False)  # traité APRÈS la modération (ordre des étiquettes)
         real, raced = singletons._singleton_row, []
 
-        def racing(model):
-            if model is ModerationSettings and not raced:
-                raced.append(model)
-                return None  # la ligne unique n'était pas encore là à la lecture
-            return real(model)
+        def racing(model, for_update=False):
+            if model is ModerationSettings and len(raced) < 2:
+                raced.append(for_update)
+                return None  # ni à la lecture ni à la relecture sous verrou : seul `save()` la voit (IntegrityError)
+            return real(model, for_update=for_update)
 
         with mock.patch.object(singletons, '_singleton_row', side_effect=racing), transaction.atomic():
             report = {item.label: item for item in singletons.repair_singleton_rows(
                 actor=self.actor, allow_sensitive=True)}
-        self.assertEqual(raced, [ModerationSettings])
+        self.assertEqual(raced, [False, True])
         self.assertEqual(report['moderation.ModerationSettings'].outcome, singletons.CONFLICT)
         self.assertEqual(ModerationSettings.get_solo().report_processing_target_hours, 48)
         self.assertTrue(ModerationSettings.objects.filter(pk=orphan.pk).exists())
@@ -944,6 +944,57 @@ class LockedReadAndOriginTests(CommandTestCase):
         self.assertIn('report_processing_target_hours : 60 -> 12', output)
         self.assertIn('report_processing_target_hours : 60 -> 12',
                       AuditLog.objects.get(action='SETTINGS_ORPHAN_ADOPTED').details)
+
+    def test_the_automatic_pass_copies_the_orphan_values_read_under_lock(self):
+        from apps.common.management.commands import repair_singleton_settings as command
+
+        orphan = make_orphan(ModerationSettings, report_processing_target_hours=12)
+        real_pass = command.repair_singleton_rows
+
+        def concurrent_change(**kwargs):
+            if kwargs.get('dry_run'):  # l'orpheline est modifiée entre la simulation et l'écriture
+                ModerationSettings.objects.filter(pk=orphan.pk).update(report_processing_target_hours=24)
+            return real_pass(**kwargs)
+
+        with mock.patch.object(command, 'repair_singleton_rows', side_effect=concurrent_change), \
+                mock.patch.object(singletons, '_singleton_row', wraps=singletons._singleton_row) as read:
+            self.run_command()
+        self.assertIn(mock.call(ModerationSettings, for_update=True), read.call_args_list)
+        self.assertEqual(ModerationSettings.get_solo().report_processing_target_hours, 24)
+        self.assertIn('-> 24', AuditLog.objects.get(action='SETTINGS_SINGLETON_REPAIRED').details)
+
+    def test_the_automatic_pass_backs_off_if_the_singleton_appears_before_the_write(self):
+        orphan = make_orphan(ModerationSettings, report_processing_target_hours=12)
+        real = singletons._singleton_row
+
+        def created_meanwhile(model, for_update=False):
+            if model is ModerationSettings and for_update:  # get_solo concurrent juste avant le verrou
+                ModerationSettings.objects.get_or_create(pk=SINGLETON)
+            return real(model, for_update=for_update)
+
+        with mock.patch.object(singletons, '_singleton_row', side_effect=created_meanwhile):
+            report = singletons.repair_singleton_rows(actor=self.actor)
+        self.assertEqual([(item.label, item.outcome) for item in report],
+                         [('moderation.ModerationSettings', singletons.CONFLICT)])
+        self.assertTrue(ModerationSettings.objects.filter(pk=orphan.pk).exists())
+        self.assertFalse(AuditLog.objects.filter(action='SETTINGS_SINGLETON_REPAIRED').exists())
+
+    def test_discard_logs_the_values_read_under_lock(self):
+        from apps.common.management.commands import repair_singleton_settings as command
+
+        orphan = make_orphan(ModerationSettings, report_processing_target_hours=12)
+        real_discard = command.discard_orphan
+
+        def concurrent_change(label, orphan_id, **kwargs):
+            if kwargs.get('dry_run'):
+                ModerationSettings.objects.filter(pk=orphan.pk).update(report_processing_target_hours=24)
+            return real_discard(label, orphan_id, **kwargs)
+
+        with mock.patch.object(command, 'discard_orphan', side_effect=concurrent_change):
+            self.run_command('--discard', f'{self.LABEL}={orphan.pk}')
+        self.assertIn('report_processing_target_hours=24',
+                      AuditLog.objects.get(action='SETTINGS_ORPHAN_DISCARDED').details)
+        self.assertFalse(ModerationSettings.objects.filter(pk=orphan.pk).exists())
 
     def test_every_entry_records_the_system_account_and_the_machine(self):
         ModerationSettings.objects.create(report_processing_target_hours=48)

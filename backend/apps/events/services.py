@@ -35,7 +35,7 @@ from apps.platform_core.registry import PermanentEventError
 from apps.platform_core.services import publish_event
 
 from . import tokens
-from .models import Event, EventsSettings, Ticket, TicketOrder, TicketType
+from .models import Event, EventCategory, EventsSettings, Ticket, TicketOrder, TicketType
 
 PURPOSE_TICKET = 'ticket'
 ORGANIZER_TYPES = (CONTEXT_ORGANIZATION, CONTEXT_PROVIDER)
@@ -121,6 +121,25 @@ def resolve_city(raw):
     if parsed is None or not catalog_services.city_exists(parsed):
         raise _field_error('city', "Ville inconnue.")
     return parsed
+
+
+def active_categories():
+    """Catégories proposées, dans l'ordre réglé au back-office."""
+    return EventCategory.objects.filter(is_active=True)
+
+
+def get_category_id_by_slug(slug):
+    return EventCategory.objects.filter(slug=(slug or '').lower()).values_list('id', flat=True).first()
+
+
+def resolve_category(raw):
+    """Catégorie d'un filtre (UUID ou slug). Désactivée, elle reste filtrable : des événements la portent encore."""
+    parsed = parse_uuid(raw)
+    category_id = (EventCategory.objects.filter(pk=parsed).values_list('id', flat=True).first() if parsed
+                   else get_category_id_by_slug(raw))
+    if category_id is None:
+        raise _field_error('category', "Catégorie inconnue.")
+    return category_id
 
 
 def filter_free(queryset, free: bool):
@@ -228,11 +247,28 @@ def _check_content(data, event=None):
         raise _field_error('city_id', "Ville inconnue.")
     if commune_id and not catalog_services.commune_belongs_to_city(commune_id, city_id):
         raise _field_error('commune_id', "Cette commune n'appartient pas à la ville.")
+    if 'category_id' in data:
+        _check_category(data['category_id'], event)
     starts_at, ends_at = value('starts_at'), value('ends_at')
     if 'starts_at' in data or 'ends_at' in data:
         _check_dates(starts_at, ends_at)
     if catalog_services.find_forbidden_keywords(f"{value('title')} {value('description')}"):
         raise _field_error('title', "Le contenu contient un terme interdit.")
+
+
+def _check_category(category_id, event=None):
+    """Contrôlée seulement si elle change : un événement garde sa catégorie désactivée depuis."""
+    if category_id == (event.category_id if event else None):
+        return
+    if category_id is None:
+        if event.status != Event.DRAFT:
+            raise _field_error('category_id', "Un événement publié garde une catégorie : changez-la sans la retirer.")
+        return
+    category = EventCategory.objects.filter(pk=category_id).first()
+    if category is None:
+        raise _field_error('category_id', "Catégorie inconnue.")
+    if not category.is_active:
+        raise _field_error('category_id', "Cette catégorie n'est plus proposée : choisissez-en une autre.")
 
 
 def _check_dates(starts_at, ends_at):

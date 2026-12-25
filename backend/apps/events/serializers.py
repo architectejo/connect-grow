@@ -11,12 +11,13 @@ from apps.payments import services as payment_services
 from apps.payments.serializers import payment_dict
 
 from . import services, tokens
-from .models import Ticket, TicketType
+from .models import EventCategory, Ticket, TicketType
 
 
 class EventInput(serializers.Serializer):
     title = serializers.CharField(min_length=5, max_length=150)
     description = serializers.CharField(min_length=10, max_length=5000)
+    category_id = serializers.UUIDField(required=False, allow_null=True)
     city_id = serializers.UUIDField()
     commune_id = serializers.UUIDField(required=False, allow_null=True)
     venue_name = serializers.CharField(max_length=150)
@@ -56,6 +57,10 @@ def iso(value):
     return serializers.DateTimeField().to_representation(value) if value else None
 
 
+def category_dict(category):
+    return {'id': str(category.pk), 'name': category.name, 'slug': category.slug}
+
+
 def _absolute(request, path):
     return request.build_absolute_uri(path) if path else None
 
@@ -68,6 +73,7 @@ class EventPresenter:
         self.request = request
         self.cities = catalog_services.get_cities_by_ids([e.city_id for e in events])
         self.communes = catalog_services.get_communes_by_ids([e.commune_id for e in events if e.commune_id])
+        self.categories = EventCategory.objects.in_bulk({e.category_id for e in events if e.category_id})
         self.organizers = identity_services.get_seller_summaries(
             [(e.organizer_context_type, e.organizer_context_id) for e in events])
         self.types = {e.pk: [] for e in events}
@@ -80,6 +86,7 @@ class EventPresenter:
 
     def card(self, event):
         city, commune = self.cities.get(event.city_id), self.communes.get(event.commune_id)
+        category = self.categories.get(event.category_id)
         organizer = self.organizers.get((event.organizer_context_type, event.organizer_context_id))
         active = [t for t in self.types[event.pk] if t.is_active]
         lowest = {}
@@ -88,6 +95,7 @@ class EventPresenter:
                 lowest.setdefault(ticket_type.currency, ticket_type.price)  # déjà triés par prix
         return {
             'id': str(event.pk), 'title': event.title, 'status': event.status,
+            'category': category_dict(category) if category else None,
             'starts_at': iso(event.starts_at), 'ends_at': iso(event.ends_at),
             'city': {'id': str(city.id), 'name': city.name} if city else None,
             'commune': {'id': str(commune.id), 'name': commune.name} if commune else None,

@@ -6,9 +6,12 @@ remboursement restent dans `payments`. Aucun champ de commission ni de solde (r�
 """
 import secrets
 
+from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from django.utils.text import slugify
 
+from apps.catalog import services as catalog_services
 from apps.common.contexts import CONTEXT_ORGANIZATION, CONTEXT_PROVIDER
 from apps.common.images import sanitize_uploaded_field, validate_image_pixels, validate_image_upload_size
 from apps.common.models import BaseModel, SingletonSettingsModel
@@ -83,6 +86,61 @@ def ticket_type_default_max_per_order():
     return EventsSettings.get_solo().effective_default_max_per_order
 
 
+class EventCategory(BaseModel):
+    """Catégorie d'événements, gérée dans le back-office (règle 11).
+
+    Le nom est unique sans tenir compte de la casse : `name_key` est calculée en Python par `save()`, car SQLite et MySQL
+    ne comparent pas la casse de la même façon. `QuerySet.update()` et `bulk_create()` ne la recalculent pas.
+    """
+
+    name = models.CharField("Nom", max_length=100)
+    name_key = models.CharField(max_length=300, unique=True, editable=False)  # `casefold()` allonge au plus d'un facteur 3
+    slug = models.SlugField(
+        "Identifiant dans les liens", max_length=100, unique=True, blank=True,
+        help_text="Déduit du nom s'il est vide. Ne change plus après la création.",
+    )
+    description = models.CharField("Description courte", max_length=255, blank=True, default='')
+    position = models.PositiveSmallIntegerField(
+        "Ordre d'affichage", default=0, help_text="Les plus petits nombres d'abord, puis l'ordre alphabétique.",
+    )
+    is_active = models.BooleanField(
+        "Proposée", default=True,
+        help_text="Décochée : la catégorie n'est plus proposée ; les événements qui la portent la gardent.",
+    )
+
+    class Meta:
+        verbose_name = "catégorie d'événements"
+        verbose_name_plural = "catégories d'événements"
+        ordering = ['position', 'name']
+
+    def _normalize(self):
+        self.name = ' '.join((self.name or '').split())
+        self.name_key = catalog_services.normalize_key(self.name)
+        self.slug = (self.slug or '').lower()
+
+    def _build_slug(self):
+        base = slugify(self.name)[:90] or 'categorie'
+        return f'{base}-{self.id.hex[:8]}' if EventCategory.objects.filter(slug=base).exists() else base
+
+    def clean(self):
+        super().clean()
+        self._normalize()
+        if EventCategory.objects.filter(name_key=self.name_key).exclude(pk=self.pk).exists():
+            raise ValidationError({'name': "Une catégorie porte déjà ce nom (majuscules et minuscules confondues)."})
+
+    def save(self, *args, **kwargs):
+        self._normalize()
+        if not self.slug:
+            self.slug = self._build_slug()
+        update_fields = kwargs.get('update_fields')
+        if update_fields is not None and 'name' in update_fields:
+            kwargs['update_fields'] = {*update_fields, 'name_key'}  # sans sa clé, le nom ne serait plus protégé
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.name
+
+
 class Event(BaseModel):
     DRAFT = 'DRAFT'
     PUBLISHED = 'PUBLISHED'
@@ -96,6 +154,10 @@ class Event(BaseModel):
     created_by_id = models.UUIDField()
     title = models.CharField(max_length=150)
     description = models.TextField(max_length=5000)
+    # Nulle pour un brouillon et pour les événements antérieurs aux catégories.
+    category = models.ForeignKey(
+        EventCategory, verbose_name="catégorie", null=True, blank=True, on_delete=models.PROTECT, related_name='events',
+    )
     image = models.ImageField(
         upload_to='events/', null=True, blank=True, validators=[validate_image_upload_size, validate_image_pixels],
     )

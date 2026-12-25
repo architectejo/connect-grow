@@ -1,0 +1,11 @@
+[
+  {"slug": "business-networking", "name": "Business & networking", "description": "Conférence, salon, forum, lancement, rencontre professionnelle", "position": 10, "is_active": true},
+  {"slug": "formation-atelier", "name": "Formation & atelier", "description": "Atelier, séminaire, masterclass, formation", "position": 20, "is_active": true},
+  {"slug": "culture-divertissement", "name": "Culture & divertissement", "description": "Concert, spectacle, festival, exposition", "position": 30, "is_active": true},
+  {"slug": "communaute-social", "name": "Communauté & social", "description": "Rencontre, activité communautaire, meetup", "position": 40, "is_active": true},
+  {"slug": "sport-fitness", "name": "Sport & fitness", "description": "Tournoi, course, séance, compétition", "position": 50, "is_active": true},
+  {"slug": "religieux-spirituel", "name": "Religieux / spirituel", "description": "Culte, conférence, rassemblement", "position": 60, "is_active": true},
+  {"slug": "cause-association", "name": "Cause / association", "description": "Collecte, sensibilisation, volontariat", "position": 70, "is_active": true},
+  {"slug": "prive-familial", "name": "Privé / familial", "description": "Anniversaire, mariage, réception privée", "position": 80, "is_active": false},
+  {"slug": "operationnel-restreint", "name": "Opérationnel restreint", "description": "Entretien, admission, visite, consultation, réunion", "position": 90, "is_active": false}
+]

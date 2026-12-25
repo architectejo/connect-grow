@@ -18,7 +18,8 @@ from apps.payments.api_helpers import PurchaseThrottle, idempotency_key, no_stor
 from . import ics, services
 from .models import Event
 from .serializers import (
-    CancelInput, EventInput, EventPresenter, OrderInput, PostponeInput, TicketTypeInput, order_dict, ticket_dict,
+    CancelInput, EventInput, EventPresenter, OrderInput, PostponeInput, TicketTypeInput, category_dict, order_dict,
+    ticket_dict,
 )
 
 
@@ -46,6 +47,8 @@ def _apply_filters(queryset, params):
     if params.get('commune'):
         commune = parse_uuid(params['commune'])
         queryset = queryset.filter(commune_id=commune) if commune else queryset.none()
+    if params.get('category'):
+        queryset = queryset.filter(category_id=services.resolve_category(params['category']))
     free = params.get('free')
     if free:
         if free not in ('true', 'false'):
@@ -88,6 +91,12 @@ class EventListView(_PublicView):
             queryset = (queryset.filter(organizer_context_type=organizer_type, organizer_context_id=parsed)
                         if parsed else queryset.none())
         return _page(self, _apply_filters(queryset, params), _cards(request))
+
+
+class CategoryListView(_PublicView):
+    def get(self, request):
+        return _page(self, services.active_categories(), lambda rows: [
+            {**category_dict(category), 'description': category.description} for category in rows])
 
 
 class CalendarView(_PublicView):

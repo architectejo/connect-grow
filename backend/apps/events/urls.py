@@ -6,6 +6,7 @@ from . import views
 urlpatterns = [
     path('', views.EventListView.as_view(), name='events-list'),
     path('calendar/', views.CalendarView.as_view(), name='events-calendar'),
+    path('categories/', views.CategoryListView.as_view(), name='events-categories'),
     path('orders/', views.OrderListView.as_view(), name='events-orders'),
     path('orders/<uuid:pk>/', views.OrderDetailView.as_view(), name='events-order-detail'),
     path('tickets/', views.TicketListView.as_view(), name='events-tickets'),

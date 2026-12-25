@@ -1,9 +1,11 @@
-"""Back-office : réglages de la billetterie (journalisés) ; événements, commandes et billets en consultation."""
+"""Back-office : réglages de la billetterie et catégories (journalisés) ; événements, commandes et billets en
+consultation."""
 from django.contrib import admin
 
 from apps.common.admin_mixins import SingletonSettingsAdminMixin
+from apps.moderation.services import record_audit
 
-from .models import Event, EventsSettings, Ticket, TicketOrder, TicketType
+from .models import Event, EventCategory, EventsSettings, Ticket, TicketOrder, TicketType
 
 
 class _ReadOnly(admin.ModelAdmin):
@@ -30,10 +32,41 @@ class EventsSettingsAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
         return super().get_form(request, obj, change, **kwargs)
 
 
+@admin.register(EventCategory)
+class EventCategoryAdmin(admin.ModelAdmin):
+    """Une catégorie utilisée ne se supprime pas (`PROTECT`) : on la désactive."""
+
+    list_display = ('name', 'slug', 'position', 'is_active')
+    list_filter = ('is_active',)
+    search_fields = ('name',)
+
+    def get_readonly_fields(self, request, obj=None):
+        return ('slug',) if obj else ()  # clé du semis et des liens partagés
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        if not change:
+            record_audit(request.user, 'EVENT_CATEGORY_CREATED', target=obj, details=f'{obj.name} ({obj.slug})')
+            return
+        changes = [f'{name} : {form.initial.get(name)!r} -> {getattr(obj, name)!r}' for name in form.changed_data
+                   if form.initial.get(name) != getattr(obj, name)]
+        if changes:
+            record_audit(request.user, 'EVENT_CATEGORY_UPDATED', target=obj, details='; '.join(changes))
+
+    def delete_model(self, request, obj):
+        record_audit(request.user, 'EVENT_CATEGORY_DELETED', target=obj, details=f'{obj.name} ({obj.slug})')
+        super().delete_model(request, obj)
+
+    def delete_queryset(self, request, queryset):
+        for obj in queryset:
+            record_audit(request.user, 'EVENT_CATEGORY_DELETED', target=obj, details=f'{obj.name} ({obj.slug})')
+        super().delete_queryset(request, queryset)
+
+
 @admin.register(Event)
 class EventAdmin(_ReadOnly):
-    list_display = ('title', 'status', 'starts_at', 'organizer_context_type')
-    list_filter = ('status',)
+    list_display = ('title', 'status', 'category', 'starts_at', 'organizer_context_type')
+    list_filter = ('status', 'category')
     search_fields = ('title',)
 
 

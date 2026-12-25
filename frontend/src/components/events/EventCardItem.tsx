@@ -6,6 +6,7 @@ import { ImageWithFallback } from "@/components/common";
 import { Badge } from "@/components/ui/badge";
 import { eventIcsUrl, eventPath, priceFromLabels } from "@/lib/events";
 import { formatClockTime, formatDateTime, formatPrice } from "@/lib/format";
+import { EventCategoryBadge } from "./EventCategoryBadge";
 import { EventStatusBadge } from "./EventStatusBadge";
 
 /** Carte d'événement : tout le bloc mène à la fiche ; le lien d'agenda reste un second lien distinct (clavier). */
@@ -20,6 +21,7 @@ export function EventCardItem({ event }: { event: EventCard }) {
       <div className="flex flex-1 flex-col gap-2 p-4">
         <div className="flex flex-wrap items-center gap-1.5">
           {event.status !== "PUBLISHED" && <EventStatusBadge status={event.status} />}
+          <EventCategoryBadge category={event.category} />
           {event.is_free && <Badge variant="secondary">{t("events.free")}</Badge>}
           {event.sold_out && <Badge variant="outline">{t("events.soldOut")}</Badge>}
         </div>

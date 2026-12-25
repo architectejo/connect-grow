@@ -1,11 +1,12 @@
 import { useRef } from "react";
 import { isUuid } from "@/lib/organization-filter";
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import apiClient from "@/api/client";
+import apiClient, { unwrapList } from "@/api/client";
 import type {
   CheckInAccepted,
   TicketVerification,
   EventCalendar,
+  EventCategory,
   EventDetail,
   EventFilters,
   EventCard,
@@ -34,8 +35,9 @@ import { shouldRetryQuery } from "@/lib/errors";
 export const eventKeys = {
   all: ["events"] as const,
   list: (filters: EventFilters) => ["events", "list", filters] as const,
-  calendar: (city: string, month: string, commune: string, free: string, organization = "") =>
-    ["events", "calendar", city, month, commune, free, organization] as const,
+  calendar: (city: string, month: string, commune: string, free: string, organization = "", category = "") =>
+    ["events", "calendar", city, month, commune, free, organization, category] as const,
+  categories: ["events", "categories"] as const,
   detail: (id: Uuid) => ["events", "detail", id] as const,
   order: (id: Uuid) => ["events", "order", id] as const,
   tickets: (status: string) => ["events", "tickets", status] as const,
@@ -46,6 +48,8 @@ export const eventKeys = {
 };
 
 const PUBLIC_STALE_TIME = 60 * 1000;
+/** Le référentiel change rarement : pas de relecture à chaque écran sur un réseau faible. */
+const CATEGORIES_STALE_TIME = 5 * 60 * 1000;
 
 const cleanParams = (filters: object) => Object.fromEntries(Object.entries(filters).filter(([, v]) => v !== undefined && v !== ""));
 
@@ -74,12 +78,22 @@ export function useEvents(filters: EventFilters, enabled = true) {
   });
 }
 
-/** Calendrier mensuel d'une ville (la ville est obligatoire côté serveur). */
-export function useEventCalendar(params: { city: string; month: string; commune?: string; free?: string; organization?: string }) {
-  const { city, month, commune = "", free = "", organization = "" } = params;
+/** Catégories actives, dans l'ordre du back-office. */
+export function useEventCategories() {
   return useQuery({
-    queryKey: eventKeys.calendar(city, month, commune, free, organization),
-    queryFn: async () => (await apiClient.get<EventCalendar>("events/calendar/", { params: cleanParams({ city, month, commune, free, organization }) })).data,
+    queryKey: eventKeys.categories,
+    queryFn: async () => unwrapList<EventCategory>((await apiClient.get("events/categories/", { params: { page_size: 100 } })).data),
+    staleTime: CATEGORIES_STALE_TIME,
+    retry: shouldRetryQuery,
+  });
+}
+
+/** Calendrier mensuel d'une ville (la ville est obligatoire côté serveur). */
+export function useEventCalendar(params: { city: string; month: string; commune?: string; free?: string; organization?: string; category?: string }) {
+  const { city, month, commune = "", free = "", organization = "", category = "" } = params;
+  return useQuery({
+    queryKey: eventKeys.calendar(city, month, commune, free, organization, category),
+    queryFn: async () => (await apiClient.get<EventCalendar>("events/calendar/", { params: cleanParams({ city, month, commune, free, organization, category }) })).data,
     enabled: !!city && (!organization || isUuid(organization)),
     staleTime: PUBLIC_STALE_TIME,
     placeholderData: keepPreviousData,

@@ -1,10 +1,11 @@
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { CalendarDays, List, Loader2, Ticket } from "lucide-react";
 import type { City, EventFilters } from "@/api/types";
 import { EmptyState, ErrorState, PageHeader } from "@/components/common";
 import { EventCardItem } from "@/components/events/EventCardItem";
+import { EventCategoryFilter } from "@/components/events/EventCategoryFilter";
 import { OrganizationFilterBanner } from "@/components/organization-page/OrganizationFilterBanner";
 import { MonthCalendar } from "@/components/events/MonthCalendar";
 import { AppShell } from "@/components/layout/AppShell";
@@ -15,7 +16,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useAuth } from "@/contexts/AuthContext";
 import { useEventCalendar, useEvents } from "@/hooks/use-events";
 import { useCities } from "@/hooks/use-marketplace";
-import { currentMonth, formatDayLabel, groupByDay } from "@/lib/events";
+import { currentMonth, formatDayLabel, groupByDay, isFieldRefused } from "@/lib/events";
 import { isUuid, organizationFromSearch } from "@/lib/organization-filter";
 import { cn } from "@/lib/utils";
 
@@ -56,9 +57,12 @@ const Events = () => {
   const { isAuthenticated } = useAuth();
   const citiesQuery = useCities();
   const cities = citiesQuery.data ?? [];
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   // Filtre posé par la page publique d'une organisation (liste et calendrier)
   const organization = organizationFromSearch(searchParams);
+  // La catégorie vit dans l'adresse : le lien se partage et survit au retour arrière
+  const category = searchParams.get("category")?.trim() ?? "";
+  const [categoryUnknown, setCategoryUnknown] = useState(false);
   const [chosenView, setView] = useState<View>("list");
   const view: View = chosenView;
   const [city, setCity] = useState("");
@@ -74,11 +78,11 @@ const Events = () => {
   const free = freeOnly ? "true" : "";
 
   const filters = useMemo<EventFilters>(
-    () => ({ city: activeCity, commune, free, when: past ? "past" : "upcoming", organization }),
-    [activeCity, commune, free, past, organization],
+    () => ({ city: activeCity, commune, free, when: past ? "past" : "upcoming", organization, category }),
+    [activeCity, commune, free, past, organization, category],
   );
   const list = useEvents(filters, view === "list" && (!organization || isUuid(organization)));
-  const calendar = useEventCalendar({ city: view === "calendar" ? activeCity : "", month, commune, free, organization });
+  const calendar = useEventCalendar({ city: view === "calendar" ? activeCity : "", month, commune, free, organization, category });
 
   const counts = useMemo(
     () => Object.fromEntries((calendar.data?.days ?? []).map((d) => [d.date, d.events.length])),
@@ -91,6 +95,32 @@ const Events = () => {
     setCommune("");
     setSelectedDay(null);
   };
+
+  const writeCategory = useCallback(
+    (slug: string) => {
+      setSelectedDay(null);
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (slug) next.set("category", slug);
+          else next.delete("category");
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+  // Lien périmé ou mal recopié : le serveur répond 400 sur `category`, on revient à toutes les catégories en le disant
+  const categoryRefused = !!category && isFieldRefused(view === "list" ? list.error : calendar.error, "category");
+  useEffect(() => {
+    if (!categoryRefused) return;
+    setCategoryUnknown(true);
+    writeCategory("");
+  }, [categoryRefused, writeCategory]);
+  // Une catégorie désactivée reste filtrable : son nom vient alors des événements trouvés
+  const found = view === "list" ? list.data?.events : calendar.data?.days.flatMap((d) => d.events);
+  const categoryName = found?.find((e) => e.category?.slug === category || e.category?.id === category)?.category?.name;
 
   return (
     <AppShell>
@@ -120,7 +150,15 @@ const Events = () => {
           </Chip>
         </div>
 
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+          <EventCategoryFilter
+            value={category}
+            knownName={categoryName}
+            onChange={(slug) => {
+              setCategoryUnknown(false);
+              writeCategory(slug);
+            }}
+          />
           <div className="space-y-1.5 sm:w-56">
             <Label htmlFor="events-city" className="text-sm font-semibold">
               {t("events.filters.city")}
@@ -175,10 +213,11 @@ const Events = () => {
             )}
           </div>
         </div>
+        <div aria-live="polite">{categoryUnknown && <p className="text-sm text-muted-foreground">{t("events.filters.unknownCategory")}</p>}</div>
       </div>
 
       {view === "list" ? (
-        list.isLoading ? (
+        list.isLoading || categoryRefused ? (
           <SkeletonGrid />
         ) : list.isError ? (
           <ErrorState onRetry={() => list.refetch()} isRetrying={list.isFetching} />
@@ -219,7 +258,7 @@ const Events = () => {
             }}
             isFetching={calendar.isFetching}
           />
-          {calendar.isLoading ? (
+          {calendar.isLoading || categoryRefused ? (
             <SkeletonGrid />
           ) : calendar.isError && !calendar.data ? (
             <ErrorState onRetry={() => calendar.refetch()} isRetrying={calendar.isFetching} />

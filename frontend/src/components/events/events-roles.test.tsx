@@ -108,6 +108,7 @@ const PUBLISHED = managed("publie", "PUBLISHED");
 
 const ANSWERS: Record<string, unknown> = {
   "marketplace/cities/": [{ id: "c1", name: "Kinshasa", communes: [] }],
+  "events/categories/": { count: 0, next: null, previous: null, results: [] },
   "events/manage/": { count: 2, next: null, previous: null, results: [DRAFT, PUBLISHED] },
   "events/manage/brouillon/": DRAFT,
   "events/manage/publie/": PUBLISHED,

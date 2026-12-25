@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
 import apiClient from "@/api/client";
 import type { EventOrderBody } from "@/api/types";
-import { useCheckIn, useCreateOrder, useEventCalendar, useEvents } from "./use-events";
+import { useCheckIn, useCreateOrder, useEventCalendar, useEventCategories, useEvents } from "./use-events";
 
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ isAuthenticated: true }) }));
 
@@ -92,6 +92,34 @@ describe("lectures publiques", () => {
     renderHook(() => useEvents({ city: "c1", commune: "", free: "true", when: "upcoming" }), { wrapper });
     await vi.waitFor(() => expect(get).toHaveBeenCalled());
     expect(get).toHaveBeenCalledWith("events/", { params: { city: "c1", free: "true", when: "upcoming" } });
+  });
+
+  it("la catégorie part avec les autres filtres et a sa propre entrée de cache, en liste et en calendrier (ECA-06-S1)", async () => {
+    const get = vi.spyOn(apiClient, "get").mockResolvedValue({ data: { count: 0, next: null, previous: null, results: [], days: [] } });
+    const { rerender } = renderHook(
+      ({ category }) => {
+        useEvents({ city: "c1", free: "true", when: "past", category });
+        useEventCalendar({ city: "c1", month: "2026-12", free: "true", category });
+      },
+      { wrapper, initialProps: { category: "" } },
+    );
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+    rerender({ category: "culture" });
+    await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(4));
+    expect(get).toHaveBeenCalledWith("events/", { params: { city: "c1", free: "true", when: "past" } });
+    expect(get).toHaveBeenCalledWith("events/", { params: { city: "c1", free: "true", when: "past", category: "culture" } });
+    expect(get).toHaveBeenCalledWith("events/calendar/", { params: { city: "c1", month: "2026-12", free: "true" } });
+    expect(get).toHaveBeenCalledWith("events/calendar/", { params: { city: "c1", month: "2026-12", free: "true", category: "culture" } });
+  });
+
+  it("les catégories sont lues en une page, une seule fois pour deux écrans", async () => {
+    const results = [{ id: "k1", name: "Culture", slug: "culture", description: "" }];
+    const get = vi.spyOn(apiClient, "get").mockResolvedValue({ data: { count: 1, next: null, previous: null, results } });
+    const { result } = renderHook(() => useEventCategories(), { wrapper });
+    await vi.waitFor(() => expect(result.current.data).toEqual(results));
+    renderHook(() => useEventCategories(), { wrapper });
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(get).toHaveBeenCalledWith("events/categories/", { params: { page_size: 100 } });
   });
 
   it("le calendrier attend d'avoir une ville", async () => {

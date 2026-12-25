@@ -1,5 +1,5 @@
 import type { ActiveContext } from "@/contexts/ActiveContextContext";
-import type { EventCard, EventFormValues, EventOrder, EventOrderStatus, EventStatus, EventTicketType, Ticket, TicketTypeBody } from "@/api/types";
+import type { EventCard, EventCategory, EventCategoryRef, EventFormValues, EventOrder, EventOrderStatus, EventStatus, EventTicketType, Ticket, TicketTypeBody } from "@/api/types";
 import { API_URL } from "@/config/env";
 import i18n from "@/i18n";
 import { describeApiError, isNetworkError } from "@/lib/api-errors";
@@ -105,6 +105,8 @@ export interface EventDraft {
   address: string;
   startsAt: string;
   endsAt: string;
+  /** Chaîne vide : sans catégorie (permis pour un brouillon). */
+  categoryId: string;
 }
 
 export type EventFormErrors = Partial<Record<"title" | "description" | "cityId" | "venueName" | "startsAt" | "endsAt", string>>;
@@ -135,8 +137,35 @@ export function eventPayload(draft: EventDraft, image: File | null, datesLocked 
     commune_id: draft.communeId || null,
     venue_name: draft.venueName.trim(),
     address: draft.address.trim(),
+    category_id: draft.categoryId || null,
     ...(image ? { image } : {}),
   };
+}
+
+// --- Catégorie (ECA-06-S1) ---
+
+/** Champ « Catégorie » du formulaire : cible du bouton affiché quand la publication est refusée faute de catégorie. */
+export const CATEGORY_FIELD_ID = "event-categoryId";
+
+/** Choix du formulaire : les catégories proposées, plus celle que l'événement porte déjà si elle ne l'est plus. */
+export function categoryOptions(categories: EventCategory[], current?: EventCategoryRef | null): EventCategoryRef[] {
+  return current && !categories.some((c) => c.id === current.id) ? [...categories, current] : categories;
+}
+
+type FieldRefusal = { response?: { status?: number; data?: unknown } };
+
+/** Le serveur refuse-t-il ce champ (`400 {"<champ>": ["…"]}`) ? */
+export function isFieldRefused(error: unknown, field: string): boolean {
+  const { status, data } = (error as FieldRefusal | null)?.response ?? {};
+  return status === 400 && !!data && typeof data === "object" && field in data;
+}
+
+/** Le reste du refus, sans un champ déjà signalé à sa place ; `null` s'il était seul en cause. */
+export function withoutRefusedField(error: unknown, field: string): unknown {
+  if (!isFieldRefused(error, field)) return error;
+  const { response } = error as { response: { data: Record<string, unknown> } };
+  const data = Object.fromEntries(Object.entries(response.data).filter(([key]) => key !== field));
+  return Object.keys(data).length > 0 ? { response: { ...response, data } } : null;
 }
 
 /** JSON, ou multipart quand une image est jointe. */

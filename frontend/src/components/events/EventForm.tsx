@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2 } from "lucide-react";
 import type { EventFormValues, ManagedEvent } from "@/api/types";
@@ -7,9 +7,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { EventCategoryField } from "@/components/events/EventCategoryField";
+import { useEventCategories } from "@/hooks/use-events";
 import { useCities } from "@/hooks/use-marketplace";
 import { useOnlineStatus } from "@/hooks/use-online-status";
-import { describeEventError, eventPayload, toLocalInput, validateEventDraft, type EventDraft } from "@/lib/events";
+import { CATEGORY_FIELD_ID, categoryOptions, describeEventError, eventPayload, isFieldRefused, toLocalInput, validateEventDraft, withoutRefusedField, type EventDraft } from "@/lib/events";
 
 interface EventFormProps {
   /** Événement à modifier ; absent pour une création. */
@@ -37,18 +39,36 @@ export function EventForm({ event, isPending, error, onSubmit }: EventFormProps)
     address: event?.address ?? "",
     startsAt: toLocalInput(event?.starts_at),
     endsAt: toLocalInput(event?.ends_at),
+    categoryId: event?.category?.id ?? "",
   });
   const [image, setImage] = useState<File | null>(null);
   const [submitted, setSubmitted] = useState(false);
   const errors = submitted ? validateEventDraft(draft, locked) : {};
   const communes = cities.find((c) => c.id === draft.cityId)?.communes ?? [];
+  const otherError = withoutRefusedField(error, "category_id");
+
+  const categories = useEventCategories();
+  const options = categoryOptions(categories.data ?? [], event?.category);
+  // Une catégorie choisie puis désactivée pendant la saisie n'est plus dans la liste : on revient à celle de l'événement
+  const categoryGone = !!draft.categoryId && !options.some((c) => c.id === draft.categoryId);
+  const categoryId = categoryGone ? (event?.category?.id ?? "") : draft.categoryId;
+  const [seenError, setSeenError] = useState<unknown>(null); // refus déjà corrigé par un nouveau choix
+  const categoryRefused = error !== seenError && isFieldRefused(error, "category_id");
+  const { refetch: refetchCategories } = categories;
+  useEffect(() => {
+    if (!categoryRefused) return;
+    document.getElementById(CATEGORY_FIELD_ID)?.focus();
+    void refetchCategories(); // la liste affichée est périmée
+  }, [categoryRefused, refetchCategories]);
+
   const set = <K extends keyof EventDraft>(key: K, value: EventDraft[K]) => setDraft((d) => ({ ...d, [key]: value }));
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     setSubmitted(true);
     if (Object.keys(validateEventDraft(draft, locked)).length > 0 || isPending || !online) return;
-    onSubmit(eventPayload(draft, image, locked));
+    set("categoryId", categoryId);
+    onSubmit(eventPayload({ ...draft, categoryId }, image, locked));
   };
 
   const field = (id: keyof EventDraft, key: keyof typeof errors) => ({
@@ -77,6 +97,21 @@ export function EventForm({ event, isPending, error, onSubmit }: EventFormProps)
         <Textarea {...field("description", "description")} value={draft.description} rows={6} maxLength={5000} onChange={(e) => set("description", e.target.value)} />
         {fieldError("description", "description")}
       </div>
+
+      <EventCategoryField
+        categories={categories}
+        options={options}
+        value={categoryId}
+        current={event?.category}
+        published={locked}
+        disabled={isPending}
+        invalid={categoryRefused || categoryGone}
+        className={SELECT_CLASS}
+        onChange={(id) => {
+          set("categoryId", id);
+          setSeenError(error);
+        }}
+      />
 
       <div className="grid gap-4 sm:grid-cols-2">
         <div className="space-y-1.5">
@@ -150,9 +185,9 @@ export function EventForm({ event, isPending, error, onSubmit }: EventFormProps)
         <Input id="event-image" type="file" accept="image/*" disabled={isPending} onChange={(e) => setImage(e.target.files?.[0] ?? null)} className="h-auto py-2" />
       </div>
 
-      {!!error && (
+      {!!otherError && (
         <Alert variant="destructive" role="alert">
-          <AlertDescription>{describeEventError(error)}</AlertDescription>
+          <AlertDescription>{describeEventError(otherError)}</AlertDescription>
         </Alert>
       )}
       {!online && <p className="text-sm text-muted-foreground">{t("common.offlineAction")}</p>}

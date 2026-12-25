@@ -1230,6 +1230,8 @@ export interface EventCard {
     is_free: boolean;
     price_from: EventPrice[];
     sold_out: boolean;
+    /** Absent d'un serveur antérieur, `null` sans catégorie (ECA-06-S1). */
+    category?: EventCategoryRef | null;
 }
 
 export interface EventTicketType {
@@ -1329,6 +1331,8 @@ export interface EventFilters {
     free?: "true" | "false" | "";
     /** Organisation organisatrice (DEMO-3) : 400 si ce n'est pas un UUID. */
     organization?: Uuid | "";
+    /** Slug ou identifiant de catégorie (ECA-06-S1) : 400 sur `category` si elle est inconnue. */
+    category?: string;
 }
 
 export interface EventFormValues {
@@ -1341,6 +1345,8 @@ export interface EventFormValues {
     starts_at: string;
     ends_at: string;
     image?: File | null;
+    /** Facultative pour un brouillon (ECA-06-S1) ; 400 sur `category_id` si elle change pour une catégorie inconnue ou inactive. */
+    category_id?: Uuid | null;
 }
 
 export interface TicketTypeBody {
@@ -2107,4 +2113,18 @@ export interface HomeResponse {
         campaigns?: HomeBlock<CampaignCard>;
         jobs?: HomeBlock<JobOfferCard>;
     };
+}
+
+// --- Catégories d'événements (ECA-06-S1) ---
+
+/** Catégorie portée par un événement ; peut avoir été désactivée depuis. */
+export interface EventCategoryRef {
+  id: Uuid;
+  name: string;
+  slug: string;
+}
+
+/** `GET events/categories/` (public) : catégories actives, dans l'ordre réglé au back-office. */
+export interface EventCategory extends EventCategoryRef {
+  description: string;
 }

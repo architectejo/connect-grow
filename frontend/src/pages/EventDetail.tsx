@@ -2,6 +2,7 @@ import { Link, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, CalendarDays, CalendarPlus, MapPin } from "lucide-react";
 import { ErrorState, ImageWithFallback, ShareMenu, UserAvatar } from "@/components/common";
+import { EventCategoryBadge } from "@/components/events/EventCategoryBadge";
 import { EventStatusBadge } from "@/components/events/EventStatusBadge";
 import { TicketPurchase } from "@/components/events/TicketPurchase";
 import { AppShell } from "@/components/layout/AppShell";
@@ -50,6 +51,7 @@ const EventDetailPage = () => {
             <header className="space-y-2">
               <div className="flex flex-wrap items-center gap-2">
                 <EventStatusBadge status={event.status} />
+                <EventCategoryBadge category={event.category} />
                 {event.is_free && <Badge variant="secondary">{t("events.free")}</Badge>}
                 {event.sold_out && <Badge variant="outline">{t("events.soldOut")}</Badge>}
               </div>

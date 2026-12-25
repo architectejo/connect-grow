@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { CalendarClock, Loader2, Megaphone, ScanLine, XCircle } from "lucide-react";
@@ -21,7 +21,14 @@ import { Textarea } from "@/components/ui/textarea";
 import { useActiveContext } from "@/contexts/ActiveContextContext";
 import { useCancelEvent, usePostponeEvent, usePublishEvent } from "@/hooks/use-events";
 import { useOnlineStatus } from "@/hooks/use-online-status";
-import { canOrganize, describeEventError, toApiDateTime, toLocalInput } from "@/lib/events";
+import { CATEGORY_FIELD_ID, canOrganize, describeEventError, isFieldRefused, toApiDateTime, toLocalInput } from "@/lib/events";
+
+/** Mène au champ « Catégorie » du formulaire voisin, au clavier comme au lecteur d'écran. */
+function focusCategoryField() {
+  const field = document.getElementById(CATEGORY_FIELD_ID);
+  field?.scrollIntoView?.({ block: "center" });
+  field?.focus({ preventScroll: true });
+}
 
 /** Publier, reporter, annuler, contrôler les entrées. Masquage seulement : le serveur reste le juge (403 DENY_PERMISSION). */
 export function EventActions({ event }: { event: ManagedEvent }) {
@@ -37,6 +44,12 @@ export function EventActions({ event }: { event: ManagedEvent }) {
   const [datesInvalid, setDatesInvalid] = useState(false);
   const [message, setMessage] = useState("");
   const [confirmCancel, setConfirmCancel] = useState(false);
+
+  // Catégorie enregistrée depuis : le refus de publier ne vaut plus
+  const { reset: resetPublish } = publish;
+  const categoryId = event.category?.id;
+  useEffect(() => resetPublish(), [categoryId, resetPublish]);
+  const categoryRequired = isFieldRefused(publish.error, "category_id");
 
   const live = event.status === "PUBLISHED" || event.status === "POSTPONED";
   const submitPostpone = () => {
@@ -88,7 +101,14 @@ export function EventActions({ event }: { event: ManagedEvent }) {
 
       {publish.isError && (
         <Alert variant="destructive" role="alert">
-          <AlertDescription>{describeEventError(publish.error)}</AlertDescription>
+          <AlertDescription className="space-y-3">
+            <p>{categoryRequired ? t("events.actions.categoryRequired") : describeEventError(publish.error)}</p>
+            {categoryRequired && (
+              <Button type="button" variant="outline" size="sm" className="text-foreground" onClick={focusCategoryField}>
+                {t("events.actions.chooseCategory")}
+              </Button>
+            )}
+          </AlertDescription>
         </Alert>
       )}
 

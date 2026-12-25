@@ -26,6 +26,7 @@ const events = {
   when: "Date et heure",
   where: "Lieu",
   organizedBy: "Organisé par",
+  categoryLabel: "Catégorie :",
   about: "À propos",
   status: {
     DRAFT: "Brouillon",
@@ -46,6 +47,11 @@ const events = {
     more: "Autres filtres",
     freeOnly: "Gratuits",
     past: "Passés",
+    category: "Catégorie",
+    allCategories: "Toutes les catégories",
+    currentCategory: "Catégorie choisie",
+    categoriesError: "Catégories indisponibles.",
+    unknownCategory: "Cette catégorie n'existe pas ou plus : les événements de toutes les catégories sont affichés.",
   },
   calendar: {
     label: "Calendrier mensuel",
@@ -189,6 +195,14 @@ const events = {
     datesLocked: "Après publication, la ville et les dates ne se modifient plus ici : utilisez « Reporter ».",
     timezone: "Heures de Kinshasa.",
     image: "Image (facultative)",
+    category: "Catégorie",
+    categoryHelp: "Facultative pour un brouillon, à choisir avant de publier.",
+    categoryHelpPublished: "Elle aide les visiteurs à trouver l'événement. Une fois choisie, elle se remplace mais ne se retire plus.",
+    categoryLoading: "Chargement des catégories…",
+    categoryLoadError: "Les catégories n'ont pas pu être chargées.",
+    categoryOffline: "Les catégories se chargeront au retour du réseau.",
+    categoryEmpty: "Aucune catégorie n'est proposée pour le moment : vous pouvez enregistrer sans en choisir.",
+    categoryInactive: "{{name}} (n'est plus proposée)",
     save: "Enregistrer",
     create: "Créer le brouillon",
     errors: {
@@ -199,6 +213,7 @@ const events = {
       startsAt: "Indiquez la date et l'heure de début.",
       endsAt: "Indiquez la date et l'heure de fin.",
       endsBeforeStart: "La fin doit être après le début.",
+      category: "Cette catégorie n'est pas acceptée. Choisissez-en une autre.",
     },
   },
   types: {
@@ -243,6 +258,8 @@ const events = {
     keep: "Garder l'événement",
     cancelConfirm: "Annuler l'événement",
     viewPublic: "Voir la fiche publique",
+    categoryRequired: "Choisissez une catégorie avant de publier : sélectionnez-la dans « Informations », enregistrez, puis publiez.",
+    chooseCategory: "Choisir une catégorie",
   },
   summary: {
     title: "Bilan",

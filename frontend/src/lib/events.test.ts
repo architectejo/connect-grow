@@ -9,6 +9,7 @@ import { safeNext } from "./auth-paths";
 import {
   buildMonthGrid,
   canOrganize,
+  categoryOptions,
   classifyCheckIn,
   clampQuantity,
   cleanScannedToken,
@@ -17,6 +18,7 @@ import {
   eventPayload,
   groupByDay,
   isBuyable,
+  isFieldRefused,
   normalizePrice,
   orderNeedsPolling,
   readTicketSelection,
@@ -28,6 +30,7 @@ import {
   toRequestBody,
   validateEventDraft,
   validateTicketTypeDraft,
+  withoutRefusedField,
 } from "./events";
 
 const draft = {
@@ -39,6 +42,7 @@ const draft = {
   address: "",
   startsAt: "2026-12-20T18:00",
   endsAt: "2026-12-20T22:00",
+  categoryId: "",
 };
 
 const type = (over: Partial<EventTicketType> = {}): EventTicketType => ({
@@ -111,6 +115,40 @@ describe("validation du formulaire d'événement", () => {
     expect(form).toBeInstanceOf(FormData);
     expect(form.get("title")).toBe(draft.title);
     expect(form.get("image")).toBeInstanceOf(File);
+  });
+});
+
+describe("catégorie (ECA-06-S1)", () => {
+  const CULTURE = { id: "k1", name: "Culture & divertissement", slug: "culture-divertissement", description: "" };
+  const SPORT = { id: "k2", name: "Sport & fitness", slug: "sport-fitness", description: "" };
+  const refusal = (data: unknown, status = 400) => ({ response: { status, data } });
+
+  it("facultative dans un brouillon ; envoyée telle quelle, y compris après publication et avec une image", () => {
+    expect(validateEventDraft(draft)).toEqual({});
+    expect(eventPayload(draft, null)).toMatchObject({ category_id: null });
+    expect(eventPayload({ ...draft, categoryId: "k1" }, null, true)).toMatchObject({ category_id: "k1" });
+    const file = new File(["x"], "a.png", { type: "image/png" });
+    expect((toRequestBody(eventPayload({ ...draft, categoryId: "k1" }, file)) as FormData).get("category_id")).toBe("k1");
+    expect((toRequestBody(eventPayload(draft, file)) as FormData).get("category_id")).toBe("");
+  });
+
+  it("propose les catégories actives, plus celle de l'événement si elle a été désactivée, sans doublon", () => {
+    const old = { id: "k9", name: "Ancienne", slug: "ancienne" };
+    expect(categoryOptions([CULTURE, SPORT])).toEqual([CULTURE, SPORT]);
+    expect(categoryOptions([CULTURE, SPORT], old)).toEqual([CULTURE, SPORT, old]);
+    expect(categoryOptions([CULTURE, SPORT], { id: "k1", name: "Culture", slug: "culture" })).toEqual([CULTURE, SPORT]);
+    expect(categoryOptions([], null)).toEqual([]);
+  });
+
+  it("reconnaît un champ refusé, et garde le reste du refus", () => {
+    const both = refusal({ category_id: ["Catégorie inconnue."], title: ["Trop court."] });
+    expect(isFieldRefused(both, "category_id")).toBe(true);
+    expect(withoutRefusedField(both, "category_id")).toEqual(refusal({ title: ["Trop court."] }));
+    expect(withoutRefusedField(refusal({ category_id: ["Catégorie inconnue."] }), "category_id")).toBeNull();
+    for (const other of [null, undefined, new Error("réseau"), refusal("<html>"), refusal({ category_id: ["x"] }, 500), refusal({ title: ["x"] })]) {
+      expect(isFieldRefused(other, "category_id")).toBe(false);
+      expect(withoutRefusedField(other, "category_id")).toBe(other);
+    }
   });
 });
 

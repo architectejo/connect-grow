@@ -5,6 +5,7 @@ from rest_framework import permissions
 from rest_framework.exceptions import NotFound
 from rest_framework.parsers import JSONParser
 from rest_framework.response import Response
+from rest_framework.throttling import UserRateThrottle
 from rest_framework.views import APIView
 
 from apps.common.contexts import CONTEXT_ORGANIZATION
@@ -15,7 +16,7 @@ from apps.identity import services as identity_services
 from apps.payments import services as payment_services
 from apps.payments.api_helpers import PurchaseThrottle, idempotency_key, no_store, ok, payment_input, replayed
 
-from . import ics, services
+from . import ics, pdf, services
 from .serializers import (
     CancelInput, EventInput, EventPresenter, OrderInput, PostponeInput, TicketTypeInput, category_dict, order_dict,
     ticket_dict,
@@ -212,6 +213,38 @@ class TicketDetailView(_PersonalView):
         if ticket is None:
             raise NotFound("Billet introuvable.")
         return ok(ticket_dict(ticket))
+
+
+class TicketPdfThrottle(UserRateThrottle):
+    """Le tracé des QR coûte du processeur : plafond par compte, commun aux deux routes."""
+    scope = 'ticket_pdf'
+    rate = '60/hour'
+
+
+class _PdfView(_PersonalView):
+    http_method_names = ['get', 'head', 'options']
+
+    def get_throttles(self):
+        return [*super().get_throttles(), TicketPdfThrottle()]
+
+    @staticmethod
+    def pdf_response(tickets, filename):
+        response = no_store(HttpResponse(pdf.build_tickets_pdf(tickets), content_type='application/pdf'))
+        response['Content-Disposition'] = f'attachment; filename="{filename}"'
+        response['X-Content-Type-Options'] = 'nosniff'
+        return response
+
+
+class TicketPdfView(_PdfView):
+    def get(self, request, pk):
+        tickets = services.valid_tickets_for_pdf(request.user.pk, ticket_id=pk)
+        return self.pdf_response(tickets, f'billet-{tickets[0].code}.pdf')
+
+
+class OrderPdfView(_PdfView):
+    def get(self, request, pk):
+        tickets = services.valid_tickets_for_pdf(request.user.pk, order_id=pk)
+        return self.pdf_response(tickets, f'billets-{str(pk)[:8]}.pdf')
 
 
 # --- Organisateur ------------------------------------------------------------------------------------------------

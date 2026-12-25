@@ -841,6 +841,24 @@ def tickets_of(user_id):
             .order_by('-created_at', 'order_id', 'sequence'))
 
 
+def valid_tickets_for_pdf(user_id, *, ticket_id=None, order_id=None) -> list:
+    """Billets `VALID` du compte à imprimer : un billet, ou tous ceux d'une commande. 404 pour tout autre compte,
+    organisateur compris ; 409 si aucun billet n'est présentable."""
+    if ticket_id is not None:
+        tickets, missing = tickets_of(user_id).filter(pk=ticket_id), "Billet introuvable."
+        known = tickets.exists()
+    else:
+        tickets, missing = tickets_of(user_id).filter(order_id=order_id), "Commande introuvable."
+        known = orders_of(user_id).filter(pk=order_id).exists()
+    if not known:
+        raise NotFound(missing)
+    valid = list(tickets.filter(status=Ticket.VALID, order__status=TicketOrder.CONFIRMED)
+                 .select_related('event', 'ticket_type', 'order'))
+    if not valid:
+        raise _error("Aucun billet valide à télécharger.", 'no_valid_ticket')
+    return valid
+
+
 def holders_after_postponement(event_id) -> dict:
     """`{détenteur: il lui reste un billet valide}` (sinon, déjà scanné). Un billet annulé ou remboursé ne compte pas ;
     un billet scanné puis remboursé garde l'état `USED`, d'où le contrôle de la commande."""

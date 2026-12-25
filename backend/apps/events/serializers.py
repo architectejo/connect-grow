@@ -5,6 +5,7 @@ from django.utils import timezone
 from rest_framework import serializers
 
 from apps.catalog import services as catalog_services
+from apps.common.image_uploads import validate_uploaded_image
 from apps.identity import services as identity_services
 from apps.payments import services as payment_services
 from apps.payments.serializers import payment_dict
@@ -22,7 +23,7 @@ class EventInput(serializers.Serializer):
     address = serializers.CharField(max_length=255, required=False, allow_blank=True)
     starts_at = serializers.DateTimeField()
     ends_at = serializers.DateTimeField()
-    image = serializers.ImageField(required=False, allow_null=True)
+    image = serializers.ImageField(required=False, allow_null=True, validators=[validate_uploaded_image])
 
 
 class PostponeInput(serializers.Serializer):

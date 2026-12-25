@@ -24,6 +24,7 @@ from apps.common.contexts import (
     CONTEXT_ORGANIZATION, CONTEXT_PROVIDER, CONTEXT_USER, DENY_RELATION, ContextDenied,
 )
 from apps.common.exception_handler import CodedAPIException
+from apps.common.image_uploads import delete_image_after_commit
 from apps.common.locking import lock_row
 from apps.common.utils import day_bounds, parse_uuid
 from apps.identity import services as identity_services
@@ -256,7 +257,8 @@ def create_event(user, ctx, data) -> Event:
 def update_event(user, event_id, data) -> Event:
     with transaction.atomic():
         event, _ = _locked_managed_event(user, event_id, CAP_EDIT)
-        if event.status == Event.CANCELLED or event.ends_at <= timezone.now():
+        photo_removal = data == {'image': None}  # réduit l'exposition : permis même annulé ou terminé
+        if not photo_removal and (event.status == Event.CANCELLED or event.ends_at <= timezone.now()):
             raise _error("Cet événement ne peut plus être modifié.", 'event_not_editable')
         if event.status != Event.DRAFT:
             # Les détenteurs ont acheté pour une date et une ville : seul le report les change, en les prévenant.
@@ -265,11 +267,15 @@ def update_event(user, event_id, data) -> Event:
                     raise _field_error(name, "Après publication, utilisez le report d'événement.")
             data = {k: v for k, v in data.items() if k not in ('starts_at', 'ends_at', 'city_id')}
         if data:
-            _check_content(data, event)
+            if not photo_removal:
+                _check_content(data, event)
+            old_image = event.image
             for name, value in data.items():
                 setattr(event, name, value)
             event.calendar_sequence += 1
             event.save()
+            if 'image' in data:
+                delete_image_after_commit(old_image, f"l'événement {event.pk}")
             _audit(user, 'EVENT_UPDATED', event, event, 'fields=' + ','.join(sorted(data)))
     return event
 

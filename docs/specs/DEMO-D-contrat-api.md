@@ -175,6 +175,8 @@ Réponse `201` (`200` avec `Idempotent-Replayed: true` au rejeu) : `Order`.
 
 Erreurs : `403 organizer_context_required` (contexte personnel) ; `409` `organizer_not_public`, `event_not_editable`, `event_not_publishable`, `event_not_postponable`, `event_not_cancellable`, `ticket_type_locked`, `quota_below_committed`, `ticket_type_limit_reached` ; `400` erreurs de champ.
 
+Photo (`image`) : `400` sur `image` si elle est trop lourde, trop grande, illisible ou d'un format refusé. La remplacer ou la retirer (`image: null`) efface l'ancien fichier. Envoyé seul, ce retrait reste accepté pour un événement annulé ou terminé.
+
 ## 7. Contrôle des entrées
 
 `200` :

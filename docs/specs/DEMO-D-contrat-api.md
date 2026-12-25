@@ -212,7 +212,7 @@ Photo (`image`) : `400` sur `image` si elle est trop lourde, trop grande, illisi
 | `GET manage/trash/` (`X-Context`, `?status=`) | page de `ManagedEvent`, dernier arrivé d'abord |
 | `POST manage/<id>/trash/` | `ManagedEvent` ; déjà en corbeille : `200`, sans effet |
 | `POST manage/<id>/restore/` | `ManagedEvent`, dans son statut d'avant |
-| `POST manage/<id>/delete/` corps `{"confirm": true}` | `204`. L'événement, ses types de billets et sa photo sont effacés ; le journal d'audit reste |
+| `POST manage/<id>/delete/` corps `{"confirm": true}` | `204`. L'événement, ses types de billets et sa photo sont effacés ; le journal d'audit reste. Seulement si l'événement n'a jamais été publié (`published_at` nul) |
 
 Un événement en corbeille garde son statut mais disparaît de toutes les sorties publiques et de `GET manage/` ; toute autre route répond `404`. `purge_at` est la date à partir de laquelle il est supprimé définitivement, la nuit suivante : `deleted_at` plus le réglage `trash_retention_days`, recalculé à chaque lecture.
 
@@ -223,6 +223,7 @@ Un événement en corbeille garde son statut mais disparaît de toutes les sorti
 | 409 | `event_has_orders` | au moins une commande, quel que soit son état, billet gratuit compris : proposer l'annulation |
 | 409 | `event_not_in_trash` | restauration ou suppression définitive d'un événement qui n'est pas en corbeille |
 | 409 | `event_ended` | restauration d'un événement publié ou reporté déjà terminé |
+| 409 | `event_was_published` | suppression définitive d'un événement déjà publié une fois, quel que soit son statut actuel : il reste en corbeille et la purge l'efface après le délai |
 
 ## 7. Contrôle des entrées
 
@@ -262,7 +263,7 @@ Aucune donnée sur le détenteur. `429` (code `throttled`) avec `Retry-After`, a
 
 `EventCategory` (nom, ordre, description, proposée ou non) : le nom est unique sans tenir compte de la casse, le slug ne change plus après la création, une catégorie utilisée ne se supprime pas mais se désactive. Audit : `EVENT_CATEGORY_CREATED`, `EVENT_CATEGORY_UPDATED`, `EVENT_CATEGORY_DELETED`. Départ : `seed_event_categories`.
 
-Purge de la corbeille : commande `purge_event_trash`, chaque nuit à 2 h 12 ; `--dry-run` liste sans supprimer. Audit : `EVENT_TRASHED`, `EVENT_RESTORED`, `EVENT_DELETED`, `EVENT_PURGED` (sans acteur).
+Purge de la corbeille : commande `purge_event_trash`, chaque nuit à 2 h 12 ; `--dry-run` liste sans supprimer. Audit : `EVENT_TRASHED`, `EVENT_RESTORED`, `EVENT_DELETED`, `EVENT_PURGED` (sans acteur) ; les deux derniers gardent le titre, les dates et `published_at`.
 
 ## 9. Hors périmètre de cette démo
 

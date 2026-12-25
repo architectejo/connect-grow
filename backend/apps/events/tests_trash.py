@@ -1,4 +1,5 @@
 """ECA-06-S7 : corbeille des événements (mise en corbeille, restauration, suppression définitive, purge)."""
+import json
 import re
 from contextlib import contextmanager
 from datetime import timedelta
@@ -266,7 +267,7 @@ class ConcurrencyTests(TrashBase):
             ('commander', {}, lambda: self.buy(self.kind)),
             ('mettre à la corbeille', {}, lambda: services.move_to_trash(self.owner, self.event.pk)),
             ('restaurer', old, lambda: services.restore_from_trash(self.owner, self.event.pk)),
-            ('supprimer', old, lambda: services.delete_permanently(self.owner, self.event.pk, confirmed=True)),
+            ('supprimer', {**old, 'published_at': None}, lambda: services.delete_permanently(self.owner, self.event.pk, confirmed=True)),
             ('purger', old, services.purge_trash), ('modifier', {}, lambda: self.act('cancel', self.event)),
         )
         for name, state, operation in operations:
@@ -280,7 +281,7 @@ class ConcurrencyTests(TrashBase):
 
     def erase(self):
         services.move_to_trash(self.owner, self.event.pk)
-        services.delete_permanently(self.owner, self.event.pk, confirmed=True)
+        services.purge_trash(timezone.now() + timedelta(days=31))
 
     def test_an_event_erased_meanwhile_is_not_found(self):
         """Le verrou d'une ligne disparue ne doit pas donner une erreur 500."""
@@ -291,6 +292,20 @@ class ConcurrencyTests(TrashBase):
             self.event = self.create_event()
             with self.subTest(action=action), before_next_lock(self.erase):
                 self.assert_refused(self.act(action, self.event), 404, 'not_found')
+
+    def test_an_event_erased_before_the_answer_is_not_found(self):
+        """L'action a réussi, mais l'événement disparaît avant la relecture qui prépare la réponse."""
+        for action, name in (('trash', 'move_to_trash'), ('postpone', 'postpone')):
+            self.event, original = self.create_event(), getattr(services, name)
+
+            def then_erased(*args, original=original):
+                event = original(*args)
+                Event.objects.filter(pk=event.pk).delete()
+                return event
+            later = (timezone.now() + timedelta(days=30)).isoformat()
+            body = {'starts_at': later, 'ends_at': (timezone.now() + timedelta(days=31)).isoformat()}
+            with self.subTest(action=action), mock.patch.object(services, name, then_erased):
+                self.assert_refused(self.act(action, self.event, **body), 404, 'not_found')
 
 
 class RestoreTests(TrashBase):
@@ -383,8 +398,22 @@ class PermanentDeletionTests(TrashBase):
         self.assertEqual(event.image.name, photo)
         self.assertTrue(default_storage.exists(photo))
 
-    def test_the_confirmation_is_explicit(self):  # CA-7
+    def test_an_event_once_published_waits_for_the_purge(self):  # CA-7
+        """Quel que soit son statut actuel : l'effacer aussitôt ferait disparaître les preuves d'une fraude."""
         event = self.trashed()
+        for status, _ in Event.STATUS_CHOICES:
+            Event.objects.filter(pk=event.pk).update(status=status)
+            for body in ({'confirm': True}, {}):
+                with self.subTest(status=status, body=body):
+                    self.assert_refused(self.act('delete', event, **body), 409, 'event_was_published')
+        self.assert_in_trash(event)
+        self.assertFalse(self.audits(event, 'EVENT_DELETED').exists())
+        self.assertEqual(services.purge_trash(event.deleted_at + timedelta(days=29)), (0, 0))
+        self.assertEqual(services.purge_trash(event.deleted_at + timedelta(days=30)), (1, 0))
+        self.assertFalse(Event.objects.exists())
+
+    def test_the_confirmation_is_explicit(self):  # CA-7
+        event = self.trashed(published=False)
         for body in ({}, {'confirm': False}, {'confirm': 'true'}, {'confirm': 1}):
             with self.subTest(body=body):
                 self.assert_refused(self.act('delete', event, **body), 400, 'confirmation_required')
@@ -395,7 +424,7 @@ class PermanentDeletionTests(TrashBase):
         """État normalement impossible : la commande est recontrôlée sous le verrou avant d'effacer."""
         event = self.create_event()
         self.buy(self.add_type(event))
-        Event.objects.filter(pk=event.pk).update(deleted_at=timezone.now())
+        Event.objects.filter(pk=event.pk).update(deleted_at=timezone.now(), published_at=None)
         self.assert_refused(self.act('delete', event, confirm=True), 409, 'event_has_orders')
         self.assertEqual((Event.objects.count(), TicketOrder.objects.count(), Payment.objects.count()), (1, 1, 1))
         self.assertFalse(self.audits(event, 'EVENT_DELETED').exists())
@@ -472,6 +501,7 @@ class PurgeTests(TrashBase):
             self.assertEqual(services.purge_trash(self.now), (0, 0))
         self.assert_in_trash(event, False)
         event = self.aged(31)
+        Event.objects.filter(pk=event.pk).update(published_at=None)  # la suppression immédiate est réservée aux brouillons
         with before_next_lock(lambda: services.delete_permanently(self.owner, event.pk, confirmed=True)):
             self.assertEqual(services.purge_trash(self.now), (0, 0))
 
@@ -488,7 +518,7 @@ class PurgeTests(TrashBase):
 
 class AuditTests(TrashBase):
     def test_every_action_is_audited_with_its_author_and_context(self):  # CA-11
-        event = self.create_event()
+        event = self.create_event(published=False)
         for action in ('trash', 'restore', 'trash'):
             self.assertEqual(self.act(action, event, user=self.editor).status_code, 200)
         self.assertEqual(self.act('delete', event, user=self.editor, confirm=True).status_code, 204)
@@ -497,6 +527,21 @@ class AuditTests(TrashBase):
             self.assertEqual(len(rows), count, action)
             for row in rows:
                 self.assertEqual((row.actor, row.context_type, row.context_id), (self.editor, 'ORGANIZATION', self.org.pk))
+
+    def test_the_audit_of_an_erased_event_still_identifies_it(self):
+        title = 'Concert "gratuit"; status=DRAFT'
+        draft = self.trashed(published=False, title=title, address='12, avenue de la Démo')
+        self.act('delete', draft, confirm=True)
+        published = self.trashed(title=title, address='12, avenue de la Démo')
+        services.purge_trash(timezone.now() + timedelta(days=31))
+        for event, action, status in ((draft, 'EVENT_DELETED', 'DRAFT'), (published, 'EVENT_PURGED', 'PUBLISHED')):
+            with self.subTest(action=action):
+                self.assertEqual(
+                    self.audits(event, action).get().details,
+                    f'status={status}; ticket_types=0; starts_at={event.starts_at.isoformat()}; '
+                    f'ends_at={event.ends_at.isoformat()}; '
+                    f'published_at={event.published_at.isoformat() if event.published_at else None}; '
+                    f'title={json.dumps(title)}')
 
 
 # --- Droits (CA-10) ----------------------------------------------------------------------------------------------------

@@ -250,7 +250,10 @@ class OrderPdfView(_PdfView):
 # --- Organisateur ------------------------------------------------------------------------------------------------
 
 def _managed(request, event, status=200):
-    event.refresh_from_db()  # valeurs enregistrées, telles que la base les rend
+    try:
+        event.refresh_from_db()  # valeurs enregistrées, telles que la base les rend
+    except event.DoesNotExist:  # supprimé définitivement depuis la fin de la transaction
+        raise NotFound("Événement introuvable.") from None
     return ok(EventPresenter(request, [event]).detail(event, managed=True), status=status)
 
 

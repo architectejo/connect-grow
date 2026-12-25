@@ -10,6 +10,7 @@ Règles tenues ici :
 - aucune commission (règle 6) : le montant payé est `prix x quantité`, reversé au bénéficiaire par le fournisseur ;
 - autres domaines : uniquement leurs `services.py`.
 """
+import json
 import logging
 import re
 from dataclasses import dataclass
@@ -484,8 +485,13 @@ def restore_from_trash(user, event_id) -> Event:
 
 
 def delete_permanently(user, event_id, confirmed) -> None:
+    """Suppression immédiate, réservée à ce qui n'a jamais été public. Sinon, l'événement attend la purge : un organisateur
+    ne doit pas pouvoir effacer aussitôt les preuves d'une annonce frauduleuse."""
     with transaction.atomic():
         event = _locked_trashed_event(user, event_id)
+        if event.published_at is not None:
+            raise _error("Cet événement a déjà été publié : il reste dans la corbeille jusqu'à sa suppression automatique.",
+                         'event_was_published')
         if confirmed is not True:
             raise _error("Confirmez la suppression définitive.", 'confirmation_required', 400)
         _erase(event, user, 'EVENT_DELETED')
@@ -496,7 +502,10 @@ def _erase(event, actor, action):
     pas ici. L'affiche est effacée une fois la transaction validée."""
     _refuse_if_ordered(event)
     types = event.ticket_types.count()
-    _audit(actor, action, event, event, f'status={event.status}; ticket_types={types}')
+    dates = '; '.join(f'{name}={value.isoformat() if value else None}' for name, value in (
+        ('starts_at', event.starts_at), ('ends_at', event.ends_at), ('published_at', event.published_at)))
+    _audit(actor, action, event, event,  # titre entre guillemets : son texte ne peut pas imiter un autre champ
+           f'status={event.status}; ticket_types={types}; {dates}; title={json.dumps(event.title, ensure_ascii=False)}')
     delete_image_after_commit(event.image, f"l'événement {event.pk}")
     event.ticket_types.all().delete()
     event.delete()

@@ -174,7 +174,7 @@ Réponse `201` (`200` avec `Idempotent-Replayed: true` au rejeu) : `Order`.
 ## 6. Organisateur (`/events/manage/`)
 
 ### `ManagedEvent` = `EventDetail` plus
-`published_at`, `cancelled_at`, `deleted_at`, `purge_at` (les deux derniers sont nuls hors corbeille, §6.1), et dans chaque type de billet : `quota`, `sold`, `held`, `is_active`.
+`published_at`, `cancelled_at`, `deleted_at`, `purge_at` (les deux derniers sont nuls hors corbeille, §6.1), `default_max_per_order` (entier : plafond par commande que recevra un type de billet créé sans `max_per_order`, déjà ramené à `max_tickets_per_order` ; à annoncer avant la création), et dans chaque type de billet : `quota`, `sold`, `held`, `is_active`.
 
 | Route | Corps | Réponse |
 | --- | --- | --- |

@@ -44,6 +44,30 @@ class PublicOrderLimitTests(EventsBase):
         rows = client.get(reverse('events-manage'), **header).json()['results']
         self.assertEqual(self.caps(rows[0]), expected)
 
+    def test_the_organizer_knows_the_cap_of_a_new_type_before_creating_it(self):
+        client, header = self.organizer()
+        url = reverse('events-manage-detail', args=[self.event.pk])
+        for default, maximum, expected in ((2, 10, 2), (8, 4, 4)):  # le second dépasse le maximum général
+            with self.subTest(default=default, maximum=maximum):
+                EventsSettings.objects.update(default_max_per_order=default, max_tickets_per_order=maximum)
+                announced = client.get(url).json()['default_max_per_order']
+                created = self.add_type(self.event, name=f'Nouveau {default}')
+                self.assertEqual((announced, created.max_per_order), (expected, expected))
+        self.assertEqual(client.get(reverse('events-manage'), **header).json()['results'][0]['default_max_per_order'], 4)
+        self.assertNotIn('default_max_per_order', self.anon.get(reverse('events-detail', args=[self.event.pk])).json())
+        self.assertNotIn('default_max_per_order', self.anon.get(reverse('events-list')).json()['results'][0])
+
+    def test_the_organizer_list_reads_the_settings_no_more_for_two_events(self):
+        client, header = self.organizer()
+
+        def queries():
+            with CaptureQueriesContext(connection) as captured:
+                self.assertEqual(client.get(reverse('events-manage'), **header).status_code, 200)
+            return len(captured)
+        one = queries()
+        self.add_type(self.create_event(title='Second concert'), max_per_order=1)
+        self.assertEqual(queries(), one)
+
     def test_settings_are_read_once_per_page_and_never_for_lists(self):
         request = RequestFactory().get('/')  # hors requête HTTP : le mémo des réglages ne masque aucune relecture
         self.assertEqual(self.settings_reads(lambda: EventPresenter(request, [self.event]).detail(self.event)), 1)

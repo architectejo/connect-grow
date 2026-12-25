@@ -153,7 +153,9 @@ class EventPresenter:
         if managed:
             purge_at = event.deleted_at and event.deleted_at + timedelta(days=config.trash_retention_days)
             data.update(published_at=iso(event.published_at), cancelled_at=iso(event.cancelled_at),
-                        deleted_at=iso(event.deleted_at), purge_at=iso(purge_at))
+                        deleted_at=iso(event.deleted_at), purge_at=iso(purge_at),
+                        # Plafond qu'aura un type créé sans `max_per_order` (`services.create_ticket_type`).
+                        default_max_per_order=config.effective_default_max_per_order)
         return data
 
 

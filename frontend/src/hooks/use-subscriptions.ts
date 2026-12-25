@@ -171,6 +171,7 @@ function useAfterPlanWrite() {
 export function useCreatePlan() {
   const afterWrite = useAfterPlanWrite();
   return useMutation({
+    networkMode: "always", // jamais en pause puis envoyée au retour du réseau, au nom du profil actif du moment
     mutationFn: async (body: Partial<ServicePlanBody>) => (await apiClient.post<ManagedServicePlan>("subscriptions/manage/plans/", body)).data,
     onSuccess: afterWrite,
   });

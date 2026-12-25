@@ -27,7 +27,7 @@ describe("releasePushSubscription", () => {
     });
   }
 
-  it("révoque côté serveur avec l'endpoint puis désabonne le navigateur", async () => {
+  it("révoque côté serveur avec l'endpoint et désabonne le navigateur", async () => {
     const unsubscribe = vi.fn().mockResolvedValue(true);
     install({ endpoint: "https://push.example/abc", unsubscribe });
     const revoke = vi.fn().mockResolvedValue(undefined);
@@ -63,11 +63,21 @@ describe("releasePushSubscription", () => {
     expect(revoke).not.toHaveBeenCalled();
   });
 
-  it("rend la main au bout de 2 s même si le serveur ne répond pas", async () => {
+  it("le serveur ne répond jamais : le navigateur est désabonné aussitôt, sans attendre de délai", async () => {
+    const unsubscribe = vi.fn().mockResolvedValue(true);
+    install({ endpoint: "https://push.example/abc", unsubscribe });
+    const revoke = vi.fn(() => new Promise(() => {}));
+    vi.useFakeTimers(); // aucun délai ne s'écoule
+    await releasePushSubscription(revoke);
+    expect(revoke).toHaveBeenCalledWith("https://push.example/abc");
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
+  it("rend la main au bout de 2 s même si le navigateur ne répond pas", async () => {
     vi.useFakeTimers();
-    install({ endpoint: "e", unsubscribe: vi.fn() });
+    install({ endpoint: "e", unsubscribe: () => new Promise(() => {}) });
     const done = vi.fn();
-    void releasePushSubscription(() => new Promise(() => {})).then(done);
+    void releasePushSubscription(vi.fn().mockResolvedValue(undefined)).then(done);
     await vi.advanceTimersByTimeAsync(1900);
     expect(done).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(200);

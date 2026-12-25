@@ -1,6 +1,6 @@
 import type { ContactChannel, ContactSettings } from "@/api/types";
 import i18n from "@/i18n";
-import { describeApiError, isDenyCode } from "@/lib/api-errors";
+import { describeApiError, isDenyCode, isNetworkError } from "@/lib/api-errors";
 import { apiErrorCode, apiErrorMessage, httpStatus } from "@/lib/errors";
 
 /** Version du texte de consentement affichée par ce client (clé i18n `contactSettings.consent.<version>`). Provisoire (LEG-PRV). */
@@ -29,6 +29,7 @@ const KNOWN_CODES = [
  * `DENY_*` (organisation suspendue, archivée, rôle insuffisant) passe par les textes communs des refus.
  */
 export function contactSettingsErrorMessage(error: unknown, options: { inOrganization?: boolean } = {}): string {
+  if (isNetworkError(error)) return i18n.t("errors.network");
   const code = apiErrorCode(error);
   if (code && (KNOWN_CODES as readonly string[]).includes(code)) return i18n.t(`contactSettings.errors.${code}`);
   if (httpStatus(error) === 403 && isDenyCode(code)) return describeApiError(error, options);

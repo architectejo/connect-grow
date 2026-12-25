@@ -1,3 +1,4 @@
+import { AxiosError } from "axios";
 import { describe, expect, it } from "vitest";
 import "@/i18n";
 import { availableChannels, contactSettingsErrorMessage, isChannelNotAvailable, maskPhone } from "./contact-settings";
@@ -45,6 +46,7 @@ describe("contactSettingsErrorMessage", () => {
   it("code inconnu : détail du serveur ; sans réponse : message générique", () => {
     expect(contactSettingsErrorMessage(apiError(400, "autre", "Détail serveur"))).toBe("Détail serveur");
     expect(contactSettingsErrorMessage(new Error("réseau"))).toContain("n'a pas abouti");
+    expect(contactSettingsErrorMessage(new AxiosError("Network Error", "ERR_NETWORK"))).toContain("Vérifiez votre réseau");
   });
 });
 

@@ -204,6 +204,7 @@ function useAfterWrite() {
 export function useCreateEvent() {
   const afterWrite = useAfterWrite();
   return useMutation({
+    networkMode: "always", // jamais en pause puis envoyée au retour du réseau, au nom du profil actif du moment
     mutationFn: async (values: Partial<EventFormValues>) => (await apiClient.post<ManagedEvent>("events/manage/", toRequestBody(values))).data,
     onSuccess: afterWrite,
   });

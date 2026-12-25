@@ -57,7 +57,8 @@ describe("déconnexion", () => {
   });
 
   it("logout-all : sur 401, un seul rafraîchissement puis un seul rejeu", async () => {
-    vi.spyOn(axios, "post").mockResolvedValue({ data: { access: "acces-2", refresh: "refresh-2" } });
+    tokenStorage.set(jwt("u-1", 1), "refresh-1");
+    vi.spyOn(axios, "post").mockResolvedValue({ data: { access: jwt("u-1", 2), refresh: "refresh-2" } });
     const post = vi
       .spyOn(apiClient, "post")
       .mockRejectedValueOnce({ response: { status: 401 } })
@@ -69,13 +70,14 @@ describe("déconnexion", () => {
 
     expect(axios.post).toHaveBeenCalledTimes(1);
     expect(post).toHaveBeenCalledTimes(2);
-    expect(post).toHaveBeenLastCalledWith("accounts/logout-all/", { refresh: "refresh-2" }, { headers: { Authorization: "Bearer acces-2" } });
+    expect(post).toHaveBeenLastCalledWith("accounts/logout-all/", { refresh: "refresh-2" }, { headers: { Authorization: `Bearer ${jwt("u-1", 2)}` } });
     expect(toast.error).not.toHaveBeenCalled();
     expect(tokenStorage.getAccess()).toBeNull();
   });
 
   it("logout-all : si le rejeu échoue, prévient que seule la déconnexion locale a eu lieu", async () => {
-    vi.spyOn(axios, "post").mockResolvedValue({ data: { access: "acces-2", refresh: "refresh-2" } });
+    tokenStorage.set(jwt("u-1", 1), "refresh-1");
+    vi.spyOn(axios, "post").mockResolvedValue({ data: { access: jwt("u-1", 2), refresh: "refresh-2" } });
     const post = vi.spyOn(apiClient, "post").mockRejectedValue({ response: { status: 401 } });
     const { result } = renderHook(() => useAuth(), { wrapper });
     await waitFor(() => expect(result.current.user).not.toBeNull());
@@ -198,7 +200,7 @@ describe("déconnexion", () => {
       Reflect.deleteProperty(window, "Notification");
     });
 
-    it("supprime l'appareil côté serveur puis désabonne le navigateur", async () => {
+    it("supprime l'appareil côté serveur et désabonne le navigateur", async () => {
       const unsubscribe = vi.fn().mockResolvedValue(true);
       install({ endpoint: "https://push.example/a", unsubscribe });
       vi.spyOn(apiClient, "post").mockResolvedValue({ data: {} });
@@ -238,9 +240,8 @@ describe("déconnexion", () => {
         await waitFor(() => expect(sent).toHaveLength(2));
         expect(sent).toContainEqual(["accounts/logout/", "Bearer acces-1", { refresh: "refresh-1" }, null]);
         expect(sent).toContainEqual(["interactions/push/devices/", "Bearer acces-1", { endpoint: "https://push.example/a" }, null]);
-        expect(unsubscribe).not.toHaveBeenCalled(); // d'abord le serveur
-        answers.forEach((answer) => answer());
-        await waitFor(() => expect(unsubscribe).toHaveBeenCalledTimes(1));
+        expect(unsubscribe).toHaveBeenCalledTimes(1); // sans attendre la réponse, qui n'est pas encore arrivée
+        await act(async () => answers.forEach((answer) => answer()));
       } finally {
         apiClient.defaults.adapter = adapter;
       }
@@ -478,6 +479,54 @@ describe("un onglet, un compte (SEC-SESSION)", () => {
     wakeAll();
     await waitFor(() => expect(result.current.user?.id).toBe("compte-B"));
     expect(reload).not.toHaveBeenCalled();
+  });
+
+  describe("« Tous les appareils » en réseau lent", () => {
+    /** A demande la fermeture de tous ses appareils ; le serveur ne répond pas encore. */
+    const pendingLogoutAll = async () => {
+      vi.mocked(toast.error).mockClear();
+      const { result } = await start(jwt("compte-A"));
+      let refuse!: () => void;
+      const post = vi.spyOn(apiClient, "post").mockImplementation((url: string) =>
+        url === "accounts/logout-all/"
+          ? new Promise((_, reject) => (refuse = () => reject({ response: { status: 401 } })))
+          : Promise.resolve({ data: url === "accounts/login/" ? { access: jwt("compte-B"), refresh: "refresh-B" } : {} }),
+      );
+      vi.useFakeTimers();
+      act(() => void result.current.logout({ all: true }));
+      return { result, post, refuse: () => refuse() };
+    };
+    const wait = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+    afterEach(() => vi.useRealTimers());
+
+    it.each([
+      ["le serveur reste muet", () => undefined],
+      ["le jeton de A est refusé", (refuse: () => void) => refuse()],
+    ])("B connecté pendant l'attente, puis %s : sa session n'est ni fermée ni utilisée", async (_label, end) => {
+      const { result, post, refuse } = await pendingLogoutAll();
+      vi.spyOn(axios, "post").mockResolvedValue({ data: { access: jwt("compte-B", 2), refresh: "refresh-B" } });
+      await act(async () => result.current.logout());
+      await act(async () => void (await result.current.login({ phone: "+243810000002", password: "x" })));
+
+      end(refuse);
+      await wait(5000);
+
+      expect(tokenAccount(tokenStorage.getAccess())).toBe("compte-B");
+      expect(tokenStorage.getRefresh()).toBe("refresh-B");
+      expect(result.current.isAuthenticated).toBe(true);
+      expect(toast.error).not.toHaveBeenCalled();
+      expect(post.mock.calls.filter(([url]) => url === "accounts/logout-all/")).toEqual([
+        ["accounts/logout-all/", { refresh: "refresh-1" }, { headers: { Authorization: `Bearer ${jwt("compte-A")}` } }],
+      ]);
+    });
+
+    it("session déjà retirée du stockage pendant l'attente : l'onglet est quand même purgé", async () => {
+      const { result } = await pendingLogoutAll();
+      tokenStorage.clear(); // autre onglet, événement pas encore reçu ici
+      await wait(5000);
+      expect(result.current.isAuthenticated).toBe(false);
+      expect(toast.error).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe("login", () => {

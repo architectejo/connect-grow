@@ -31,7 +31,8 @@ async function currentSubscription(): Promise<PushSubscription | null> {
 
 /**
  * Détache l'abonnement push de ce navigateur du compte qui se ferme (poste partagé).
- * - `revoke` fourni : appelle d'abord la révocation serveur avec l'endpoint (erreurs ignorées), puis `unsubscribe()`.
+ * - `revoke` fourni : lance la révocation serveur avec l'endpoint (erreurs ignorées), puis `unsubscribe()` sans l'attendre :
+ *   en réseau lent, un onglet fermé aussitôt laisserait sinon l'appareil afficher les notifications du compte précédent.
  * - sans `revoke` (session déjà expirée) : `unsubscribe()` local seul.
  * Ne rejette jamais et rend la main au bout de PUSH_CLEANUP_TIMEOUT_MS au plus.
  */
@@ -40,13 +41,8 @@ export async function releasePushSubscription(revoke?: (endpoint: string) => Pro
     try {
       const subscription = await currentSubscription();
       if (!subscription) return;
-      if (revoke) {
-        try {
-          await revoke(subscription.endpoint);
-        } catch {
-          /* serveur injoignable ou session invalide : on désabonne quand même le navigateur */
-        }
-      }
+      // Serveur injoignable ou session invalide : on désabonne quand même le navigateur
+      void revoke?.(subscription.endpoint).catch(() => undefined);
       await subscription.unsubscribe();
     } catch {
       /* jamais bloquant */

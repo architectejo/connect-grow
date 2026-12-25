@@ -22,6 +22,7 @@ export function useContactSettings(enabled = true) {
 function useSettingsMutation<TInput>(request: (input: TInput) => Promise<{ data: ContactSettings }>) {
   const queryClient = useQueryClient();
   return useMutation({
+    networkMode: "always", // jamais en pause puis envoyée au retour du réseau, au nom du profil actif du moment
     mutationFn: async (input: TInput) => (await request(input)).data,
     onSuccess: (settings) => queryClient.setQueryData(contactSettingsKeys.all, settings),
   });

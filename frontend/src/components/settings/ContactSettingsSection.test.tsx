@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider, onlineManager } from "@tanstack/react-query";
+import { AxiosError } from "axios";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
 import apiClient from "@/api/client";
@@ -55,7 +56,10 @@ describe("ContactSettingsSection", () => {
     activeMock.active = personalProfile as typeof activeMock.active;
     vi.spyOn(apiClient, "get").mockResolvedValue({ data: fixture() });
   });
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    onlineManager.setOnline(true);
+    vi.restoreAllMocks();
+  });
 
   it("par défaut : Message actif, Appel et WhatsApp désactivés ; numéro masqué", async () => {
     renderSection();
@@ -138,6 +142,21 @@ describe("ContactSettingsSection", () => {
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "J'accepte et j'active" }));
     expect(await within(dialog).findByText("Le texte a changé, relisez-le avant d'accepter.")).toBeInTheDocument();
+  });
+
+  it("hors ligne : le consentement échoue aussitôt avec l'erreur réseau, et rien ne part au retour du réseau", async () => {
+    const put = vi.spyOn(apiClient, "put").mockRejectedValue(new AxiosError("Network Error", "ERR_NETWORK"));
+    renderSection();
+    fireEvent.click(await screen.findByRole("switch", { name: "Appel téléphonique" }));
+    const dialog = await screen.findByRole("dialog");
+    act(() => onlineManager.setOnline(false));
+    fireEvent.click(within(dialog).getByRole("button", { name: "J'accepte et j'active" }));
+    expect(await within(dialog).findByText("Connexion impossible. Vérifiez votre réseau puis réessayez.")).toBeInTheDocument();
+    expect(put).toHaveBeenCalledTimes(1);
+
+    // Un envoi mis en attente partirait ici, au nom du profil actif du moment
+    await act(async () => onlineManager.setOnline(true));
+    expect(put).toHaveBeenCalledTimes(1);
   });
 
   it("état d'erreur avec Réessayer, puis succès", async () => {

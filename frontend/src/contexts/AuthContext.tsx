@@ -36,6 +36,12 @@ export const ME_QUERY_KEY = ["accounts", "me"] as const;
 /** « Tous les appareils » : attente maximale du serveur avant la purge locale (réseau faible). */
 const LOGOUT_ALL_TIMEOUT_MS = 5000;
 
+/** Un autre compte s'est-il connecté depuis ce jeton ? Un stockage vide n'est qu'une session fermée. */
+const isAccountReplaced = (since: string | null) => {
+  const current = tokenStorage.getAccess();
+  return !!since && !!current && current !== since && !sameAccount(current, since);
+};
+
 const authHeader = (access: string | null) => (access ? { headers: { Authorization: `Bearer ${access}` } } : undefined);
 
 /**
@@ -67,7 +73,8 @@ async function requestServerLogout(all = false, signal?: AbortSignal): Promise<b
   }
   try {
     const fresh = await refreshSession();
-    if (!fresh || signal?.aborted) return false;
+    // Compte connecté entre-temps : avec son jeton, `logout-all/` fermerait ses appareils
+    if (!fresh || signal?.aborted || !sameAccount(fresh, access)) return false;
     await send(fresh);
     return true;
   } catch {
@@ -131,7 +138,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         // encore affichée, renverrait d'abord vers la connexion.
         startTransition(closeTab);
       };
-      // Appareil push : révoqué côté serveur puis dans le navigateur (l'en-tête est fixé ici)
+      // Appareil push : révoqué côté serveur et dans le navigateur (l'en-tête est fixé ici)
       const access = tokenStorage.getAccess();
       const pushCleanup = releasePushSubscription((endpoint) =>
         apiClient.delete("interactions/push/devices/", { data: { endpoint }, ...authHeader(access) }),
@@ -148,6 +155,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         });
         const [done] = await Promise.all([Promise.race([requestServerLogout(true, late.signal), deadline]), pushCleanup]);
         clearTimeout(timer);
+        // Session fermée pendant l'attente, puis un autre compte connecté : la purge fermerait la sienne
+        if (isAccountReplaced(access)) return;
         purge();
         if (!done) toast.error(i18n.t("auth.logoutAllFailed"));
         return;

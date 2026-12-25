@@ -154,6 +154,7 @@ function useAfterWrite() {
 export function useCreateCampaign() {
   const afterWrite = useAfterWrite();
   return useMutation({
+    networkMode: "always", // jamais en pause puis envoyée au retour du réseau, au nom du profil actif du moment
     mutationFn: async (values: Partial<CampaignFormValues>) => (await apiClient.post<ManagedCampaign>("campaigns/manage/", campaignRequestBody(values))).data,
     onSuccess: afterWrite,
   });

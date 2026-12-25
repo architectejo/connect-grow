@@ -439,6 +439,7 @@ SCHEDULED_COMMANDS = {
     'sync_organization_restrictions', 'process_organization_lifecycle',
     'expire_payments', 'poll_refunds', 'reconcile_payments', 'expire_entitlements', 'expire_promotions',
     'expire_ticket_orders',  # billets (DEMO-D) : libère les places non payées
+    'purge_event_trash',  # corbeille des événements (ECA-06-S7)
     'close_ended_campaigns', 'renew_subscriptions', 'send_daily_digest', 'publish_social_posts', 'send_push',  # DEMO-H : campagnes échues ; rappels et échéances d'abonnements
 }
 

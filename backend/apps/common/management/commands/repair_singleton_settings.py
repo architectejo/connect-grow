@@ -2,14 +2,16 @@
 
 À lancer une fois après le déploiement qui force la clé des réglages (ECA-03 Q1), TOUJOURS d'abord avec `--dry-run`.
 
-- `--dry-run` : affiche tout (valeurs comprises, bascules sensibles en tête), n'écrit ni ne journalise rien. Seule
+- `--dry-run` : affiche tout (valeurs comprises, changements sensibles en tête), n'écrit ni ne journalise rien. Seule
   option qui se passe d'acteur ; avec `--actor`, ses droits sont vérifiés comme pour une écriture.
-- `--actor <e-mail>` : OBLIGATOIRE pour toute écriture. Compte existant, actif, du personnel, ayant la permission
-  `change_<modèle>` de chaque réglage écrit et, pour chaque champ changé, le même droit qu'au back-office (ex. les
-  seuils de revue de création d'`IdentitySettings` exigent `identity.change_creation_review_settings`, groupe
-  « Vérification »). Il est l'acteur de chaque entrée du journal d'audit. Sinon : refus, rien n'est écrit.
-- `--allow-sensitive` : accord explicite pour les bascules sensibles (ouverture des canaux Appel / WhatsApp des
-  organisations, fin du double contrôle des remboursements, arrêt des paiements ou des quotas). Sans lui : refus.
+- `--actor <e-mail>` : OBLIGATOIRE pour toute écriture. Acteur DÉCLARÉ, non authentifié (aucun mot de passe) : le
+  journal enregistre aussi le compte système et la machine qui lancent la commande. Compte existant, actif, du
+  personnel, ayant la permission `change_<modèle>` de chaque réglage écrit et, pour chaque champ changé, le même
+  droit qu'au back-office (ex. les seuils de revue de création d'`IdentitySettings` exigent
+  `identity.change_creation_review_settings`, groupe « Vérification »). Il est l'acteur de chaque entrée du journal d'audit. Sinon : refus, rien n'est écrit.
+- `--allow-sensitive` : accord explicite pour les changements sensibles (`apps.common.singletons.SENSITIVE_CHANGES` :
+  interrupteurs d'argent et des quotas, protections retirées, canaux et précision de données personnelles, purges ou
+  mesures sur les organisations avancées, adresse publique du site). Sans lui : refus.
 - Sans `--adopt` / `--discard` : passe automatique. Ligne unique absente et UNE orpheline : ses valeurs deviennent
   celles de la ligne unique par le même chemin que `--adopt` (validation, droits, `save()`, crochet de l'admin,
   journal de chaque champ par rapport aux valeurs par défaut), puis elle est supprimée. Ligne unique présente et
@@ -20,9 +22,12 @@
   chaque champ « ancienne -> nouvelle », puis supprime l'orpheline.
 - `--discard app.Modele=<clé>` : supprime cette orpheline en journalisant ses valeurs.
 
-Les options `--adopt` / `--discard` sont répétables. Tout est d'abord simulé (modèle, clé, valeurs, droits, bascules
-sensibles) : un refus n'écrit rien. Puis les actions et la passe automatique s'exécutent dans UNE transaction (tout ou
-rien). Chaque écriture est journalisée dans l'`AuditLog` avec l'acteur et l'origine « commande » dans le détail.
+Les options `--adopt` / `--discard` sont répétables. La passe automatique ne lit, ne simule ni n'écrit jamais un
+réglage visé par l'une d'elles dans le même lancement : elle le signale seulement (relancer avec `--dry-run` pour la
+ligne restante). `--dry-run` annonce ainsi exactement ce que le lancement réel écrira. Tout est d'abord simulé
+(modèle, clé, valeurs, droits, changements sensibles) : un refus n'écrit rien. Puis les actions et la passe automatique
+s'exécutent dans UNE transaction (tout ou rien) ; la ligne unique y est relue sous verrou avant d'être écrite. Chaque
+écriture est journalisée dans l'`AuditLog` avec l'acteur, l'origine « commande », le compte système et la machine.
 """
 import uuid
 
@@ -30,7 +35,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from apps.common.singletons import (
-    ADOPTED, AMBIGUOUS, CONFLICT, INVALID, REPAIRED, RepairError, adopt_orphan, discard_orphan,
+    ADOPTED, AMBIGUOUS, CONFLICT, INVALID, REPAIRED, TARGETED, RepairError, adopt_orphan, discard_orphan,
     repair_singleton_rows, resolve_actor,
 )
 
@@ -57,8 +62,8 @@ def _sensitive_lines(items) -> list:
 
 class Command(BaseCommand):
     help = ("Répare les lignes de réglages orphelines : passe automatique et choix explicites --adopt / --discard. "
-            "Toujours essayer d'abord avec --dry-run ; toute écriture exige --actor <e-mail>, et une bascule sensible "
-            "--allow-sensitive.")
+            "Toujours essayer d'abord avec --dry-run ; toute écriture exige --actor <e-mail>, et un changement "
+            "sensible --allow-sensitive.")
 
     def add_arguments(self, parser):
         parser.add_argument('--dry-run', action='store_true', help="Affiche tout sans rien écrire ni journaliser.")
@@ -68,8 +73,9 @@ class Command(BaseCommand):
                  "chaque réglage écrit ; acteur du journal d'audit.")
         parser.add_argument(
             '--allow-sensitive', action='store_true',
-            help="Autorise les bascules sensibles (canaux Appel / WhatsApp des organisations ouverts, double "
-                 "contrôle des remboursements, paiements ou quotas désactivés).")
+            help="Autorise les changements sensibles (interrupteurs de paiement, dons, billetterie, abonnements, "
+                 "promotions, quotas ; protections retirées ; données personnelles ; purges avancées ; adresse du "
+                 "site).")
         parser.add_argument(
             '--adopt', action='append', default=[], metavar='app.Modele=<clé>',
             help="Recopie les valeurs de cette orpheline dans la ligne unique, puis la supprime (répétable).")
@@ -87,20 +93,22 @@ class Command(BaseCommand):
         try:
             actor = resolve_actor(options['actor']) if options['actor'] else None
             # Simulation complète d'abord : valeurs, droits de l'acteur ; rien n'est écrit si l'une échoue.
+            targeted = {label for _action, label, _orphan_id in actions}  # jamais touchés par la passe automatique
             simulated = [action(label, orphan_id, actor=actor, dry_run=True) for action, label, orphan_id in actions]
-            simulated_report = repair_singleton_rows(actor=actor, dry_run=True)
+            simulated_report = repair_singleton_rows(actor=actor, dry_run=True, skip=targeted)
             sensitive = _sensitive_lines(simulated + simulated_report)
             if dry_run:
                 self._show_sensitive(sensitive, allow_sensitive)
                 self._show_all(simulated, simulated_report, dry_run=True)
                 return
             if sensitive and not allow_sensitive:
-                raise RepairError("Bascule(s) sensible(s) refusée(s) sans --allow-sensitive : " + ' ; '.join(sensitive)
-                                  + ". Rien n'est écrit.")
+                raise RepairError("Changement(s) sensible(s) refusé(s) sans --allow-sensitive : "
+                                  + ' ; '.join(sensitive) + ". Rien n'est écrit.")
             with transaction.atomic():  # tout ou rien : un refus annule les écritures précédentes
                 results = [action(label, orphan_id, actor=actor, allow_sensitive=allow_sensitive, dry_run=False)
                            for action, label, orphan_id in actions]
-                report = repair_singleton_rows(actor=actor, allow_sensitive=allow_sensitive, dry_run=False)
+                report = repair_singleton_rows(
+                    actor=actor, allow_sensitive=allow_sensitive, dry_run=False, skip=targeted)
         except RepairError as exc:
             raise CommandError(str(exc)) from None
         self._show_all(results, report, dry_run=False)
@@ -124,24 +132,23 @@ class Command(BaseCommand):
     def _show_sensitive(self, lines, allowed):
         if not lines:
             return
-        state = "autorisées par --allow-sensitive" if allowed else "refusées sans --allow-sensitive"
-        self.stdout.write(self.style.WARNING(f"BASCULES SENSIBLES ({state}) :"))
+        state = "autorisés par --allow-sensitive" if allowed else "refusés sans --allow-sensitive"
+        self.stdout.write(self.style.WARNING(f"CHANGEMENTS SENSIBLES ({state}) :"))
         for line in lines:
             self.stdout.write(self.style.WARNING(f"    ! {line}"))
 
     def _show_all(self, results, report, *, dry_run):
         for item in results:
             self._show_action(item, dry_run)
-        if results and dry_run:
-            self.stdout.write("(Simulation : la passe automatique ci-dessous lit l'état actuel, sans les actions "
-                              "ci-dessus.)")
-        if not report:
-            self.stdout.write("Aucune ligne de réglages orpheline.")
-            return
         for item in report:
             self._show_repair(item, dry_run)
-        repaired = sum(1 for item in report if item.outcome == REPAIRED)
-        left = len(report) - repaired
+        cases = [item for item in report if item.outcome != TARGETED]
+        if not cases:
+            self.stdout.write("Aucune autre ligne de réglages orpheline." if report
+                              else "Aucune ligne de réglages orpheline.")
+            return
+        repaired = sum(1 for item in cases if item.outcome == REPAIRED)
+        left = len(cases) - repaired
         done = "à réparer (simulation, rien n'est écrit)" if dry_run else "réparé(s)"
         self.stdout.write(f"{repaired} réglage(s) {done}, {left} cas à trancher (--adopt ou --discard).")
 
@@ -166,6 +173,10 @@ class Command(BaseCommand):
             self._show_rows(item)
 
     def _show_repair(self, item, dry_run):
+        if item.outcome == TARGETED:
+            self.stdout.write(f"{item.label} : visé par --adopt / --discard ; la passe automatique ne le traite pas "
+                              "dans ce lancement. S'il reste une ligne orpheline, relancer avec --dry-run.")
+            return
         ids = ', '.join(item.orphan_ids)
         if item.outcome == REPAIRED:
             verb = "serait réparé" if dry_run else "réparé"

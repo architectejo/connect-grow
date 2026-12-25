@@ -1,8 +1,9 @@
 """Réglages à ligne unique (`SingletonSettingsModel`, `SingletonSettingsAdminMixin`) : jamais de ligne orpheline,
 ajout au back-office seulement si la ligne manque et pour qui peut modifier le réglage, création journalisée avec ses
 valeurs initiales, réparation des bases existantes (`repair_singleton_settings`) avec un acteur, ses droits et
-l'accord explicite des bascules sensibles, contrôle `common.W001` (règles 10, 11, 12 ; ECA-03 Q1 et ECA-03-S)."""
+l'accord explicite des changements sensibles, contrôle `common.W001` (règles 10, 11, 12 ; ECA-03 Q1 et ECA-03-S)."""
 import io
+import socket
 import uuid
 from datetime import timedelta
 from unittest import mock
@@ -19,8 +20,10 @@ from django.test import RequestFactory, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from apps.geo.models import GeoSettings
 from apps.identity.admin import IdentitySettingsAdmin
 from apps.identity.models import ContactConsent, IdentitySettings, Organization, User
+from apps.marketplace.models import MarketplaceSettings
 from apps.moderation.admin import ModerationSettingsAdmin
 from apps.moderation.models import AuditLog, ModerationSettings
 from apps.payments.models import EntitlementsSettings, PaymentsSettings
@@ -30,7 +33,7 @@ from apps.visibility.models import RankingSettings
 from . import singletons
 from .admin_mixins import SingletonSettingsAdminMixin
 from .models import OrphanSettingsRowError
-from .singletons import SENSITIVE_SWITCHES, singleton_models
+from .singletons import SENSITIVE_CHANGES, sensitive_switches, singleton_models
 
 SINGLETON = ModerationSettings.SINGLETON_ID
 
@@ -373,7 +376,7 @@ class RepairSingletonSettingsTests(CommandTestCase):
 
 class AutomaticPassSameWayAsAdoptTests(CommandTestCase):
     """V3 (ECA-03-S) : la passe automatique passe par le chemin de `--adopt` (validation, `save()`, crochet de
-    l'admin, différence avec les valeurs par défaut, droits de l'acteur, bascules sensibles)."""
+    l'admin, différence avec les valeurs par défaut, droits de l'acteur, changements sensibles)."""
 
     def setUp(self):
         super().setUp()
@@ -410,7 +413,7 @@ class AutomaticPassSameWayAsAdoptTests(CommandTestCase):
         EntitlementsSettings.objects.all().delete()
         orphan = make_orphan(EntitlementsSettings, enforce_quotas=False)  # par défaut : vrai
         output = self.run_command('--dry-run')
-        self.assertIn('BASCULES SENSIBLES (refusées sans --allow-sensitive)', output)
+        self.assertIn('CHANGEMENTS SENSIBLES (refusés sans --allow-sensitive)', output)
         self.assertIn('payments.EntitlementsSettings : enforce_quotas : True -> False', output)
         with self.assertRaises(CommandError) as raised:
             self.run_command()
@@ -419,7 +422,7 @@ class AutomaticPassSameWayAsAdoptTests(CommandTestCase):
         self.assertFalse(AuditLog.objects.exists())
         self.run_command('--allow-sensitive')
         self.assertFalse(EntitlementsSettings.get_solo().enforce_quotas)
-        self.assertIn('bascule sensible autorisée (--allow-sensitive) : enforce_quotas : True -> False',
+        self.assertIn('changement sensible autorisé (--allow-sensitive) : enforce_quotas : True -> False',
                       AuditLog.objects.get(action='SETTINGS_SINGLETON_REPAIRED').details)
 
     def test_the_actor_needs_the_change_right_on_each_repaired_model(self):
@@ -517,7 +520,7 @@ class AdoptAndDiscardTests(CommandTestCase):
         save.assert_called_once()  # par le `save()` du modèle : ses crochets s'exécutent
         self.assertIn('adoptée', output)
         self.assertIn('report_processing_target_hours : 48 -> 12', output)
-        self.assertIn('Aucune ligne de réglages orpheline', output)
+        self.assertIn('Aucune autre ligne de réglages orpheline', output)
         self.assertEqual(list(ModerationSettings.objects.values_list('pk', flat=True)), [SINGLETON])
         row = ModerationSettings.get_solo()
         self.assertEqual((row.report_processing_target_hours, row.fictitious_contact_daily_limit), (12, 3))
@@ -535,8 +538,9 @@ class AdoptAndDiscardTests(CommandTestCase):
         output = self.run_command('--adopt', f'{self.LABEL}={first.pk}')
         self.assertEqual(ModerationSettings.get_solo().report_processing_target_hours, 12)
         self.assertIn('(ligne unique créée)', AuditLog.objects.get(action='SETTINGS_ORPHAN_ADOPTED').details)
-        self.assertIn(f'orpheline {second.pk}', output)  # l'autre reste à trancher : la passe la signale
-        self.assertIn('ligne unique présente', output)
+        # Réglage visé : la passe automatique ne le traite pas dans ce lancement, elle le signale seulement.
+        self.assertIn(f'{self.LABEL} : visé par --adopt / --discard', output)
+        self.assertNotIn(f'orpheline {second.pk}', output)
         self.assertEqual(set(ModerationSettings.objects.values_list('pk', flat=True)), {SINGLETON, second.pk})
 
     def test_adopt_refuses_cleanly_when_the_singleton_is_created_meanwhile(self):
@@ -577,7 +581,7 @@ class AdoptAndDiscardTests(CommandTestCase):
         output = self.run_command('--dry-run', '--adopt', f'{self.LABEL}={orphan.pk}')
         self.assertIn('serait adoptée', output)
         self.assertIn('report_processing_target_hours : 48 -> 12', output)
-        self.assertNotIn('BASCULES SENSIBLES', output)
+        self.assertNotIn('CHANGEMENTS SENSIBLES', output)
         self.assertEqual(ModerationSettings.get_solo().report_processing_target_hours, 48)
         self.assertTrue(ModerationSettings.objects.filter(pk=orphan.pk).exists())
         self.assertFalse(AuditLog.objects.exists())
@@ -632,14 +636,92 @@ class AdoptAndDiscardTests(CommandTestCase):
         self.assertFalse(AuditLog.objects.exists())
 
 
-class SensitiveSwitchTests(CommandTestCase):
-    """V1 : bascules sensibles refusées sans `--allow-sensitive`, signalées en tête de la simulation."""
+_KILL = ((True, False), (False, True))
+_ZERO_OFF = {'sensitive': ((0, 30), (60, 30)), 'safe': ((30, 0), (30, 60))}
+# `(app.Modèle, champ)` -> changements sensibles et changements sans risque (point 2 de la relecture d'ECA-03-S).
+SENSITIVE_TABLE = {
+    ('payments.PaymentsSettings', 'payments_enabled'): {'sensitive': _KILL, 'safe': ()},
+    ('campaigns.CampaignsSettings', 'donations_enabled'): {'sensitive': _KILL, 'safe': ()},
+    ('events.EventsSettings', 'ticketing_enabled'): {'sensitive': _KILL, 'safe': ()},
+    ('subscriptions.SubscriptionsSettings', 'subscriptions_enabled'): {'sensitive': _KILL, 'safe': ()},
+    ('payments.PromotionsSettings', 'promotions_enabled'): {'sensitive': _KILL, 'safe': ()},
+    ('payments.EntitlementsSettings', 'enforce_quotas'): {'sensitive': _KILL, 'safe': ()},
+    ('payments.PaymentsSettings', 'refund_four_eyes'): {'sensitive': ((True, False),), 'safe': ((False, True),)},
+    ('identity.IdentitySettings', 'org_phone_channels_enabled'): {
+        'sensitive': ((False, True),), 'safe': ((True, False),)},
+    ('identity.IdentitySettings', 'display_name_change_requires_document'): {
+        'sensitive': ((True, False),), 'safe': ((False, True),)},
+    ('identity.IdentitySettings', 'staff_step_up_minutes'): {'sensitive': ((10, 30),), 'safe': ((10, 5),)},
+    ('geo.GeoSettings', 'provenance_min_count'): {'sensitive': ((10, 9),), 'safe': ((10, 11),)},
+    ('geo.GeoSettings', 'grid_km'): {'sensitive': ((0.5, 0.2),), 'safe': ((0.5, 1.0),)},
+    ('geo.GeoSettings', 'distance_step_km'): {'sensitive': ((0.5, 0.2),), 'safe': ((0.5, 1.0),)},
+    ('marketplace.MarketplaceSettings', 'new_account_hours'): {'sensitive': ((72, 24),), 'safe': ((24, 72),)},
+    ('marketplace.MarketplaceSettings', 'reveal_daily_limit_account'): {'sensitive': ((5, 6),), 'safe': ((6, 5),)},
+    ('marketplace.MarketplaceSettings', 'reveal_daily_limit_new_account'): {
+        'sensitive': ((2, 3),), 'safe': ((3, 2),)},
+    ('marketplace.MarketplaceSettings', 'reveal_abuse_threshold'): {'sensitive': ((3, 4),), 'safe': ((4, 3),)},
+    ('marketplace.MarketplaceSettings', 'reveal_abuse_window_days'): {'sensitive': ((7, 3),), 'safe': ((3, 7),)},
+    ('payments.PaymentsSettings', 'webhook_tolerance_seconds'): {'sensitive': ((300, 600),), 'safe': ((600, 300),)},
+    ('marketplace.MarketplaceSettings', 'trash_retention_days'): {
+        'sensitive': ((30, 7), (30, 0)), 'safe': ((7, 30), (0, 30))},
+    ('identity.IdentitySettings', 'kyb_file_retention_days'): {
+        'sensitive': ((0, 365), (365, 30)), 'safe': ((30, 0), (30, 365))},  # 0 = illimitée
+    ('identity.IdentitySettings', 'invitation_history_days'): {'sensitive': ((30, 7),), 'safe': ((7, 30),)},
+    ('visibility.VisibilitySettings', 'unique_view_retention_days'): {'sensitive': ((2, 1),), 'safe': ((1, 2),)},
+    ('identity.IdentitySettings', 'dormancy_after_days'): _ZERO_OFF,  # 0 = désactivé
+    ('identity.IdentitySettings', 'orphan_restrict_after_days'): _ZERO_OFF,
+    ('identity.IdentitySettings', 'orphan_archive_after_days'): _ZERO_OFF,
+    ('identity.IdentitySettings', 'closure_delay_days'): {'sensitive': ((30, 0), (30, 7)), 'safe': ((0, 30),)},
+    ('marketplace.MarketplaceSettings', 'public_site_url'): {
+        'sensitive': (('', 'https://connecteplus.cd'), ('https://connecteplus.cd', 'https://autre.cd'),
+                      ('https://connecteplus.cd', '')), 'safe': ()},
+}
+
+
+def _model(label):
+    return next(m for m in singleton_models() if m._meta.label == label)
+
+
+class SensitiveChangesTests(TestCase):
+    """Chaque changement sensible déclaré (`SENSITIVE_CHANGES`) : un cas par champ, dans chaque sens."""
+
+    def test_the_table_covers_every_declared_change_on_an_existing_field(self):
+        self.assertEqual(set(SENSITIVE_TABLE), set(SENSITIVE_CHANGES))
+        for label, name in SENSITIVE_CHANGES:
+            with self.subTest(change=f'{label}.{name}'):
+                _model(label)._meta.get_field(name)  # FieldDoesNotExist sinon
+
+    def test_each_case(self):
+        for (label, name), cases in SENSITIVE_TABLE.items():
+            model = _model(label)
+            for old, new in cases['sensitive']:
+                with self.subTest(change=f'{label}.{name}', old=old, new=new, expected='sensible'):
+                    self.assertEqual(sensitive_switches(model, {name: old}, {name: new}),
+                                     [f'{name} : {old!r} -> {new!r}'])
+            for old, new in cases['safe'] + ((cases['sensitive'][0][0],) * 2,):
+                with self.subTest(change=f'{label}.{name}', old=old, new=new, expected='sans risque'):
+                    self.assertEqual(sensitive_switches(model, {name: old}, {name: new}), [])
+
+    def test_other_fields_of_the_same_models_are_not_sensitive(self):
+        self.assertEqual(sensitive_switches(PaymentsSettings, {'fee_passthrough': False}, {'fee_passthrough': True}),
+                         [])
+        self.assertEqual(sensitive_switches(GeoSettings, {'max_radius_km': 50.0}, {'max_radius_km': 10.0}), [])
+
+
+class SensitiveSwitchCommandTests(CommandTestCase):
+    """Bout en bout : changements sensibles refusés sans `--allow-sensitive`, signalés en tête de la simulation."""
 
     CASES = (
         (IdentitySettings, 'org_phone_channels_enabled', False, True),  # ouverture des canaux numéro (règle 10)
         (PaymentsSettings, 'refund_four_eyes', True, False),
-        (PaymentsSettings, 'payments_enabled', True, False),
-        (EntitlementsSettings, 'enforce_quotas', True, False),
+        (EntitlementsSettings, 'enforce_quotas', False, True),  # réouverture : sensible aussi
+        (GeoSettings, 'grid_km', 0.5, 0.2),
+        (MarketplaceSettings, 'public_site_url', '', 'https://connecteplus.cd'),
+    )
+    SAFE_CASES = (
+        (IdentitySettings, 'org_phone_channels_enabled', True, False),
+        (PaymentsSettings, 'refund_four_eyes', False, True),
+        (GeoSettings, 'grid_km', 0.5, 1.0),
     )
 
     def prepare(self, model, name, before, after):
@@ -647,24 +729,16 @@ class SensitiveSwitchTests(CommandTestCase):
         model.objects.create(**{name: before})
         return make_orphan(model, **{name: after})
 
-    def test_the_declared_switches_exist_and_are_booleans(self):
-        self.assertEqual({(m._meta.label, name) for m, name, _b, _a in self.CASES}, set(SENSITIVE_SWITCHES))
-        for (label, name), target in SENSITIVE_SWITCHES.items():
-            with self.subTest(switch=(label, name)):
-                model = next(m for m in singleton_models() if m._meta.label == label)
-                self.assertIsInstance(model._meta.get_field(name), models.BooleanField)
-                self.assertIsInstance(target, bool)
-
-    def test_each_switch_is_shown_first_refused_then_allowed_explicitly(self):
+    def test_each_change_is_shown_first_refused_then_allowed_explicitly(self):
         for model, name, before, after in self.CASES:
             label = model._meta.label
-            with self.subTest(switch=f'{label}.{name}'):
+            with self.subTest(change=f'{label}.{name}'):
                 orphan = self.prepare(model, name, before, after)
                 spec = f'{label}={orphan.pk}'
                 adopted = AuditLog.objects.filter(action='SETTINGS_ORPHAN_ADOPTED')
                 count = adopted.count()
                 lines = self.run_command('--dry-run', '--adopt', spec).splitlines()
-                self.assertEqual(lines[0], 'BASCULES SENSIBLES (refusées sans --allow-sensitive) :')  # en tête
+                self.assertEqual(lines[0], 'CHANGEMENTS SENSIBLES (refusés sans --allow-sensitive) :')  # en tête
                 self.assertEqual(lines[1].strip(), f'! {label} : {name} : {before!r} -> {after!r}')
                 snapshot = settings_snapshot(model)
                 with self.assertRaises(CommandError) as raised:
@@ -678,18 +752,71 @@ class SensitiveSwitchTests(CommandTestCase):
                 entry = adopted.order_by('-created_at').first()
                 self.assertEqual(adopted.count(), count + 1)
                 self.assertEqual((entry.actor, entry.target_id), (self.actor, model.SINGLETON_ID))
-                self.assertIn(f'bascule sensible autorisée (--allow-sensitive) : {name} : {before!r} -> {after!r}',
+                self.assertIn(f'changement sensible autorisé (--allow-sensitive) : {name} : {before!r} -> {after!r}',
                               entry.details)
 
     def test_the_safe_direction_needs_no_option(self):
-        for model, name, before, after in self.CASES:
+        for model, name, before, after in self.SAFE_CASES:
             label = model._meta.label
-            with self.subTest(switch=f'{label}.{name}'):
-                orphan = self.prepare(model, name, after, before)  # on referme, on rétablit la protection
+            with self.subTest(change=f'{label}.{name}'):
+                orphan = self.prepare(model, name, before, after)
                 output = self.run_command('--dry-run', '--adopt', f'{label}={orphan.pk}')
-                self.assertNotIn('BASCULES SENSIBLES', output)
+                self.assertNotIn('CHANGEMENTS SENSIBLES', output)
                 self.run_command('--adopt', f'{label}={orphan.pk}')
-                self.assertEqual(getattr(model.get_solo(), name), before)
+                self.assertEqual(getattr(model.get_solo(), name), after)
+
+
+class TargetedModelsAreLeftToTheExplicitActionTests(CommandTestCase):
+    """Point 1 (relecture I1, I2 ; audit F3) : la passe automatique ne lit, ne simule ni n'écrit un réglage visé par
+    `--adopt` / `--discard` dans le même lancement ; `--dry-run` annonce exactement ce qui sera écrit."""
+
+    LABEL = 'payments.EntitlementsSettings'
+
+    def setUp(self):
+        super().setUp()
+        EntitlementsSettings.objects.all().delete()
+
+    def test_discarding_one_of_two_orphans_never_adopts_the_other(self):
+        keep_on = make_orphan(EntitlementsSettings, enforce_quotas=True)
+        off = make_orphan(EntitlementsSettings, enforce_quotas=False)
+        args = ('--discard', f'{self.LABEL}={keep_on.pk}')
+        simulation = self.run_command('--dry-run', *args)
+        output = self.run_command(*args)
+        for text in (simulation, output):
+            self.assertIn(f'{self.LABEL} : visé par --adopt / --discard', text)
+            self.assertIn("relancer avec --dry-run", text)
+            self.assertNotIn('réparé', text)
+            self.assertNotIn('CHANGEMENTS SENSIBLES', text)
+        self.assertEqual(list(EntitlementsSettings.objects.values_list('pk', flat=True)), [off.pk])  # B intacte
+        self.assertFalse(AuditLog.objects.filter(action='SETTINGS_SINGLETON_REPAIRED').exists())
+        # Lancement suivant : la ligne restante relève de la passe automatique (changement sensible : accord exigé).
+        self.assertIn('payments.EntitlementsSettings : réparé', self.run_command('--allow-sensitive'))
+
+    def test_discarding_a_sensitive_orphan_needs_no_allow_sensitive(self):
+        orphan = make_orphan(EntitlementsSettings, enforce_quotas=False)  # seule orpheline, ligne unique absente
+        simulation = self.run_command('--dry-run', '--discard', f'{self.LABEL}={orphan.pk}')
+        self.assertNotIn('CHANGEMENTS SENSIBLES', simulation)
+        self.run_command('--discard', f'{self.LABEL}={orphan.pk}')
+        self.assertFalse(EntitlementsSettings.objects.exists())
+        self.assertEqual(AuditLog.objects.get().action, 'SETTINGS_ORPHAN_DISCARDED')
+
+    def test_an_administrator_discards_an_identity_orphan_with_a_review_threshold(self):
+        call_command('setup_roles', verbosity=0)
+        administrator = staff_member('admin-tri@example.com', groups=['Administrateur'])
+        IdentitySettings.objects.all().delete()
+        orphan = make_orphan(IdentitySettings, org_creation_review_threshold=9)  # seuil réservé à la Vérification
+        self.run_command('--actor', administrator.email, '--discard', f'identity.IdentitySettings={orphan.pk}',
+                         actor=False)
+        self.assertFalse(IdentitySettings.objects.filter(pk=orphan.pk).exists())
+        self.assertEqual(AuditLog.objects.get(action='SETTINGS_ORPHAN_DISCARDED').actor, administrator)
+
+    def test_other_models_are_still_repaired_in_the_same_run(self):
+        orphan = make_orphan(EntitlementsSettings, enforce_quotas=True)
+        RankingSettings.objects.all().delete()
+        make_orphan(RankingSettings, weight_views=2.5)
+        output = self.run_command('--discard', f'{self.LABEL}={orphan.pk}')
+        self.assertIn('visibility.RankingSettings : réparé', output)
+        self.assertEqual(RankingSettings.get_solo().weight_views, 2.5)
 
 
 class IdentitySettingsRepairTests(CommandTestCase):
@@ -716,7 +843,7 @@ class IdentitySettingsRepairTests(CommandTestCase):
             organization=organization, channel=channel, is_granted=True, text_version='v1', phone_last4='1234',
             granted_at=timezone.now()) for channel in ('CALL', 'WHATSAPP')]
         orphan = make_orphan(IdentitySettings, org_phone_channels_enabled=False)
-        self.adopt(self.administrator, orphan)  # fermeture : pas une bascule sensible
+        self.adopt(self.administrator, orphan)  # fermeture : pas un changement sensible
         self.assertFalse(IdentitySettings.get_solo().org_phone_channels_enabled)
         for consent in consents:
             consent.refresh_from_db()
@@ -773,5 +900,63 @@ class OrphanRowsCheckTests(TestCase):
     def test_silent_without_database_or_before_migrate(self):
         make_orphan(ModerationSettings)
         self.assertEqual(self.messages(), [])  # contrôles de base non demandés
-        with mock.patch.object(singletons, 'models_with_orphan_rows', side_effect=OperationalError('no such table')):
+        with mock.patch.object(singletons, 'has_orphan_rows', side_effect=OperationalError('no such table')):
             self.assertEqual(self.messages(databases=['default']), [])
+
+    def test_a_missing_table_does_not_hide_the_other_models(self):
+        make_orphan(ModerationSettings)
+        make_orphan(RankingSettings, weight_views=2.5)
+        real = singletons.has_orphan_rows
+
+        def broken_moderation(model):
+            if model is ModerationSettings:
+                raise OperationalError('no such table')
+            return real(model)
+
+        with mock.patch.object(singletons, 'has_orphan_rows', side_effect=broken_moderation):
+            messages = self.messages(databases=['default'])
+        self.assertEqual([m.msg for m in messages],
+                         ["Réglages avec des lignes orphelines, sans effet : visibility.RankingSettings."])
+
+
+class LockedReadAndOriginTests(CommandTestCase):
+    """F2 : la ligne unique est relue sous verrou dans la transaction de l'écriture. F1 : l'acteur est déclaré ; le
+    journal enregistre aussi le compte système et la machine."""
+
+    LABEL = 'moderation.ModerationSettings'
+
+    def test_the_old_value_logged_is_the_one_overwritten_even_if_changed_after_the_simulation(self):
+        from apps.common.management.commands import repair_singleton_settings as command
+
+        ModerationSettings.objects.create(report_processing_target_hours=48)
+        orphan = make_orphan(ModerationSettings, report_processing_target_hours=12)
+        real_pass = command.repair_singleton_rows
+
+        def concurrent_change(**kwargs):
+            if kwargs.get('dry_run'):  # entre la simulation et l'écriture : modification par le back-office
+                ModerationSettings.objects.filter(pk=SINGLETON).update(report_processing_target_hours=60)
+            return real_pass(**kwargs)
+
+        with mock.patch.object(command, 'repair_singleton_rows', side_effect=concurrent_change), \
+                mock.patch.object(singletons, '_singleton_row', wraps=singletons._singleton_row) as read:
+            output = self.run_command('--adopt', f'{self.LABEL}={orphan.pk}')
+        self.assertIn(mock.call(ModerationSettings, for_update=True), read.call_args_list)
+        self.assertIn('report_processing_target_hours : 60 -> 12', output)
+        self.assertIn('report_processing_target_hours : 60 -> 12',
+                      AuditLog.objects.get(action='SETTINGS_ORPHAN_ADOPTED').details)
+
+    def test_every_entry_records_the_system_account_and_the_machine(self):
+        ModerationSettings.objects.create(report_processing_target_hours=48)
+        orphan = make_orphan(ModerationSettings, report_processing_target_hours=12)
+        with mock.patch('getpass.getuser', return_value='deploiement'):
+            self.run_command('--adopt', f'{self.LABEL}={orphan.pk}')
+        details = AuditLog.objects.get(action='SETTINGS_ORPHAN_ADOPTED').details
+        self.assertTrue(details.startswith(
+            'origine=commande repair_singleton_settings ; compte système=deploiement ; '
+            f'machine={socket.gethostname()}'))
+
+    def test_an_unknown_system_account_does_not_block(self):
+        orphan = make_orphan(ModerationSettings, report_processing_target_hours=12)
+        with mock.patch('getpass.getuser', side_effect=OSError('aucun compte')):
+            self.run_command('--discard', f'{self.LABEL}={orphan.pk}')
+        self.assertIn('compte système=inconnu', AuditLog.objects.get(action='SETTINGS_ORPHAN_DISCARDED').details)

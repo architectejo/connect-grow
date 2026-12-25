@@ -28,16 +28,20 @@ def check_num_proxies(app_configs, **kwargs):
 def check_orphan_settings_rows(app_configs, databases=None, **kwargs):
     """`common.W001` : des réglages à ligne unique ont des lignes orphelines (clé autre que `SINGLETON_ID`, créées au
     back-office avant ECA-03 Q1). Jamais lues par l'application : la valeur saisie y reste sans effet. Étiquette
-    `database` : ne s'exécute qu'avec `migrate`, `check --database default` et le lanceur de tests ; base absente ou
-    non migrée : rien à signaler. Avertissement seulement, jamais bloquant."""
+    `database` : ne s'exécute qu'avec `migrate`, `check --database default` et le lanceur de tests. Lu modèle par
+    modèle : une table absente ou non migrée (avant `migrate`, ou nouveau module) est ignorée sans masquer les autres.
+    Avertissement seulement, jamais bloquant."""
     if not databases:
         return []
-    from .singletons import models_with_orphan_rows
+    from . import singletons
 
-    try:
-        labels = models_with_orphan_rows()
-    except DatabaseError:
-        return []  # base non migrée (avant `migrate`)
+    labels = []
+    for model in singletons.singleton_models():
+        try:
+            if singletons.has_orphan_rows(model):
+                labels.append(model._meta.label)
+        except DatabaseError:
+            continue
     if not labels:
         return []
     return [Warning(

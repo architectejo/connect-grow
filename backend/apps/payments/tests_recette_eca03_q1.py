@@ -528,10 +528,10 @@ class RecetteECA03Q1ReglagesTests(PlanBase):
         label = f'payments.EntitlementsSettings={orphan.pk}'
         output = self.run_command('--dry-run', '--adopt', label)
         self.assertIn('enforce_quotas : True -> False', output)
-        self.assertIn('BASCULES SENSIBLES', output)  # ECA-03-S : arrêt des quotas, signalé en tête
+        self.assertIn('CHANGEMENTS SENSIBLES', output)  # ECA-03-S : arrêt des quotas, signalé en tête
         self.assertTrue(plans_services.quotas_enforced())
         self.assertFalse(AuditLog.objects.exists())
-        with self.assertRaises(CommandError):  # ECA-03-S : bascule sensible refusée sans accord explicite
+        with self.assertRaises(CommandError):  # ECA-03-S : changement sensible refusé sans accord explicite
             self.run_command('--actor', self.superuser.email, '--adopt', label)
         self.assertTrue(plans_services.quotas_enforced())
         with mock.patch.object(EntitlementsSettings, 'full_clean', autospec=True,

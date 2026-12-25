@@ -7,6 +7,7 @@ from decimal import Decimal
 from rest_framework import serializers
 
 from apps.common.contexts import CONTEXT_ORGANIZATION, CONTEXT_USER
+from apps.common.image_uploads import validate_uploaded_image
 from apps.identity import services as identity_services
 from apps.payments import services as payment_services
 from apps.payments.serializers import payment_dict
@@ -22,7 +23,7 @@ class CampaignInput(serializers.Serializer):
     currency = serializers.ChoiceField(choices=('USD', 'CDF'))
     starts_at = serializers.DateTimeField(required=False, allow_null=True)
     ends_at = serializers.DateTimeField()
-    image = serializers.ImageField(required=False, allow_null=True)
+    image = serializers.ImageField(required=False, allow_null=True, validators=[validate_uploaded_image])
     donations_enabled = serializers.BooleanField(required=False)
 
 

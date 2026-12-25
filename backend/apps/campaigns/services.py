@@ -24,6 +24,7 @@ from rest_framework.exceptions import NotFound
 from apps.catalog import services as catalog_services
 from apps.common.contexts import CONTEXT_ORGANIZATION, CONTEXT_USER, DENY_RELATION, ContextDenied
 from apps.common.exception_handler import CodedAPIException
+from apps.common.image_uploads import delete_image_after_commit
 from apps.common.locking import lock_row
 from apps.common.utils import parse_uuid
 from apps.identity import services as identity_services
@@ -201,7 +202,8 @@ def create_campaign(user, ctx, data) -> Campaign:
 def update_campaign(user, campaign_id, data) -> Campaign:
     with transaction.atomic():
         campaign, _ = _locked_managed_campaign(user, campaign_id, CAP_MANAGE)
-        if campaign.status in (Campaign.CLOSED, Campaign.SUSPENDED):
+        photo_removal = data == {'image': None}  # réduit l'exposition : permis dans tous les états
+        if not photo_removal and campaign.status in (Campaign.CLOSED, Campaign.SUSPENDED):
             raise _error("Cette campagne ne peut plus être modifiée.", 'campaign_not_editable')
         if campaign.status == Campaign.ACTIVE:
             for name in data:
@@ -209,12 +211,16 @@ def update_campaign(user, campaign_id, data) -> Campaign:
                     raise _field_error(name, "Ce champ ne change plus après la publication.")
             if 'ends_at' in data and data['ends_at'] < campaign.ends_at:
                 raise _field_error('ends_at', "Après publication, la date de fin ne peut que être prolongée.")
-        _check_content(data, campaign)
+        if not photo_removal:
+            _check_content(data, campaign)
         changed = {k: v for k, v in data.items() if k == 'image' or getattr(campaign, k) != v}
         if changed:
+            old_image = campaign.image
             for name, value in changed.items():
                 setattr(campaign, name, value)
             campaign.save()
+            if 'image' in changed:
+                delete_image_after_commit(old_image, f"la campagne {campaign.pk}")
             _audit(user, 'CAMPAIGN_UPDATED', campaign, 'fields=' + ','.join(sorted(changed)))
     return campaign
 

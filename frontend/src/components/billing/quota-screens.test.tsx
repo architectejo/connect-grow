@@ -333,7 +333,7 @@ describe("écran de promotion : crédits", () => {
     fireEvent.click(screen.getByRole("button", { name: "Utiliser 1 crédit" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Utiliser 1 crédit" })).toBeDisabled());
     expect(screen.getByRole("alert")).toHaveTextContent("Votre formule n'inclut pas de crédit de promotion.");
-    fireEvent.click(screen.getByRole("radio", { name: "Payer" }));
+    fireEvent.click(screen.getByRole("radio", { name: /^Payer/ }));
     expect(screen.getByLabelText("Numéro Mobile Money")).toBeEnabled();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });

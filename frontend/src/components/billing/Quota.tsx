@@ -12,6 +12,8 @@ import { cn } from "@/lib/utils";
 export interface QuotaViewer {
   canBuy: boolean;
   isOrganization: boolean;
+  /** L'écran porte sur une organisation qui n'est pas le profil actif : un achat irait à un autre profil. */
+  otherProfile?: boolean;
 }
 
 /** Encart neutre (jamais rouge : un quota n'est ni une faute ni une erreur). */
@@ -24,10 +26,11 @@ export function QuotaMessage({ id, role, className, children }: { id?: string; r
 }
 
 /** Suite discrète d'une limite atteinte : les formules, ou la personne à contacter. */
-export function QuotaUpgrade({ upgradeAvailable, limitedScope, canBuy, isOrganization }: QuotaViewer & { upgradeAvailable: boolean; limitedScope?: boolean }) {
+export function QuotaUpgrade({ upgradeAvailable, limitedScope, canBuy, isOrganization, otherProfile }: QuotaViewer & { upgradeAvailable: boolean; limitedScope?: boolean }) {
   const { t } = useTranslation();
   const buyer = canBuy && !limitedScope;
   if (buyer && upgradeAvailable) {
+    if (otherProfile) return <p>{t("quota.selectProfile")}</p>;
     return (
       <p>
         <Link to="/plans" className="font-semibold text-primary underline underline-offset-2">
@@ -51,7 +54,7 @@ interface QuotaPanelProps extends QuotaViewer {
 }
 
 /** Jauge d'usage : « 7 sur 10 offres actives », puis le texte de la limite quand elle est atteinte ou dépassée. */
-export function QuotaPanel({ state, hintId, canBuy, isOrganization, blockedOnly = false, note, className }: QuotaPanelProps) {
+export function QuotaPanel({ state, hintId, canBuy, isOrganization, otherProfile, blockedOnly = false, note, className }: QuotaPanelProps) {
   const { t } = useTranslation();
   const { quota } = state;
 
@@ -89,7 +92,7 @@ export function QuotaPanel({ state, hintId, canBuy, isOrganization, blockedOnly 
         <QuotaMessage id={hintId}>
           <p>{quotaLimitText(quota.capability, quota.limit, quota.used)}</p>
           {note && <p>{note}</p>}
-          <QuotaUpgrade upgradeAvailable={quota.upgradeAvailable} limitedScope={quota.limitedScope} canBuy={canBuy} isOrganization={isOrganization} />
+          <QuotaUpgrade upgradeAvailable={quota.upgradeAvailable} limitedScope={quota.limitedScope} canBuy={canBuy} isOrganization={isOrganization} otherProfile={otherProfile} />
         </QuotaMessage>
       )}
     </div>

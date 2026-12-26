@@ -357,10 +357,11 @@ function PostEditorForm({ post }: { post?: Post }) {
       }
 
       if (!isEdit) clearDraft();
+      // Marqué périmé sans relecture : la page est quittée, l'écran suivant relira le récapitulatif
+      void queryClient.invalidateQueries({ queryKey: QUOTA_SUMMARY_KEY, refetchType: "none" });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: marketplaceKeys.all }),
         queryClient.invalidateQueries({ queryKey: accountKeys.dashboard }),
-        queryClient.invalidateQueries({ queryKey: QUOTA_SUMMARY_KEY }),
       ]);
 
       if (galleryFailed) {
@@ -474,7 +475,8 @@ function PostEditorForm({ post }: { post?: Post }) {
         )}
       </p>
 
-      {!isEdit && <QuotaPanel state={listingQuota} hintId={quotaHintId} {...viewer} blockedOnly className="mb-5" />}
+      {/* Après un refus, son encart (près du bouton) remplace celui-ci : le même texte n'est pas dit deux fois */}
+      {!isEdit && !denial && <QuotaPanel state={listingQuota} hintId={quotaHintId} {...viewer} blockedOnly className="mb-5" />}
 
       <StepIndicator current={step} onSelect={(index) => index <= maxReached && goTo(index)} maxReached={maxReached} />
 
@@ -780,7 +782,7 @@ function PostEditorForm({ post }: { post?: Post }) {
           <RestrictionNotice ref={restrictionRef} measure={restriction.measure} organizationId={active.id} canViewDetail={active.capabilities.includes("org.view_restrictions")} />
         )}
         {denial && (
-          <QuotaMessage role="alert">
+          <QuotaMessage id={quotaHintId} role="alert">
             <p>{quotaDenialText(denial)}</p>
             <QuotaUpgrade upgradeAvailable={denial.upgradeAvailable} limitedScope={listingQuota.quota?.limitedScope} {...viewer} />
           </QuotaMessage>

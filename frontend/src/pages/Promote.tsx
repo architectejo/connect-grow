@@ -15,7 +15,7 @@ import { useActiveContext } from "@/contexts/ActiveContextContext";
 import { useCreatePromotion, usePromotionPackages } from "@/hooks/use-billing";
 import { useCategories, useCities, useMyPosts } from "@/hooks/use-marketplace";
 import { useCredits } from "@/hooks/use-quota";
-import { billingAccess, openObjectPath } from "@/lib/billing";
+import { billingAccess, keepsIdempotencyKey, openObjectPath } from "@/lib/billing";
 import { formatPrice } from "@/lib/format";
 import { includesNoCredit, lacksCredits, quotaDenial } from "@/lib/quota";
 import NotFound from "./NotFound";
@@ -83,18 +83,27 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
   // Crédit proposé seulement pour une formule qui a un coût en crédits (ECA-03) ; la promotion reste « Sponsorisé ».
   // Formule du compte sans aucun crédit : « Payer » seul (sauf juste après un refus, dont le texte reste affiché).
   // Pendant la première lecture du solde, rien n'est proposé : l'option n'apparaît pas pour disparaître aussitôt.
-  const noCredit = includesNoCredit(credits.quota) && !quotaDenial(promotion.error);
+  // Réponse perdue (réseau, serveur) : le crédit a peut-être été pris par CETTE demande, qui doit pouvoir repartir
+  const outcomeUnknown = !!promotion.error && keepsIdempotencyKey(promotion.error);
+  const noCredit = includesNoCredit(credits.quota) && !quotaDenial(promotion.error) && !outcomeUnknown;
   const creditsOffered = !noCredit && !credits.isLoading;
   const creditCost = creditsOffered && typeof selected.credit_cost === "number" && selected.credit_cost > 0 ? selected.credit_cost : null;
   const hasCreditable = list.some((item) => !!item.credit_cost);
   const mode: PromotionFunding = creditCost === null ? "PAYMENT" : funding;
-  const creditBlocked = creditCost !== null && lacksCredits(credits.quota, creditCost);
+  const creditBlocked = creditCost !== null && lacksCredits(credits.quota, creditCost) && !outcomeUnknown;
   const body = {
     target_type: targetType,
     target_id: targetId,
     package_code: selected.code,
     city_id: city || null,
     category_id: category || null,
+  };
+  const selectPackage = (value: string) => {
+    // Le refus affiché concernait l'autre formule ; la clé d'idempotence, elle, reste gardée par le hook
+    promotion.reset();
+    setCode(value);
+    const cost = list.find((item) => item.code === value)?.credit_cost;
+    if (!cost || lacksCredits(credits.quota, cost)) setFunding("PAYMENT");
   };
   const submit = (request: PromotionBody) =>
     promotion.mutate(request, {
@@ -133,7 +142,7 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
           <Choices
             legend={t("pay.promote.package")}
             value={selected.code}
-            onChange={setCode}
+            onChange={selectPackage}
             disabled={promotion.isPending}
             options={list.map((item) => ({
               value: item.code,

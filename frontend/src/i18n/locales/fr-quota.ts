@@ -7,6 +7,7 @@ const quota = {
   loading: "Chargement de l'utilisation de votre formule",
   loadError: "L'utilisation de votre formule ne peut pas être affichée pour le moment.",
   seePlans: "Consulter les formules",
+  selectProfile: "Sélectionnez le profil de l'organisation pour consulter les formules.",
   contactOwner: "Contactez l'Administrateur principal de l'organisation.",
   listing: {
     usage_one: "{{used}} sur {{count}} offre active",

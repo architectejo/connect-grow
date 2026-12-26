@@ -15,6 +15,8 @@ import OrganizationTeam from "@/pages/OrganizationTeam";
 import PostEditor from "@/pages/PostEditor";
 import Promote from "@/pages/Promote";
 import Trash from "@/pages/Trash";
+import { QUOTA_SUMMARY_KEY } from "@/lib/quota";
+import { POST_DRAFT_KEY } from "@/lib/tokens";
 
 const state = vi.hoisted(() => ({
   active: { type: "USER", id: "u1", name: "Rose", role: null as string | null, confirmed: true, capabilities: [] as string[] },
@@ -38,6 +40,8 @@ vi.mock("@/components/dashboard/ReceivedRevealsSection", () => ({ ReceivedReveal
 vi.mock("@/hooks/use-online-status", () => ({ useOnlineStatus: () => true }));
 vi.mock("@/hooks/use-features", () => ({ useFeatures: () => ({ exchangeEnabled: false }) }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() } }));
+// jsdom ne sait pas compresser une image
+vi.mock("@/lib/image", async (original) => ({ ...(await original<typeof import("@/lib/image")>()), compressImage: async (file: File) => file }));
 
 // Machine de développement lente : délais propres à ce fichier
 vi.setConfig({ testTimeout: 60_000 });
@@ -95,10 +99,11 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const renderAt = (path: string, route: string, element: ReactNode) =>
+const renderAt = (path: string, route: string, element: ReactNode) => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <MemoryRouter initialEntries={[path]}>
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <QueryClientProvider client={client}>
         <Routes>
           <Route path={route} element={element} />
           <Route path="*" element={<p>ailleurs</p>} />
@@ -106,6 +111,8 @@ const renderAt = (path: string, route: string, element: ReactNode) =>
       </QueryClientProvider>
     </MemoryRouter>,
   );
+  return client;
+};
 
 const describedText = (element: HTMLElement) =>
   (element.getAttribute("aria-describedby") ?? "")
@@ -214,6 +221,52 @@ describe("corbeille et éditeur", () => {
   });
 });
 
+describe("éditeur : publication", () => {
+  const openPreview = async () => {
+    localStorage.setItem(
+      POST_DRAFT_KEY,
+      JSON.stringify({
+        userId: "u1:USER:u1",
+        values: { post_type: "SERVICE", category: "c1", title: "Réparation de plomberie", description: "Intervention rapide dans toute la ville.", is_quote_only: true, price: "", commune: "k1" },
+      }),
+    );
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:photo", revokeObjectURL: () => {} }));
+    answers["marketplace/categories/"] = [];
+    answers["marketplace/cities/"] = [];
+    answers["entitlements/summary/"] = summaryOf([line("CAP-PUB-LISTING", { used: 9 })]);
+    renderAt("/create-post", "/create-post", <PostEditor />);
+    await waitFor(() => expect(summaryCalls().length).toBe(1));
+    fireEvent.change(document.querySelector('input[type="file"]') as HTMLInputElement, { target: { files: [new File(["x"], "a.jpg", { type: "image/jpeg" })] } });
+    await screen.findAllByRole("img");
+    for (let step = 0; step < 5 && !screen.queryByRole("button", { name: /Publier/ }); step += 1) {
+      fireEvent.click(screen.getByRole("button", { name: /Continuer/ }));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return screen.findByRole("button", { name: /Publier/ });
+  };
+  afterEach(() => localStorage.clear());
+
+  it("refus à la publication : le texte du quota une seule fois, décrit le bouton bloqué", async () => {
+    const publish = await openPreview();
+    vi.spyOn(apiClient, "post").mockImplementation(async () => {
+      answers["entitlements/summary/"] = summaryOf([line("CAP-PUB-LISTING", { used: 10 })]);
+      throw denied("CAP-PUB-LISTING", 10, 10);
+    });
+    fireEvent.click(publish);
+    await waitFor(() => expect(screen.getByRole("button", { name: /Publier/ })).toBeDisabled());
+    expect(screen.getAllByText(/Votre formule inclut 10 offres actives\./)).toHaveLength(1);
+    expect(describedText(screen.getByRole("button", { name: /Publier/ }))).toContain("Votre formule inclut 10 offres actives.");
+  });
+
+  it("publication réussie : le récapitulatif est marqué périmé sans être relu sur la page quittée", async () => {
+    const publish = await openPreview();
+    vi.spyOn(apiClient, "post").mockResolvedValue({ data: { id: "p9" } });
+    fireEvent.click(publish);
+    await screen.findByText("ailleurs");
+    expect(summaryCalls()).toHaveLength(1);
+  });
+});
+
 describe("page Équipe : quota de membres", () => {
   const owner = { ...(identity.organization_internal_owner as unknown as OrganizationInternal), id: ORG };
   const open = (used: number, limit = 3) => {
@@ -232,6 +285,19 @@ describe("page Équipe : quota de membres", () => {
     expect(invite).toBeDisabled();
     expect(describedText(invite)).toContain("Votre équipe a atteint le nombre de membres de sa formule (3 sur 3).");
     expect(summaryCalls()[0][1]).toEqual({ headers: { "X-Context": `ORGANIZATION:${ORG}` } });
+  });
+
+  it("autre profil actif : pas de lien vers les formules, qui iraient à ce profil", async () => {
+    open(3);
+    expect(await screen.findByText("Sélectionnez le profil de l'organisation pour consulter les formules.")).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Consulter les formules" })).not.toBeInTheDocument();
+  });
+
+  it("profil de l'organisation actif : le lien vers les formules est proposé", async () => {
+    state.active = { ...state.active, type: "ORGANIZATION", id: ORG, role: owner.my_role };
+    open(3);
+    expect(await screen.findByRole("link", { name: "Consulter les formules" })).toHaveAttribute("href", "/plans");
+    expect(screen.queryByText(/Sélectionnez le profil/)).not.toBeInTheDocument();
   });
 
   it("refus reçu à l'envoi (onglet périmé) : même texte, envoi bloqué, jauge relue", async () => {
@@ -383,6 +449,44 @@ describe("écran de promotion : crédits", () => {
     fireEvent.click(screen.getByRole("radio", { name: /^Payer/ }));
     expect(screen.getByLabelText("Numéro Mobile Money")).toBeEnabled();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("réponse perdue avec le dernier crédit : « Utiliser 1 crédit » reste possible, avec la même clé", async () => {
+    answers["promotions/packages/"] = page([boost(1)]);
+    credits({ used: 1, remaining: 1 });
+    const post = vi.spyOn(apiClient, "post").mockRejectedValue({ isAxiosError: true });
+    const client = open();
+    await screen.findByText(/1 crédit de promotion disponible/);
+    fireEvent.click(screen.getByRole("radio", { name: "Utiliser 1 crédit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Utiliser 1 crédit" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("La réponse n'est pas arrivée.");
+    // Le serveur avait bien pris le crédit : le récapitulatif relu dit 0
+    credits({ used: 2, remaining: 0 });
+    await client.invalidateQueries({ queryKey: QUOTA_SUMMARY_KEY });
+    await screen.findByText("Vous avez utilisé tous les crédits de promotion de votre formule.");
+    const retry = screen.getByRole("button", { name: "Utiliser 1 crédit" });
+    expect(retry).toBeEnabled();
+    expect(screen.getByRole("radio", { name: "Utiliser 1 crédit" })).toBeEnabled();
+    fireEvent.click(retry);
+    await waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect(post.mock.calls[1][2]).toEqual(post.mock.calls[0][2]);
+  });
+
+  it("changement de formule : le refus disparaît et « Payer » revient si le crédit ne suffit plus", async () => {
+    answers["promotions/packages/"] = page([boost(1), { ...boost(3), code: "BOOST_30_DEMO", name: "Boost 30 jours" }]);
+    credits({ limit: 4, used: 2, remaining: 2 });
+    vi.spyOn(apiClient, "post").mockRejectedValue(denied("CAP-PROMO-CREDIT", 4, 4));
+    open();
+    await screen.findByText(/2 crédits de promotion disponibles/);
+    fireEvent.click(screen.getByRole("radio", { name: "Utiliser 1 crédit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Utiliser 1 crédit" }));
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: /Boost 30 jours/ }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: /^Payer/ })).toBeChecked();
+    expect(screen.getByLabelText("Numéro Mobile Money")).toBeEnabled();
+    fireEvent.click(screen.getByRole("radio", { name: /Boost 7 jours/ }));
+    expect(screen.getByRole("radio", { name: /^Payer/ })).toBeChecked();
   });
 
   it("refus DENY_ENTITLEMENT : texte du quota et récapitulatif relu", async () => {

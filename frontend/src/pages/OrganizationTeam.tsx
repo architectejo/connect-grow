@@ -13,6 +13,7 @@ import { TeamPendingActions } from "@/components/team/TeamPendingActions";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useActiveContext } from "@/contexts/ActiveContextContext";
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { useQuota } from "@/hooks/use-quota";
 import { billingAccess } from "@/lib/billing";
@@ -90,6 +91,9 @@ function TeamContent({ org }: { org: OrganizationInternal }) {
   const quotaHintId = useId();
   const inviteHintIds = [underReview ? reviewHintId : "", teamFull ? quotaHintId : ""].filter(Boolean).join(" ") || undefined;
   const canBuy = billingAccess({ type: "ORGANIZATION", role: org.my_role, capabilities: org.capabilities, confirmed: true }).canBuy;
+  // Les formules s'achètent pour le profil actif : le lien n'est proposé que sous celui de cette organisation
+  const { active: profile } = useActiveContext();
+  const otherProfile = !(profile.type === "ORGANIZATION" && profile.id === org.id);
   return (
           <div className="mx-auto max-w-4xl">
             <PageHeader
@@ -116,7 +120,7 @@ function TeamContent({ org }: { org: OrganizationInternal }) {
                 {t("team.invite.underReviewHint")}
               </p>
             )}
-            {canManage && <QuotaPanel state={teamQuota} hintId={quotaHintId} canBuy={canBuy} isOrganization className="mb-4" />}
+            {canManage && <QuotaPanel state={teamQuota} hintId={quotaHintId} canBuy={canBuy} isOrganization otherProfile={otherProfile} className="mb-4" />}
             <TeamPendingActions
               org={org}
               onAnnounce={setAnnouncement}

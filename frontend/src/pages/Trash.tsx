@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Info, RotateCcw, Trash2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { Post } from "@/api/types";
@@ -15,10 +15,13 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { AccountShell } from "@/components/layout/AccountShell";
+import { QuotaPanel } from "@/components/billing/Quota";
 import { ScopeLine } from "@/components/profiles/ScopeLine";
-import { useCan } from "@/contexts/ActiveContextContext";
+import { useActiveContext, useCan } from "@/contexts/ActiveContextContext";
 import { EmptyState, ErrorState, ImageWithFallback, PageHeader } from "@/components/common";
 import { usePostLifecycle, useTrash } from "@/hooks/use-account";
+import { useQuota } from "@/hooks/use-quota";
+import { billingAccess } from "@/lib/billing";
 import { offerPriceLabel } from "@/lib/post";
 
 /** Corbeille (CDC 3.10) : restauration ou suppression définitive ; purge automatique à 30 jours. */
@@ -31,6 +34,11 @@ const Trash = () => {
   const canEditOffers = useCan("offer.edit");
   const canDeleteOffers = useCan("offer.delete");
   const canManage = canEditOffers || canDeleteOffers;
+  // La restauration d'une offre restée active compte dans le quota : on le dit avant le clic, sans désactiver (le
+  // serveur seul sait si l'offre redeviendrait active)
+  const { active } = useActiveContext();
+  const listingQuota = useQuota("CAP-PUB-LISTING", { enabled: canEditOffers });
+  const quotaHintId = useId();
 
   return (
     <AccountShell>
@@ -41,6 +49,16 @@ const Trash = () => {
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-info" aria-hidden />
         {t("trash.keptNote")}
       </div>
+
+      <QuotaPanel
+        state={listingQuota}
+        hintId={quotaHintId}
+        canBuy={billingAccess(active).canBuy}
+        isOrganization={active.type === "ORGANIZATION"}
+        blockedOnly
+        note={t("quota.listing.restoreNote")}
+        className="mb-5"
+      />
 
       {isLoading ? (
         <div className="space-y-3">

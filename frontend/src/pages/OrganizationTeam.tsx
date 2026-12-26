@@ -3,6 +3,7 @@ import { UserPlus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { OrganizationInternal } from "@/api/types";
 import { PageHeader, RoleBadge } from "@/components/common";
+import { QuotaPanel } from "@/components/billing/Quota";
 import { LeaveOrganizationCard } from "@/components/organizations/OrganizationActions";
 import { useOrganizationAnnouncer } from "@/components/organizations/organization-announcer";
 import { OrganizationPage } from "@/components/organizations/OrganizationPage";
@@ -13,6 +14,8 @@ import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useOnlineStatus } from "@/hooks/use-online-status";
+import { useQuota } from "@/hooks/use-quota";
+import { billingAccess } from "@/lib/billing";
 import { ORGANIZATION_ROLES, invitableRoles } from "@/lib/team";
 import { cn } from "@/lib/utils";
 
@@ -70,8 +73,8 @@ function TeamContent({ org }: { org: OrganizationInternal }) {
     } else
       requestAnimationFrame(() => {
         const target = opener.current?.isConnected ? opener.current : inviteButton.current;
-        // Bouton désactivé entre-temps (organisation en revue) : le focus va sur l'explication
-        if (target instanceof HTMLButtonElement && target.disabled) reviewHint.current?.focus();
+        // Bouton désactivé entre-temps (organisation en revue, équipe complète) : le focus va sur l'explication
+        if (target instanceof HTMLButtonElement && target.disabled) (reviewHint.current ?? document.getElementById(quotaHintId))?.focus();
         else target?.focus();
       });
   };
@@ -81,6 +84,12 @@ function TeamContent({ org }: { org: OrganizationInternal }) {
   const canInvite = canManage && invitableRoles(org.my_role).length > 0;
   // Revue de création (contrat §7.4.1) : bouton visible mais désactivé, avec l'explication ; le dialogue ne s'ouvre pas
   const underReview = org.governance?.under_review === true;
+  // Quota de membres (ECA-03) : lu pour l'organisation de la page, quel que soit le profil actif. En erreur, rien n'est bloqué.
+  const teamQuota = useQuota("CAP-TEAM-MEMBER", { enabled: canManage, organizationId: org.id });
+  const teamFull = !!teamQuota.quota?.atLimit;
+  const quotaHintId = useId();
+  const inviteHintIds = [underReview ? reviewHintId : "", teamFull ? quotaHintId : ""].filter(Boolean).join(" ") || undefined;
+  const canBuy = billingAccess({ type: "ORGANIZATION", role: org.my_role, capabilities: org.capabilities, confirmed: true }).canBuy;
   return (
           <div className="mx-auto max-w-4xl">
             <PageHeader
@@ -92,8 +101,8 @@ function TeamContent({ org }: { org: OrganizationInternal }) {
                     ref={inviteButton}
                     type="button"
                     className="min-h-11 w-full md:w-auto"
-                    disabled={!online || underReview}
-                    aria-describedby={underReview ? reviewHintId : undefined}
+                    disabled={!online || underReview || teamFull}
+                    aria-describedby={inviteHintIds}
                     onClick={(event) => openInvite(event.currentTarget)}
                   >
                     <UserPlus aria-hidden />
@@ -107,6 +116,7 @@ function TeamContent({ org }: { org: OrganizationInternal }) {
                 {t("team.invite.underReviewHint")}
               </p>
             )}
+            {canManage && <QuotaPanel state={teamQuota} hintId={quotaHintId} canBuy={canBuy} isOrganization className="mb-4" />}
             <TeamPendingActions
               org={org}
               onAnnounce={setAnnouncement}
@@ -130,7 +140,7 @@ function TeamContent({ org }: { org: OrganizationInternal }) {
                   <MembersPanel org={org} onAnnounce={setAnnouncement} headingRef={membersHeading} onNominated={requestPendingFocus} />
                 </TabsContent>
                 <TabsContent value="invitations">
-                  <InvitationsPanel ref={invitations} org={org} onAnnounce={setAnnouncement} onInvite={openInvite} canInvite={canInvite} inviteBlockedHintId={underReview ? reviewHintId : undefined} />
+                  <InvitationsPanel ref={invitations} org={org} onAnnounce={setAnnouncement} onInvite={openInvite} canInvite={canInvite} inviteBlockedHintId={inviteHintIds} />
                 </TabsContent>
               </Tabs>
             ) : (

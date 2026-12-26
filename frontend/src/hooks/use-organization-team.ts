@@ -20,6 +20,7 @@ import { organizationKeys } from "@/hooks/use-organizations";
 import { getApiErrorCode, isNetworkError } from "@/lib/api-errors";
 import { shouldRetryQuery } from "@/lib/errors";
 import { InvitationTokenMissingError, bindInvitationToken, clearInvitationToken, readInvitationToken } from "@/lib/invitation-token";
+import { ENTITLEMENT_DENIED, QUOTA_SUMMARY_KEY } from "@/lib/quota";
 
 // Équipe d'une organisation (L1-01, contrat `docs/specs/L1-01-contrat-api.md` §1). Les réponses sont `private, no-store`
 // et contiennent des noms de personnes : elles ne vivent qu'en mémoire de l'onglet (aucun cache persistant, service
@@ -88,6 +89,9 @@ function refreshAfterRefusal(queryClient: QueryClient, orgId: Uuid, error: unkno
   } else if (code === "invitation_role_not_allowed") {
     // Le rôle de l'émetteur a peut-être changé : `my_role` est relu (rôles proposés)
     void queryClient.invalidateQueries({ queryKey: organizationKeys.internal(orgId) });
+  } else if (code === ENTITLEMENT_DENIED) {
+    // Équipe complète découverte à l'envoi : la jauge et le bouton « Inviter » se réalignent
+    void queryClient.invalidateQueries({ queryKey: QUOTA_SUMMARY_KEY });
   } else if (code === "DENY_PERMISSION" || code === "DENY_RELATION" || code === "DENY_OBJECT_STATE" || code === "DENY_SECURITY") {
     void queryClient.invalidateQueries({ queryKey: teamKeys.members(orgId) });
     void queryClient.invalidateQueries({ queryKey: organizationKeys.internal(orgId) });
@@ -135,6 +139,7 @@ export function useRemoveMember(orgId: Uuid) {
       void queryClient.invalidateQueries({ queryKey: teamKeys.members(orgId) });
       void queryClient.invalidateQueries({ queryKey: teamKeys.invitations(orgId) });
       void queryClient.invalidateQueries({ queryKey: teamKeys.nominations(orgId) });
+      void queryClient.invalidateQueries({ queryKey: QUOTA_SUMMARY_KEY });
     },
     onError: (error) => refreshAfterRefusal(queryClient, orgId, error),
   });
@@ -322,6 +327,7 @@ export function sortAwaiting<T extends Pick<AwaitingConfirmationInvitation, "can
 
 /** Après une confirmation, un rejet ou un refus : la liste d'attente, les invitations et les membres se réalignent. */
 function refreshAwaiting(queryClient: QueryClient, orgId: Uuid) {
+  void queryClient.invalidateQueries({ queryKey: QUOTA_SUMMARY_KEY });
   void queryClient.invalidateQueries({ queryKey: teamKeys.invitations(orgId) });
   void queryClient.invalidateQueries({ queryKey: teamKeys.members(orgId) });
 }

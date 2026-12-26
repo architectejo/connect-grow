@@ -2,6 +2,7 @@ import type { OrganizationInvitation } from "@/api/types";
 import i18n from "@/i18n";
 import { describeApiError, getApiErrorCode, isNetworkError } from "@/lib/api-errors";
 import { InvitationTokenMissingError } from "@/lib/invitation-token";
+import { quotaDenial, quotaDenialText } from "@/lib/quota";
 import { httpStatus, isRateLimited, retryAfterSeconds } from "@/lib/errors";
 
 /** Longueur maximale de l'étiquette d'une invitation (contrat §2.1) : verrou de saisie, le serveur reste l'arbitre. */
@@ -26,6 +27,8 @@ export type CreateInvitationFailure =
   | { kind: "denied"; message: string }
   /** 409 organization_under_review (contrat §7.4.1) : organisation en revue de création, aucune invitation possible pour l'instant. */
   | { kind: "underReview"; message: string }
+  /** 403 DENY_ENTITLEMENT (ECA-03) : équipe au nombre de membres de sa formule, aucune invitation possible. */
+  | { kind: "quota"; message: string }
   | { kind: "form"; message: string };
 
 export function classifyCreateInvitationError(error: unknown): CreateInvitationFailure {
@@ -38,6 +41,8 @@ export function classifyCreateInvitationError(error: unknown): CreateInvitationF
   }
   const status = httpStatus(error);
   const code = getApiErrorCode(error);
+  const denial = quotaDenial(error);
+  if (denial) return { kind: "quota", message: quotaDenialText(denial) };
   if (code === "invitation_limit_reached") return { kind: "form", message: t("team.invite.errLimit") };
   if (code === "organization_under_review") return { kind: "underReview", message: t("errors.code.organization_under_review") };
   if (code === "invitation_role_not_allowed") return { kind: "field", field: "role", message: t("team.invite.errRole") };
@@ -65,6 +70,8 @@ export type InvitationFailureKind =
   /** 409 already_awaiting_confirmation : une demande attend déjà une confirmation pour cette organisation ; jeton conservé. */
   | "awaiting"
   | "member"
+  /** 409 team_full (ECA-03) : équipe complète ; aucun chiffre, l'invitation reste valable, jeton conservé. */
+  | "teamFull"
   | "security"
   /** 401 : session expirée. `clearSession` efface alors le jeton (audit S2) : la page affiche « Lien incomplet » (lien à rouvrir). */
   | "unauthenticated"
@@ -99,6 +106,7 @@ export function classifyInvitationError(error: unknown): InvitationFailure {
   if (code === "account_review_required") return { kind: "review" };
   if (code === "already_awaiting_confirmation") return { kind: "awaiting" };
   if (code === "already_member") return { kind: "member" };
+  if (code === "team_full") return { kind: "teamFull" };
   if (status === 403 && (code === "DENY_SECURITY" || code === "DENY_OBJECT_STATE" || code === "DENY_RELATION")) return { kind: "security" };
   // `400 {"token": [...]}` : traité comme un jeton invalide
   if (status === 400) {
@@ -140,6 +148,8 @@ export type ConfirmInvitationFailure =
   | { kind: "unavailable"; message: string }
   /** 409 already_member : fermeture, `toast.info`, rechargement des invitations et des membres. */
   | { kind: "alreadyMember"; message: string }
+  /** 403 DENY_ENTITLEMENT (ECA-03) : équipe complète ; la demande reste en attente, dialogue ouvert. */
+  | { kind: "quota"; message: string }
   /** 429 : bouton bloqué pendant `Retry-After`. */
   | { kind: "rate"; message: string; retryAfter?: number }
   /** Réseau coupé sans réponse : l'accès a peut-être été confirmé ; code conservé ; jamais de relance automatique. */
@@ -153,6 +163,8 @@ export function classifyConfirmInvitationError(error: unknown): ConfirmInvitatio
   if (isRateLimited(error)) return { kind: "rate", message: t("team.retryLater"), retryAfter: retryAfterSeconds(error) };
   const status = httpStatus(error);
   const code = getApiErrorCode(error);
+  const denial = quotaDenial(error);
+  if (denial) return { kind: "quota", message: quotaDenialText(denial) };
   switch (code) {
     case "invitation_not_found":
     case "invitation_not_awaiting_confirmation":

@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import type { AwaitingConfirmationInvitation, Uuid } from "@/api/types";
 import { FormAlert } from "@/components/auth/FormFields";
+import { QuotaMessage } from "@/components/billing/Quota";
 import { RoleBadge } from "@/components/common";
 import { ResponsiveDialog } from "@/components/common/ResponsiveDialog";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -49,6 +50,8 @@ export function ConfirmAdminInvitationDialog({ orgId, orgName, invitation, onlin
   const [codeError, setCodeError] = useState<string>();
   const [passwordError, setPasswordError] = useState<string>();
   const [formError, setFormError] = useState<string>();
+  /** Équipe complète (403 DENY_ENTITLEMENT, ECA-03) : ce n'est pas une erreur de saisie, texte neutre. */
+  const [quotaMessage, setQuotaMessage] = useState<string>();
   const [blocked, block] = useRateBlock();
   const codeRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
@@ -78,6 +81,7 @@ export function ConfirmAdminInvitationDialog({ orgId, orgName, invitation, onlin
     event?.preventDefault();
     if (pending || blocked || !online) return;
     setFormError(undefined);
+    setQuotaMessage(undefined);
     setCodeError(undefined);
     setPasswordError(undefined);
     if (!isCompleteCode(code)) {
@@ -137,6 +141,9 @@ export function ConfirmAdminInvitationDialog({ orgId, orgName, invitation, onlin
           setCode("");
           setSensitive((value) => ({ ...value, password: "" }));
           setFormError(failure.message);
+          break;
+        case "quota":
+          setQuotaMessage(failure.message);
           break;
         case "rate":
           block(failure.retryAfter);
@@ -216,6 +223,11 @@ export function ConfirmAdminInvitationDialog({ orgId, orgName, invitation, onlin
         />
 
         <FormAlert message={formError} />
+        {quotaMessage && (
+          <QuotaMessage role="alert">
+            <p>{quotaMessage}</p>
+          </QuotaMessage>
+        )}
         {!online && (
           <p id={offlineId} className="text-xs text-muted-foreground">
             {t("common.offlineAction")}

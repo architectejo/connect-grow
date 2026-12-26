@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import type { InvitableRole, OrganizationRole, Uuid } from "@/api/types";
 import { Field, FormAlert, errorProps, fieldInputClass } from "@/components/auth/FormFields";
+import { QuotaMessage } from "@/components/billing/Quota";
 import { ResponsiveDialog } from "@/components/common/ResponsiveDialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -60,6 +61,8 @@ export function InviteDialog({ orgId, orgName, actorRole, online, onClose, onAnn
   const [blocked, block] = useRateBlock();
   // Organisation en revue de création (409 organization_under_review) : plus aucun envoi depuis ce dialogue
   const [underReview, setUnderReview] = useState(false);
+  // Équipe complète (403 DENY_ENTITLEMENT, ECA-03) : message neutre, plus d'envoi depuis ce dialogue
+  const [teamFull, setTeamFull] = useState<string>();
   const pending = mutation.isPending;
   const ttlDays = limits.data?.invitation_ttl_days;
   const roles = invitableRoles(actorRole);
@@ -73,7 +76,7 @@ export function InviteDialog({ orgId, orgName, actorRole, online, onClose, onAnn
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
-    if (pending || blocked || underReview || !online || !role) return;
+    if (pending || blocked || underReview || teamFull || !online || !role) return;
     setFormError(undefined);
     setRoleError(undefined);
     setLabelError(undefined);
@@ -103,6 +106,9 @@ export function InviteDialog({ orgId, orgName, actorRole, online, onClose, onAnn
           // L'organisation est relue (bannière E18, bouton « Inviter » désactivé) par le hook de mutation
           setFormError(failure.message);
           setUnderReview(true);
+          break;
+        case "quota":
+          setTeamFull(failure.message);
           break;
         case "field":
           if (failure.field === "label") setLabelError(failure.message);
@@ -227,6 +233,11 @@ export function InviteDialog({ orgId, orgName, actorRole, online, onClose, onAnn
         {typeof ttlDays === "number" && ttlDays > 0 && <p className="text-sm text-muted-foreground">{t("team.invite.validity", { days: ttlDays })}</p>}
 
         <FormAlert message={formError} />
+        {teamFull && (
+          <QuotaMessage role="alert">
+            <p>{teamFull}</p>
+          </QuotaMessage>
+        )}
         {!online && (
           <p id={offlineId} className="text-xs text-muted-foreground">
             {t("common.offlineAction")}
@@ -237,7 +248,7 @@ export function InviteDialog({ orgId, orgName, actorRole, online, onClose, onAnn
           <Button type="button" variant="outline" className="min-h-11" disabled={pending} onClick={() => onClose(false)}>
             {t("common.cancel")}
           </Button>
-          <Button type="submit" className="min-h-11" disabled={pending || blocked || underReview || !online || !role} aria-describedby={!online ? offlineId : undefined}>
+          <Button type="submit" className="min-h-11" disabled={pending || blocked || underReview || !!teamFull || !online || !role} aria-describedby={!online ? offlineId : undefined}>
             {pending && <Loader2 className="animate-spin" aria-hidden />}
             {t("team.invite.create")}
           </Button>

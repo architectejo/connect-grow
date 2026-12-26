@@ -1,9 +1,11 @@
+import { useId } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, BarChart3, CalendarDays, Eye, Info, Package, Plus, ShieldCheck, Star, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AccessDenied, ErrorState } from "@/components/common";
+import { QuotaPanel } from "@/components/billing/Quota";
 import { AccountShell } from "@/components/layout/AccountShell";
 import { LegacyOrgNotice } from "@/components/profiles/LegacyOrgNotice";
 import { ScopeLine } from "@/components/profiles/ScopeLine";
@@ -15,6 +17,8 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useDashboardStats } from "@/hooks/use-account";
 import { useMyPosts } from "@/hooks/use-marketplace";
 import { useOrganization } from "@/hooks/use-organizations";
+import { useQuota } from "@/hooks/use-quota";
+import { billingAccess } from "@/lib/billing";
 import { DASHBOARD_CAPABILITY, MY_POSTS_CAPABILITY, isPermissionDenied, lacksCapability } from "@/lib/dashboard";
 import { formatCount, formatRating } from "@/lib/format";
 
@@ -123,6 +127,10 @@ const Dashboard = () => {
   const restricted = noStats || isPermissionDenied(stats.error);
   const postsDenied = noPosts || isPermissionDenied(myPosts.error);
   const summary = stats.data?.summary;
+  // Quota d'offres actives du profil (ECA-03) : informer avant le clic, sans jamais bloquer si la lecture échoue
+  const listingQuota = useQuota("CAP-PUB-LISTING", { enabled: !restricted });
+  const quotaHintId = useId();
+  const publishBlocked = !!listingQuota.quota?.atLimit;
 
   const firstName = user?.full_name?.split(" ")[0];
   const reviewCount = summary?.review_count ?? 0;
@@ -137,13 +145,19 @@ const Dashboard = () => {
           <h1 className="mt-1 text-2xl font-extrabold md:text-3xl">{firstName ? t("dashboardPage.greetingNamed", { name: firstName }) : t("dashboardPage.greeting")}</h1>
           {!restricted && <ScopeLine />}
         </div>
-        {canPublish && !restricted && (
-          <Button asChild className="shadow-glow">
-            <Link to="/create-post">
+        {canPublish &&
+          !restricted &&
+          (publishBlocked ? (
+            <Button type="button" disabled aria-describedby={quotaHintId}>
               <Plus aria-hidden /> {t("dashboardPage.newPost")}
-            </Link>
-          </Button>
-        )}
+            </Button>
+          ) : (
+            <Button asChild className="shadow-glow">
+              <Link to="/create-post">
+                <Plus aria-hidden /> {t("dashboardPage.newPost")}
+              </Link>
+            </Button>
+          ))}
       </header>
 
       {active.type === "USER" && <LegacyOrgNotice />}
@@ -153,6 +167,8 @@ const Dashboard = () => {
         <RoleRestricted />
       ) : (
         <>
+          <QuotaPanel state={listingQuota} hintId={quotaHintId} canBuy={billingAccess(active).canBuy} isOrganization={active.type === "ORGANIZATION"} />
+
           {stats.isError ? (
             <ErrorState title={t("dashboardPage.statsError")} onRetry={() => void stats.refetch()} isRetrying={stats.isFetching} />
           ) : (
@@ -186,6 +202,7 @@ const Dashboard = () => {
             isError={myPosts.isError && !postsDenied}
             isDenied={postsDenied}
             onRetry={() => myPosts.refetch()}
+            publishBlockedHintId={publishBlocked ? quotaHintId : undefined}
           />
 
           {canViewRequesters ? (

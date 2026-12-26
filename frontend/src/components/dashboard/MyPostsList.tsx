@@ -30,10 +30,12 @@ interface MyPostsListProps {
   /** Refus 403 `DENY_PERMISSION` (ou capacité absente du profil confirmé) : message explicite, jamais « Réessayer ». */
   isDenied?: boolean;
   onRetry: () => void;
+  /** Quota d'offres atteint : « Publier » reste visible mais désactivé, expliqué par ce texte. */
+  publishBlockedHintId?: string;
 }
 
 /** Liste « Mes annonces » du tableau de bord vendeur (CDC 3.9). */
-export function MyPostsList({ posts, isLoading, isError, isDenied = false, onRetry }: MyPostsListProps) {
+export function MyPostsList({ posts, isLoading, isError, isDenied = false, onRetry, publishBlockedHintId }: MyPostsListProps) {
   const { t } = useTranslation();
   const { moveToTrash } = usePostLifecycle();
   const { active, contexts, unavailable = [] } = useActiveContext();
@@ -111,13 +113,18 @@ export function MyPostsList({ posts, isLoading, isError, isDenied = false, onRet
           }
           action={
             <div className="flex flex-wrap items-center justify-center gap-2">
-              {canPublish && (
-                <Button asChild>
-                  <Link to="/create-post">
+              {canPublish &&
+                (publishBlockedHintId ? (
+                  <Button type="button" disabled aria-describedby={publishBlockedHintId}>
                     <Plus aria-hidden /> {t("dashboardPage.myPosts.publishFirst")}
-                  </Link>
-                </Button>
-              )}
+                  </Button>
+                ) : (
+                  <Button asChild>
+                    <Link to="/create-post">
+                      <Plus aria-hidden /> {t("dashboardPage.myPosts.publishFirst")}
+                    </Link>
+                  </Button>
+                ))}
               {unavailableHint && (
                 <Button asChild variant="outline">
                   <Link to={unavailable.length === 1 ? `/organizations/${unavailable[0].id}` : "/profiles"}>

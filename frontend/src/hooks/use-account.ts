@@ -6,6 +6,7 @@ import type { AccountDeletionBlockers, AppNotification, DashboardStats, Favorite
 import { ME_QUERY_KEY, useAuth } from "@/contexts/AuthContext";
 import { marketplaceKeys } from "./use-marketplace";
 import { apiErrorMessage } from "@/lib/errors";
+import { QUOTA_SUMMARY_KEY, quotaDenial, quotaDenialText } from "@/lib/quota";
 import { useRealtimeStatus } from "@/lib/realtime";
 
 export const accountKeys = {
@@ -41,6 +42,7 @@ function useInvalidatePosts() {
       queryClient.invalidateQueries({ queryKey: marketplaceKeys.all }),
       queryClient.invalidateQueries({ queryKey: accountKeys.trash }),
       queryClient.invalidateQueries({ queryKey: accountKeys.dashboard }),
+      queryClient.invalidateQueries({ queryKey: QUOTA_SUMMARY_KEY }),
     ]);
 }
 
@@ -55,7 +57,15 @@ export function useTrash() {
 
 export function usePostLifecycle() {
   const invalidate = useInvalidatePosts();
-  const onError = (error: unknown) => toast.error(apiErrorMessage(error, i18n.t("feedback.actionFailed")));
+  const onError = (error: unknown) => {
+    // Quota du plan (restauration) : message neutre, et l'usage affiché se réaligne sur le serveur
+    const denial = quotaDenial(error);
+    if (denial) {
+      toast.info(quotaDenialText(denial));
+      return invalidate();
+    }
+    toast.error(apiErrorMessage(error, i18n.t("feedback.actionFailed")));
+  };
 
   const moveToTrash = useMutation({
     mutationFn: (id: Uuid) => apiClient.post(`marketplace/posts/${id}/soft_delete/`),

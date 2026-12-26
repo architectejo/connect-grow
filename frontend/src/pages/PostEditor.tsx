@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router-dom";
 import { Controller, useForm, type FieldPath } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -19,6 +19,7 @@ import { RequireAuth } from "@/components/layout/AccountShell";
 import { CommuneSelect } from "@/components/common/CommuneSelect";
 import { AccessDenied, ErrorState, PostCard } from "@/components/common";
 import { GeoPointBlock } from "@/components/geo/GeoPointBlock";
+import { QuotaMessage, QuotaPanel, QuotaUpgrade } from "@/components/billing/Quota";
 import { errorProps, Field, FormAlert } from "@/components/auth/FormFields";
 import { MAX_PHOTOS, PhotoPicker, photoSrc, type EditorPhoto } from "@/components/post-editor/PhotoPicker";
 import { useTranslation } from "react-i18next";
@@ -29,6 +30,9 @@ import { useAuth } from "@/contexts/AuthContext";
 import { marketplaceKeys, useCategories, useCities, usePost } from "@/hooks/use-marketplace";
 import { accountKeys } from "@/hooks/use-account";
 import { invalidateContexts } from "@/hooks/use-contexts";
+import { useQuota } from "@/hooks/use-quota";
+import { billingAccess } from "@/lib/billing";
+import { QUOTA_SUMMARY_KEY, quotaDenial, quotaDenialText, type QuotaDenial } from "@/lib/quota";
 import { categoryIcon } from "@/lib/category-icons";
 import { mediaUrl } from "@/lib/media";
 import { offerAccess } from "@/lib/post";
@@ -209,6 +213,13 @@ function PostEditorForm({ post }: { post?: Post }) {
   const restrictionRef = useRef<HTMLDivElement>(null);
   const [isSaving, setIsSaving] = useState(false);
   const topRef = useRef<HTMLDivElement>(null);
+  // Quota d'offres actives (ECA-03) : seulement à la création, une modification n'ajoute rien
+  const listingQuota = useQuota("CAP-PUB-LISTING", { enabled: !isEdit });
+  const publishBlocked = !!listingQuota.quota?.atLimit;
+  const quotaHintId = useId();
+  /** Refus `DENY_ENTITLEMENT` reçu malgré la prévention (course, onglet périmé). */
+  const [denial, setDenial] = useState<QuotaDenial | null>(null);
+  const viewer = { canBuy: billingAccess(active).canBuy, isOrganization: active.type === "ORGANIZATION" };
 
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
@@ -279,8 +290,10 @@ function PostEditorForm({ post }: { post?: Post }) {
       goTo(photos.length === 0 ? 0 : stepOfField(firstInvalid ?? ""));
       return;
     }
+    if (publishBlocked) return;
     setGeneralError(undefined);
     setRestriction(null);
+    setDenial(null);
     setIsSaving(true);
     const v = form.getValues();
 
@@ -347,6 +360,7 @@ function PostEditorForm({ post }: { post?: Post }) {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: marketplaceKeys.all }),
         queryClient.invalidateQueries({ queryKey: accountKeys.dashboard }),
+        queryClient.invalidateQueries({ queryKey: QUOTA_SUMMARY_KEY }),
       ]);
 
       if (galleryFailed) {
@@ -355,6 +369,13 @@ function PostEditorForm({ post }: { post?: Post }) {
       else toast.success(isEdit ? t("editor.updated") : t("editor.published"));
       navigate(`/post/${saved.id}`, { replace: true });
     } catch (error) {
+      // Quota atteint : ce n'est pas un refus d'accès ; le brouillon reste dans le formulaire
+      const refused = quotaDenial(error);
+      if (refused) {
+        setDenial(refused);
+        void queryClient.invalidateQueries({ queryKey: QUOTA_SUMMARY_KEY });
+        return;
+      }
       // Refus d'autorisation : message dédié, jamais d'écriture sous un autre profil (le brouillon reste dans le formulaire)
       const code = getApiErrorCode(error);
       if (isRestrictionDenial(error) && active.type === "ORGANIZATION") {
@@ -452,6 +473,8 @@ function PostEditorForm({ post }: { post?: Post }) {
           </>
         )}
       </p>
+
+      {!isEdit && <QuotaPanel state={listingQuota} hintId={quotaHintId} {...viewer} blockedOnly className="mb-5" />}
 
       <StepIndicator current={step} onSelect={(index) => index <= maxReached && goTo(index)} maxReached={maxReached} />
 
@@ -756,6 +779,12 @@ function PostEditorForm({ post }: { post?: Post }) {
         {restriction && (
           <RestrictionNotice ref={restrictionRef} measure={restriction.measure} organizationId={active.id} canViewDetail={active.capabilities.includes("org.view_restrictions")} />
         )}
+        {denial && (
+          <QuotaMessage role="alert">
+            <p>{quotaDenialText(denial)}</p>
+            <QuotaUpgrade upgradeAvailable={denial.upgradeAvailable} limitedScope={listingQuota.quota?.limitedScope} {...viewer} />
+          </QuotaMessage>
+        )}
         <FormAlert message={generalError} />
 
         {/* Navigation entre étapes : barre collante sur mobile */}
@@ -765,7 +794,13 @@ function PostEditorForm({ post }: { post?: Post }) {
               <ArrowLeft aria-hidden /> <span className="hidden sm:inline">{t("editor.previous")}</span>
             </Button>
           )}
-          <Button type="submit" size="lg" className="flex-1 shadow-glow md:ml-auto md:flex-none md:px-8" disabled={isSaving}>
+          <Button
+            type="submit"
+            size="lg"
+            className="flex-1 shadow-glow md:ml-auto md:flex-none md:px-8"
+            disabled={isSaving || (isLastStep && publishBlocked)}
+            aria-describedby={isLastStep && publishBlocked ? quotaHintId : undefined}
+          >
             {isSaving ? (
               <>
                 <Loader2 className="animate-spin" aria-hidden /> {t("editor.sending")}

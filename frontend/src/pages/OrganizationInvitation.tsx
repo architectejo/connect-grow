@@ -556,6 +556,22 @@ const OrganizationInvitation = () => {
         case "member":
           content = errorCard(t("invitation.err.member.title"), t("invitation.err.member.body"), profilesButton);
           break;
+        case "teamFull":
+          // Équipe complète (ECA-03) : ni rouge, ni chiffre, ni plan ; l'invitation et son jeton restent utilisables
+          content = (
+            <section role="alert" className={cardClass}>
+              {heading(t("quota.teamFull.title"), <Info className="h-10 w-10 text-muted-foreground" aria-hidden />)}
+              <p className="mt-3 text-center text-sm text-muted-foreground">{t("quota.teamFull.body")}</p>
+              <p className="mt-2 text-center text-sm text-muted-foreground">{t("quota.teamFull.stillValid")}</p>
+              <div className="mt-6 flex flex-col gap-2">
+                <Button type="button" className="min-h-12 w-full" disabled={!online} onClick={retry}>
+                  {t("invitation.retry")}
+                </Button>
+                {homeButton}
+              </div>
+            </section>
+          );
+          break;
         case "security":
           content = errorCard(t("invitation.err.security.title"), t("errors.deny.SECURITY.action"), homeButton);
           break;

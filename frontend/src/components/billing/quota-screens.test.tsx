@@ -145,11 +145,11 @@ describe("tableau de bord : quota d'offres actives", () => {
     expect(await screen.findByText(/Vous avez 12 offres actives pour 10 incluses\. Vos offres restent en ligne/)).toBeInTheDocument();
   });
 
-  it("organisation sans droit de facturation : pas de lien, « Contactez le propriétaire »", async () => {
+  it("organisation sans droit de facturation : pas de lien, renvoi vers l'Administrateur principal", async () => {
     state.active = { ...state.active, type: "ORGANIZATION", id: ORG, role: "EDITOR" };
     listing({ used: 10 }, "limited");
     open();
-    expect(await screen.findByText("Contactez le propriétaire de l'organisation.")).toBeInTheDocument();
+    expect(await screen.findByText("Contactez l'Administrateur principal de l'organisation.")).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Consulter les formules" })).not.toBeInTheDocument();
   });
 

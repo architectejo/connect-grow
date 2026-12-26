@@ -17,7 +17,7 @@ import EventEditor from "@/pages/EventEditor";
 /** Photo d'un événement et d'une campagne (ECA-11-S0, écrans). Réponses simulées d'après DEMO-D §6 et DEMO-H §A6. */
 
 const state = vi.hoisted(() => ({
-  active: { type: "ORGANIZATION", id: "o1", name: "ONG Exemple Avenir", role: "OWNER", orgType: "ONG", confirmed: true, capabilities: [] as string[] },
+  active: { type: "ORGANIZATION", id: "o1", name: "ONG Exemple Avenir", role: "OWNER", orgType: "ONG", confirmed: true, capabilities: [] as string[], restrictedCapabilities: [] as string[] },
 }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ isAuthenticated: true, user: { full_name: "Rose" } }) }));
 vi.mock("@/contexts/ActiveContextContext", () => ({ useActiveContext: () => ({ active: state.active }) }));
@@ -59,7 +59,10 @@ const networkFailure = { isAxiosError: true, code: "ERR_NETWORK", message: "Netw
 
 let answers: Record<string, unknown>;
 beforeEach(() => {
-  state.active.capabilities = ["event.view_internal", "event.edit", "event.publish", "event.cancel"];
+  state.active.capabilities = [
+    "event.view_internal", "event.edit", "event.publish", "event.cancel",
+    "campaign.view_internal", "campaign.publish", "campaign.edit", "campaign.withdraw", "campaign.view_donors",
+  ];
   answers = {
     "marketplace/cities/": [{ id: "c1", name: "Kinshasa", communes: [] }],
     "events/manage/x1/summary/": { event_id: "x1", ticket_types: [], totals: { issued: 0, checked_in: 0, attendance_rate: 0 }, revenue: null },

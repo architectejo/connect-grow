@@ -30,6 +30,8 @@ export interface ActiveContext {
   orgType: OrganizationType | null;
   photo: string | null;
   capabilities: string[];
+  /** Capacités du rôle que seule une mesure retire : le bouton reste visible et le refus explique la mesure. */
+  restrictedCapabilities: string[];
   /** Vrai quand ces informations viennent de la dernière liste du serveur (et non de la mémorisation locale). */
   confirmed: boolean;
 }
@@ -196,14 +198,15 @@ export function ActiveContextProvider({ children }: { children: ReactNode }) {
         orgType: fromServer.org_type,
         photo: fromServer.photo,
         capabilities: fromServer.capabilities,
+        restrictedCapabilities: fromServer.restricted_capabilities ?? [],
         confirmed: true,
       };
     }
     if (own) {
       // Nom mémorisé : affiché tout de suite en 3G ; aucune capacité tant que le serveur ne répond pas
-      return { type: own.type, id: own.id, name: own.name, role: own.role, orgType: own.orgType, photo: null, capabilities: [], confirmed: false };
+      return { type: own.type, id: own.id, name: own.name, role: own.role, orgType: own.orgType, photo: null, capabilities: [], restrictedCapabilities: [], confirmed: false };
     }
-    return { type: "USER", id: userId ?? "", name: user?.full_name ?? "", role: null, orgType: null, photo: null, capabilities: [], confirmed: false };
+    return { type: "USER", id: userId ?? "", name: user?.full_name ?? "", role: null, orgType: null, photo: null, capabilities: [], restrictedCapabilities: [], confirmed: false };
   }, [selection, contexts, userId, user?.full_name]);
 
   const setActive = useCallback(

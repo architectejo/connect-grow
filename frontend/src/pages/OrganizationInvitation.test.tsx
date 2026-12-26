@@ -778,6 +778,18 @@ describe("invitations v2 (spec D2 §9)", () => {
     expect(screen.queryByText(/ne permet ni de nommer/)).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["ONG", true],
+    ["ENTREPRISE", false],
+  ])("aperçu : les accès aux campagnes ne sont annoncés qu'à une ONG (%s)", async (orgType, shown) => {
+    const capabilities = ["campaign.view_internal", "job.publish"];
+    mockApi({ preview: { ...PREVIEW, org_type: orgType, scope: { type: "ORGANIZATION", id: null }, capabilities, requires_confirmation: false } });
+    renderPage();
+    expect(await screen.findByText("Créer et publier des offres d'emploi")).toBeInTheDocument();
+    expect(screen.queryByText("Voir les campagnes, y compris les brouillons") !== null).toBe(shown);
+    expect(screen.queryByText(/autres? accès/)).not.toBeInTheDocument();
+  });
+
   it("aperçu Éditeur : les accès aux événements sont nommés, jamais « et N autres accès » (ECA-06-S3)", async () => {
     // Liste exacte du serveur pour le rôle Éditeur
     const capabilities = [

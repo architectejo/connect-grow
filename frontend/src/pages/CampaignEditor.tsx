@@ -46,7 +46,7 @@ function Create() {
   );
 }
 
-function Actions({ campaign, canWrite }: { campaign: ManagedCampaign; canWrite: boolean }) {
+function Actions({ campaign, canPublish, canWithdraw }: { campaign: ManagedCampaign; canPublish: boolean; canWithdraw: boolean }) {
   const { t } = useTranslation();
   const online = useOnlineStatus();
   const publish = usePublishCampaign(campaign.id);
@@ -57,13 +57,13 @@ function Actions({ campaign, canWrite }: { campaign: ManagedCampaign; canWrite: 
     <section aria-labelledby="actions-title" className="space-y-4 rounded-2xl border bg-card p-5 shadow-soft">
       <h2 id="actions-title" className="font-display text-lg font-bold">{t("campaigns.actions.title")}</h2>
       <div className="flex flex-wrap gap-2">
-        {campaign.status === "DRAFT" && canWrite && (
+        {campaign.status === "DRAFT" && canPublish && (
           <Button type="button" onClick={() => publish.mutate()} disabled={publish.isPending || !online}>
             {publish.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Megaphone aria-hidden />}
             {t("campaigns.actions.publish")}
           </Button>
         )}
-        {campaign.status === "ACTIVE" && canWrite && (
+        {campaign.status === "ACTIVE" && canWithdraw && (
           <Button type="button" variant="outline" className="text-destructive" onClick={() => setConfirmClose(true)}>
             <XCircle aria-hidden /> {t("campaigns.actions.close")}
           </Button>
@@ -214,12 +214,12 @@ function Edit({ id }: { id: string }) {
       <div className="grid gap-6 xl:grid-cols-[1fr_420px]">
         <section aria-labelledby="form-title" className="rounded-2xl border bg-card p-5 shadow-soft">
           <h2 id="form-title" className="mb-4 font-display text-lg font-bold">{t("campaigns.manage.details")}</h2>
-          {editable && access.canWrite ? (
+          {editable && access.canEdit ? (
             <CampaignForm key={campaign.status} campaign={campaign} isPending={update.isPending} error={update.error} photoRemoval={photoRemoval} onSubmit={(values, onSaved) => update.mutate(values, { onSuccess: () => { onSaved(); removePhoto.reset(); } })} />
           ) : (
             <p className="text-sm text-muted-foreground">{editable ? t("campaigns.manage.readOnly") : t(`campaigns.manage.statusNote.${campaign.status === "SUSPENDED" ? "SUSPENDED" : "CLOSED"}`)}</p>
           )}
-          {!editable && access.canWrite && (campaign.image || removePhoto.isSuccess) && (
+          {!editable && access.canWithdraw && (campaign.image || removePhoto.isSuccess) && (
             <div className="mt-5 space-y-3">
               <PhotoField id="campaign-image" label={t("campaigns.manage.photo")} saved={campaign.image} removal={photoKept ? undefined : photoRemoval} fallbackIcon={HeartHandshake} />
               {campaign.image && <p className="text-sm text-muted-foreground">{t(photoKept ? "campaigns.manage.photoKept" : "campaigns.manage.photoStillRemovable")}</p>}
@@ -227,8 +227,8 @@ function Edit({ id }: { id: string }) {
           )}
         </section>
         <div className="space-y-6">
-          <Actions campaign={campaign} canWrite={access.canWrite} />
-          {campaign.status !== "DRAFT" && <Summary campaign={campaign} canSeeDonations={access.canWrite} />}
+          <Actions campaign={campaign} canPublish={access.canPublish} canWithdraw={access.canWithdraw} />
+          {campaign.status !== "DRAFT" && <Summary campaign={campaign} canSeeDonations={access.canSeeDonors} />}
         </div>
       </div>
     </div>
@@ -249,7 +249,7 @@ const CampaignEditor = () => {
           <ArrowLeft aria-hidden /> {t("campaigns.manage.backToList")}
         </Link>
       </Button>
-      {!access.canView || (!id && !access.canWrite) ? (
+      {!access.canView || (!id && !access.canPublish) ? (
         <AccessDenied
           title={t("campaigns.manage.deniedTitle")}
           description={t("campaigns.manage.denied")}

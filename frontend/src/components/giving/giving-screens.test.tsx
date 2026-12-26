@@ -16,7 +16,7 @@ import Subscriptions from "@/pages/Subscriptions";
 
 const state = vi.hoisted(() => ({
   auth: true,
-  active: { type: "USER", id: "u1", name: "Rose", role: null as string | null, orgType: null as string | null, confirmed: true, capabilities: [] as string[] },
+  active: { type: "USER", id: "u1", name: "Rose", role: null as string | null, orgType: null as string | null, confirmed: true, capabilities: [] as string[], restrictedCapabilities: [] as string[] },
 }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ isAuthenticated: state.auth, user: { full_name: "Rose" } }) }));
 vi.mock("@/contexts/ActiveContextContext", () => ({ useActiveContext: () => ({ active: state.active }) }));
@@ -63,7 +63,7 @@ const renderAt = (path: string, route: string, element: ReactNode) => {
 
 beforeEach(() => {
   state.auth = true;
-  state.active = { type: "USER", id: "u1", name: "Rose", role: null, orgType: null, confirmed: true, capabilities: [] };
+  state.active = { type: "USER", id: "u1", name: "Rose", role: null, orgType: null, confirmed: true, capabilities: [], restrictedCapabilities: [] };
   answers = {};
   vi.spyOn(apiClient, "get").mockImplementation((async (url: string) => {
     const answer = answers[url];
@@ -194,7 +194,7 @@ describe("espace de l'ONG : suivi agrégé", () => {
   });
 
   it("n'identifie jamais un donateur anonyme et n'affiche pas son message", async () => {
-    state.active = { type: "ORGANIZATION", id: "o1", name: "ONG Exemple Avenir", role: "OWNER", orgType: "ONG", confirmed: true, capabilities: [] };
+    state.active = { type: "ORGANIZATION", id: "o1", name: "ONG Exemple Avenir", role: "OWNER", orgType: "ONG", confirmed: true, capabilities: ["campaign.view_internal", "campaign.publish", "campaign.edit", "campaign.withdraw", "campaign.view_donors"], restrictedCapabilities: [] };
     answers["campaigns/manage/c1/"] = managed();
     answers["campaigns/manage/c1/donations/"] = page([
       { id: "d1", status: "CONFIRMED", amount: "25.00", currency: "USD", anonymous: false, donor: { display_name: "Alice D." }, message: "Bon courage", confirmed_at: "2026-12-07T10:05:00+01:00" },
@@ -208,8 +208,17 @@ describe("espace de l'ONG : suivi agrégé", () => {
     expect(screen.getByText("Dons anonymes")).toBeTruthy();
   });
 
+  it("chaque geste suit sa capacité : sans campaign.view_donors, la liste des dons est refusée et le formulaire reste", async () => {
+    state.active = { type: "ORGANIZATION", id: "o1", name: "ONG Exemple Avenir", role: "OWNER", orgType: "ONG", confirmed: true, capabilities: ["campaign.view_internal", "campaign.edit"], restrictedCapabilities: [] };
+    answers["campaigns/manage/c1/"] = managed();
+    renderAt("/campaigns/manage/c1", "/campaigns/manage/:id", <CampaignEditor />);
+    expect(await screen.findByLabelText("Description")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Clôturer la campagne" })).toBeNull();
+    expect(vi.mocked(apiClient.get).mock.calls.map(([url]) => url)).not.toContain("campaigns/manage/c1/donations/");
+  });
+
   it("refuse l'accès à un profil qui n'est pas une ONG", async () => {
-    state.active = { type: "ORGANIZATION", id: "o2", name: "Démo SARL", role: "OWNER", orgType: "ENTREPRISE", confirmed: true, capabilities: [] };
+    state.active = { type: "ORGANIZATION", id: "o2", name: "Démo SARL", role: "OWNER", orgType: "ENTREPRISE", confirmed: true, capabilities: ["campaign.view_internal", "campaign.publish", "campaign.edit", "campaign.withdraw", "campaign.view_donors"], restrictedCapabilities: [] };
     renderAt("/campaigns/manage/c1", "/campaigns/manage/:id", <CampaignEditor />);
     expect(await screen.findByText("Espace réservé aux ONG")).toBeTruthy();
   });

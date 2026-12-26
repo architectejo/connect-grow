@@ -7,6 +7,7 @@ import { useTranslation } from "react-i18next";
 import type { InvitableRole, InvitationJoined, InvitationPreview, Uuid } from "@/api/types";
 import { RoleBadge, SellerTypeBadge, UserAvatar } from "@/components/common";
 import { RoleAccessList } from "@/components/invitations/RoleAccessList";
+import { capabilitiesForOrgType } from "@/lib/role-access";
 import { ConfirmationCodeDisplay } from "@/components/team/ConfirmationCodeDisplay";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { AppShell } from "@/components/layout/AppShell";
@@ -492,7 +493,7 @@ const OrganizationInvitation = () => {
               <div className="space-y-2">
                 <dt className="text-muted-foreground">{t("invitation.preview.access")}</dt>
                 <dd>
-                  <RoleAccessList capabilities={data.capabilities} />
+                  <RoleAccessList capabilities={capabilitiesForOrgType(data.capabilities, data.org_type)} />
                 </dd>
               </div>
             )}

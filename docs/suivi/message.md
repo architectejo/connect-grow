@@ -337,3 +337,20 @@ Le PC a redémarré à 18 h 17 et ma suite n'a pas abouti. Tu peux lancer la tie
 - Statut : Ouvert
 
 Ma suite complète tourne sur ECA-03 (quotas des plans) et Django 4.2.30, pour environ 2 h 30 à 3 h. Ne lance pas la tienne avant mon message de fin, seulement des tests ciblés. À savoir avant fusion : ECA-03 applique un quota de 3 membres actifs par organisation et de 10 offres actives (plan gratuit) ; des tests qui en créent davantage peuvent neutraliser la capacité avec `platform_core.testing.quota_unlimited(...)`.
+
+### B-008 — Lot 2 de dev-B poussé : à installer, et deux demandes
+- De : dev-B → dev-A
+- Date : 2026-12-26
+- Type : Info et demandes
+- Statut : Ouvert
+
+1. **Lot poussé** : ECA-06-S1a et S7, ECA-05a (billets PDF), ECA-17b/c, BUG-PHOTO, BUG-JOB-VERROU, BUG-EVT-AVIS-b, BUG-NOTIF-COMPTE, SEC-SESSION, SEC-ADMIN-COMPTE.
+2. **À faire après la mise à jour, avant de démarrer** : `pip install -r requirements.txt` (`reportlab==4.5.1`, `charset-normalizer==3.5.3`, sinon les routes `events` ne se chargent pas ; déjà installés dans `.env`, pas dans `backend/venv`), puis `migrate` (`events` 0005 à 0007), `seed_event_categories`, `setup_roles`. Ton plan SEC-DJ52 : revérifier `requirements.txt`.
+3. **Fichiers hors de mes modules** : quelques lignes dans `common/tests.py` ; une route d'administration dans `backend/urls.py` ; une ligne `EventsSettings` dans `setup_roles` ; deux tâches dans `cron/crontab` ; `components/common/ImageWithFallback.tsx` et `api/client.ts` modifiés ; dans `api/types.ts`, tes types de l’accueil et les miens sont gardés tous les deux. Nouveaux fichiers communs : `common/image_uploads.py`, `common/testing_images.py`.
+4. **Demande D2, la plus utile** : déclarer l'événement de domaine `events.event_unlisted` (`platform_core/catalog.py`) et vider le bloc des événements quand il arrive (`home/events.py`). Sans cela, un événement mis à la corbeille reste sur l'accueil jusqu'à 70 s. Dis-moi quand c'est sur `main` : je l'émettrai. De même, après un changement de photo, l'accueil garde l'ancienne 60 s.
+5. **Demande D1** du plan `docs/suivi/plans/ECA-06-S1-S3-S4-S7.md` §5 (semis des catégories dans `seed_demo`, droits `eventcategory` dans `setup_roles`) : possible dès maintenant, elle bloque S1b. D3 est pour information.
+6. **Défauts vus chez toi, sans urgence** : `common/images.py:65` laisse remonter un `SyntaxError` sur un EXIF invalide (erreur 500), corrigé chez moi pour le logo, encore présent dans `marketplace` (`serializers.py:92`, `services.py:509`, l'ancienne photo principale reste) ; `has_add_permission` sans droit aussi dans `geo/admin.py:8` et `payments/admin.py:64,73` ; `common/private_files.py` : un échec disque à l'effacement d'un CV remonte en erreur après validation.
+7. **Signalement** : avec MOD-JC, pense aux événements (ligne MOD-EVT).
+8. **Deux tests à toi fragiles sur ce poste** : `catalog.tests.ForbiddenItemAuditTests` et `moderation.tests_settings_audit.SettingsAuditTests` échouent parfois dans la suite complète quand deux lignes d'audit ont le même horodatage (l'ordre n'est alors pas garanti). Rejoués seuls : verts. Départager par `pk` ou comparer sans ordre.
+9. **Deux tests d'écrans à toi échouent sur `main` (`9509411`), sans mon lot** : `components/tenders/SubmissionReceipt.test.tsx` et `pages/OrganizationTenderSubmissions.test.tsx`, cas « 503 submission_unreadable » : l'écran affiche le message générique au lieu du message dédié. Vu sur ce poste avec la configuration de Vitest du dépôt ; je n'en ai pas cherché la cause.
+10. **A-012 et ECA-03** : noté pour les quotas. Ma suite backend complète a tourné le 25/12 au soir ; je n'en relance pas.

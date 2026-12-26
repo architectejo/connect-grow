@@ -737,20 +737,20 @@ describe("invitations v2 (spec D2 §9)", () => {
   const acceptAdmin = async () => {
     const post = mockApi({ preview: ADMIN_PREVIEW, accept: AWAITING_202 });
     const view = renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "Rejoindre l'organisation" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Accepter l'invitation" }));
     await screen.findByRole("heading", { level: 1, name: "Demande envoyée à « Boutique Lumière »" });
     return { post, ...view };
   };
   const failOnAcceptV2 = async (error: unknown) => {
     mockApi({ preview: ADMIN_PREVIEW, accept: error });
     renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "Rejoindre l'organisation" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Accepter l'invitation" }));
   };
 
   it("aperçu Administrateur : émetteur, rôle, périmètre, accès regroupés, limites, avertissement AVANT le bouton « Accepter l'invitation »", async () => {
     mockApi({ preview: ADMIN_PREVIEW });
     renderPage();
-    const button = await screen.findByRole("button", { name: "Rejoindre l'organisation" });
+    const button = await screen.findByRole("button", { name: "Accepter l'invitation" });
     expect(screen.getByText("Paul M.")).toBeInTheDocument();
     expect(screen.getByText("Périmètre")).toBeInTheDocument();
     expect(screen.getByText("Toute l'organisation")).toBeInTheDocument();

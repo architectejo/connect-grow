@@ -216,9 +216,10 @@ def _create_with_credit(user, ctx, package, fields):
     record_audit(user, 'PROMOTION_CREATED', target=promotion, context=ctx,
                  details=f'package={package.code}; target={promotion.target_type}; funding={promotion.funding}')
     remaining = 'unlimited' if allowance.unlimited else allowance.remaining - package.credit_cost
-    for lot, _amount in shares:
+    for lot, amount in shares:
         _audit('PROMOTION_CREDIT_USED', promotion,
-               f'promotion={promotion.id}; entitlement={lot.entitlement.pk}; remaining={remaining}', actor=user)
+               f'promotion={promotion.id}; entitlement={lot.entitlement.pk}; amount={amount}; remaining={remaining}',
+               actor=user)
     _audit('PROMOTION_ACTIVATED', promotion, f'package={package.code}; funding={promotion.funding}', actor=user)
     return promotion
 
@@ -406,8 +407,8 @@ def release_credit(promotion, *, actor, reason_code='platform_error') -> list:
         for use in returnable:
             use.released_at = now
             _audit('PROMOTION_CREDIT_RELEASED', current,
-                   f'promotion={current.id}; entitlement={use.entitlement_id}; remaining={remaining}; '
-                   f'reason_code={reason_code}', actor=actor)
+                   f'promotion={current.id}; entitlement={use.entitlement_id}; amount={use.amount}; '
+                   f'remaining={remaining}; reason_code={reason_code}', actor=actor)
     return returnable
 
 

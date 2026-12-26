@@ -78,9 +78,9 @@ Point unique d'accroissement : `_activate_membership` (création et réactivatio
 Nouveau mode de financement d'une promotion : un crédit, au lieu d'un paiement.
 
 - `create_promotion` accepte `funding` : `PAYMENT` (défaut, comportement actuel inchangé) ou `CREDIT`.
-- `CREDIT` : dans la transaction sous `HolderLock` (déjà posé), après les contrôles existants (cible, doublon `promotion_already_open`) : calculer les crédits disponibles ; si insuffisants, `EntitlementDenied` (capacité `CAP-PROMO-CREDIT`, `limit` = crédits donnés, `used` = crédits utilisés) ; sinon créer `Promotion` directement `ACTIVE` (`starts_at = now`, `ends_at = now + duration_days`, `funding='CREDIT'`, `price_paid = 0`, pas de `payment_id`, pas de paiement) et une ligne `PromotionCreditUse`. Aucun appel au fournisseur. Règle 7 respectée : aucun paiement n'est déclaré réussi ; le droit a été payé à l'achat du plan, confirmé par signature.
-- Idempotence : la clé `Idempotency-Key` existante ; un rejeu renvoie la promotion existante sans second crédit (`PromotionCreditUse.promotion` unique).
-- Crédits disponibles = somme, sur les droits **effectifs** (`ACTIVE`, dans la période) du titulaire, de `limit_int(CAP-PROMO-CREDIT) - credits utilisés pour ce droit`. Le crédit est imputé sur le droit qui expire le plus tôt. **Les crédits non utilisés expirent avec le droit** (ADR 0009 D4) ; un renouvellement donne un nouveau lot.
+- `CREDIT` : dans la transaction sous `HolderLock` (déjà posé), après les contrôles existants (cible, doublon `promotion_already_open`) : calculer les crédits disponibles ; si insuffisants, `EntitlementDenied` (capacité `CAP-PROMO-CREDIT`, `limit` = crédits donnés, `used` = crédits utilisés) ; sinon créer `Promotion` directement `ACTIVE` (`starts_at = now`, `ends_at = now + duration_days`, `funding='CREDIT'`, `price_paid = 0`, pas de `payment_id`, pas de paiement) et une ligne `PromotionCreditUse` par droit imputé, dans la même transaction. Aucun appel au fournisseur. Règle 7 respectée : aucun paiement n'est déclaré réussi ; le droit a été payé à l'achat du plan, confirmé par signature.
+- Idempotence : la clé `Idempotency-Key` existante ; un rejeu renvoie la promotion existante sans second crédit. `PromotionCreditUse.promotion` est une clé étrangère, avec unicité `(promotion, entitlement)`.
+- Crédits disponibles = somme, sur les droits **effectifs** (`ACTIVE`, dans la période) du titulaire, de `limit_int(CAP-PROMO-CREDIT) - credits utilisés pour ce droit`. Le coût est réparti sur ces droits, celui qui expire le plus tôt d'abord : une ligne `PromotionCreditUse` par droit, avec le nombre de crédits pris (`amount`). **Les crédits non utilisés expirent avec le droit** (ADR 0009 D4) ; un renouvellement donne un nouveau lot.
 - Un crédit utilisé n'est pas restitué si la promotion est suspendue par le personnel ou arrive à échéance ; il l'est si la promotion est annulée avant mise en ligne (cas non atteignable en V1 puisque l'activation est immédiate ; prévoir la méthode `release_credit(promotion)` utilisée par le personnel pour une erreur de la plateforme, journalisée).
 - Remboursement total du plan (`on_refund_changed`) : le droit passe `SUSPENDED`, les crédits restants disparaissent ; les promotions déjà actives continuent jusqu'à leur échéance (comme les offres : rien n'est retiré).
 - `PromotionPackage.credit_cost` (entier, nul = formule non finançable par crédit) : nombre de crédits d'une formule, configurable au back-office (règle 11). Le prix en argent n'est pas modifié.
@@ -97,7 +97,7 @@ Principe unique : **on ne supprime, ne masque et n'archive rien**. `expire_entit
 
 - Offres : `SellerQuotaLock` (nouveau, `lock_seq`), obtenu par `get_or_create` tolérant à `IntegrityError` (même schéma que `plans_services.holder_lock`, exécuté **avant** la transaction), puis `lock_row` première instruction de l'`atomic`. Deux créations simultanées sur la dernière place : la seconde attend le verrou, recompte et est refusée.
 - Membres : verrou de l'organisation existant ; un acceptation et un `add_member` concurrents sont sérialisés par lui.
-- Crédits : `HolderLock` existant, avec `PromotionCreditUse.promotion` unique comme ceinture.
+- Crédits : `HolderLock` existant, avec l'unicité `(promotion, entitlement)` de `PromotionCreditUse` comme ceinture.
 - Tests de concurrence : N threads sur la dernière place, `TransactionTestCase` sur SQLite fichier ; un seul succès. À ajouter au registre de recette MySQL (`docs/suivi/RECETTE_MYSQL.md`).
 - Aucun verrou n'est tenu pendant un appel externe.
 
@@ -108,7 +108,7 @@ Journal via `moderation.services.record_audit`, contexte = titulaire :
 | Action | Quand | Détails (jamais de donnée personnelle) |
 |---|---|---|
 | `ENTITLEMENT_LIMIT_REACHED` | refus d'un accroissement | `capability=…; limit=…; used=…; operation=create_offer\|renew_offer\|…` ; écrit **hors** transaction annulée ; au plus une trace par (contexte, capacité) et par 10 minutes (cache) pour éviter l'inondation |
-| `PROMOTION_CREDIT_USED` | crédit consommé | `promotion=<uuid>; entitlement=<uuid>; remaining=<n>` |
+| `PROMOTION_CREDIT_USED` | crédit consommé (une entrée par droit imputé) | `promotion=<uuid>; entitlement=<uuid>; amount=<n>; remaining=<n>` |
 | `PROMOTION_CREDIT_RELEASED` | restitution par le personnel | idem + `reason_code` |
 | `SETTINGS_CHANGED` | bascule de `enforce_quotas` au back-office | écrit par `record_settings_change` (admin `EntitlementsSettingsAdmin`, mixin des réglages à ligne unique) : `entitlementssettings : enforce_quotas : True -> False` ; la création de la ligne au back-office écrit `SETTINGS_CREATED` avec ses valeurs initiales. Pas d'action dédiée : même trace que tout autre réglage |
 
@@ -134,7 +134,7 @@ Source : `GET /api/v1/entitlements/summary/` (champs enrichis, section 10). Ton 
 |---|---|---|---|
 | `marketplace` | `NNNN_seller_quota_lock` | `SellerQuotaLock(seller_context_type CharField(20), seller_context_id UUID, lock_seq PositiveInteger default 0)` + `UniqueConstraint(type, id)` (inconditionnelle) | `DeleteModel` |
 | `payments` | `NNNN_entitlements_settings` | `EntitlementsSettings(SingletonSettingsModel)` : `enforce_quotas` Boolean défaut `True` | `DeleteModel` |
-| `payments` | `NNNN_promotion_credits` | `PromotionPackage.credit_cost` PositiveSmallInteger nul ; `Promotion.funding` CharField(10) défaut `PAYMENT` ; `Promotion.currency` et `price_paid` acceptent 0 / vide pour `CREDIT` (à vérifier dans le modèle actuel) ; `PromotionCreditUse(entitlement FK, promotion OneToOne, amount PositiveSmallInteger, released_at nul)` + index `(entitlement, released_at)` | `RemoveField` / `DeleteModel`, réversible |
+| `payments` | `NNNN_promotion_credits` | `PromotionPackage.credit_cost` PositiveSmallInteger nul ; `Promotion.funding` CharField(10) défaut `PAYMENT` ; `Promotion.currency` et `price_paid` acceptent 0 / vide pour `CREDIT` (à vérifier dans le modèle actuel) ; `PromotionCreditUse(entitlement FK, promotion FK, amount PositiveSmallInteger, released_at nul)` + unicité `(promotion, entitlement)` (une ligne par droit) + index `(entitlement, released_at)` | `RemoveField` / `DeleteModel`, réversible |
 | `payments` | `NNNN_seed_credit_cost` (données) | `credit_cost = 1` pour les formules `is_demo` seulement | opération inverse : remettre à nul |
 
 Aucune clé étrangère entre domaines (`seller_context_*` en UUID). Pas de migration de données sur les offres ni les membres. Appliquer sur une base SQLite vierge et sur la base de démonstration existante.

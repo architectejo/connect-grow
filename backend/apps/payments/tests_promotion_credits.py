@@ -143,7 +143,7 @@ class ConsumptionTests(CreditBase):
         promotion = self.promoted()
         entry = AuditLog.objects.get(action='PROMOTION_CREDIT_USED')
         self.assertEqual(
-            entry.details, f'promotion={promotion.pk}; entitlement={self.entitlement().pk}; remaining=1')
+            entry.details, f'promotion={promotion.pk}; entitlement={self.entitlement().pk}; amount=1; remaining=1')
         self.assertEqual(str(entry.actor_id), str(self.owner.pk))
         for action in ('PROMOTION_CREATED', 'PROMOTION_ACTIVATED'):
             self.assertIn('funding=CREDIT', AuditLog.objects.get(action=action, target_id=promotion.pk).details)
@@ -410,7 +410,7 @@ class EntitlementLifecycleTests(CreditBase):
         self.assertEqual((self.credits()['used'], self.credits()['remaining']), (2, 0))
         self.assertEqual(
             sorted(AuditLog.objects.filter(action='PROMOTION_CREDIT_USED').values_list('details', flat=True)),
-            sorted(f'promotion={promotion.pk}; entitlement={ent.pk}; remaining=0' for ent in (pro, premium)))
+            sorted(f'promotion={promotion.pk}; entitlement={ent.pk}; amount=1; remaining=0' for ent in (pro, premium)))
         self.assert_denied(self.promote(self.offers[1]), limit=2, used=2)
 
     def test_the_earliest_right_is_emptied_before_the_next_one(self):
@@ -422,6 +422,10 @@ class EntitlementLifecycleTests(CreditBase):
         self.promoted()
         self.assertEqual(dict(PromotionCreditUse.objects.values_list('entitlement_id', 'amount')),
                          {pro.pk: 2, premium.pk: 1})
+        details = AuditLog.objects.filter(action='PROMOTION_CREDIT_USED').values_list('details', flat=True)
+        for right, amount in ((pro, 2), (premium, 1)):
+            self.assertEqual(
+                [d.split('; ')[2] for d in details if f'entitlement={right.pk}' in d], [f'amount={amount}'])
         self.assertEqual(self.credits()['remaining'], 4)
 
     def test_an_insufficient_total_takes_nothing_from_any_right(self):
@@ -438,6 +442,26 @@ class EntitlementLifecycleTests(CreditBase):
         self.assertEqual((first.status_code, second.status_code), (201, 200))
         self.assertEqual(first.json()['id'], second.json()['id'])
         self.assertEqual((Promotion.objects.count(), PromotionCreditUse.objects.count()), (1, 2))
+
+    def test_a_failure_on_the_second_line_writes_nothing_at_all(self):
+        self.two_rights_of_one_credit()
+        set_cost(2)
+        real_save, saved = PromotionCreditUse.save, []
+
+        def failing_save(use, *args, **kwargs):
+            if saved:
+                raise RuntimeError('panne à la deuxième ligne')
+            saved.append(use)
+            return real_save(use, *args, **kwargs)
+
+        key = self.key()
+        with mock.patch.object(PromotionCreditUse, 'save', failing_save), self.assertRaises(RuntimeError):
+            self.promote(key=key)
+        self.assertEqual(len(saved), 1)  # la première ligne avait bien été écrite avant la panne
+        self.assertEqual((Promotion.objects.count(), PromotionCreditUse.objects.count()), (0, 0))
+        self.assertFalse(AuditLog.objects.filter(action__startswith='PROMOTION_').exists())
+        self.assertEqual(self.credits()['remaining'], 2)
+        self.assertEqual(self.promote(key=key).status_code, 201)  # nouvelle tentative, même clé
 
     def test_a_right_takes_part_once_in_a_promotion(self):
         self.pay_and_activate()
@@ -528,7 +552,7 @@ class StaffReleaseTests(CreditBase):
         self.assertEqual((self.credits()['used'], self.credits()['remaining']), (0, 2))
         entry = AuditLog.objects.get(action='PROMOTION_CREDIT_RELEASED')
         self.assertEqual(entry.details, f'promotion={self.promotion.pk}; entitlement={use.entitlement_id}; '
-                                        'remaining=2; reason_code=platform_bug')
+                                        'amount=1; remaining=2; reason_code=platform_bug')
         self.assertEqual(str(entry.actor_id), str(self.staff.pk))
         self.refused('credit_already_released')
         with self.assertRaises(CodedAPIException) as raised:
@@ -608,7 +632,19 @@ class SpreadReleaseTests(CreditBase):
         self.assert_already_released()
         with self.assertRaises(CodedAPIException):  # une seule ligne rendue suffit à interdire la reprise
             promotions_services.reinstate_promotion(self.promotion.pk, self.staff)
-        self.assertNotEqual(self.promote().json().get('code'), 'promotion_already_open')
+        # La cible est libérée : seul le crédit manque désormais (la formule en coûte 2, Premium en a 1).
+        self.assert_denied(self.promote(), limit=1, used=0)
+
+    def test_a_suspended_right_gives_nothing_back(self):
+        """Droit encore dans sa période mais suspendu (remboursement du plan) : son crédit a disparu avec lui."""
+        Entitlement.objects.filter(pk__in=[self.pro.pk, self.premium.pk]).update(status=Entitlement.SUSPENDED)
+        with self.assertRaises(CodedAPIException) as raised:
+            self.release()
+        self.assertEqual(raised.exception.get_codes(), 'credit_expired')
+        self.assertEqual(self.released_rights(), set())
+        Entitlement.objects.filter(pk=self.premium.pk).update(status=Entitlement.ACTIVE)
+        self.assertEqual([use.entitlement_id for use in self.release()], [self.premium.pk])
+        self.assertEqual(self.released_rights(), {self.premium.pk})
 
 
 class SuspendedPaidPromotionTests(CreditBase):

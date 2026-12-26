@@ -259,5 +259,5 @@ from .models_plans import (  # noqa: E402,F401
     ProductVersion, ProductVersionCapability, Purchase,
 )
 from .models_promotions import (  # noqa: E402,F401
-    Promotion, PromotionPackage, PromotionPackagePrice, PromotionsSettings,
+    Promotion, PromotionCreditUse, PromotionPackage, PromotionPackagePrice, PromotionsSettings,
 )

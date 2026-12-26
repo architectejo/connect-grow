@@ -1,8 +1,10 @@
 """Promotions « Sponsorisé » (L1-13) : achat d'une mise en avant pour une offre ou une organisation.
 
-Une promotion n'est ACTIVE qu'après paiement confirmé par le fournisseur (règle 7). Son état est indépendant de
-celui du paiement et du remboursement (règle 8). Elle ne modifie jamais le classement organique (règle 5) : les
-emplacements sponsorisés sont une liste séparée, toujours libellée « Sponsorisé ». Catalogue et prix en base.
+Une promotion payée n'est ACTIVE qu'après paiement confirmé par le fournisseur (règle 7). Une promotion financée par
+un crédit de plan (ECA-03 Q4) n'a AUCUN paiement : le droit qui porte le crédit a été payé à l'achat du plan. L'état
+d'une promotion est indépendant de celui du paiement et du remboursement (règle 8). Elle ne modifie jamais le
+classement organique (règle 5) : les emplacements sponsorisés sont une liste séparée, toujours libellée « Sponsorisé ».
+Catalogue et prix en base.
 """
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
@@ -35,6 +37,13 @@ class PromotionPackage(BaseModel):
     is_active = models.BooleanField(default=True)
     is_demo = models.BooleanField(default=False)
     sort_order = models.PositiveSmallIntegerField(default=0)
+    # Nombre de crédits de plan (`CAP-PROMO-CREDIT`) que coûte la formule ; vide = non finançable par crédit. Un
+    # crédit est un NOMBRE de promotions, jamais une somme d'argent (règle 9). Jamais 0 : ce serait une promotion
+    # offerte à tous, sans crédit.
+    credit_cost = models.PositiveSmallIntegerField(
+        null=True, blank=True, validators=[MinValueValidator(1)],
+        help_text="Crédits de plan nécessaires pour financer cette formule. Vide : paiement uniquement.",
+    )
 
     def __str__(self):
         return self.code
@@ -53,6 +62,8 @@ class Promotion(BaseModel):
     PENDING_PAYMENT, ACTIVE, EXPIRED, SUSPENDED, CANCELLED = 'PENDING_PAYMENT', 'ACTIVE', 'EXPIRED', 'SUSPENDED', 'CANCELLED'
     STATUSES = (PENDING_PAYMENT, ACTIVE, EXPIRED, SUSPENDED, CANCELLED)
     TARGET_OFFER, TARGET_ORGANIZATION = 'OFFER', 'ORGANIZATION'
+    FUNDING_PAYMENT, FUNDING_CREDIT = 'PAYMENT', 'CREDIT'
+    FUNDINGS = (FUNDING_PAYMENT, FUNDING_CREDIT)
 
     target_type = models.CharField(max_length=15)
     target_id = models.UUIDField()
@@ -64,7 +75,9 @@ class Promotion(BaseModel):
     package_code = models.CharField(max_length=50)
     duration_days = models.PositiveSmallIntegerField()
     currency = models.CharField(max_length=3)
-    price_paid = money_field()
+    price_paid = money_field()  # 0 pour une promotion à crédit : aucune somme n'a été demandée
+    # Mode de financement, fixé à la création et jamais modifié.
+    funding = models.CharField(max_length=10, default=FUNDING_PAYMENT)
     # Ciblage (nul = toutes les villes / toutes les catégories) ; références par UUID vers `catalog`.
     city_id = models.UUIDField(null=True, blank=True)
     category_id = models.UUIDField(null=True, blank=True)
@@ -83,3 +96,17 @@ class Promotion(BaseModel):
             models.Index(fields=['owner_context_type', 'owner_context_id'], name='promo_owner'),
             models.Index(fields=['target_type', 'target_id'], name='promo_target'),
         ]
+
+
+class PromotionCreditUse(BaseModel):
+    """Crédit de plan consommé par une promotion (ECA-03 Q4, ADR 0012 D2). Ni monnaie ni solde (règle 9) : une ligne
+    dit combien de crédits d'UN droit une promotion a pris. Le crédit n'est ni transférable ni remboursable et expire
+    avec le droit. Jamais supprimée ni réécrite, sauf `released_at` (restitution journalisée par le personnel)."""
+
+    entitlement = models.ForeignKey('payments.Entitlement', on_delete=models.PROTECT, related_name='credit_uses')
+    promotion = models.OneToOneField(Promotion, on_delete=models.PROTECT, related_name='credit_use')
+    amount = models.PositiveSmallIntegerField()  # nombre de crédits
+    released_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        indexes = [models.Index(fields=['entitlement', 'released_at'], name='promocredit_ent_released')]

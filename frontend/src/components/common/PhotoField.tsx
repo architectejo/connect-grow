@@ -119,7 +119,7 @@ export function PhotoField({ id, label, saved, file = null, onFile, onPreparing,
             accept={ACCEPTED_IMAGE_TYPES.join(",")}
             disabled={busy}
             aria-invalid={invalid || undefined}
-            aria-describedby={invalid ? `${errorId} ${id}-help` : `${id}-help`}
+            aria-describedby={[invalid && errorId, `${id}-help`].filter(Boolean).join(" ")}
             onChange={(e) => void choose(e.target.files?.[0] ?? null)}
             className="h-auto py-2"
           />

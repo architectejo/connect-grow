@@ -105,7 +105,7 @@ function TicketTypeForm({ initial, priceLocked, isPending, error, idPrefix, maxH
         </div>
         <div className="space-y-1.5">
           <Label htmlFor={`${idPrefix}-max`}>{t("events.types.maxPerOrder")}</Label>
-          <Input id={`${idPrefix}-max`} inputMode="numeric" value={draft.maxPerOrder} disabled={isPending} {...aria("maxPerOrder")} aria-describedby={`${errors.maxPerOrder ? `${idPrefix}-maxPerOrder-error ` : ""}${idPrefix}-max-help`} onChange={(e) => set("maxPerOrder", e.target.value)} className="h-11" />
+          <Input id={`${idPrefix}-max`} inputMode="numeric" value={draft.maxPerOrder} disabled={isPending} {...aria("maxPerOrder")} aria-describedby={[errors.maxPerOrder && `${idPrefix}-maxPerOrder-error`, `${idPrefix}-max-help`].filter(Boolean).join(" ")} onChange={(e) => set("maxPerOrder", e.target.value)} className="h-11" />
           {err("maxPerOrder")}
         </div>
       </div>

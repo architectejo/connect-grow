@@ -50,7 +50,7 @@ export function EventCategoryField({ categories, options, value, onChange, curre
         disabled={disabled}
         aria-busy={isLoading || undefined}
         aria-invalid={invalid || undefined}
-        aria-describedby={invalid ? `${CATEGORY_FIELD_ID}-error ${CATEGORY_FIELD_ID}-help` : `${CATEGORY_FIELD_ID}-help`}
+        aria-describedby={[invalid && `${CATEGORY_FIELD_ID}-error`, `${CATEGORY_FIELD_ID}-help`].filter(Boolean).join(" ")}
         className={className}
         onChange={(e) => onChange(e.target.value)}
       >

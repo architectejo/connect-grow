@@ -37,11 +37,15 @@ class Migration(migrations.Migration):
                 ('amount', models.PositiveSmallIntegerField()),
                 ('released_at', models.DateTimeField(blank=True, null=True)),
                 ('entitlement', models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, related_name='credit_uses', to='payments.entitlement')),
-                ('promotion', models.OneToOneField(on_delete=django.db.models.deletion.PROTECT, related_name='credit_use', to='payments.promotion')),
+                ('promotion', models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, related_name='credit_uses', to='payments.promotion')),
             ],
         ),
         migrations.AddIndex(
             model_name='promotioncredituse',
             index=models.Index(fields=['entitlement', 'released_at'], name='promocredit_ent_released'),
+        ),
+        migrations.AddConstraint(
+            model_name='promotioncredituse',
+            constraint=models.UniqueConstraint(fields=('promotion', 'entitlement'), name='uniq_promocredit_promo_ent'),
         ),
     ]

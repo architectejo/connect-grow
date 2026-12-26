@@ -188,10 +188,11 @@ def create_promotion(*, user, ctx, target_type, target_id, package_code, currenc
 def _ensure_no_open_promotion(target_type, target_id, city_id, category_id):
     """Une seule promotion en cours par cible et ciblage. Une promotion suspendue dont le crédit a été rendu ne peut
     plus être reprise : elle ne bloque plus sa cible."""
+    released = PromotionCreditUse.objects.filter(released_at__isnull=False).values('promotion_id')
     open_promotion = Promotion.objects.filter(
         target_type=target_type, target_id=target_id, city_id=city_id, category_id=category_id,
         status__in=(Promotion.PENDING_PAYMENT, Promotion.ACTIVE, Promotion.SUSPENDED),
-    ).exclude(status=Promotion.SUSPENDED, credit_use__released_at__isnull=False).first()
+    ).exclude(status=Promotion.SUSPENDED, pk__in=released).first()
     if open_promotion is not None:
         raise CodedAPIException(
             "Une promotion est déjà en cours pour cette cible et ce ciblage.", 'promotion_already_open', 409,
@@ -199,22 +200,25 @@ def _ensure_no_open_promotion(target_type, target_id, city_id, category_id):
 
 
 def _create_with_credit(user, ctx, package, fields):
-    """À appeler SOUS `HolderLock`. Impute `credit_cost` crédits sur le droit qui expire le plus tôt et crée la
-    promotion ACTIVE ; `EntitlementDenied` sans crédit suffisant (rien n'est écrit)."""
+    """À appeler SOUS `HolderLock`. Impute `credit_cost` crédits sur les droits effectifs, celui qui expire le plus tôt
+    d'abord (une ligne par droit), et crée la promotion ACTIVE ; `EntitlementDenied` si leur somme ne suffit pas (rien
+    n'est écrit)."""
     now = timezone.now()
     allowance = plans_services.credit_allowance(ctx.type, ctx.id, now)
-    lot = allowance.lot_for(package.credit_cost)
-    if lot is None:
+    shares = allowance.split(package.credit_cost)
+    if shares is None:
         raise plans_services.credit_denied(ctx.type, ctx.id, allowance)
     promotion = Promotion.objects.create(
         price_paid=Decimal('0.00'), status=Promotion.ACTIVE, starts_at=now,
         ends_at=now + timedelta(days=package.duration_days), **fields)
-    PromotionCreditUse.objects.create(entitlement=lot.entitlement, promotion=promotion, amount=package.credit_cost)
+    for lot, amount in shares:
+        PromotionCreditUse.objects.create(entitlement=lot.entitlement, promotion=promotion, amount=amount)
     record_audit(user, 'PROMOTION_CREATED', target=promotion, context=ctx,
                  details=f'package={package.code}; target={promotion.target_type}; funding={promotion.funding}')
     remaining = 'unlimited' if allowance.unlimited else allowance.remaining - package.credit_cost
-    _audit('PROMOTION_CREDIT_USED', promotion,
-           f'promotion={promotion.id}; entitlement={lot.entitlement.pk}; remaining={remaining}', actor=user)
+    for lot, _amount in shares:
+        _audit('PROMOTION_CREDIT_USED', promotion,
+               f'promotion={promotion.id}; entitlement={lot.entitlement.pk}; remaining={remaining}', actor=user)
     _audit('PROMOTION_ACTIVATED', promotion, f'package={package.code}; funding={promotion.funding}', actor=user)
     return promotion
 
@@ -356,42 +360,55 @@ def reinstate_promotion(promotion_id, actor):
     return promotion
 
 
-def release_credit(promotion, *, actor, reason_code='platform_error'):
-    """Rend le crédit d'une promotion à la suite d'une ERREUR DE LA PLATEFORME (geste du personnel, journalisé). Une
-    suspension ou une échéance ne rendent jamais un crédit. Aucun argent n'est en jeu (règle 9).
+def release_credit(promotion, *, actor, reason_code='platform_error') -> list:
+    """Rend les crédits d'une promotion à la suite d'une ERREUR DE LA PLATEFORME (geste du personnel, journalisé). Une
+    suspension ou une échéance ne rendent jamais un crédit. Aucun argent n'est en jeu (règle 9). Renvoie les lignes
+    rendues : toutes celles dont le droit est encore actif (le crédit d'un droit échu ou suspendu a expiré avec lui).
 
-    Refusé (409) : promotion sans crédit ou déjà restituée ; promotion encore diffusée (la suspendre d'abord : sinon
-    le même crédit servirait deux fois) ; droit échu ou suspendu (le crédit a expiré avec lui : rien à rendre).
-    L'état de la promotion n'est pas réécrit ; après restitution elle ne peut plus être reprise."""
+    Refusé (409) : promotion expirée ; promotion encore diffusée (la suspendre d'abord : sinon le même crédit servirait
+    deux fois) ; promotion sans crédit ou déjà restituée ; plus aucun droit actif. L'état de la promotion n'est pas
+    réécrit ; après restitution elle ne peut plus être reprise."""
     _ensure_moderator(actor)
-    if not _RELEASE_REASON_RE.match(reason_code or ''):
+    if not _RELEASE_REASON_RE.fullmatch(reason_code or ''):
         raise CodedAPIException({'reason_code': ["Code attendu : minuscules, chiffres et _ (30 au plus)."]},
                                 'invalid', 400)
     lock_id = plans_services.holder_lock(promotion.owner_context_type, promotion.owner_context_id)
     with transaction.atomic():
         lock_row(HolderLock, lock_id)
         current = Promotion.objects.get(pk=promotion.pk)
-        use = PromotionCreditUse.objects.select_related('entitlement').filter(promotion=current).first()
-        if use is None:
+        uses = list(PromotionCreditUse.objects.select_related('entitlement').filter(promotion=current).order_by(
+            'entitlement__expires_at', 'entitlement_id'))
+        if not uses:
             raise CodedAPIException("Cette promotion n'a pas été financée par un crédit.", 'no_credit_to_release', 409)
-        if use.released_at is not None:
-            raise CodedAPIException("Le crédit de cette promotion a déjà été rendu.", 'credit_already_released', 409)
         now = timezone.now()
-        if current.status == Promotion.ACTIVE and current.ends_at > now:
+        # Une période écoulée vaut expiration, que la commande d'échéance soit déjà passée ou non.
+        if current.status == Promotion.EXPIRED or current.ends_at <= now:
+            raise CodedAPIException("Cette promotion est expirée : son crédit n'est plus restituable.",
+                                    'promotion_expired', 409)
+        if current.status != Promotion.SUSPENDED:
             raise CodedAPIException("Suspendez d'abord la promotion avant de rendre son crédit.",
                                     'promotion_still_active', 409)
-        right = use.entitlement
-        if not (right.status == Entitlement.ACTIVE and right.starts_at <= now < right.expires_at):
+        returnable = [
+            use for use in uses
+            if use.released_at is None and use.entitlement.status == Entitlement.ACTIVE
+            and use.entitlement.starts_at <= now < use.entitlement.expires_at
+        ]
+        if not returnable:
+            if any(use.released_at is not None for use in uses):
+                raise CodedAPIException("Le crédit de cette promotion a déjà été rendu.",
+                                        'credit_already_released', 409)
             raise CodedAPIException("Le droit qui portait ce crédit n'est plus actif : le crédit a expiré avec lui.",
                                     'credit_expired', 409)
-        PromotionCreditUse.objects.filter(pk=use.pk, released_at__isnull=True).update(released_at=now, updated_at=now)
+        PromotionCreditUse.objects.filter(pk__in=[use.pk for use in returnable], released_at__isnull=True).update(
+            released_at=now, updated_at=now)
         allowance = plans_services.credit_allowance(current.owner_context_type, current.owner_context_id, now)
         remaining = 'unlimited' if allowance.unlimited else allowance.remaining
-        _audit('PROMOTION_CREDIT_RELEASED', current,
-               f'promotion={current.id}; entitlement={right.pk}; remaining={remaining}; reason_code={reason_code}',
-               actor=actor)
-    use.refresh_from_db()
-    return use
+        for use in returnable:
+            use.released_at = now
+            _audit('PROMOTION_CREDIT_RELEASED', current,
+                   f'promotion={current.id}; entitlement={use.entitlement_id}; remaining={remaining}; '
+                   f'reason_code={reason_code}', actor=actor)
+    return returnable
 
 
 # --- Échéances (commande cron) ----------------------------------------------------------------------------------------

@@ -270,8 +270,9 @@ class CreditLot:
     granted: Optional[int]  # None : illimité
     used: int
 
-    def can_afford(self, cost) -> bool:
-        return self.granted is None or self.granted - self.used >= cost
+    @property
+    def available(self) -> Optional[int]:
+        return None if self.granted is None else max(self.granted - self.used, 0)
 
 
 @dataclass(frozen=True)
@@ -299,12 +300,20 @@ class CreditAllowance:
     @property
     def carrier(self) -> Optional[CreditLot]:
         """Lot qui porte le prochain crédit (son échéance est celle qu'on annonce) ; à défaut le premier."""
-        return self.lot_for(1) or (self.lots[0] if self.lots else None)
+        return next((lot for lot in self.lots if lot.available != 0), self.lots[0] if self.lots else None)
 
-    def lot_for(self, cost) -> Optional[CreditLot]:
-        """Lot sur lequel imputer `cost` crédits : celui qui expire le plus tôt parmi ceux qui les ont EN ENTIER (une
-        promotion s'impute sur un seul droit). `None` si aucun."""
-        return next((lot for lot in self.lots if lot.can_afford(cost)), None)
+    def split(self, cost) -> Optional[list]:
+        """Répartition de `cost` crédits sur les droits, celui qui expire le plus tôt d'abord : `[(lot, nombre), …]`,
+        ou `None` si la SOMME des restes ne suffit pas (rien n'est alors imputé)."""
+        shares, missing = [], cost
+        for lot in self.lots:
+            take = missing if lot.available is None else min(lot.available, missing)
+            if take > 0:
+                shares.append((lot, take))
+                missing -= take
+            if missing == 0:
+                return shares
+        return None
 
 
 def credit_allowance(holder_type, holder_id, now=None, *, with_usage=True) -> CreditAllowance:

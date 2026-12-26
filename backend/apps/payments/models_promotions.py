@@ -100,13 +100,15 @@ class Promotion(BaseModel):
 
 class PromotionCreditUse(BaseModel):
     """Crédit de plan consommé par une promotion (ECA-03 Q4, ADR 0012 D2). Ni monnaie ni solde (règle 9) : une ligne
-    dit combien de crédits d'UN droit une promotion a pris. Le crédit n'est ni transférable ni remboursable et expire
-    avec le droit. Jamais supprimée ni réécrite, sauf `released_at` (restitution journalisée par le personnel)."""
+    dit combien de crédits d'UN droit une promotion a pris. Une promotion qui coûte plus que le reste d'un droit prend
+    sur plusieurs : une ligne par droit. Le crédit n'est ni transférable ni remboursable et expire avec son droit.
+    Jamais supprimée ni réécrite, sauf `released_at` (restitution journalisée par le personnel)."""
 
     entitlement = models.ForeignKey('payments.Entitlement', on_delete=models.PROTECT, related_name='credit_uses')
-    promotion = models.OneToOneField(Promotion, on_delete=models.PROTECT, related_name='credit_use')
+    promotion = models.ForeignKey(Promotion, on_delete=models.PROTECT, related_name='credit_uses')
     amount = models.PositiveSmallIntegerField()  # nombre de crédits
     released_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
+        constraints = [models.UniqueConstraint(fields=['promotion', 'entitlement'], name='uniq_promocredit_promo_ent')]
         indexes = [models.Index(fields=['entitlement', 'released_at'], name='promocredit_ent_released')]

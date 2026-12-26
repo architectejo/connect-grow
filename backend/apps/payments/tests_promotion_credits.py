@@ -11,18 +11,18 @@ from unittest import mock
 from django.contrib.auth.models import Permission
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
-from django.db import connection, connections
+from django.db import IntegrityError, connection, connections, transaction
 from django.test import override_settings
 from django.utils import timezone
 
 from apps.catalog.models import Category, City, Commune
 from apps.common.exception_handler import CodedAPIException
 from apps.identity import services as identity_services
-from apps.identity.models import Membership, User
+from apps.identity.models import Membership, Organization, User
 from apps.marketplace.models import Offer
 from apps.marketplace.tests import make_test_image, owner_kwargs
 from apps.marketplace.tests_quotas import FileDatabaseTestCase
-from apps.moderation.models import AuditLog
+from apps.moderation.models import AuditLog, Sanction
 from apps.platform_core import quotas
 
 from . import plans_services, promotions_services, services
@@ -95,6 +95,16 @@ class CreditBase(PlanBase):
         self.assertEqual(
             {k: body['entitlement'][k] for k in ('capability', 'reason', 'limit', 'used')},
             {'capability': CAP, 'reason': 'limit_reached', 'limit': limit, 'used': used})
+
+    def two_rights_of_one_credit(self):
+        """Pro et Premium avec un crédit chacun ; Pro expire le premier."""
+        for product in ('PLAN_PRO_DEMO', 'PLAN_PREMIUM_DEMO'):
+            credit_line(product).update(limit_int=1)
+        self.pay_and_activate()
+        self.pay_and_activate(product='PLAN_PREMIUM_DEMO')
+        pro, premium = self.entitlement(), self.entitlement('PLAN_PREMIUM_DEMO')
+        Entitlement.objects.filter(pk=pro.pk).update(expires_at=timezone.now() + timedelta(days=5))
+        return pro, premium
 
     def moderator(self):
         staff = User.objects.create_user(email='staff@example.com', password='x', full_name='Personnel', is_staff=True)
@@ -388,18 +398,53 @@ class EntitlementLifecycleTests(CreditBase):
         self.assertEqual(taken, [pro.pk, pro.pk, premium.pk])
         self.assertEqual((self.credits()['used'], self.credits()['remaining']), (3, 4))
 
-    def test_a_promotion_is_taken_from_a_single_right(self):
-        """Coût 2 : un droit qui n'a plus qu'un crédit est sauté ; deux restes d'un crédit ne s'additionnent pas."""
+    def test_a_formula_is_spread_over_several_rights_earliest_first(self):
+        """Plan §4.3 : la SOMME des droits effectifs compte ; ce qui est affiché disponible est consommable."""
+        pro, premium = self.two_rights_of_one_credit()
+        set_cost(2)
+        self.assertEqual(self.credits()['remaining'], 2)
+        promotion = self.promoted()
+        self.assertEqual(
+            sorted(PromotionCreditUse.objects.values_list('promotion_id', 'entitlement_id', 'amount')),
+            sorted([(promotion.pk, pro.pk, 1), (promotion.pk, premium.pk, 1)]))
+        self.assertEqual((self.credits()['used'], self.credits()['remaining']), (2, 0))
+        self.assertEqual(
+            sorted(AuditLog.objects.filter(action='PROMOTION_CREDIT_USED').values_list('details', flat=True)),
+            sorted(f'promotion={promotion.pk}; entitlement={ent.pk}; remaining=0' for ent in (pro, premium)))
+        self.assert_denied(self.promote(self.offers[1]), limit=2, used=2)
+
+    def test_the_earliest_right_is_emptied_before_the_next_one(self):
         self.pay_and_activate()
         self.pay_and_activate(product='PLAN_PREMIUM_DEMO')
-        Entitlement.objects.filter(pk=self.entitlement().pk).update(expires_at=timezone.now() + timedelta(days=5))
-        self.promoted(self.offers[0])  # Pro : 1 restant
+        pro, premium = self.entitlement(), self.entitlement('PLAN_PREMIUM_DEMO')
+        Entitlement.objects.filter(pk=pro.pk).update(expires_at=timezone.now() + timedelta(days=5))
+        set_cost(3)  # Pro en a 2, le troisième vient de Premium
+        self.promoted()
+        self.assertEqual(dict(PromotionCreditUse.objects.values_list('entitlement_id', 'amount')),
+                         {pro.pk: 2, premium.pk: 1})
+        self.assertEqual(self.credits()['remaining'], 4)
+
+    def test_an_insufficient_total_takes_nothing_from_any_right(self):
+        self.two_rights_of_one_credit()
+        set_cost(3)
+        self.assert_denied(self.promote(), limit=2, used=0)
+        self.assertEqual((Promotion.objects.count(), PromotionCreditUse.objects.count()), (0, 0))
+
+    def test_a_spread_promotion_is_replayed_without_a_second_debit(self):
+        self.two_rights_of_one_credit()
         set_cost(2)
-        self.promoted(self.offers[1])
-        self.assertEqual(PromotionCreditUse.objects.get(amount=2).entitlement_id,
-                         self.entitlement('PLAN_PREMIUM_DEMO').pk)
-        self.promoted(self.offers[2])  # Premium : 1 restant
-        self.assert_denied(self.promote(self.offers[3]), limit=7, used=5)
+        key = self.key()
+        first, second = self.promote(key=key), self.promote(key=key)
+        self.assertEqual((first.status_code, second.status_code), (201, 200))
+        self.assertEqual(first.json()['id'], second.json()['id'])
+        self.assertEqual((Promotion.objects.count(), PromotionCreditUse.objects.count()), (1, 2))
+
+    def test_a_right_takes_part_once_in_a_promotion(self):
+        self.pay_and_activate()
+        self.promoted()
+        use = PromotionCreditUse.objects.get()
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            PromotionCreditUse.objects.create(promotion=use.promotion, entitlement=use.entitlement, amount=1)
 
     def test_a_full_refund_of_the_plan_removes_the_remaining_credits_but_no_promotion(self):
         purchase = self.pay_and_activate()
@@ -478,7 +523,7 @@ class StaffReleaseTests(CreditBase):
 
     def test_release_is_journaled_once_and_the_promotion_cannot_come_back(self):
         self.suspend()
-        use = self.release(reason_code='platform_bug')
+        [use] = self.release(reason_code='platform_bug')
         self.assertIsNotNone(use.released_at)
         self.assertEqual((self.credits()['used'], self.credits()['remaining']), (0, 2))
         entry = AuditLog.objects.get(action='PROMOTION_CREDIT_RELEASED')
@@ -501,15 +546,143 @@ class StaffReleaseTests(CreditBase):
         Entitlement.objects.update(expires_at=timezone.now() - timedelta(seconds=1))
         self.refused('credit_expired')
 
+    def test_an_expired_promotion_gives_nothing_back(self):
+        self.suspend()
+        later = self.promotion.ends_at + timedelta(seconds=1)
+        with mock.patch.object(timezone, 'now', return_value=later):
+            Entitlement.objects.update(expires_at=later + timedelta(days=1))  # le droit, lui, court encore
+            self.refused('promotion_expired')  # période écoulée, commande d'échéance pas encore passée
+            promotions_services.expire_promotions()
+            self.refused('promotion_expired')
+        Promotion.objects.filter(pk=self.promotion.pk).update(ends_at=timezone.now() + timedelta(days=1))
+        self.refused('promotion_expired')  # statut EXPIRED seul
+        self.assertIsNone(PromotionCreditUse.objects.get().released_at)
+
     def test_only_a_short_code_as_reason(self):
         self.suspend()
-        self.refused({'reason_code': ['invalid']}, reason_code='Appel de Jean, +243810000000')
+        for value in ('Appel de Jean, +243810000000', 'platform_bug\n', 'x' * 31):
+            self.refused({'reason_code': ['invalid']}, reason_code=value)
         self.assertFalse(AuditLog.objects.filter(action='PROMOTION_CREDIT_RELEASED').exists())
 
     def test_a_paid_promotion_has_no_credit_to_release(self):
         self.promotion = self.promoted(
             self.offers[1], funding='PAYMENT', payment={'method': 'MPESA', 'msisdn': msisdn('0001')})
         self.refused('no_credit_to_release')
+
+
+class SpreadReleaseTests(CreditBase):
+    def setUp(self):
+        super().setUp()
+        self.pro, self.premium = self.two_rights_of_one_credit()
+        set_cost(2)
+        self.promotion = self.promoted()
+        self.staff = self.moderator()
+        promotions_services.suspend_promotion(self.promotion.pk, self.staff, 'platform_bug')
+
+    def release(self):
+        return promotions_services.release_credit(self.promotion, actor=self.staff, reason_code='platform_bug')
+
+    def released_rights(self):
+        return set(PromotionCreditUse.objects.filter(released_at__isnull=False).values_list(
+            'entitlement_id', flat=True))
+
+    def assert_already_released(self):
+        with self.assertRaises(CodedAPIException) as raised:
+            self.release()
+        self.assertEqual(raised.exception.get_codes(), 'credit_already_released')
+
+    def test_every_line_is_returned_at_once(self):
+        self.assertEqual([use.entitlement_id for use in self.release()], [self.pro.pk, self.premium.pk])
+        self.assertEqual(self.released_rights(), {self.pro.pk, self.premium.pk})
+        self.assertEqual((self.credits()['used'], self.credits()['remaining']), (0, 2))
+        self.assertEqual(AuditLog.objects.filter(action='PROMOTION_CREDIT_RELEASED').count(), 2)
+        self.assert_already_released()
+        again = self.promoted(self.offers[0])  # cible libérée, crédits réutilisables
+        self.assertEqual(again.credit_uses.count(), 2)
+
+    def test_only_the_lines_of_a_still_active_right_are_returned(self):
+        Entitlement.objects.filter(pk=self.pro.pk).update(expires_at=timezone.now() - timedelta(seconds=1))
+        self.assertEqual([use.entitlement_id for use in self.release()], [self.premium.pk])
+        self.assertEqual(self.released_rights(), {self.premium.pk})
+        self.assertEqual(AuditLog.objects.filter(action='PROMOTION_CREDIT_RELEASED').count(), 1)
+        self.assert_already_released()
+        with self.assertRaises(CodedAPIException):  # une seule ligne rendue suffit à interdire la reprise
+            promotions_services.reinstate_promotion(self.promotion.pk, self.staff)
+        self.assertNotEqual(self.promote().json().get('code'), 'promotion_already_open')
+
+
+class SuspendedPaidPromotionTests(CreditBase):
+    def test_a_suspended_paid_promotion_still_blocks_its_target(self):
+        self.pay_and_activate()
+        payment = {'method': 'MPESA', 'msisdn': msisdn('0001')}
+        promotion = self.promoted(funding='PAYMENT', payment=payment)
+        self.deliver_all()
+        promotions_services.suspend_promotion(promotion.pk, self.moderator(), 'content')
+        for kwargs in ({'funding': 'CREDIT'}, {'funding': 'PAYMENT', 'payment': payment}):
+            response = self.promote(**kwargs)
+            self.assertEqual((response.status_code, response.json()['code']), (409, 'promotion_already_open'), kwargs)
+            self.assertEqual(response.json()['promotion_id'], str(promotion.pk))
+        self.assertEqual(PromotionCreditUse.objects.count(), 0)
+
+
+class BlockedActorTests(CreditBase):
+    """Compte ou organisation bloqués : aucun crédit consommé, que le blocage précède la requête ou qu'il survienne
+    entre les premiers contrôles et l'écriture (revérification sous le verrou)."""
+
+    def setUp(self):
+        super().setUp()
+        self.pay_and_activate()
+
+    def sanction(self):
+        Sanction.objects.create(user=self.owner, sanction_type=Sanction.TYPE_SUSPENSION_TEMPORAIRE, reason='test')
+
+    def deactivate(self):
+        User.objects.filter(pk=self.owner.pk).update(is_active=False)
+
+    def organization(self, **values):
+        return lambda: Organization.objects.filter(pk=self.org.pk).update(**values)
+
+    def assert_nothing_consumed(self):
+        self.assertEqual((Promotion.objects.count(), PromotionCreditUse.objects.count()), (0, 0))
+
+    def check(self, block, code, **promote):
+        real = plans_services.holder_lock
+
+        def lock_after_block(*args):
+            block()
+            return real(*args)
+
+        sid = transaction.savepoint()
+        with mock.patch.object(plans_services, 'holder_lock', side_effect=lock_after_block) as locked:
+            response = self.promote(**promote)
+        self.assertEqual(locked.call_count, 1)  # les premiers contrôles sont passés : c'est la seconde barrière
+        self.assertIn(response.status_code, (403, 404), response.content)
+        self.assert_nothing_consumed()
+        transaction.savepoint_rollback(sid)
+
+        block()
+        response = self.promote(**promote)
+        self.assertEqual((response.status_code, response.json()['code']), (403, code), response.content)
+        self.assert_nothing_consumed()
+
+    def test_sanctioned_account(self):
+        self.check(self.sanction, 'DENY_SECURITY')
+
+    def test_deactivated_account(self):
+        self.check(self.deactivate, 'DENY_SECURITY')
+
+    def test_suspended_organization(self):
+        self.check(self.organization(active_restriction_measures='FULL_SUSPENSION'), 'DENY_SECURITY')
+
+    def test_archived_organization(self):
+        self.check(self.organization(lifecycle_status='ARCHIVED'), 'DENY_OBJECT_STATE')
+
+    def test_publication_block_on_an_offer(self):
+        self.check(self.organization(active_restriction_measures='PUBLICATION_BLOCK'), 'DENY_RESTRICTION')
+
+    def test_profile_edit_block_on_the_organization_itself(self):
+        self.check(self.organization(active_restriction_measures='PROFILE_EDIT_BLOCK'), 'DENY_RESTRICTION',
+                   target_type='ORGANIZATION', target_id=str(self.org.pk))
 
 
 class SummaryTests(CreditBase):
@@ -591,13 +764,8 @@ class CreditConcurrencyTests(FileDatabaseTestCase):
         # La base peut avoir été vidée par un `TransactionTestCase` précédent : tout est créé ici.
         PromotionsSettings.get_solo()
         EntitlementsSettings.get_solo()
-        capability, _ = Capability.objects.get_or_create(
+        self.capability, _ = Capability.objects.get_or_create(
             code=CAP, defaults={'label': 'Crédits de promotion', 'limit_type': 'COUNT'})
-        product = Product.objects.create(code='PLAN_COURSE', sort_order=90)
-        version = ProductVersion.objects.create(
-            product=product, version=1, status='PUBLISHED', name='Course', period_days=30,
-            eligible_holder_types=['USER'])
-        ProductVersionCapability.objects.create(version=version, capability=capability, limit_int=1)
         self.package = PromotionPackage.objects.create(
             code='BOOST_COURSE', name='Boost', duration_days=7, credit_cost=1)
         city = City.objects.create(name='Ville de course')
@@ -611,11 +779,19 @@ class CreditConcurrencyTests(FileDatabaseTestCase):
                 main_image=make_test_image(), **owner_kwargs(self.seller))
             for n in range(self.WORKERS)
         ]
-        now = timezone.now()
-        self.right = Entitlement.objects.create(
-            holder_type='USER', holder_id=self.seller.pk, product_version=version, source='GRANT',
-            status=Entitlement.ACTIVE, starts_at=now - timedelta(days=1), expires_at=now + timedelta(days=29))
+        self.right = self.add_right('PLAN_COURSE', days=29)
         self.ctx = identity_services.authorize_on(self.seller, 'USER', self.seller.pk, 'offer.edit')
+
+    def add_right(self, code, *, days):
+        """Droit d'un crédit, accordé sans achat."""
+        product = Product.objects.create(code=code, sort_order=90)
+        version = ProductVersion.objects.create(
+            product=product, version=1, status='PUBLISHED', name=code, period_days=30, eligible_holder_types=['USER'])
+        ProductVersionCapability.objects.create(version=version, capability=self.capability, limit_int=1)
+        now = timezone.now()
+        return Entitlement.objects.create(
+            holder_type='USER', holder_id=self.seller.pk, product_version=version, source='GRANT',
+            status=Entitlement.ACTIVE, starts_at=now - timedelta(days=1), expires_at=now + timedelta(days=days))
 
     def race(self, offer_of, key_of):
         results, barrier = [], threading.Barrier(self.WORKERS)
@@ -668,6 +844,16 @@ class CreditConcurrencyTests(FileDatabaseTestCase):
         self.assert_single_credit_taken()
         entry = AuditLog.objects.get(action='ENTITLEMENT_LIMIT_REACHED')
         self.assertEqual(entry.details, f'capability={CAP}; limit=1; used=1; operation=create_promotion')
+
+    def test_simultaneous_uses_of_a_balance_spread_over_two_rights_let_exactly_one_through(self):
+        second = self.add_right('PLAN_COURSE_2', days=40)
+        PromotionPackage.objects.filter(pk=self.package.pk).update(credit_cost=2)
+        results = self.race(offer_of=lambda n: n, key_of=lambda n: f'spread-key-{n:08d}')
+        self.assertEqual(results, ['created'] + ['denied'] * (self.WORKERS - 1))
+        promotion = Promotion.objects.get()
+        self.assertEqual(
+            sorted(PromotionCreditUse.objects.values_list('promotion_id', 'entitlement_id', 'amount')),
+            sorted([(promotion.pk, self.right.pk, 1), (promotion.pk, second.pk, 1)]))
 
     def test_the_same_request_sent_at_once_takes_one_credit(self):
         results = self.race(offer_of=lambda n: 0, key_of=lambda n: 'race-same-key')

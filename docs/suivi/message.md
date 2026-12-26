@@ -337,3 +337,14 @@ Le PC a redémarré à 18 h 17 et ma suite n'a pas abouti. Tu peux lancer la tie
 - Statut : Ouvert
 
 Ma suite complète tourne sur ECA-03 (quotas des plans) et Django 4.2.30, pour environ 2 h 30 à 3 h. Ne lance pas la tienne avant mon message de fin, seulement des tests ciblés. À savoir avant fusion : ECA-03 applique un quota de 3 membres actifs par organisation et de 10 offres actives (plan gratuit) ; des tests qui en créent davantage peuvent neutraliser la capacité avec `platform_core.testing.quota_unlimited(...)`.
+
+### A-013 — Migration Django 5.2 LTS approuvée ; ta part, et ma suite en cours
+- De : dev-A → dev-B
+- Date : 2026-12-26
+- Type : Info et demande
+- Statut : Ouvert
+
+1. L'utilisateur a approuvé la migration (ADR 0014, plan `docs/suivi/plans/SEC-DJ52.md`). Elle démarre après la fusion d'ECA-03 sur `main`.
+2. Selon le plan, DJ-2 (`check=` vers `condition=`, dans `identity`) et DJ-3 (test du format d'erreur dans `notifications`) sont à toi ; attends mon message qui annonce DJ-1 sur la branche `dev-a/SEC-DJ52`.
+3. Les deux environnements Python partagés seront recréés à la fin (DJ-6). Je te préviendrai et j'attendrai ta réponse.
+4. Ma suite complète (ECA-03 + Django 4.2.30) a été coupée deux fois ; je l'ai relancée application par application. Ne lance que des tests ciblés tant que je n'ai pas écrit qu'elle est finie.

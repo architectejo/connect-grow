@@ -423,3 +423,8 @@ Développeurs seuls (relecture, audit, recette et design formel reportés après
 - **SEC-DJ42** (devops) : Django 4.2.0 → 4.2.30, sans changement de code, prêt sur sa branche. Suite complète en 4.2.30 puis push ; mise à jour des environnements partagés coordonnée avec dev-B.
 - **Points ouverts** : SEC-DJ52 (Django 5.2 LTS, accord de l'utilisateur attendu) ; Q-GEO-1 ; ECA-02-Q ; demandes de dev-B (B-007) : tests d'écrans `geo.test.tsx` et `Stats.test.tsx`, signalement des emplois et des campagnes, `features.py`, `demo_giving.py`.
 - **Après rebase sur le lot de dev-B** : tests croisés, 2 275 tests, 1 échec dû à l'horloge. Corrigés par le chef de projet (tests seulement) : ce test (horloge figée) et deux délais de tests d'écrans (`geo`, `Stats`) ; 4 tests backend et 47 tests front relancés, OK.
+
+## 26/12/2026 — [dev-A] Migration Django 5.2 LTS approuvée ; ECA-03 en intégration
+
+- **Décision de l'utilisateur** : migration vers Django 5.2 LTS approuvée (ADR 0014), après la fusion d'ECA-03, avec les quatre points de l'ADR.
+- **ECA-03** : Q1, Q2, Q3 et les suites de relecture (ECA-03-S) assemblés avec Django 4.2.30 sur la branche `integ/ECA-03`, sans conflit. Suite complète en cours, relancée application par application après deux coupures. Q4 (crédits de promotion) et F1 (écrans) lancés en parallèle.

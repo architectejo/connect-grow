@@ -64,7 +64,7 @@ export interface CreditState {
 
 /**
  * Crédits de promotion. Un solde de crédits est toujours dû à un droit acheté : il ne dépend pas de `enforced`
- * (un crédit absent ne peut pas être consommé).
+ * (le serveur le laisse vrai même quotas désactivés ; un crédit absent ne peut pas être consommé).
  */
 export function readCredits(summary: EntitlementSummary | undefined): CreditState | null {
   const item = summary?.capabilities?.find((c) => c.code === "CAP-PROMO-CREDIT");
@@ -87,6 +87,15 @@ export function readCredits(summary: EntitlementSummary | undefined): CreditStat
     limitedScope: summary?.scope === "limited",
   };
 }
+
+/**
+ * Formule sans aucun crédit (compte sans plan payant : `limit` 0). Ce n'est pas une limite atteinte, même si le serveur
+ * répond `LIMIT_REACHED` : on propose seulement de payer.
+ */
+export const includesNoCredit = (credit: CreditState | null) => !!credit && !credit.unlimited && credit.limit === 0;
+
+/** Vrai si le solde connu ne couvre pas la formule. Solde inconnu : rien n'est bloqué, le serveur décide. */
+export const lacksCredits = (credit: CreditState | null, cost: number) => credit?.remaining != null && credit.remaining < cost;
 
 /** Texte d'une limite atteinte ou dépassée : le même avant le clic (jauge) et après un refus du serveur. */
 export function quotaLimitText(capability: QuotaCapability, limit: number | null, used: number | null): string {

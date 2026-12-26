@@ -39,6 +39,7 @@ const quota = {
     balanceUntil_other: "{{count}} crédits de promotion, valables jusqu'au {{date}}.",
     unlimited: "Votre formule inclut des crédits de promotion sans limite.",
     none: "Votre formule n'inclut pas de crédit de promotion.",
+    plansMention: "Certaines formules incluent des crédits de promotion.",
     full: "Vous avez utilisé tous les crédits de promotion de votre formule.",
     notEnough: "Vos crédits de promotion restants ne suffisent pas pour cette formule.",
     funding: "Financement",

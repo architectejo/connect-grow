@@ -5,7 +5,7 @@ import { Megaphone } from "lucide-react";
 import type { PromotionBody, PromotionFunding, PromotionTargetType } from "@/api/types";
 import { AccessDenied, EmptyState, ErrorState, PageHeader, StatusBadge } from "@/components/common";
 import { Choices } from "@/components/billing/Choices";
-import { CreditBalance, CreditSubmit, lacksCredits } from "@/components/billing/CreditFunding";
+import { CreditBalance, CreditSubmit } from "@/components/billing/CreditFunding";
 import { PaymentForm } from "@/components/billing/PaymentForm";
 import { AccountShell } from "@/components/layout/AccountShell";
 import { Label } from "@/components/ui/label";
@@ -17,6 +17,7 @@ import { useCategories, useCities, useMyPosts } from "@/hooks/use-marketplace";
 import { useCredits } from "@/hooks/use-quota";
 import { billingAccess, openObjectPath } from "@/lib/billing";
 import { formatPrice } from "@/lib/format";
+import { includesNoCredit, lacksCredits, quotaDenial } from "@/lib/quota";
 import NotFound from "./NotFound";
 
 const ALL = "all";
@@ -79,8 +80,12 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
         ? active.name
         : undefined;
   const wrongProfile = targetType === "ORGANIZATION" && !(active.type === "ORGANIZATION" && active.id === targetId);
-  // Crédit proposé seulement pour une formule qui a un coût en crédits (ECA-03) ; la promotion reste « Sponsorisé »
-  const creditCost = typeof selected.credit_cost === "number" && selected.credit_cost > 0 ? selected.credit_cost : null;
+  // Crédit proposé seulement pour une formule qui a un coût en crédits (ECA-03) ; la promotion reste « Sponsorisé ».
+  // Formule du compte sans aucun crédit : « Payer » seul (sauf juste après un refus, dont le texte reste affiché).
+  // Pendant la première lecture du solde, rien n'est proposé : l'option n'apparaît pas pour disparaître aussitôt.
+  const noCredit = includesNoCredit(credits.quota) && !quotaDenial(promotion.error);
+  const creditsOffered = !noCredit && !credits.isLoading;
+  const creditCost = creditsOffered && typeof selected.credit_cost === "number" && selected.credit_cost > 0 ? selected.credit_cost : null;
   const hasCreditable = list.some((item) => !!item.credit_cost);
   const mode: PromotionFunding = creditCost === null ? "PAYMENT" : funding;
   const creditBlocked = creditCost !== null && lacksCredits(credits.quota, creditCost);
@@ -105,7 +110,7 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
       <PageHeader
         eyebrow={t(targetType === "OFFER" ? "pay.promote.offerEyebrow" : "pay.promote.organizationEyebrow")}
         title={targetName ?? t("pay.promote.title")}
-        description={t(hasCreditable ? "quota.credit.description" : "pay.promote.description")}
+        description={t(hasCreditable && creditsOffered ? "quota.credit.description" : "pay.promote.description")}
       />
       <div className="mb-5 flex items-start gap-3 rounded-xl border-2 border-dashed border-sun bg-sun/10 p-4 text-sm">
         <StatusBadge kind="sponsored" />
@@ -159,6 +164,7 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
               state={credits}
               cost={creditCost}
               hintId={creditHintId}
+              discreet={noCredit}
               canBuy={billingAccess(active).canBuy}
               isOrganization={active.type === "ORGANIZATION"}
             />

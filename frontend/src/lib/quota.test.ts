@@ -6,7 +6,7 @@ import { activeContextStore } from "@/lib/active-context";
 import { describeApiError } from "@/lib/api-errors";
 import { describeBillingError } from "@/lib/billing";
 import { classifyConfirmInvitationError, classifyCreateInvitationError, classifyInvitationError, clearsTokenOnFailure } from "@/lib/invitations";
-import { quotaDenial, quotaLimitText, readCredits, readQuota } from "@/lib/quota";
+import { includesNoCredit, lacksCredits, quotaDenial, quotaLimitText, readCredits, readQuota } from "@/lib/quota";
 import { tokenStorage } from "@/lib/tokens";
 
 const line = (over: Partial<EntitlementCapability> = {}): EntitlementCapability => ({
@@ -64,8 +64,19 @@ describe("readCredits", () => {
     expect(credit({ limit: null, unlimited: true, used: 4 })).toMatchObject({ remaining: null, unlimited: true });
   });
 
-  it("le solde ne dépend pas de l'interrupteur des quotas : un crédit absent ne se consomme pas", () => {
+  it("le solde ne dépend pas de `enforced` : un crédit absent ne se consomme pas", () => {
     expect(credit({ limit: 0, used: 0, enforced: false })).toMatchObject({ remaining: 0 });
+  });
+
+  it("sans plan payant (limit 0, LIMIT_REACHED) : « aucun crédit », pas une limite atteinte", () => {
+    const free = credit({ limit: 0, used: 0, remaining: 0, ui_state: "LIMIT_REACHED" });
+    expect(includesNoCredit(free)).toBe(true);
+    expect(includesNoCredit(credit({ limit: 2, used: 2, remaining: 0, ui_state: "LIMIT_REACHED" }))).toBe(false);
+    expect(includesNoCredit(credit({ limit: null, unlimited: true }))).toBe(false);
+    expect(includesNoCredit(null)).toBe(false);
+    expect(lacksCredits(free, 1)).toBe(true);
+    expect(lacksCredits(credit({ limit: 2, used: null, remaining: null }), 1)).toBe(false);
+    expect(lacksCredits(null, 1)).toBe(false);
   });
 });
 

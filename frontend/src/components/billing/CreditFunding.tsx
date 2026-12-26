@@ -10,11 +10,8 @@ import { isNetworkError } from "@/lib/api-errors";
 import { describeBillingError } from "@/lib/billing";
 import { apiErrorCode } from "@/lib/errors";
 import { formatLongDate } from "@/lib/format";
-import { quotaDenial, type CreditState } from "@/lib/quota";
+import { includesNoCredit, lacksCredits, quotaDenial, type CreditState } from "@/lib/quota";
 import { QuotaMessage, QuotaUpgrade, type QuotaViewer } from "./Quota";
-
-/** Vrai si le solde connu ne couvre pas la formule. Solde inconnu : rien n'est bloqué, le serveur décide. */
-export const lacksCredits = (credit: CreditState | null, cost: number) => credit?.remaining != null && credit.remaining < cost;
 
 interface CreditBalanceProps extends QuotaViewer {
   state: QuotaRead<CreditState>;
@@ -22,10 +19,12 @@ interface CreditBalanceProps extends QuotaViewer {
   cost: number | null;
   /** Identifiant de l'explication, pour les commandes désactivées. */
   hintId: string;
+  /** Formule sans aucun crédit : au plus une mention discrète des formules, jamais un encart. */
+  discreet?: boolean;
 }
 
 /** Crédits restants et échéance ; explication neutre quand ils ne suffisent pas. */
-export function CreditBalance({ state, cost, hintId, canBuy, isOrganization }: CreditBalanceProps) {
+export function CreditBalance({ state, cost, hintId, discreet = false, canBuy, isOrganization }: CreditBalanceProps) {
   const { t } = useTranslation();
   const { quota: credit } = state;
 
@@ -47,6 +46,17 @@ export function CreditBalance({ state, cost, hintId, canBuy, isOrganization }: C
     );
   }
   if (!credit || (!credit.unlimited && credit.remaining === null)) return null;
+  if (discreet && includesNoCredit(credit)) {
+    if (!credit.upgradeAvailable || credit.limitedScope || !canBuy) return null;
+    return (
+      <p className="text-xs text-muted-foreground">
+        {t("quota.credit.plansMention")}{" "}
+        <Link to="/plans" className="font-semibold text-primary underline underline-offset-2">
+          {t("quota.seePlans")}
+        </Link>
+      </p>
+    );
+  }
 
   const remaining = credit.remaining ?? 0;
   const short = cost !== null && lacksCredits(credit, cost);
@@ -56,7 +66,7 @@ export function CreditBalance({ state, cost, hintId, canBuy, isOrganization }: C
       ? credit.resetsAt
         ? t("quota.credit.balanceUntil", { count: remaining, date: formatLongDate(credit.resetsAt) })
         : t("quota.credit.balance", { count: remaining })
-      : t(credit.limit === 0 ? "quota.credit.none" : "quota.credit.full");
+      : t(includesNoCredit(credit) ? "quota.credit.none" : "quota.credit.full");
 
   return (
     <QuotaMessage id={hintId}>

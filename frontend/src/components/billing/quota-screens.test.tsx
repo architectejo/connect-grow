@@ -287,15 +287,55 @@ describe("écran de promotion : crédits", () => {
     );
   });
 
-  it("aucun crédit : option visible, désactivée et expliquée ; le paiement reste possible", async () => {
+  it("sans plan payant (limit 0, LIMIT_REACHED) : « Payer » seul, mention discrète des formules, aucune alerte", async () => {
     answers["promotions/packages/"] = page([boost(1)]);
-    credits({ limit: 0, used: 0, remaining: 0 });
+    credits({ limit: 0, used: 0, remaining: 0, ui_state: "LIMIT_REACHED" });
     open();
-    expect(await screen.findByText("Votre formule n'inclut pas de crédit de promotion.")).toBeInTheDocument();
+    expect(await screen.findByText(/Certaines formules incluent des crédits de promotion/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Consulter les formules" })).toHaveAttribute("href", "/plans");
+    expect(screen.queryByRole("radio", { name: /crédit/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /crédit/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/atteint|utilisé tous|n'inclut pas/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Numéro Mobile Money")).toBeEnabled();
+  });
+
+  it("sans crédit ni formule supérieure : rien n'est ajouté à l'écran de paiement", async () => {
+    answers["promotions/packages/"] = page([boost(1)]);
+    credits({ limit: 0, used: 0, remaining: 0, upgrade_available: false });
+    open();
+    expect(await screen.findByLabelText("Numéro Mobile Money")).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("status", { name: /utilisation de votre formule/ })).not.toBeInTheDocument());
+    expect(screen.queryByText(/crédit/i)).not.toBeInTheDocument();
+  });
+
+  it("crédits tous utilisés : option visible, désactivée et expliquée ; le paiement reste possible", async () => {
+    answers["promotions/packages/"] = page([boost(1)]);
+    credits({ limit: 2, used: 2, remaining: 0 });
+    open();
+    expect(await screen.findByText("Vous avez utilisé tous les crédits de promotion de votre formule.")).toBeInTheDocument();
     const option = screen.getByRole("radio", { name: "Utiliser 1 crédit" });
     expect(option).toBeDisabled();
-    expect(describedText(option)).toContain("n'inclut pas de crédit");
+    expect(describedText(option)).toContain("utilisé tous les crédits");
     expect(screen.getByLabelText("Numéro Mobile Money")).toBeEnabled();
+  });
+
+  it("droit disparu entre-temps (refus puis limit 0) : le texte du refus reste affiché, sans alerte rouge", async () => {
+    answers["promotions/packages/"] = page([boost(1)]);
+    credits({ used: 1, remaining: 1 });
+    vi.spyOn(apiClient, "post").mockImplementation(async () => {
+      credits({ limit: 0, used: 0, remaining: 0 });
+      throw denied("CAP-PROMO-CREDIT", 0, 0);
+    });
+    open();
+    await screen.findByText(/1 crédit de promotion disponible/);
+    fireEvent.click(screen.getByRole("radio", { name: "Utiliser 1 crédit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Utiliser 1 crédit" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Utiliser 1 crédit" })).toBeDisabled());
+    expect(screen.getByRole("alert")).toHaveTextContent("Votre formule n'inclut pas de crédit de promotion.");
+    fireEvent.click(screen.getByRole("radio", { name: "Payer" }));
+    expect(screen.getByLabelText("Numéro Mobile Money")).toBeEnabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("refus DENY_ENTITLEMENT : texte du quota et récapitulatif relu", async () => {

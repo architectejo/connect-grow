@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2, RotateCcw, Trash2 } from "lucide-react";
 import type { ManagedEvent } from "@/api/types";
@@ -21,14 +21,19 @@ import { useOnlineStatus } from "@/hooks/use-online-status";
 import { canOrganize, describeEventError, hasEnded, isEventOnSale } from "@/lib/events";
 import { formatDateTime, formatLongDate } from "@/lib/format";
 
-/** Un événement de la corbeille. Masquage seulement : le serveur reste le juge. */
-export function TrashedEventItem({ event }: { event: ManagedEvent }) {
+/**
+ * Un événement de la corbeille. Masquage seulement : le serveur reste le juge. `onGone` : la ligne disparaît, le focus
+ * qu'elle portait est à replacer.
+ */
+export function TrashedEventItem({ event, onGone }: { event: ManagedEvent; onGone: () => void }) {
   const { t } = useTranslation();
   const { active } = useActiveContext();
   const online = useOnlineStatus();
   const restore = useRestoreEvent(event.id);
   const destroy = useDeleteEvent(event.id);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const rowRef = useRef<HTMLLIElement>(null);
+  const deleteRef = useRef<HTMLButtonElement>(null);
 
   const manage = canOrganize(active, "delete");
   const onSale = isEventOnSale(event.status);
@@ -36,13 +41,26 @@ export function TrashedEventItem({ event }: { event: ManagedEvent }) {
   // Remettre en ligne est une publication : elle en exige le droit
   const needsPublish = onSale && !canOrganize(active, "create");
   const wasPublished = event.published_at !== null;
+  const canRestore = !ended && !needsPublish;
+  const restoreEvent = () => {
+    const row = rowRef.current;
+    // `mutateAsync` : la suite s'exécute même si la ligne est déjà retirée. Le refus est lu dans `restore.error`
+    restore.mutateAsync().then(
+      () => {
+        const focused = document.activeElement;
+        if (!focused || focused === document.body || row?.contains(focused)) onGone();
+      },
+      () => undefined,
+    );
+  };
   const changeConfirm = (next: boolean) => {
+    if (!next && destroy.isPending) return;
     setConfirmDelete(next);
     if (!next) destroy.reset();
   };
 
   return (
-    <li className="space-y-3 rounded-2xl border bg-card p-4 shadow-soft">
+    <li ref={rowRef} className="space-y-3 rounded-2xl border bg-card p-4 shadow-soft">
       <div className="min-w-0 space-y-1">
         <div className="flex flex-wrap items-center gap-2">
           <EventStatusBadge status={event.status} />
@@ -72,11 +90,11 @@ export function TrashedEventItem({ event }: { event: ManagedEvent }) {
 
       {manage && (
         <div className="flex flex-col gap-2 sm:flex-row">
-          {!ended && !needsPublish && (
+          {canRestore && (
             <Button
               type="button"
               variant="outline"
-              onClick={() => restore.mutate()}
+              onClick={restoreEvent}
               disabled={restore.isPending || !online}
               aria-label={t("events.trash.restoreNamed", { title: event.title })}
             >
@@ -86,6 +104,7 @@ export function TrashedEventItem({ event }: { event: ManagedEvent }) {
           )}
           {!wasPublished && (
             <Button
+              ref={deleteRef}
               type="button"
               variant="ghost"
               className="text-destructive hover:bg-destructive/10 hover:text-destructive"
@@ -98,12 +117,23 @@ export function TrashedEventItem({ event }: { event: ManagedEvent }) {
         </div>
       )}
 
+      {manage && canRestore && !online && <p className="text-sm text-muted-foreground">{t("common.offlineAction")}</p>}
+
       <AlertDialog open={confirmDelete} onOpenChange={changeConfirm}>
-        <AlertDialogContent>
+        <AlertDialogContent
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            if (deleteRef.current) deleteRef.current.focus();
+            else onGone(); // événement supprimé : son bouton n'existe plus
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>{t("events.trash.deleteTitle")}</AlertDialogTitle>
             <AlertDialogDescription>{t("events.trash.deleteText", { title: event.title })}</AlertDialogDescription>
           </AlertDialogHeader>
+          <p role="status" className="text-sm text-muted-foreground">
+            {!online && t("common.offlineAction")}
+          </p>
           {destroy.isError && (
             <Alert variant="destructive" role="alert">
               <AlertDescription>{describeEventError(destroy.error)}</AlertDescription>

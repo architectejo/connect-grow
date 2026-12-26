@@ -132,6 +132,119 @@ describe("corbeille des événements : liste", () => {
   });
 });
 
+describe("après une écriture, fermeture et focus", () => {
+  const title = () => screen.getByRole("heading", { level: 1 });
+  /** La première lecture répond, les suivantes échouent. */
+  const readsOnce = (first: unknown) =>
+    vi.mocked(apiClient.get).mockReset().mockImplementationOnce((async () => ({ data: first })) as never).mockRejectedValue(new Error("500"));
+
+  it("restauration puis relecture en échec : la ligne part, les autres restent, le focus va au titre", async () => {
+    readsOnce(page([managed(), managed({ id: "e2", title: "Salon Démo" })]));
+    vi.spyOn(apiClient, "post").mockResolvedValue({ data: managed() });
+    renderAt(<EventsTrash />);
+    const restore = await screen.findByRole("button", { name: "Restaurer « Concert Démo »" });
+    restore.focus();
+    fireEvent.click(restore);
+    expect(await screen.findByRole("alert")).toHaveTextContent("puis réessayez");
+    expect(screen.queryByText("Concert Démo")).not.toBeInTheDocument();
+    expect(screen.getByText("Salon Démo")).toBeInTheDocument();
+    await waitFor(() => expect(title()).toHaveFocus());
+  });
+
+  it("suppression puis relecture en échec : confirmation fermée, ligne partie, focus au titre", async () => {
+    readsOnce(page([managed()]));
+    vi.spyOn(apiClient, "post").mockResolvedValue({ data: undefined });
+    renderAt(<EventsTrash />);
+    fireEvent.click(await screen.findByRole("button", { name: "Supprimer définitivement « Concert Démo »" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Supprimer définitivement" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText("Concert Démo")).not.toBeInTheDocument());
+    await waitFor(() => expect(title()).toHaveFocus());
+  });
+
+  it("« Voir plus » en échec : la liste déjà lue reste", async () => {
+    readsOnce({ ...page([managed()]), count: 2, next: "suite" });
+    renderAt(<EventsTrash />);
+    fireEvent.click(await screen.findByRole("button", { name: "Voir plus" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("puis réessayez");
+    expect(screen.getByText("Concert Démo")).toBeInTheDocument();
+  });
+
+  it("Échap ignoré pendant la suppression, le refus reste lisible ; puis fermeture et focus au bouton", async () => {
+    trashed = [managed()];
+    let refuse: (reason: unknown) => void = () => undefined;
+    vi.spyOn(apiClient, "post").mockImplementation((() => new Promise((_resolve, reject) => (refuse = reject))) as never);
+    renderAt(<EventsTrash />);
+    const open = await screen.findByRole("button", { name: "Supprimer définitivement « Concert Démo »" });
+    fireEvent.click(open);
+    const dialog = await screen.findByRole("alertdialog");
+    const confirm = within(dialog).getByRole("button", { name: "Supprimer définitivement" });
+    fireEvent.click(confirm);
+    await waitFor(() => expect(confirm).toBeDisabled());
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    refuse(refusal(409, "event_was_published"));
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent("a déjà été publié");
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(open).toHaveFocus());
+  });
+
+  it("Échap ignoré pendant la mise à la corbeille : le retour à la liste se fait", async () => {
+    let accept: (value: unknown) => void = () => undefined;
+    vi.spyOn(apiClient, "post").mockImplementation((() => new Promise((resolve) => (accept = resolve))) as never);
+    renderAt(<EventActions event={managed({ deleted_at: null, purge_at: null })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Mettre à la corbeille" }));
+    const dialog = await screen.findByRole("alertdialog");
+    const confirm = within(dialog).getByRole("button", { name: "Mettre à la corbeille" });
+    fireEvent.click(confirm);
+    await waitFor(() => expect(confirm).toBeDisabled());
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    accept({ data: managed() });
+    expect(await screen.findByText("ailleurs")).toBeInTheDocument();
+  });
+
+  it("« Garder l'événement » rend le focus au bouton ; vers l'annulation, il reste dans la fenêtre ouverte", async () => {
+    vi.spyOn(apiClient, "post").mockRejectedValue(refusal(409, "event_has_orders"));
+    renderAt(<EventActions event={managed({ status: "PUBLISHED", published_at: "2026-11-01T10:00:00+01:00" })} />);
+    const open = screen.getByRole("button", { name: "Mettre à la corbeille" });
+    fireEvent.click(open);
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Garder l'événement" }));
+    await waitFor(() => expect(open).toHaveFocus());
+
+    fireEvent.click(open);
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Mettre à la corbeille" }));
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Annuler l'événement" }));
+    expect(await screen.findByText("Annuler cet événement ?")).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 20)); // le focus de fermeture est rendu après un tour de boucle
+    expect(screen.getByRole("alertdialog")).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it("sans droit de publier : averti avant de mettre à la corbeille un événement en ligne", async () => {
+    state.active = { ...state.active, capabilities: ["event.view_internal", "event.delete"] };
+    renderAt(<EventActions event={managed({ status: "PUBLISHED", published_at: "2026-11-01T10:00:00+01:00" })} />);
+    fireEvent.click(screen.getByRole("button", { name: "Mettre à la corbeille" }));
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent("demande le droit de publier");
+  });
+
+  it("hors ligne : la raison est écrite là où un bouton est désactivé", async () => {
+    trashed = [managed()];
+    const { unmount } = renderAt(<EventsTrash />);
+    const restore = await screen.findByRole("button", { name: "Restaurer « Concert Démo »" });
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    fireEvent(window, new Event("offline"));
+    await waitFor(() => expect(restore).toBeDisabled());
+    expect(screen.getByText("Reconnectez-vous pour effectuer cette action.")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Supprimer définitivement « Concert Démo »" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(within(dialog).getByRole("button", { name: "Supprimer définitivement" })).toBeDisabled();
+    expect(dialog).toHaveTextContent("Reconnectez-vous pour effectuer cette action.");
+    unmount(); // sinon le retour du réseau, après le test, relirait sans simulation
+  });
+});
+
 describe("mettre à la corbeille", () => {
   const open = () => {
     fireEvent.click(screen.getByRole("button", { name: "Mettre à la corbeille" }));

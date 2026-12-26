@@ -1,9 +1,11 @@
+import { useCallback, useRef } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Loader2, Trash2 } from "lucide-react";
 import { AccessDenied, EmptyState, ErrorState, PageHeader } from "@/components/common";
 import { TrashedEventItem } from "@/components/events/TrashedEventItem";
 import { AccountShell } from "@/components/layout/AccountShell";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useActiveContext } from "@/contexts/ActiveContextContext";
@@ -17,7 +19,10 @@ const EventsTrash = () => {
   const { active } = useActiveContext();
   const online = useOnlineStatus();
   const allowed = canOrganize(active);
-  const { data: events = [], isPending, isError, isFetching, refetch, hasNextPage, fetchNextPage, isFetchingNextPage } = useTrashedEvents(allowed);
+  const { data, isPending, isError, isFetching, isFetchNextPageError, refetch, hasNextPage, fetchNextPage, isFetchingNextPage } = useTrashedEvents(allowed);
+  const events = data ?? [];
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const focusTitle = useCallback(() => titleRef.current?.focus(), []);
 
   if (!allowed) {
     return (
@@ -42,7 +47,7 @@ const EventsTrash = () => {
           <ArrowLeft aria-hidden /> {t("events.manage.backToList")}
         </Link>
       </Button>
-      <PageHeader eyebrow={active.name} title={t("events.trash.title")} description={t("events.trash.description")} />
+      <PageHeader eyebrow={active.name} title={t("events.trash.title")} description={t("events.trash.description")} titleRef={titleRef} />
 
       {isPending && !online ? (
         // Hors ligne sans rien en mémoire : la lecture est en pause, la corbeille n'est pas « vide »
@@ -53,24 +58,44 @@ const EventsTrash = () => {
             <Skeleton key={i} className="h-28 rounded-2xl" />
           ))}
         </div>
-      ) : isError ? (
+      ) : isError && !data ? (
         <ErrorState onRetry={() => refetch()} isRetrying={isFetching} />
-      ) : events.length === 0 ? (
+      ) : events.length === 0 && !hasNextPage ? (
         <EmptyState icon={Trash2} title={t("events.trash.empty")} description={t("events.trash.emptyHint")} />
       ) : (
         <ul className="space-y-3">
           {events.map((event) => (
-            <TrashedEventItem key={event.id} event={event} />
+            <TrashedEventItem key={event.id} event={event} onGone={focusTitle} />
           ))}
         </ul>
       )}
 
+      {/* Relecture ou « Voir plus » en échec : la liste déjà lue reste affichée */}
+      {isError && data && (
+        <Alert variant="destructive" role="alert" className="mt-4">
+          <AlertDescription className="space-y-3">
+            <p>{t("states.errorDescription")}</p>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="text-foreground"
+              onClick={() => (isFetchNextPageError ? fetchNextPage() : refetch())}
+              disabled={isFetching || !online}
+            >
+              {t("states.retry")}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+
       {hasNextPage && (
-        <div className="mt-8 flex justify-center">
+        <div className="mt-8 flex flex-col items-center gap-2">
           <Button variant="outline" onClick={() => fetchNextPage()} disabled={isFetchingNextPage || !online}>
             {isFetchingNextPage && <Loader2 className="animate-spin" aria-hidden />}
             {t("events.loadMore")}
           </Button>
+          {!online && <p className="text-sm text-muted-foreground">{t("common.offlineAction")}</p>}
         </div>
       )}
     </AccountShell>

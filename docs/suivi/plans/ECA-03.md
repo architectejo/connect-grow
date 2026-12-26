@@ -121,7 +121,7 @@ Source : `GET /api/v1/entitlements/summary/` (champs enrichis, section 10). Ton 
 - **Jauge d'usage** (barre + « 7 sur 10 offres actives ») dans le tableau de bord vendeur, la page « Mes offres », la page Équipe de l'organisation, l'écran de promotion. Couleur neutre jusqu'à 100 % (aucune alarme à 80 %).
 - **À la limite** : le bouton « Publier une offre » reste visible mais désactivé avec le texte : « Votre formule inclut 10 offres actives. Mettez une offre en pause ou archivez-en une pour en publier une nouvelle, ou consultez les formules. » Même principe pour « Inviter » (« Votre équipe a atteint le nombre de membres de sa formule. ») et « Utiliser un crédit ».
 - **Au-dessus de la limite** (`over_limit`) : « Vous avez 12 offres actives pour 10 incluses. Vos offres restent en ligne ; il n'est simplement pas possible d'en ajouter. »
-- **Lien vers les formules** seulement si `upgrade_available` et si l'utilisateur peut acheter (`scope = full`). Sinon : « Contactez le propriétaire de l'organisation. »
+- **Lien vers les formules** seulement si `upgrade_available` et si l'utilisateur peut acheter (`scope = full`). Sinon : « Contactez l'Administrateur principal de l'organisation. » (la règle du client écarte « propriétaire » des textes affichés)
 - **Réponse 403 `DENY_ENTITLEMENT`** reçue malgré la prévention (course, onglet périmé) : même texte, issu de `entitlement.capability`, `limit`, `used` ; rafraîchissement du récapitulatif ; jamais de message générique « accès refusé » (ce n'est pas une permission).
 - **Invité qui accepte** une invitation vers une équipe pleine (`team_full`) : texte neutre sans chiffres.
 - **Crédits** : « 2 crédits de promotion, valables jusqu'au 12 janvier » ; formule financée par crédit libellée « Sponsorisé » comme les autres (règle 5). Sélecteur de mode : « Payer » ou « Utiliser 1 crédit » (si `credit_cost` non nul).
@@ -155,10 +155,10 @@ Aucune route nouvelle. Routes modifiées :
 **Routes qui peuvent renvoyer `DENY_ENTITLEMENT`** (aucun changement de requête) :
 | Méthode et URL | Opération |
 |---|---|
-| `POST /api/v1/marketplace/offers/` | création (`CAP-PUB-LISTING`) |
-| `POST /api/v1/marketplace/offers/<id>/renew/` | renouvellement d'une offre non active |
-| `POST /api/v1/marketplace/offers/<id>/resume/` (nom exact : voir `marketplace/urls.py`) | reprise après pause |
-| `POST /api/v1/marketplace/offers/<id>/restore/` | restauration depuis la corbeille |
+| `POST /api/v1/marketplace/posts/` | création (`CAP-PUB-LISTING`) |
+| `POST /api/v1/marketplace/posts/<id>/renew/` | renouvellement d'une offre non active |
+| `POST /api/v1/marketplace/posts/<id>/unpause/` | reprise après pause |
+| `POST /api/v1/marketplace/posts/<id>/restore/` | restauration depuis la corbeille |
 | `POST /api/v1/organizations/<id>/invitations/` | création d'invitation (information précoce) |
 | `POST /api/v1/organizations/<id>/invitations/<id>/confirm/` | confirmation d'une invitation Administrateur |
 | `POST /api/v1/promotions/` avec `funding: "CREDIT"` | crédit de promotion |

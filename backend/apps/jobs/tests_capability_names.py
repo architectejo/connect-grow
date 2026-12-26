@@ -12,7 +12,8 @@ from apps.payments import plans_services
 from apps.payments import tests_plans as plans
 
 from . import services
-from .tests_capabilities import JobRightsBase, N, O, P, outcome, undone
+from .models import JobOffer
+from .tests_capabilities import L, JobRightsBase, N, O, P, outcome, undone
 
 # Action -> capacités qu'elle exige, TOUTES. Écrit à la main.
 NEEDS = {
@@ -57,6 +58,33 @@ class SingleCapabilityTests(JobRightsBase):
             ):
                 with self.subTest(action=action):
                     self.assertEqual(self.result('MEMBER', action), expected)
+
+
+class FormerMemberTests(JobRightsBase):
+    """Quitter l'équipe retire tout, même sur ce qu'on a créé."""
+
+    def revoke(self, role):
+        identity_services.revoke_member(self.users['OWNER'], self.org.pk, self.users[role].pk)
+
+    def results(self, role, actions):
+        found = {}
+        for action in actions:
+            with undone():
+                found[action] = outcome(self.perform(self.clients[role], action))
+        return found
+
+    def test_a_former_editor_loses_the_offer_they_wrote(self):
+        JobOffer.objects.filter(pk=self.offers['published']).update(created_by_id=self.users['EDITOR'].pk)
+        actions = ('liste', 'fiche gérée', 'modifier', 'fermer', 'supprimer')
+        self.assertEqual(self.results('EDITOR', actions), dict.fromkeys(actions, O))
+        self.revoke('EDITOR')
+        self.assertEqual(self.results('EDITOR', actions), dict.fromkeys(actions, L))
+
+    def test_a_former_administrator_no_longer_reads_a_cv(self):
+        actions = ('CV', 'statut')
+        self.assertEqual(self.results('ADMIN', actions), dict.fromkeys(actions, O))
+        self.revoke('ADMIN')
+        self.assertEqual(self.results('ADMIN', actions), dict.fromkeys(actions, N))
 
 
 class PlanNeutralityTests(plans.PlanBase):

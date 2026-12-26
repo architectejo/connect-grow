@@ -12,7 +12,8 @@ from apps.payments import plans_services
 from apps.payments import tests_plans as plans
 
 from . import services
-from .tests_capabilities import CampaignRightsBase, O, P, outcome, undone
+from .models import Campaign
+from .tests_capabilities import CampaignRightsBase, N, O, P, outcome, undone
 
 # Action -> capacité qu'elle exige. Écrit à la main.
 NEEDS = {
@@ -52,6 +53,16 @@ class SingleCapabilityTests(CampaignRightsBase):
             ):
                 with self.subTest(action=action):
                     self.assertEqual(self.result('MEMBER', action), expected)
+
+
+class FormerMemberTests(CampaignRightsBase):
+    def test_a_former_administrator_no_longer_reads_the_donations_received(self):
+        """Quitter l'équipe retire tout, même sur la campagne qu'on a créée."""
+        Campaign.objects.filter(pk=self.campaigns['active']).update(created_by_id=self.users['ADMIN'].pk)
+        client = self.clients['ADMIN']
+        self.assertEqual(outcome(self.perform(client, 'dons reçus')), O)
+        identity_services.revoke_member(self.users['OWNER'], self.org.pk, self.users['ADMIN'].pk)
+        self.assertEqual(outcome(self.perform(client, 'dons reçus')), N)
 
 
 class PlanNeutralityTests(plans.PlanBase):

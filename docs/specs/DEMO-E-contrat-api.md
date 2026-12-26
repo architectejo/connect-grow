@@ -17,7 +17,7 @@ Backend : apps `jobs` et `tenders`. Réf. CDC v1.2 §3.13, JOB-001, JOB-003, JOB
 | --- | --- | --- |
 | Voir la liste de gestion des offres | `job.view_internal` | OWNER, ADMIN, EDITOR, ANALYST |
 | Créer une offre d'emploi | `job.publish` | OWNER, ADMIN, EDITOR |
-| Modifier une offre d'emploi (publier ou rouvrir : `job.edit` **et** `job.publish`) | `job.edit` | OWNER, ADMIN, EDITOR |
+| Modifier une offre d'emploi (publier, rouvrir ou fermer un brouillon : `job.edit` **et** `job.publish`) | `job.edit` | OWNER, ADMIN, EDITOR |
 | Fermer ou dépublier (statut envoyé seul), supprimer une offre d'emploi | `job.withdraw` | OWNER, ADMIN, EDITOR |
 | Lire les candidatures, télécharger les CV | `job.view_applications` | OWNER, ADMIN |
 | Changer le statut d'une candidature | `job.manage_applications` | OWNER, ADMIN |

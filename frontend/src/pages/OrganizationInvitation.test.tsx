@@ -793,8 +793,9 @@ describe("invitations v2 (spec D2 §9)", () => {
   it("aperçu Éditeur : les accès aux événements sont nommés, jamais « et N autres accès » (ECA-06-S3)", async () => {
     // Liste exacte du serveur pour le rôle Éditeur
     const capabilities = [
-      "contact.view_requesters", "event.cancel", "event.check_in", "event.edit", "event.publish", "event.view_internal", "offer.delete", "offer.edit",
-      "offer.publish", "offer.view_internal", "org.leave", "org.view_internal", "review.reply", "stats.view",
+      "campaign.view_internal", "contact.view_requesters", "event.cancel", "event.check_in", "event.delete", "event.edit", "event.publish",
+      "event.view_internal", "job.edit", "job.publish", "job.view_internal", "job.withdraw", "offer.delete", "offer.edit", "offer.publish",
+      "offer.view_internal", "org.leave", "org.view_internal", "review.reply", "stats.view",
     ];
     mockApi({ preview: { ...PREVIEW, scope: { type: "ORGANIZATION", id: null }, capabilities, requires_confirmation: false } });
     renderPage();
@@ -804,7 +805,10 @@ describe("invitations v2 (spec D2 §9)", () => {
       "Créer et publier des événements",
       "Modifier et reporter les événements",
       "Annuler des événements (administrateurs seulement dès qu'un billet est émis)",
+      "Mettre des événements à la corbeille, les restaurer ou les supprimer",
       "Contrôler les entrées et vérifier les billets",
+      "Créer et publier des offres d'emploi",
+      "Fermer, dépublier et supprimer des offres d'emploi",
     ])
       expect(screen.getByText(label)).toBeInTheDocument();
     expect(screen.queryByText(/autres? accès/)).not.toBeInTheDocument();

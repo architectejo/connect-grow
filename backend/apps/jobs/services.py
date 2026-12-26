@@ -24,11 +24,12 @@ from apps.platform_core.services import publish_event
 from .models import JobApplication, JobOffer, JobSettings
 from .presenters import is_offer_open, serialize_offers
 
-# Capacités existantes de la matrice (aucune capacité « recrutement » dédiée pour l'instant).
-CAP_LIST = 'offer.view_internal'
-CAP_CREATE = 'offer.publish'
-CAP_EDIT = 'offer.edit'
-CAP_APPLICATIONS = 'contact.manage_channels'  # administrateurs seulement : les CV sont des données personnelles
+CAP_VIEW = 'job.view_internal'
+CAP_CREATE = 'job.publish'  # publier : création, publication et réouverture
+CAP_EDIT = 'job.edit'
+CAP_WITHDRAW = 'job.withdraw'  # fermer, dépublier, supprimer
+CAP_VIEW_APPLICATIONS = 'job.view_applications'  # administrateurs seulement : les CV sont des données personnelles
+CAP_MANAGE_APPLICATIONS = 'job.manage_applications'
 
 OFFER_FIELDS = (
     'title', 'contract_type', 'city_id', 'description', 'requirements_essential', 'requirements_preferred',
@@ -94,6 +95,17 @@ def _authorize(user, organization_id, capability):
     identity_services.authorize_on(user, CONTEXT_ORGANIZATION, organization_id, capability)
 
 
+def _authorize_any(user, organization_id, capabilities):
+    """Une capacité suffit ; sinon le refus de la première."""
+    denials = []
+    for capability in capabilities:
+        try:
+            return _authorize(user, organization_id, capability)
+        except ContextDenied as exc:
+            denials.append(exc)
+    raise denials[0]
+
+
 def _with_counts(queryset):
     return queryset.annotate(applications_count=Count(
         'applications', filter=~Q(applications__status=JobApplication.STATUS_WITHDRAWN),
@@ -101,14 +113,19 @@ def _with_counts(queryset):
 
 
 def organization_offers(user, organization_id):
-    _authorize(user, organization_id, CAP_LIST)
+    _authorize(user, organization_id, CAP_VIEW)
     return _with_counts(
         JobOffer.objects.filter(organization_id=organization_id, deleted_at__isnull=True),
     ).order_by('-created_at', 'id')
 
 
-def get_organization_offer(user, organization_id, offer_id, capability=CAP_LIST) -> JobOffer:
+def get_organization_offer(user, organization_id, offer_id, capability=CAP_VIEW) -> JobOffer:
     _authorize(user, organization_id, capability)
+    return _managed_offer(organization_id, offer_id)
+
+
+def _managed_offer(organization_id, offer_id) -> JobOffer:
+    """Relecture SANS autorisation : réservée à un appelant qui l'a déjà contrôlée."""
     offer = _with_counts(JobOffer.objects.filter(
         pk=offer_id, organization_id=organization_id, deleted_at__isnull=True,
     )).first()
@@ -117,13 +134,14 @@ def get_organization_offer(user, organization_id, offer_id, capability=CAP_LIST)
     return offer
 
 
-def _lock_offer(user, organization_id, offer_id) -> JobOffer:
-    """Dans une transaction : ligne verrouillée en premier (`lock_row`, ADR 0009 D9), puis autorisation refaite."""
+def _lock_offer(user, organization_id, offer_id, capabilities) -> JobOffer:
+    """Dans une transaction : ligne verrouillée en premier (`lock_row`, ADR 0009 D9), puis autorisation refaite (une
+    des `capabilities` suffit)."""
     try:
         lock_row(JobOffer, offer_id)
     except LockTargetMissing:
         raise offer_not_found() from None
-    _authorize(user, organization_id, CAP_EDIT)
+    _authorize_any(user, organization_id, capabilities)
     offer = JobOffer.objects.filter(
         pk=offer_id, organization_id=organization_id, deleted_at__isnull=True,
     ).first()
@@ -186,10 +204,26 @@ def create_offer(user, organization_id, data) -> JobOffer:
     return offer
 
 
+def _patch_capabilities(data, current_status):
+    """Capacités exigées par une modification, TOUTES nécessaires. Règle fermée : tout ce qui n'est pas reconnu comme un
+    retrait (statut seul, vers « fermée » ou « brouillon » depuis une offre publiée ou fermée) demande de modifier.
+    Fermer un brouillon n'est pas un retrait : une offre fermée se lit par son adresse publique."""
+    new_status = data.get('status', current_status)
+    if (set(data) == {'status'} and current_status != JobOffer.STATUS_DRAFT
+            and new_status in (JobOffer.STATUS_CLOSED, JobOffer.STATUS_DRAFT)):
+        return (CAP_WITHDRAW,)
+    publishing = new_status != current_status and (
+        new_status == JobOffer.STATUS_PUBLISHED or current_status == JobOffer.STATUS_DRAFT)
+    return (CAP_EDIT, CAP_CREATE) if publishing else (CAP_EDIT,)
+
+
 def update_offer(user, organization_id, offer_id, data) -> JobOffer:
-    _authorize(user, organization_id, CAP_EDIT)
+    entry = (CAP_EDIT, CAP_WITHDRAW)
+    _authorize_any(user, organization_id, entry)
     with transaction.atomic():
-        offer = _lock_offer(user, organization_id, offer_id)
+        offer = _lock_offer(user, organization_id, offer_id, entry)
+        for capability in _patch_capabilities(data, offer.status):  # le geste, d'après le statut relu sous le verrou
+            _authorize(user, organization_id, capability)
         # Un champ inchangé (formulaire renvoyé en entier) n'est pas revalidé.
         changes = {
             field: data[field] for field in OFFER_FIELDS
@@ -216,14 +250,14 @@ def update_offer(user, organization_id, offer_id, data) -> JobOffer:
         )
         if publishing:
             _published_event(offer)
-    return get_organization_offer(user, organization_id, offer_id)
+    return _managed_offer(organization_id, offer_id)
 
 
 def delete_offer(user, organization_id, offer_id) -> None:
     """Corbeille : l'offre disparaît, les candidats gardent leur historique."""
-    _authorize(user, organization_id, CAP_EDIT)
+    _authorize(user, organization_id, CAP_WITHDRAW)
     with transaction.atomic():
-        offer = _lock_offer(user, organization_id, offer_id)
+        offer = _lock_offer(user, organization_id, offer_id, (CAP_WITHDRAW,))
         offer.deleted_at = timezone.now()
         offer.status = JobOffer.STATUS_CLOSED
         offer.save(update_fields=['deleted_at', 'status', 'updated_at'])
@@ -329,20 +363,20 @@ def withdraw(user, application_id) -> JobApplication:
 
 
 def offer_applications(user, organization_id, offer_id, status_filter=None):
-    offer = get_organization_offer(user, organization_id, offer_id, CAP_APPLICATIONS)
+    offer = get_organization_offer(user, organization_id, offer_id, CAP_VIEW_APPLICATIONS)
     queryset = offer.applications.exclude(status=JobApplication.STATUS_WITHDRAWN)
     if status_filter:
         queryset = queryset.filter(status=status_filter)
     return queryset.order_by('-applied_at', 'id')
 
 
-def _recruiter_application(user, application_id) -> JobApplication:
+def _recruiter_application(user, application_id, capability) -> JobApplication:
     """Candidature vue par un recruteur autorisé ; tout autre compte reçoit le même 404."""
     application = JobApplication.objects.select_related('offer').filter(pk=application_id).first()
     if application is None or application.offer.deleted_at is not None:
         raise application_not_found()
     try:
-        _authorize(user, application.offer.organization_id, CAP_APPLICATIONS)
+        _authorize(user, application.offer.organization_id, capability)
     except ContextDenied:
         raise application_not_found()
     return application
@@ -350,13 +384,14 @@ def _recruiter_application(user, application_id) -> JobApplication:
 
 def set_application_status(user, application_id, new_status) -> JobApplication:
     """Même verrou que `withdraw` : un retrait simultané du candidat n'est jamais écrasé."""
-    _recruiter_application(user, application_id)  # un compte non autorisé ne prend pas le verrou
+    _recruiter_application(user, application_id, CAP_MANAGE_APPLICATIONS)  # non autorisé : aucun verrou pris
     with transaction.atomic():
         try:
             lock_row(JobApplication, application_id)
         except LockTargetMissing:
             raise application_not_found() from None
-        application = _recruiter_application(user, application_id)  # état et droits relus sous le verrou
+        # État et droits relus sous le verrou.
+        application = _recruiter_application(user, application_id, CAP_MANAGE_APPLICATIONS)
         if application.status == JobApplication.STATUS_WITHDRAWN:
             raise _conflict("Cette candidature a été retirée par le candidat.", 'application_withdrawn')
         if application.status != new_status:
@@ -379,7 +414,7 @@ def get_cv_for_download(user, application_id) -> JobApplication:
     """Le candidat, ou un recruteur autorisé (consultation journalisée)."""
     application = JobApplication.objects.filter(pk=application_id, candidate_id=user.pk).first()
     if application is None:
-        application = _recruiter_application(user, application_id)
+        application = _recruiter_application(user, application_id, CAP_VIEW_APPLICATIONS)
         if application.cv:
             record_audit(
                 user, 'JOB_CV_DOWNLOADED', target=application,

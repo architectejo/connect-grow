@@ -22,8 +22,8 @@ Principes communs :
 | --- | --- |
 | Liste et fiche des campagnes, jauge | public (sans jeton) |
 | Faire un don, mes dons | compte connecté, à titre personnel (`X-Context` ignoré) |
-| Créer, modifier, publier, clore, lire ses campagnes | contexte actif `ORGANIZATION` de type ONG ; écriture : propriétaire et administrateur ; lecture : tous sauf `MEMBER` |
-| Lire les dons reçus (avec nom des donateurs non anonymes) | propriétaire et administrateur |
+| Créer, modifier, publier, clore, lire ses campagnes | contexte actif `ORGANIZATION` de type ONG ; lecture (`campaign.view_internal`) : tous sauf `MEMBER` ; créer et publier (`campaign.publish`), modifier (`campaign.edit`), clore, mettre les dons en pause et retirer la photo (`campaign.withdraw`) : propriétaire et administrateur |
+| Lire les dons reçus (avec nom des donateurs non anonymes) | `campaign.view_donors` : propriétaire et administrateur |
 | Suspendre, reprendre, clore (personnel) | droit Django `campaigns.change_campaign` (superuser inclus) |
 
 Un tiers qui vise une campagne par une route `manage/` reçoit `404`. Un rôle insuffisant reçoit `403 DENY_PERMISSION`. Une organisation qui n'est pas de type ONG reçoit `403 ngo_required`.

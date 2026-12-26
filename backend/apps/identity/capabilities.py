@@ -79,6 +79,21 @@ CAPABILITIES = {
     'event.cancel': _NOT_ANALYST,
     'event.delete': _NOT_ANALYST,  # corbeille (ECA-06-S7)
     'event.check_in': _NOT_ANALYST,
+    # Emplois (ECA-09-S1) : mêmes rôles que les capacités empruntées auparavant (`offer.*`, et `contact.manage_channels`
+    # pour les candidatures et les CV, données personnelles). `job.publish` couvre la création et la réouverture ;
+    # `job.withdraw`, la fermeture, la dépublication et la suppression.
+    'job.view_internal': _NOT_MEMBER,
+    'job.publish': _NOT_ANALYST,
+    'job.edit': _NOT_ANALYST,
+    'job.withdraw': _NOT_ANALYST,
+    'job.view_applications': _OWNER_ADMIN,
+    'job.manage_applications': _OWNER_ADMIN,
+    # Campagnes (ECA-11-S1) : mêmes rôles que `offer.view_internal` (lecture) et `org.edit_profile` (le reste).
+    'campaign.view_internal': _NOT_MEMBER,
+    'campaign.publish': _OWNER_ADMIN,
+    'campaign.edit': _OWNER_ADMIN,
+    'campaign.withdraw': _OWNER_ADMIN,
+    'campaign.view_donors': _OWNER_ADMIN,
     'review.reply': _NOT_ANALYST,
     'contact.view_requesters': _NOT_ANALYST,
     'contact.manage_channels': _OWNER_ADMIN,
@@ -263,13 +278,17 @@ PUBLIC_HIDING_MEASURES = (MEASURE_FULL_SUSPENSION, MEASURE_PUBLIC_VISIBILITY_HID
 # De même `event.cancel` et `event.delete`, et `event.check_in` : les billets déjà émis doivent pouvoir être honorés à l'entrée.
 MEASURE_BLOCKED_CAPABILITIES = {
     MEASURE_FULL_SUSPENSION: frozenset(),
-    MEASURE_PUBLICATION_BLOCK: frozenset({'offer.publish', 'offer.edit', 'event.publish', 'event.edit'}),
+    MEASURE_PUBLICATION_BLOCK: frozenset({
+        'offer.publish', 'offer.edit', 'event.publish', 'event.edit', 'job.publish', 'job.edit', 'job.withdraw',
+    }),
     MEASURE_PUBLIC_VISIBILITY_HIDDEN: frozenset(),
     MEASURE_CONTACT_BLOCK: frozenset(),
     MEASURE_MESSAGING_BLOCK: frozenset({'message.reply'}),
     MEASURE_REVIEW_REPLY_BLOCK: frozenset({'review.reply'}),
     MEASURE_TEAM_CHANGES_BLOCK: frozenset({'org.manage_members', 'org.manage_roles'}),
-    MEASURE_PROFILE_EDIT_BLOCK: frozenset({'org.edit_profile'}),
+    MEASURE_PROFILE_EDIT_BLOCK: frozenset({
+        'org.edit_profile', 'campaign.publish', 'campaign.edit', 'campaign.withdraw', 'campaign.view_donors',
+    }),
 }
 # Capacités qu'aucune mesure ciblée ne retire. Avec `MEASURE_BLOCKED_CAPABILITIES`, elles classent TOUTE capacité : un
 # test échoue si une capacité nouvelle n'est dans aucune des deux tables.
@@ -277,6 +296,7 @@ UNRESTRICTABLE_CAPABILITIES = frozenset({
     'org.view_internal', CAP_ORG_LEAVE, 'org.archive', 'org.verification_submit', 'org.view_restrictions',
     'org.request_name_change', 'org.confirm_activity', 'offer.view_internal', 'offer.delete', 'contact.view_requesters', 'contact.manage_channels', 'stats.view',
     'event.view_internal', 'event.cancel', 'event.delete', 'event.check_in',
+    'job.view_internal', 'job.view_applications', 'job.manage_applications', 'campaign.view_internal',
 })
 
 # Entrées d'un ACHETEUR ou d'un tiers vers une organisation (ADR 0011 §6.1, contrat L1-17 §5) et mesures qui les refusent.
@@ -301,7 +321,7 @@ CAPABILITIES_BY_LIFECYCLE = {
     LIFECYCLE_DORMANT: None,
     LIFECYCLE_CLOSING: frozenset({
         'org.view_internal', CAP_ORG_LEAVE, 'org.archive', 'org.view_restrictions', 'offer.view_internal', 'stats.view',
-        'event.view_internal',
+        'event.view_internal', 'job.view_internal', 'campaign.view_internal',
     }),
     LIFECYCLE_ARCHIVED: frozenset({CAP_ORG_LEAVE, 'org.view_restrictions'}),
     LIFECYCLE_ERASED: frozenset(),

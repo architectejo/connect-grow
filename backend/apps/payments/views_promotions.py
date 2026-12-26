@@ -12,7 +12,9 @@ from apps.identity import services as identity_services
 from apps.visibility import services as visibility_services
 
 from . import plans_services, promotions_services, services as payment_services
-from .api_helpers import PurchaseThrottle, idempotency_key, ok, paginated, payment_input, replayed
+from .api_helpers import (
+    PurchaseThrottle, idempotency_key, ok, paginated, payment_input, reject_amount, replayed,
+)
 from .models import Promotion
 from .serializers import payment_dict
 
@@ -24,7 +26,7 @@ def promotion_dict(promotion):
         'target': {'type': promotion.target_type, 'id': str(promotion.target_id)},
         'package': {'code': promotion.package_code, 'name': promotion.package.name,
                     'duration_days': promotion.duration_days},
-        'currency': promotion.currency, 'price_paid': str(promotion.price_paid),
+        'currency': promotion.currency, 'price_paid': str(promotion.price_paid), 'funding': promotion.funding,
         'city_id': str(promotion.city_id) if promotion.city_id else None,
         'category_id': str(promotion.category_id) if promotion.category_id else None,
         'starts_at': promotion.starts_at, 'ends_at': promotion.ends_at, 'created_at': promotion.created_at,
@@ -122,7 +124,8 @@ class SponsoredEventView(APIView):
 
 
 class PromotionListCreateView(identity_services.ActingContextMixin, APIView):
-    """`GET|POST /promotions/` : promotions du contexte actif ; achat (`Idempotency-Key` obligatoire)."""
+    """`GET|POST /promotions/` : promotions du contexte actif ; achat (`Idempotency-Key` obligatoire). `funding` :
+    `PAYMENT` (défaut) ou `CREDIT` (crédit du plan : ni `payment` ni fournisseur, promotion active aussitôt)."""
 
     def get_throttles(self):
         throttles = super().get_throttles()
@@ -142,7 +145,16 @@ class PromotionListCreateView(identity_services.ActingContextMixin, APIView):
         ctx = self.acting_context
         key = idempotency_key(request)
         data = request.data if isinstance(request.data, dict) else {}
-        method, msisdn = payment_input(data)
+        funding = data.get('funding')
+        if funding is None:
+            funding = Promotion.FUNDING_PAYMENT
+        if funding not in Promotion.FUNDINGS:
+            raise CodedAPIException({'funding': ["Mode de financement inconnu."]}, 'invalid', 400)
+        if funding == Promotion.FUNDING_CREDIT:
+            reject_amount(data)
+            method, msisdn = None, ''  # aucun paiement : `payment` est ignoré
+        else:
+            method, msisdn = payment_input(data)
         errors = {}
         target_type, package_code, currency = data.get('target_type'), data.get('package_code'), data.get('currency')
         target_id = parse_uuid(data.get('target_id'))
@@ -159,7 +171,7 @@ class PromotionListCreateView(identity_services.ActingContextMixin, APIView):
         promotion, created = promotions_services.create_promotion(
             user=request.user, ctx=ctx, target_type=target_type, target_id=target_id, package_code=package_code,
             currency=currency, city_id=_optional_uuid(data, 'city_id'), category_id=_optional_uuid(data, 'category_id'),
-            method=method, msisdn=msisdn, idempotency_key=key,
+            method=method, msisdn=msisdn, idempotency_key=key, funding=funding,
         )
         return replayed(ok(promotion_dict(promotion), status=201 if created else 200), created)
 

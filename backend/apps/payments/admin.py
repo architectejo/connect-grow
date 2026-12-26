@@ -160,7 +160,7 @@ class PackagePriceInline(admin.TabularInline):
 
 @admin.register(models.PromotionPackage)
 class PromotionPackageAdmin(AuditedAdmin):
-    list_display = ('code', 'name', 'duration_days', 'is_active', 'is_demo')
+    list_display = ('code', 'name', 'duration_days', 'credit_cost', 'is_active', 'is_demo')
     inlines = [PackagePriceInline]
 
 
@@ -168,5 +168,10 @@ class PromotionPackageAdmin(AuditedAdmin):
 class PromotionAdmin(ReadOnlyAdmin):
     """La suspension passe par l'API du personnel (journalisée) ; l'admin ne modifie pas l'état."""
 
-    list_display = ('created_at', 'target_type', 'package_code', 'status', 'ends_at')
-    list_filter = ('status',)
+    list_display = ('created_at', 'target_type', 'package_code', 'funding', 'status', 'ends_at')
+    list_filter = ('status', 'funding')
+
+
+@admin.register(models.PromotionCreditUse)
+class PromotionCreditUseAdmin(ReadOnlyAdmin):
+    list_display = ('created_at', 'promotion', 'entitlement', 'amount', 'released_at')

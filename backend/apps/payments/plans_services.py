@@ -15,7 +15,7 @@ from typing import Optional
 
 from django.core.cache import cache
 from django.db import IntegrityError, transaction
-from django.db.models import Prefetch, Q, Subquery
+from django.db.models import Prefetch, Q, Subquery, Sum
 from django.utils import timezone
 from rest_framework.exceptions import NotFound
 
@@ -32,7 +32,7 @@ from apps.platform_core.registry import PermanentEventError
 from . import conf, services as payment_services, states
 from .models import (
     Capability, Entitlement, EntitlementHistory, EntitlementsSettings, HolderLock, Product, ProductVersion,
-    ProductVersionCapability, Purchase,
+    ProductVersionCapability, PromotionCreditUse, Purchase,
 )
 
 logger = logging.getLogger(__name__)
@@ -259,6 +259,103 @@ def _upgrade_ranks(holder_type) -> dict:
     return ranks
 
 
+# --- Crédits de promotion (mode FLOW, ECA-03 Q4) -----------------------------------------------------------------
+
+@dataclass(frozen=True)
+class CreditLot:
+    """Crédits d'UN droit effectif. Un crédit est un nombre de promotions, jamais une monnaie : ni transférable ni
+    remboursable, il expire avec son droit (règle 9, ADR 0009 D4)."""
+    entitlement: Entitlement
+    line: ProductVersionCapability
+    granted: Optional[int]  # None : illimité
+    used: int
+
+    def can_afford(self, cost) -> bool:
+        return self.granted is None or self.granted - self.used >= cost
+
+
+@dataclass(frozen=True)
+class CreditAllowance:
+    """Crédits d'un titulaire : les lots de ses droits effectifs, l'échéance la plus proche d'abord. Rien n'est
+    stocké : tout se recalcule depuis les droits et les usages."""
+    lots: tuple
+
+    @property
+    def unlimited(self) -> bool:
+        return any(lot.granted is None for lot in self.lots)
+
+    @property
+    def granted(self) -> Optional[int]:
+        return None if self.unlimited else sum(lot.granted for lot in self.lots)
+
+    @property
+    def used(self) -> int:
+        return sum(lot.used for lot in self.lots)
+
+    @property
+    def remaining(self) -> Optional[int]:
+        return None if self.unlimited else max(self.granted - self.used, 0)
+
+    @property
+    def carrier(self) -> Optional[CreditLot]:
+        """Lot qui porte le prochain crédit (son échéance est celle qu'on annonce) ; à défaut le premier."""
+        return self.lot_for(1) or (self.lots[0] if self.lots else None)
+
+    def lot_for(self, cost) -> Optional[CreditLot]:
+        """Lot sur lequel imputer `cost` crédits : celui qui expire le plus tôt parmi ceux qui les ont EN ENTIER (une
+        promotion s'impute sur un seul droit). `None` si aucun."""
+        return next((lot for lot in self.lots if lot.can_afford(cost)), None)
+
+
+def credit_allowance(holder_type, holder_id, now=None, *, with_usage=True) -> CreditAllowance:
+    """SOURCE UNIQUE des crédits disponibles (récapitulatif et consommation). Seuls les droits EFFECTIFS comptent : un
+    droit échu, suspendu (remboursement total) ou à venir (renouvellement) ne donne rien. Le socle gratuit ne donne
+    aucun crédit : il n'a pas de période à laquelle les rattacher. Échec FERMÉ, à l'inverse des quotas de stock : une
+    ligne mal saisie ne donne aucun crédit (elle offrirait sinon des promotions gratuites). Pour consommer, appeler
+    SOUS `HolderLock`."""
+    entitlements = _effective_entitlements(holder_type, holder_id, now)
+    if not entitlements:
+        return CreditAllowance(())
+    lines = {pvc.version_id: pvc for pvc in ProductVersionCapability.objects.filter(
+        version_id__in={ent.product_version_id for ent in entitlements}, capability__code=CAP_PROMO_CREDIT,
+        capability__is_active=True,
+    ).select_related('capability')}
+    used = {}
+    if with_usage and lines:
+        used = dict(PromotionCreditUse.objects.filter(
+            entitlement_id__in=[ent.pk for ent in entitlements], released_at__isnull=True,
+        ).values_list('entitlement_id').annotate(total=Sum('amount')))
+    lots = []
+    for ent in sorted(entitlements, key=lambda e: (e.expires_at, e.created_at, str(e.pk))):
+        line = lines.get(ent.product_version_id)
+        if line is None:
+            continue
+        if line.unlimited:
+            granted = None
+        elif line.limit_int is None:
+            _report_configuration_error_once(
+                'malformed', CAP_PROMO_CREDIT,
+                "Crédits de promotion mal configurés : une version sans limite ni « illimité » ne donne aucun crédit "
+                "(voir payments.W001).")
+            continue
+        elif line.limit_int <= 0:
+            continue
+        else:
+            granted = line.limit_int
+        lots.append(CreditLot(entitlement=ent, line=line, granted=granted, used=used.get(ent.pk, 0)))
+    return CreditAllowance(tuple(lots))
+
+
+def credit_denied(holder_type, holder_id, allowance) -> quotas.EntitlementDenied:
+    """Refus « crédit insuffisant » : même corps que les autres quotas (`limit` = crédits donnés, `used` = crédits
+    utilisés). L'interrupteur `enforce_quotas` ne s'y applique PAS : le désactiver offrirait des promotions sans
+    paiement ni crédit à tous."""
+    limit = quotas.Limit(limit=allowance.granted, unlimited=allowance.unlimited)
+    return quotas.EntitlementDenied(
+        CAP_PROMO_CREDIT, limit=allowance.granted, used=allowance.used,
+        upgrade_available=_upgrade_on_denial(holder_type, holder_id, CAP_PROMO_CREDIT, limit))
+
+
 def get_effective_limits(holder_type, holder_id, now=None, *, codes=None, with_usage=True, with_upgrade=False) -> dict:
     """Pour chaque capacité active : limite effective = max(socle gratuit, droits effectifs). `used` n'est renseigné
     que lorsqu'un module propriétaire expose l'occupation réelle (offres actives, membres d'équipe).
@@ -267,7 +364,10 @@ def get_effective_limits(holder_type, holder_id, now=None, *, codes=None, with_u
     `enforced` n'est vrai que pour une capacité de type compte, interrupteur des quotas actif, dont la limite est
     correctement saisie. La limite vient de `_decide`, comme celle du résolveur de la passerelle : le récapitulatif ne
     peut pas annoncer une limite que la passerelle n'applique pas (une ligne mal saisie décisive donne `limit` nul,
-    `unlimited` faux, `enforced` faux, comme une ligne absente : échec ouvert, ADR 0012 D1)."""
+    `unlimited` faux, `enforced` faux, comme une ligne absente : échec ouvert, ADR 0012 D1).
+    Exception, les crédits de promotion (mode FLOW) : `limit` est la SOMME des crédits des droits effectifs (jamais le
+    maximum ni le socle gratuit), `used` les crédits pris sur ces droits, `resets_at` l'échéance du lot porteur, et
+    `enforced` reste vrai même interrupteur coupé (voir `credit_denied`)."""
     enforced = quotas_enforced()
     upgrade_ranks = _upgrade_ranks(holder_type) if with_upgrade else None
     limits = {}
@@ -275,12 +375,23 @@ def get_effective_limits(holder_type, holder_id, now=None, *, codes=None, with_u
         decision = _decide(code, entries, holder_type)
         if decision is None:
             continue
-        pvc, product, version, ent, is_free = decision.entry
-        used = _usage(code, holder_type, holder_id) if with_usage else None
-        limit = decision.limit
+        entry, limit, unlimited = decision.entry, decision.limit, decision.unlimited
+        misconfigured, applied, resets_at = decision.misconfigured, enforced, None
+        if code == CAP_PROMO_CREDIT:
+            allowance = credit_allowance(holder_type, holder_id, now, with_usage=with_usage)
+            used = allowance.used if with_usage else None
+            limit, unlimited, misconfigured, applied = allowance.granted, allowance.unlimited, False, True
+            lot = allowance.carrier
+            if lot is not None:
+                version = lot.entitlement.product_version
+                entry = (lot.line, version.product, version, lot.entitlement, False)
+                resets_at = lot.entitlement.expires_at
+        else:
+            used = _usage(code, holder_type, holder_id) if with_usage else None
+        pvc, product, version, ent, is_free = entry
         limits[code] = {
             'code': code, 'label': pvc.capability.label, 'limit_type': pvc.capability.limit_type, 'limit': limit,
-            'unlimited': decision.unlimited, 'level': pvc.level_code or None, 'used': used,
+            'unlimited': unlimited, 'level': pvc.level_code or None, 'used': used,
             'remaining': (max(limit - used, 0) if limit is not None and used is not None else None),
             'over_limit': bool(limit is not None and used is not None and used > limit),
             'ui_state': 'FREE' if is_free else 'INCLUDED',
@@ -288,10 +399,10 @@ def get_effective_limits(holder_type, holder_id, now=None, *, codes=None, with_u
             # Limite indéterminée (ligne mal saisie) : rien à dépasser, donc rien à proposer.
             'upgrade_available': (
                 None if upgrade_ranks is None
-                else not decision.misconfigured and upgrade_ranks.get(code, (0, 0)) > _rank(decision.entry)),
-            'enforced': (enforced and pvc.capability.limit_type == Capability.LIMIT_COUNT
-                         and not decision.misconfigured),
-            'resets_at': ent.expires_at if (ent and code == CAP_PROMO_CREDIT) else None,
+                else not misconfigured and upgrade_ranks.get(code, (0, 0)) > (
+                    _rank(entry) if code != CAP_PROMO_CREDIT else (2, 0) if unlimited else (1, limit))),
+            'enforced': applied and pvc.capability.limit_type == Capability.LIMIT_COUNT and not misconfigured,
+            'resets_at': resets_at,
             'source': {'product_code': product.code, 'product_name': version.name, 'version': version.version,
                        'expires_at': ent.expires_at if ent else None},
         }
@@ -498,11 +609,14 @@ def quota_configuration_problems() -> list:
 # --- Achat -----------------------------------------------------------------------------------------------------------
 
 def holder_lock(holder_type, holder_id):
-    try:
-        with transaction.atomic():
-            lock, _ = HolderLock.objects.get_or_create(holder_type=holder_type, holder_id=holder_id)
-    except IntegrityError:
-        lock = HolderLock.objects.get(holder_type=holder_type, holder_id=holder_id)
+    """Identifiant du verrou du titulaire, créé au besoin AVANT la transaction qui écrit.
+
+    Pas de `transaction.atomic()` autour (PAY-LOCK) : `get_or_create` lit en autocommit puis insère dans sa propre
+    transaction, dont l'insertion est la première instruction (SQLite attend alors le verrou d'écriture au lieu de
+    répondre « database is locked », ce qu'il fait quand une transaction différée qui a déjà lu veut écrire). Deux
+    premières opérations simultanées se rejoignent sur la contrainte d'unicité : `get_or_create` intercepte
+    l'`IntegrityError` et relit la ligne gagnante."""
+    lock, _ = HolderLock.objects.get_or_create(holder_type=holder_type, holder_id=holder_id)
     return lock.pk
 
 

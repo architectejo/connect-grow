@@ -49,10 +49,15 @@ def idempotency_key(request) -> str:
     return key
 
 
-def payment_input(data):
-    """Valide le bloc `payment` du corps. Le montant n'est JAMAIS accepté du client. Renvoie (method, msisdn)."""
+def reject_amount(data):
+    """Le montant n'est JAMAIS accepté du client."""
     if 'amount' in data or 'total_amount' in data or 'price' in data:
         raise CodedAPIException("Le montant n'est pas accepté : il est fixé par le serveur.", 'amount_not_accepted', 400)
+
+
+def payment_input(data):
+    """Valide le bloc `payment` du corps. Le montant n'est JAMAIS accepté du client. Renvoie (method, msisdn)."""
+    reject_amount(data)
     payment = data.get('payment')
     if not isinstance(payment, dict):
         raise CodedAPIException({'payment': ["Ce champ est obligatoire."]}, 'invalid', 400)

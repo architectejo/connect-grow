@@ -12,6 +12,8 @@ POINT D'INTÉGRATION POUR `marketplace` (aucune modification des vues ici) :
     items = promotions_services.merge_sponsored(organic_items, sponsored)   # organiques inchangés et dans l'ordre
 """
 import random
+import re
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
@@ -28,13 +30,17 @@ from apps.common.utils import parse_uuid
 from apps.identity import services as identity_services
 from apps.marketplace import services as marketplace_services
 from apps.moderation.services import record_audit
+from apps.platform_core import quotas
 from apps.platform_core.registry import PermanentEventError
 
 from . import conf, plans_services, services as payment_services, states
-from .models import HolderLock, Promotion, PromotionPackage, PromotionsSettings
+from .models import (
+    Entitlement, HolderLock, Promotion, PromotionCreditUse, PromotionPackage, PromotionsSettings,
+)
 
 SPONSORED_LABEL = 'Sponsorisé'
 TARGET_TYPES = (Promotion.TARGET_OFFER, Promotion.TARGET_ORGANIZATION)
+_RELEASE_REASON_RE = re.compile(r'^[a-z0-9_]{1,30}$')  # un code, jamais du texte libre (journal sans donnée personnelle)
 
 
 def get_settings() -> PromotionsSettings:
@@ -48,17 +54,20 @@ class PromotionsDisabled(CodedAPIException):
 
 # --- Catalogue ------------------------------------------------------------------------------------------------------
 
+def _is_package_offered(package) -> bool:
+    """Formule proposée (hors prix) : active, et pas une donnée de démonstration en production."""
+    return package.is_active and not (package.is_demo and conf.environment() == 'production')
+
+
 def is_package_purchasable(package, currency) -> bool:
-    if not package.is_active or (package.is_demo and conf.environment() == 'production'):
-        return False
-    return package.prices.filter(currency=currency).exists()
+    return _is_package_offered(package) and package.prices.filter(currency=currency).exists()
 
 
 def serialize_package(package):
     prices = list(package.prices.order_by('currency'))
     return {
         'code': package.code, 'name': package.name, 'description': package.description,
-        'duration_days': package.duration_days, 'is_demo': package.is_demo,
+        'duration_days': package.duration_days, 'is_demo': package.is_demo, 'credit_cost': package.credit_cost,
         'prices': [{'currency': p.currency, 'amount': str(p.amount)} for p in prices],
         'purchasable_currencies': [p.currency for p in prices if is_package_purchasable(package, p.currency)],
     }
@@ -96,15 +105,26 @@ def _resolve_target(user, ctx, target_type, target_id):
 
 
 def create_promotion(*, user, ctx, target_type, target_id, package_code, currency, city_id, category_id, method,
-                     msisdn, idempotency_key):
-    """Achète une promotion. Renvoie `(promotion, created)`. Le prix vient de la base ; la promotion reste
-    PENDING_PAYMENT jusqu'à la confirmation signée du fournisseur."""
+                     msisdn, idempotency_key, funding=Promotion.FUNDING_PAYMENT):
+    """Crée une promotion. Renvoie `(promotion, created)`.
+
+    `funding=PAYMENT` : achat. Le prix vient de la base ; la promotion reste PENDING_PAYMENT jusqu'à la confirmation
+    signée du fournisseur.
+    `funding=CREDIT` : un crédit du plan paie la formule (`credit_cost`). La promotion naît ACTIVE, sans paiement, sans
+    appel au fournisseur et à prix nul ; `method` et `msisdn` sont ignorés. La règle 7 est respectée : aucun paiement
+    n'est déclaré réussi, le droit qui porte le crédit a été payé et confirmé à l'achat du plan.
+    Autorisation d'abord (acheteur puis cible), crédit ensuite : un acteur sans permission ne voit jamais un refus de
+    quota (règle 2)."""
     plans_services.ensure_billing(ctx, 'purchase')
-    wanted = (target_type, target_id, package_code, currency, city_id, category_id, ctx.type, ctx.id)
+    if funding not in Promotion.FUNDINGS:
+        raise CodedAPIException({'funding': ["Mode de financement inconnu."]}, 'invalid', 400)
+    by_credit = funding == Promotion.FUNDING_CREDIT
+    wanted = (target_type, target_id, package_code, currency, city_id, category_id, ctx.type, ctx.id, funding)
 
     def replay(existing):
         if (existing.target_type, existing.target_id, existing.package_code, existing.currency, existing.city_id,
-                existing.category_id, existing.owner_context_type, existing.owner_context_id) != wanted:
+                existing.category_id, existing.owner_context_type, existing.owner_context_id,
+                existing.funding) != wanted:
             raise payment_services.IdempotencyConflict()
         if existing.status == Promotion.PENDING_PAYMENT and (
                 existing.payment_id is None or payment_services.needs_submission(existing.payment_id)):
@@ -120,40 +140,99 @@ def create_promotion(*, user, ctx, target_type, target_id, package_code, currenc
     package = PromotionPackage.objects.filter(code=package_code).first()
     if package is None:
         raise CodedAPIException("Formule introuvable.", 'package_not_found', 404)
-    if not is_package_purchasable(package, currency):
+    if not (_is_package_offered(package) if by_credit else is_package_purchasable(package, currency)):
         raise CodedAPIException("Cette formule n'est pas disponible dans cette devise.", 'package_not_purchasable', 409)
+    if by_credit and not package.credit_cost:
+        raise CodedAPIException(
+            "Cette formule ne peut pas être financée par un crédit.", 'package_not_creditable', 409)
     if city_id is not None and not catalog_services.city_exists(city_id):
         raise CodedAPIException({'city_id': ["Ville inconnue."]}, 'invalid', 400)
     if category_id is not None and not catalog_services.category_exists(category_id):
         raise CodedAPIException({'category_id': ["Catégorie inconnue."]}, 'invalid', 400)
     _resolve_target(user, ctx, target_type, target_id)
-    payment_services.precheck_payment(purpose_type=states.PURPOSE_PROMOTION, currency=currency, method=method)
+    if not by_credit:
+        payment_services.precheck_payment(purpose_type=states.PURPOSE_PROMOTION, currency=currency, method=method)
 
+    fields = dict(
+        target_type=target_type, target_id=target_id, owner_context_type=ctx.type, owner_context_id=ctx.id,
+        buyer_id=user.pk, package=package, package_code=package.code, duration_days=package.duration_days,
+        currency=currency, city_id=city_id, category_id=category_id, idempotency_key=idempotency_key, funding=funding,
+    )
     lock_id = plans_services.holder_lock(ctx.type, ctx.id)
-    with transaction.atomic():
-        lock_row(HolderLock, lock_id)
-        existing = Promotion.objects.filter(buyer_id=user.pk, idempotency_key=idempotency_key).first()
-        if existing is None:
-            open_promotion = Promotion.objects.filter(
-                target_type=target_type, target_id=target_id, city_id=city_id, category_id=category_id,
-                status__in=(Promotion.PENDING_PAYMENT, Promotion.ACTIVE, Promotion.SUSPENDED)).first()
-            if open_promotion is not None:
-                raise CodedAPIException(
-                    "Une promotion est déjà en cours pour cette cible et ce ciblage.", 'promotion_already_open', 409,
-                    extra={'promotion_id': str(open_promotion.id)})
-            promotion = Promotion.objects.create(
-                target_type=target_type, target_id=target_id, owner_context_type=ctx.type, owner_context_id=ctx.id,
-                buyer_id=user.pk, package=package, package_code=package.code, duration_days=package.duration_days,
-                currency=currency, price_paid=package.prices.get(currency=currency).amount, city_id=city_id,
-                category_id=category_id, idempotency_key=idempotency_key,
-            )
-            record_audit(user, 'PROMOTION_CREATED', target=promotion, context=ctx,
-                         details=f'package={package.code}; target={target_type}')
+    with _journal_credit_refusal(user, ctx):
+        with transaction.atomic():
+            lock_row(HolderLock, lock_id)
+            existing = Promotion.objects.filter(buyer_id=user.pk, idempotency_key=idempotency_key).first()
+            if existing is None:
+                if by_credit:
+                    # L'activation est immédiate : droits et cible sont revérifiés sous le verrou (retrait de rôle,
+                    # suspension ou mise hors ligne survenus entre-temps).
+                    plans_services.ensure_billing_on(user, ctx.type, ctx.id, 'purchase')
+                    _resolve_target(user, ctx, target_type, target_id)
+                _ensure_no_open_promotion(target_type, target_id, city_id, category_id)
+                if by_credit:
+                    promotion = _create_with_credit(user, ctx, package, fields)
+                else:
+                    promotion = Promotion.objects.create(
+                        price_paid=package.prices.get(currency=currency).amount, **fields)
+                    record_audit(user, 'PROMOTION_CREATED', target=promotion, context=ctx,
+                                 details=f'package={package.code}; target={target_type}')
     if existing is not None:
         return replay(existing)
-    _pay(promotion, user, method, msisdn)
+    if not by_credit:
+        _pay(promotion, user, method, msisdn)
     promotion.refresh_from_db()
     return promotion, True
+
+
+def _ensure_no_open_promotion(target_type, target_id, city_id, category_id):
+    """Une seule promotion en cours par cible et ciblage. Une promotion suspendue dont le crédit a été rendu ne peut
+    plus être reprise : elle ne bloque plus sa cible."""
+    open_promotion = Promotion.objects.filter(
+        target_type=target_type, target_id=target_id, city_id=city_id, category_id=category_id,
+        status__in=(Promotion.PENDING_PAYMENT, Promotion.ACTIVE, Promotion.SUSPENDED),
+    ).exclude(status=Promotion.SUSPENDED, credit_use__released_at__isnull=False).first()
+    if open_promotion is not None:
+        raise CodedAPIException(
+            "Une promotion est déjà en cours pour cette cible et ce ciblage.", 'promotion_already_open', 409,
+            extra={'promotion_id': str(open_promotion.id)})
+
+
+def _create_with_credit(user, ctx, package, fields):
+    """À appeler SOUS `HolderLock`. Impute `credit_cost` crédits sur le droit qui expire le plus tôt et crée la
+    promotion ACTIVE ; `EntitlementDenied` sans crédit suffisant (rien n'est écrit)."""
+    now = timezone.now()
+    allowance = plans_services.credit_allowance(ctx.type, ctx.id, now)
+    lot = allowance.lot_for(package.credit_cost)
+    if lot is None:
+        raise plans_services.credit_denied(ctx.type, ctx.id, allowance)
+    promotion = Promotion.objects.create(
+        price_paid=Decimal('0.00'), status=Promotion.ACTIVE, starts_at=now,
+        ends_at=now + timedelta(days=package.duration_days), **fields)
+    PromotionCreditUse.objects.create(entitlement=lot.entitlement, promotion=promotion, amount=package.credit_cost)
+    record_audit(user, 'PROMOTION_CREATED', target=promotion, context=ctx,
+                 details=f'package={package.code}; target={promotion.target_type}; funding={promotion.funding}')
+    remaining = 'unlimited' if allowance.unlimited else allowance.remaining - package.credit_cost
+    _audit('PROMOTION_CREDIT_USED', promotion,
+           f'promotion={promotion.id}; entitlement={lot.entitlement.pk}; remaining={remaining}', actor=user)
+    _audit('PROMOTION_ACTIVATED', promotion, f'package={package.code}; funding={promotion.funding}', actor=user)
+    return promotion
+
+
+@contextmanager
+def _journal_credit_refusal(actor, ctx):
+    """Enveloppe la transaction : un crédit insuffisant est journalisé (`ENTITLEMENT_LIMIT_REACHED`, règle 12) APRÈS
+    l'annulation de la transaction, au plus une fois par (titulaire, capacité) et par fenêtre, puis relancé tel quel."""
+    try:
+        yield
+    except quotas.EntitlementDenied as denial:
+        entitlement = denial.extra['entitlement']
+        if quotas.claim_limit_reached_audit(ctx.type, ctx.id, entitlement['capability']):
+            record_audit(
+                actor, 'ENTITLEMENT_LIMIT_REACHED', context=(ctx.type, ctx.id),
+                details=(f"capability={entitlement['capability']}; limit={entitlement['limit']}; "
+                         f"used={entitlement['used']}; operation=create_promotion"))
+        raise
 
 
 def _pay(promotion, user, method, msisdn):
@@ -266,12 +345,53 @@ def reinstate_promotion(promotion_id, actor):
     lock_id = plans_services.holder_lock(promotion.owner_context_type, promotion.owner_context_id)
     with transaction.atomic():
         lock_row(HolderLock, lock_id)
+        if PromotionCreditUse.objects.filter(promotion_id=promotion.pk, released_at__isnull=False).exists():
+            raise CodedAPIException("Le crédit de cette promotion a été rendu : elle ne peut pas être reprise.",
+                                    'promotion_not_reinstatable', 409)
         if Promotion.objects.filter(pk=promotion.pk, status=Promotion.SUSPENDED, ends_at__gt=timezone.now()).update(
                 status=Promotion.ACTIVE, status_reason='', suspended_at=None) == 0:
             raise CodedAPIException("Cette promotion ne peut pas être reprise.", 'promotion_not_reinstatable', 409)
         _audit('PROMOTION_REINSTATED', promotion, actor=actor)
     promotion.refresh_from_db()
     return promotion
+
+
+def release_credit(promotion, *, actor, reason_code='platform_error'):
+    """Rend le crédit d'une promotion à la suite d'une ERREUR DE LA PLATEFORME (geste du personnel, journalisé). Une
+    suspension ou une échéance ne rendent jamais un crédit. Aucun argent n'est en jeu (règle 9).
+
+    Refusé (409) : promotion sans crédit ou déjà restituée ; promotion encore diffusée (la suspendre d'abord : sinon
+    le même crédit servirait deux fois) ; droit échu ou suspendu (le crédit a expiré avec lui : rien à rendre).
+    L'état de la promotion n'est pas réécrit ; après restitution elle ne peut plus être reprise."""
+    _ensure_moderator(actor)
+    if not _RELEASE_REASON_RE.match(reason_code or ''):
+        raise CodedAPIException({'reason_code': ["Code attendu : minuscules, chiffres et _ (30 au plus)."]},
+                                'invalid', 400)
+    lock_id = plans_services.holder_lock(promotion.owner_context_type, promotion.owner_context_id)
+    with transaction.atomic():
+        lock_row(HolderLock, lock_id)
+        current = Promotion.objects.get(pk=promotion.pk)
+        use = PromotionCreditUse.objects.select_related('entitlement').filter(promotion=current).first()
+        if use is None:
+            raise CodedAPIException("Cette promotion n'a pas été financée par un crédit.", 'no_credit_to_release', 409)
+        if use.released_at is not None:
+            raise CodedAPIException("Le crédit de cette promotion a déjà été rendu.", 'credit_already_released', 409)
+        now = timezone.now()
+        if current.status == Promotion.ACTIVE and current.ends_at > now:
+            raise CodedAPIException("Suspendez d'abord la promotion avant de rendre son crédit.",
+                                    'promotion_still_active', 409)
+        right = use.entitlement
+        if not (right.status == Entitlement.ACTIVE and right.starts_at <= now < right.expires_at):
+            raise CodedAPIException("Le droit qui portait ce crédit n'est plus actif : le crédit a expiré avec lui.",
+                                    'credit_expired', 409)
+        PromotionCreditUse.objects.filter(pk=use.pk, released_at__isnull=True).update(released_at=now, updated_at=now)
+        allowance = plans_services.credit_allowance(current.owner_context_type, current.owner_context_id, now)
+        remaining = 'unlimited' if allowance.unlimited else allowance.remaining
+        _audit('PROMOTION_CREDIT_RELEASED', current,
+               f'promotion={current.id}; entitlement={right.pk}; remaining={remaining}; reason_code={reason_code}',
+               actor=actor)
+    use.refresh_from_db()
+    return use
 
 
 # --- Échéances (commande cron) ----------------------------------------------------------------------------------------

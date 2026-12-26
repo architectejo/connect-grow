@@ -170,7 +170,8 @@ class EntitlementsSettings(SingletonSettingsModel):
 
     enforce_quotas = models.BooleanField(
         default=True,
-        help_text="Si décoché, aucune limite de plan n'est appliquée (affichage informatif seulement).",
+        help_text="Si décoché, aucune limite de plan n'est appliquée (affichage informatif seulement). Les crédits "
+                  "de promotion restent toujours décomptés.",
     )
 
     class Meta:

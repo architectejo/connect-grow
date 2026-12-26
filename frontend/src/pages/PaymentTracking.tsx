@@ -116,6 +116,7 @@ function PromotionTracking({ id }: { id: string }) {
           {promotion.status === "ACTIVE" && promotion.ends_at && (
             <p className="mt-2 text-sm text-muted-foreground">{t("pay.until", { date: formatLongDate(promotion.ends_at) })}</p>
           )}
+          {promotion.funding === "CREDIT" && <p className="mt-2 text-sm text-muted-foreground">{t("quota.credit.funded")}</p>}
           {promotion.status === "PENDING_PAYMENT" && <p className="mt-2 text-sm text-muted-foreground">{t("pay.promotion.notShownYet")}</p>}
         </section>
       )}

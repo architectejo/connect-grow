@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Megaphone } from "lucide-react";
-import type { PromotionTargetType } from "@/api/types";
+import type { PromotionBody, PromotionFunding, PromotionTargetType } from "@/api/types";
 import { AccessDenied, EmptyState, ErrorState, PageHeader, StatusBadge } from "@/components/common";
 import { Choices } from "@/components/billing/Choices";
+import { CreditBalance, CreditSubmit, lacksCredits } from "@/components/billing/CreditFunding";
 import { PaymentForm } from "@/components/billing/PaymentForm";
 import { AccountShell } from "@/components/layout/AccountShell";
 import { Label } from "@/components/ui/label";
@@ -13,6 +14,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useActiveContext } from "@/contexts/ActiveContextContext";
 import { useCreatePromotion, usePromotionPackages } from "@/hooks/use-billing";
 import { useCategories, useCities, useMyPosts } from "@/hooks/use-marketplace";
+import { useCredits } from "@/hooks/use-quota";
 import { billingAccess, openObjectPath } from "@/lib/billing";
 import { formatPrice } from "@/lib/format";
 import NotFound from "./NotFound";
@@ -60,6 +62,9 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
   const [code, setCode] = useState("");
   const [city, setCity] = useState("");
   const [category, setCategory] = useState("");
+  const [funding, setFunding] = useState<PromotionFunding>("PAYMENT");
+  const credits = useCredits();
+  const creditHintId = useId();
 
   if (packages.isLoading) return <Skeleton className="h-96 rounded-2xl" />;
   if (packages.isError) return <ErrorState onRetry={() => void packages.refetch()} isRetrying={packages.isFetching} />;
@@ -74,13 +79,33 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
         ? active.name
         : undefined;
   const wrongProfile = targetType === "ORGANIZATION" && !(active.type === "ORGANIZATION" && active.id === targetId);
+  // Crédit proposé seulement pour une formule qui a un coût en crédits (ECA-03) ; la promotion reste « Sponsorisé »
+  const creditCost = typeof selected.credit_cost === "number" && selected.credit_cost > 0 ? selected.credit_cost : null;
+  const hasCreditable = list.some((item) => !!item.credit_cost);
+  const mode: PromotionFunding = creditCost === null ? "PAYMENT" : funding;
+  const creditBlocked = creditCost !== null && lacksCredits(credits.quota, creditCost);
+  const body = {
+    target_type: targetType,
+    target_id: targetId,
+    package_code: selected.code,
+    city_id: city || null,
+    category_id: category || null,
+  };
+  const submit = (request: PromotionBody) =>
+    promotion.mutate(request, {
+      onSuccess: (data) => navigate(`/billing/promotions/${data.id}`, { replace: true }),
+      onError: (error) => {
+        const open = openObjectPath(error);
+        if (open) navigate(open, { replace: true, state: { alreadyOpen: true } });
+      },
+    });
 
   return (
     <div className="mx-auto max-w-xl">
       <PageHeader
         eyebrow={t(targetType === "OFFER" ? "pay.promote.offerEyebrow" : "pay.promote.organizationEyebrow")}
         title={targetName ?? t("pay.promote.title")}
-        description={t("pay.promote.description")}
+        description={t(hasCreditable ? "quota.credit.description" : "pay.promote.description")}
       />
       <div className="mb-5 flex items-start gap-3 rounded-xl border-2 border-dashed border-sun bg-sun/10 p-4 text-sm">
         <StatusBadge kind="sponsored" />
@@ -129,32 +154,56 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
               options={categories.data ?? []}
             />
           </div>
-          <PaymentForm
-            prices={selected.prices}
-            purchasableCurrencies={selected.purchasable_currencies}
-            isPending={promotion.isPending}
-            error={promotion.error}
-            onSubmit={(currency, payment) =>
-              promotion.mutate(
+          {hasCreditable && (
+            <CreditBalance
+              state={credits}
+              cost={creditCost}
+              hintId={creditHintId}
+              canBuy={billingAccess(active).canBuy}
+              isOrganization={active.type === "ORGANIZATION"}
+            />
+          )}
+          {creditCost !== null && (
+            <Choices
+              legend={t("quota.credit.funding")}
+              value={mode}
+              onChange={(value) => {
+                promotion.reset();
+                setFunding(value as PromotionFunding);
+              }}
+              disabled={promotion.isPending}
+              options={[
+                { value: "PAYMENT", label: t("quota.credit.pay"), hint: t("quota.credit.payHint") },
                 {
-                  target_type: targetType,
-                  target_id: targetId,
-                  package_code: selected.code,
-                  currency,
-                  city_id: city || null,
-                  category_id: category || null,
-                  payment,
+                  value: "CREDIT",
+                  label: t("quota.credit.use", { count: creditCost }),
+                  disabled: creditBlocked,
+                  describedBy: creditBlocked ? creditHintId : undefined,
                 },
-                {
-                  onSuccess: (data) => navigate(`/billing/promotions/${data.id}`, { replace: true }),
-                  onError: (error) => {
-                    const open = openObjectPath(error);
-                    if (open) navigate(open, { replace: true, state: { alreadyOpen: true } });
-                  },
-                },
-              )
-            }
-          />
+              ]}
+            />
+          )}
+          {mode === "CREDIT" && creditCost !== null ? (
+            <CreditSubmit
+              cost={creditCost}
+              blocked={creditBlocked}
+              isPending={promotion.isPending}
+              error={promotion.error}
+              hintId={creditHintId}
+              onSubmit={() =>
+                // Ni opérateur ni numéro ; la devise suit le contrat actuel de la route et ne débite rien
+                submit({ ...body, funding: "CREDIT", currency: selected.purchasable_currencies.includes("USD") ? "USD" : (selected.prices[0]?.currency ?? "USD") })
+              }
+            />
+          ) : (
+            <PaymentForm
+              prices={selected.prices}
+              purchasableCurrencies={selected.purchasable_currencies}
+              isPending={promotion.isPending}
+              error={promotion.error}
+              onSubmit={(currency, payment) => submit({ ...body, currency, payment })}
+            />
+          )}
         </div>
       )}
     </div>

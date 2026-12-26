@@ -160,8 +160,8 @@ class ConsumptionTests(CreditBase):
     def test_unknown_funding_is_rejected(self):
         for value in ('GIFT', '', ['CREDIT']):
             response = self.promote(funding=value)
-            self.assertEqual((response.status_code, response.json()['code']), (400, 'invalid'), value)
-            self.assertIn('funding', response.json()['errors'] if 'errors' in response.json() else response.json())
+            self.assertEqual(response.status_code, 400, value)
+            self.assertEqual(list(response.json()), ['funding'])  # format des erreurs de champ
         self.assertEqual(Promotion.objects.count(), 0)
 
     def test_without_a_plan_there_is_no_credit(self):
@@ -503,7 +503,8 @@ class StaffReleaseTests(CreditBase):
 
     def test_only_a_short_code_as_reason(self):
         self.suspend()
-        self.refused('invalid', reason_code='Appel de Jean, +243810000000')
+        self.refused({'reason_code': ['invalid']}, reason_code='Appel de Jean, +243810000000')
+        self.assertFalse(AuditLog.objects.filter(action='PROMOTION_CREDIT_RELEASED').exists())
 
     def test_a_paid_promotion_has_no_credit_to_release(self):
         self.promotion = self.promoted(
@@ -562,8 +563,9 @@ class ConsumerTests(CreditBase):
         started = promotions_services.list_started_promotions(ORG, self.org.pk)
         self.assertEqual([p.id for p in started], [promotion.pk])
         self.assertEqual(promotions_services.get_promotion_for_stats(promotion.pk).status, 'ACTIVE')
-        stats = self.client_for(self.owner).get(f'/api/v1/visibility/promotions/{promotion.pk}/', **self.org_headers())
-        self.assertNotEqual(stats.status_code, 500, stats.content)
+        for path in (f'/api/v1/stats/promotions/{promotion.pk}/', f'/api/v1/stats/promotions/{promotion.pk}/export/'):
+            stats = self.client_for(self.owner).get(path, **self.org_headers())
+            self.assertEqual(stats.status_code, 200, (path, stats.content[:300]))
         staff = self.moderator()
         listed = self.client_for(staff).get(f'{PROMOTIONS}staff/').json()['results'][0]
         self.assertEqual((listed['funding'], listed['payment']), ('CREDIT', None))

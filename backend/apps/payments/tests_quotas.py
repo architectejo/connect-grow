@@ -286,7 +286,9 @@ class SummaryContractTests(PlanBase):
 
     def test_enforced_false_when_switched_off(self):
         switch_quotas(False)
-        self.assertTrue(all(c['enforced'] is False for c in self.get()['capabilities']))
+        # Les crédits de promotion restent décomptés (ECA-03 Q4) : les couper offrirait des promotions gratuites.
+        self.assertEqual(
+            {c['code'] for c in self.get()['capabilities'] if c['enforced']}, {'CAP-PROMO-CREDIT'})
 
     def test_upgrade_available_is_exact(self):
         caps = self.caps(self.get())

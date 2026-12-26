@@ -413,7 +413,8 @@ class RecetteECA03Q1RecapitulatifTests(PlanBase):
         self.assertEqual(response.status_code, 302)
         self.assertIn('enforce_quotas : True -> False', AuditLog.objects.get(action='SETTINGS_CHANGED').details)
         body, _raw = self.get(self.owner)
-        self.assertTrue(all(c['enforced'] is False for c in body['capabilities']))
+        # Seuls les crédits de promotion restent décomptés, interrupteur coupé (ECA-03 Q4).
+        self.assertEqual({c['code'] for c in body['capabilities'] if c['enforced']}, {'CAP-PROMO-CREDIT'})
         self.assertTrue(quotas.has_room(ORG, self.org.pk, CAP_PUB, used=10_000))  # effet immédiat sur la passerelle
         self.client.post(url, {'enforce_quotas': 'on'})
         body, _raw = self.get(self.owner)

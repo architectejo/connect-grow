@@ -57,6 +57,16 @@ class UserAdminForm(forms.ModelForm):
         super().__init__(*args, **kwargs)
         self.initial['rights_seen'] = services.rights_fingerprint(self.instance)
 
+    def shows_rights_of(self, current):
+        """Le formulaire part-il des droits actuels du compte ? Envoyé sans `rights_seen`, on ignore ce que la page montrait :
+        il ne peut changer aucun droit, et ceux lus au début de la requête servent de référence."""
+        seen = self.cleaned_data.get('rights_seen')
+        if not seen:
+            if not {'is_active', *UserAdmin.SUPERUSER_ONLY}.isdisjoint(self.changed_data):
+                return False
+            seen = self.initial['rights_seen']
+        return seen == services.rights_fingerprint(current)
+
 
 @admin.register(User)
 class UserAdmin(UploadedImageAdminMixin, admin.ModelAdmin):
@@ -99,12 +109,15 @@ class UserAdmin(UploadedImageAdminMixin, admin.ModelAdmin):
 
     def _lock_displayed_account(self, obj, form):
         """Verrouille le compte et le relit. Refuse s'il a été supprimé, ou si ses droits ne sont plus ceux de la page
-        affichée (`AccountConflict`). Les groupes et permissions enregistrés ensuite sont couverts par ce verrou."""
+        affichée (`AccountConflict`). Les groupes et permissions enregistrés ensuite sont couverts par ce verrou.
+
+        La fiche de l'admin envoie un `UserAdminForm` (`get_form`) ; tout autre formulaire Django est refusé. Un appel
+        direct de `save_model` par du code n'a pas de page à comparer : il garde le verrou et le refus d'un compte
+        supprimé."""
         current = services.lock_and_reload_account(obj.pk)
         if current is None:
             raise AccountConflict("Ce compte vient d'être supprimé : rien n'a été enregistré.", deleted=True)
-        seen = form.cleaned_data.get('rights_seen') or form.initial['rights_seen']
-        if seen != services.rights_fingerprint(current):
+        if isinstance(form, forms.BaseForm) and not (isinstance(form, UserAdminForm) and form.shows_rights_of(current)):
             raise AccountConflict(
                 "Les droits de ce compte ont changé depuis l'affichage de la page : rien n'a été enregistré. "
                 "Vérifiez-les, puis recommencez.")

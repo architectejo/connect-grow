@@ -190,7 +190,7 @@ class UserAdminConcurrencyTests(AccountWriteBase):
             return self.client.post(self.url, {**data, **change})
 
     def assertRefused(self, response, target, message):
-        self.assertRedirects(response, target, fetch_redirect_response=False)
+        self.assertRedirects(response, target)  # suit la redirection : le message est affiché, donc consommé
         self.assertEqual([str(m) for m in get_messages(response.wsgi_request)], [message])
 
     def test_only_the_changed_fields_are_written(self):
@@ -239,6 +239,24 @@ class UserAdminConcurrencyTests(AccountWriteBase):
                 self.assertEqual(self.rights(), rights)
         self.assertFalse(self.staff.groups.exists())
         self.assertNotIn(permission, self.staff.user_permissions.all())
+
+    def test_a_post_without_the_displayed_rights_does_not_bypass_the_check(self):
+        data, stale = self.page(), User.objects.get(pk=self.staff.pk)
+        for value in (None, ''):
+            with self.subTest(rights_seen=value):
+                data.pop('rights_seen', None)
+                sent = data if value is None else {**data, 'rights_seen': value}
+                User.objects.filter(pk=self.staff.pk).update(is_active=True, is_staff=True)
+                self.withdraw_rights()
+                # Page affichée avant le retrait : ses cases cochées rendraient les droits.
+                self.assertRefused(self.post(sent), self.url, self.CHANGED)
+                # Retrait pendant la requête, qui ne change aucun droit elle-même.
+                self.assertRefused(self.post(sent, stale, full_name='Renommé'), self.url, self.CHANGED)
+                self.assertEqual(self.rights(), (False, False, False))
+        self.assertEqual(User.objects.get(pk=self.staff.pk).full_name, 'Agent Kabongo')
+        # Sans retrait concurrent et sans toucher aux droits, l'envoi est accepté.
+        self.post(self.page(), full_name='Renommé')
+        self.assertEqual(User.objects.get(pk=self.staff.pk).full_name, 'Renommé')
 
     def test_an_account_deleted_meanwhile_is_not_recreated(self):
         data, stale = self.page(), User.objects.get(pk=self.staff.pk)

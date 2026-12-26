@@ -1217,6 +1217,7 @@ class ReviewRoundThreeTests(V2Base):
         self.client.force_login(staff)
         response = self.client.post(reverse('admin:identity_user_change', args=[inviter.pk]), {
             'full_name': inviter.full_name, 'email': inviter.email,  # `is_active` absent : case décochée
+            'rights_seen': services.rights_fingerprint(inviter),
         })
         self.assertEqual(response.status_code, 302)
         self.assertFalse(User.objects.get(pk=inviter.pk).is_active)

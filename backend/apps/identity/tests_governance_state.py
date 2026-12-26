@@ -218,7 +218,8 @@ class TransitionTests(Base):
         self.client.force_login(staff)
         for active, expected in ((False, MISSING), (True, OK)):
             response = self.client.post(reverse('admin:identity_user_change', args=[self.owner.pk]), {
-                'full_name': self.owner.full_name, 'email': self.owner.email, **({'is_active': 'on'} if active else {})})
+                'full_name': self.owner.full_name, 'email': self.owner.email, **({'is_active': 'on'} if active else {}),
+                'rights_seen': services.rights_fingerprint(User.objects.get(pk=self.owner.pk))})
             self.assertEqual(response.status_code, 302, response.content[:300])
             self.assertEqual(self.state(), expected)
 

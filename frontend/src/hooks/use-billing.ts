@@ -25,6 +25,8 @@ import {
   purchaseNeedsPolling,
 } from "@/lib/billing";
 import { activeContextHeader } from "@/lib/active-context";
+import { CONTEXT_HEADER, contextHeaderValue } from "@/lib/context-header";
+import { QUOTA_SUMMARY_KEY, quotaDenial } from "@/lib/quota";
 import { shouldRetryQuery } from "@/lib/errors";
 
 /** Catalogue public (jamais réinitialisé au changement de profil). */
@@ -37,7 +39,7 @@ export const catalogKeys = {
 /** Données du profil actif : en mémoire seulement, réinitialisées au changement de profil (lib/active-context). */
 export const billingKeys = {
   all: ["billing"] as const,
-  summary: ["billing", "summary"] as const,
+  summary: QUOTA_SUMMARY_KEY,
   payments: ["billing", "payments"] as const,
   promotions: ["billing", "promotions"] as const,
   purchase: (id: Uuid) => ["billing", "purchase", id] as const,
@@ -85,12 +87,20 @@ export function useSponsored(params: { city?: string; category?: string; exclude
   });
 }
 
-export function useEntitlementSummary(enabled = true) {
+/**
+ * Droits et usage du profil actif, ou d'une organisation nommée (`organizationId`, écran lu par son chemin : le profil
+ * actif peut être un autre). Cache court : un achat confirmé relève la limite sans rechargement de l'application.
+ */
+export function useEntitlementSummary(enabled = true, organizationId?: Uuid) {
   const { isAuthenticated } = useAuth();
+  const header = organizationId ? contextHeaderValue({ type: "ORGANIZATION", id: organizationId }) : undefined;
   return useQuery({
-    queryKey: billingKeys.summary,
-    queryFn: async () => (await apiClient.get<EntitlementSummary>("entitlements/summary/")).data,
-    enabled: enabled && isAuthenticated,
+    queryKey: organizationId ? [...billingKeys.summary, organizationId] : billingKeys.summary,
+    queryFn: async () =>
+      (await apiClient.get<EntitlementSummary>("entitlements/summary/", header ? { headers: { [CONTEXT_HEADER]: header } } : undefined)).data,
+    // Identifiant que le serveur refuserait : ne surtout pas lire à la place les droits du profil actif
+    enabled: enabled && isAuthenticated && (!organizationId || !!header),
+    staleTime: 10_000,
     retry: shouldRetryQuery,
   });
 }
@@ -176,7 +186,8 @@ function useCreatePaid<TBody, TResult extends { id: Uuid }>(url: string) {
     },
     onError: (error) => {
       if (!keepsIdempotencyKey(error)) intent.current = null;
-      if (openObjectPath(error)) void queryClient.invalidateQueries({ queryKey: billingKeys.all });
+      // Objet déjà ouvert, ou quota atteint (onglet périmé) : les lectures se réalignent sur le serveur
+      if (openObjectPath(error) || quotaDenial(error)) void queryClient.invalidateQueries({ queryKey: billingKeys.all });
     },
   });
 }

@@ -1110,10 +1110,24 @@ export interface Plan {
 
 export type EntitlementStatus = "PENDING" | "ACTIVE" | "SUSPENDED" | "EXPIRED" | "REVOKED";
 
+/** Ligne du récapitulatif (ECA-03, contrat §10) : usage et état en plus de la capacité du catalogue. */
+export interface EntitlementCapability extends PlanCapability {
+    used?: number | null;
+    remaining?: number | null;
+    over_limit?: boolean;
+    ui_state?: "FREE" | "INCLUDED" | "LIMIT_REACHED";
+    upgrade_available?: boolean | null;
+    /** Échéance du droit (crédits) ; `null` en vue limitée. */
+    resets_at?: string | null;
+    /** Faux : aucun blocage ni jauge. */
+    enforced?: boolean;
+    source?: { product_code: string; product_name: string; expires_at: string | null } | null;
+}
+
 export interface EntitlementSummary {
     holder: { type: SellerContextType; id: Uuid };
     scope: "full" | "limited";
-    capabilities: (PlanCapability & { source?: { product_code: string; product_name: string; expires_at: string | null } | null })[];
+    capabilities: EntitlementCapability[];
     current_entitlements?: { id: Uuid; product_code: string; status: EntitlementStatus; starts_at: string | null; expires_at: string | null }[];
 }
 
@@ -1139,8 +1153,11 @@ export interface PromotionPackage {
     is_demo: boolean;
     prices: CatalogPrice[];
     purchasable_currencies: Currency[];
+    /** Crédits demandés ; absent ou `null` : formule non finançable par crédit (ECA-03). */
+    credit_cost?: number | null;
 }
 
+export type PromotionFunding = "PAYMENT" | "CREDIT";
 export type PromotionStatus = "PENDING_PAYMENT" | "ACTIVE" | "SUSPENDED" | "EXPIRED" | "CANCELLED";
 export type PromotionTargetType = "OFFER" | "ORGANIZATION";
 
@@ -1158,6 +1175,7 @@ export interface Promotion {
     ends_at: string | null;
     created_at: string;
     payment: Payment | null;
+    funding?: PromotionFunding;
 }
 
 /** Corps d'achat : le montant n'est jamais envoyé (fixé par le serveur). */
@@ -1172,15 +1190,18 @@ export interface PurchaseBody {
     payment: PaymentInput;
 }
 
-export interface PromotionBody {
+export type PromotionBody = {
     target_type: PromotionTargetType;
     target_id: Uuid;
     package_code: string;
     currency: Currency;
     city_id: Uuid | null;
     category_id: Uuid | null;
-    payment: PaymentInput;
-}
+} & (
+    | { funding?: "PAYMENT"; payment: PaymentInput }
+    /** Crédit de promotion : ni opérateur ni numéro (ECA-03). */
+    | { funding: "CREDIT"; payment?: never }
+);
 
 export interface SponsoredSlot {
     sponsored: true;

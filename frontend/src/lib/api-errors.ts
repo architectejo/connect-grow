@@ -2,6 +2,7 @@ import axios from "axios";
 import i18n from "@/i18n";
 import { apiErrorCode, apiErrorMessage, httpStatus, isRateLimited, rateLimitMessage } from "@/lib/errors";
 import type { LostReason } from "@/lib/active-context";
+import { quotaDenial, quotaDenialText } from "@/lib/quota";
 
 /** Refus d'autorisation (403) du serveur (ADR 0006 §9). */
 export const DENY_CODES = ["DENY_CONTEXT", "DENY_RELATION", "DENY_PERMISSION", "DENY_SECURITY", "DENY_OBJECT_STATE", "DENY_RESTRICTION"] as const;
@@ -155,6 +156,9 @@ export function describeApiError(error: unknown, options: DescribeOptions = {}):
   const code = apiErrorCode(error);
   // `post_limit_reached` est un 429 métier (limite quotidienne) : son texte dédié prime sur « Trop de tentatives »
   if (isRateLimited(error) && code !== "post_limit_reached") return rateLimitMessage(error);
+  // Quota du plan : jamais « accès refusé », le texte vient de la capacité, de la limite et de l'usage
+  const denial = quotaDenial(error);
+  if (denial) return quotaDenialText(denial);
   if (httpStatus(error) === 403 && isDenyCode(code)) {
     if (code === "DENY_PERMISSION") return t(options.inOrganization ? "errors.deny.PERMISSION.org" : "errors.deny.PERMISSION.generic");
     if (code === "DENY_RESTRICTION") return t(options.asBuyer ? "errors.code.seller_contact_unavailable" : restrictionTextKey(restrictionMeasure(error)));

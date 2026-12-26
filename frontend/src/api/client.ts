@@ -30,7 +30,8 @@ apiClient.interceptors.request.use((config: RetriableConfig) => {
   // Un rejeu garde l'en-tête d'origine, ou son absence : si le profil a changé pendant le rafraîchissement du jeton, l'action
   // partirait sinon au nom d'un autre profil que celui affiché quand elle a été demandée.
   const contextHeader = config._retry ? null : activeContextHeader();
-  if (contextHeader && token && isContextScopedRequest(config.method, config.url, config.params)) {
+  // Un appel qui nomme déjà son profil (récapitulatif d'une organisation lue par son chemin) le garde
+  if (contextHeader && token && !config.headers[CONTEXT_HEADER] && isContextScopedRequest(config.method, config.url, config.params)) {
     config.headers[CONTEXT_HEADER] = contextHeader;
   }
   // Avec l'en-tête JSON par défaut, axios convertirait un FormData en JSON (photos perdues).

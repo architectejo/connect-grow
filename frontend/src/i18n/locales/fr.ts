@@ -6,6 +6,7 @@ import { campaigns, giving, subscriptions } from "./fr-giving";
 import { legalUpdate, legalVersions } from "./fr-legal";
 import { nameChange } from "./fr-name-change";
 import { pushSettings } from "./fr-push";
+import quota from "./fr-quota";
 import { backoffice } from "./fr-backoffice";
 import { social } from "./fr-social";
 import { help, support } from "./fr-support";
@@ -2627,6 +2628,7 @@ const fr = {
   campaigns,
   subscriptions,
   nameChange,
+  quota,
   pay: {
     demo: "Démonstration",
     days_one: "{{count}} jour",
@@ -2647,7 +2649,7 @@ const fr = {
       chooseNamed: "Choisir le plan {{name}}",
       unlimited: "Illimité",
       level: { BASIC: "Essentiel", STANDARD: "Standard", ADVANCED: "Avancé" },
-      provisional: "Les quotas affichés sont indicatifs : ils ne sont pas encore appliqués.",
+      provisional: "Les quotas affichés sont des valeurs provisoires : ils peuvent encore changer.",
       emptyTitle: "Aucun plan en vente",
       emptyText: "Les plans seront affichés ici dès leur mise en vente.",
       back: "Voir les plans",
@@ -2699,6 +2701,7 @@ const fr = {
       target_not_promotable: "Cet élément ne peut pas être promu : il doit être public et disponible.",
       purchase_already_open: "Un achat est déjà en cours pour ce plan.",
       promotion_already_open: "Une promotion est déjà en cours pour cet élément avec ce ciblage.",
+      package_not_creditable: "Cette formule de promotion ne peut pas être financée par un crédit.",
       idempotency_conflict: "Cette demande a déjà été traitée autrement. Vérifiez vos paiements avant de recommencer.",
       not_found: "Cet élément est introuvable pour le profil actif.",
     },

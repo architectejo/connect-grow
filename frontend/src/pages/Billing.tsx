@@ -168,7 +168,7 @@ function Promotions() {
             </dl>
             <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-sm">
               <p className="text-muted-foreground">
-                {promotion.funding === "CREDIT" ? t("quota.credit.funded") : formatPrice(promotion.price_paid, promotion.currency)}
+                {promotion.funding === "CREDIT" ? t("quota.credit.planCredit") : formatPrice(promotion.price_paid, promotion.currency)}
                 {promotion.status === "ACTIVE" && promotion.ends_at && <> · {t("pay.until", { date: formatLongDate(promotion.ends_at) })}</>}
               </p>
               <div className="flex items-center gap-3">

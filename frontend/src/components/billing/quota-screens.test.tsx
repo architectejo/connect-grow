@@ -9,6 +9,7 @@ import apiClient from "@/api/client";
 import type { EntitlementCapability, OrganizationInternal } from "@/api/types";
 import identity from "@/api/__fixtures__/backend-identity.json";
 import { OrganizationAnnouncerProvider } from "@/components/organizations/organization-announcer";
+import Billing from "@/pages/Billing";
 import Dashboard from "@/pages/Dashboard";
 import OrganizationTeam from "@/pages/OrganizationTeam";
 import PostEditor from "@/pages/PostEditor";
@@ -307,6 +308,52 @@ describe("écran de promotion : crédits", () => {
     expect(await screen.findByLabelText("Numéro Mobile Money")).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole("status", { name: /utilisation de votre formule/ })).not.toBeInTheDocument());
     expect(screen.queryByText(/crédit/i)).not.toBeInTheDocument();
+  });
+
+  it("crédits répartis sur plusieurs plans : le solde total active le bouton, seule la première échéance est annoncée", async () => {
+    answers["promotions/packages/"] = page([boost(3)]);
+    answers["entitlements/summary/"] = {
+      ...summaryOf([line("CAP-PROMO-CREDIT", { limit: 7, used: 4, remaining: 3, resets_at: "2027-01-12T10:00:00Z" })]),
+      current_entitlements: [{ id: "e1" }, { id: "e2" }],
+    };
+    open();
+    expect(await screen.findByText(/3 crédits de promotion\. Première échéance : 12 janvier/)).toBeInTheDocument();
+    expect(screen.queryByText(/valables jusqu'au/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: "Utiliser 3 crédits" }));
+    expect(screen.getByRole("button", { name: "Utiliser 3 crédits" })).toBeEnabled();
+  });
+
+  it("solde inférieur au coût de la formule : option désactivée et expliquée", async () => {
+    answers["promotions/packages/"] = page([boost(3)]);
+    credits({ limit: 5, used: 3, remaining: 2 });
+    open();
+    expect(await screen.findByText("Vos crédits de promotion restants ne suffisent pas pour cette formule.")).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Utiliser 3 crédits" })).toBeDisabled();
+  });
+
+  it("liste des promotions : « Crédit du plan » à la place d'un montant nul, toujours « Sponsorisé »", async () => {
+    answers["promotions/"] = page([
+      {
+        id: "m1",
+        status: "ACTIVE",
+        status_reason: "",
+        target: { type: "ORGANIZATION", id: ORG },
+        package: { code: "BOOST_7_DEMO", name: "Boost 7 jours", duration_days: 7 },
+        currency: "USD",
+        price_paid: "0.00",
+        city_id: null,
+        category_id: null,
+        starts_at: "2026-12-26T10:00:00Z",
+        ends_at: "2027-01-02T10:00:00Z",
+        created_at: "2026-12-26T10:00:00Z",
+        payment: null,
+        funding: "CREDIT",
+      },
+    ]);
+    renderAt("/billing?tab=promotions", "/billing", <Billing />);
+    expect(await screen.findByText(/Crédit du plan/)).toBeInTheDocument();
+    expect(screen.getByText("Sponsorisé")).toBeInTheDocument();
+    expect(screen.queryByText(/0([,.]00)?\s*\$/)).not.toBeInTheDocument();
   });
 
   it("crédits tous utilisés : option visible, désactivée et expliquée ; le paiement reste possible", async () => {

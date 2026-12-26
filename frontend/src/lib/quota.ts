@@ -56,8 +56,10 @@ export interface CreditState {
   /** `null` : solde inconnu ou sans limite (rien n'est bloqué, le serveur décide). */
   remaining: number | null;
   unlimited: boolean;
-  /** Échéance du droit qui porte les crédits ; toujours `null` en vue limitée. */
+  /** Échéance du lot qui porte le prochain crédit ; toujours `null` en vue limitée. */
   resetsAt: string | null;
+  /** Plusieurs droits en cours : `resetsAt` ne vaut alors que pour une partie des crédits. */
+  severalEntitlements: boolean;
   upgradeAvailable: boolean;
   limitedScope: boolean;
 }
@@ -83,6 +85,7 @@ export function readCredits(summary: EntitlementSummary | undefined): CreditStat
     remaining,
     unlimited: item.unlimited,
     resetsAt: item.resets_at ?? null,
+    severalEntitlements: (summary?.current_entitlements?.length ?? 0) > 1,
     upgradeAvailable: item.upgrade_available === true,
     limitedScope: summary?.scope === "limited",
   };

@@ -64,7 +64,7 @@ export function CreditBalance({ state, cost, hintId, discreet = false, canBuy, i
     ? t("quota.credit.unlimited")
     : remaining > 0
       ? credit.resetsAt
-        ? t("quota.credit.balanceUntil", { count: remaining, date: formatLongDate(credit.resetsAt) })
+        ? t(credit.severalEntitlements ? "quota.credit.balanceNextExpiry" : "quota.credit.balanceUntil", { count: remaining, date: formatLongDate(credit.resetsAt) })
         : t("quota.credit.balance", { count: remaining })
       : t(includesNoCredit(credit) ? "quota.credit.none" : "quota.credit.full");
 

@@ -37,6 +37,8 @@ const quota = {
     balance_other: "{{count}} crédits de promotion disponibles.",
     balanceUntil_one: "{{count}} crédit de promotion, valable jusqu'au {{date}}.",
     balanceUntil_other: "{{count}} crédits de promotion, valables jusqu'au {{date}}.",
+    balanceNextExpiry_one: "{{count}} crédit de promotion. Première échéance : {{date}}.",
+    balanceNextExpiry_other: "{{count}} crédits de promotion. Première échéance : {{date}}.",
     unlimited: "Votre formule inclut des crédits de promotion sans limite.",
     none: "Votre formule n'inclut pas de crédit de promotion.",
     plansMention: "Certaines formules incluent des crédits de promotion.",
@@ -52,6 +54,7 @@ const quota = {
     network: "La réponse n'est pas arrivée. Vérifiez votre connexion puis réessayez sans changer vos choix : la même demande sera reprise, sans consommer d'autre crédit.",
     description: "Choisissez une durée et un ciblage, puis payez par Mobile Money ou utilisez un crédit de promotion.",
     funded: "Financée avec un crédit de promotion.",
+    planCredit: "Crédit du plan",
   },
 };
 

@@ -737,20 +737,20 @@ describe("invitations v2 (spec D2 §9)", () => {
   const acceptAdmin = async () => {
     const post = mockApi({ preview: ADMIN_PREVIEW, accept: AWAITING_202 });
     const view = renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "Accepter l'invitation" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Rejoindre l'organisation" }));
     await screen.findByRole("heading", { level: 1, name: "Demande envoyée à « Boutique Lumière »" });
     return { post, ...view };
   };
   const failOnAcceptV2 = async (error: unknown) => {
     mockApi({ preview: ADMIN_PREVIEW, accept: error });
     renderPage();
-    fireEvent.click(await screen.findByRole("button", { name: "Accepter l'invitation" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Rejoindre l'organisation" }));
   };
 
   it("aperçu Administrateur : émetteur, rôle, périmètre, accès regroupés, limites, avertissement AVANT le bouton « Accepter l'invitation »", async () => {
     mockApi({ preview: ADMIN_PREVIEW });
     renderPage();
-    const button = await screen.findByRole("button", { name: "Accepter l'invitation" });
+    const button = await screen.findByRole("button", { name: "Rejoindre l'organisation" });
     expect(screen.getByText("Paul M.")).toBeInTheDocument();
     expect(screen.getByText("Périmètre")).toBeInTheDocument();
     expect(screen.getByText("Toute l'organisation")).toBeInTheDocument();
@@ -887,5 +887,20 @@ describe("invitations v2 (spec D2 §9)", () => {
     expect(screen.getByText(/retirez cette demande depuis « Mes profils »/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Voir mes profils" })).toBeInTheDocument();
     expect(readInvitationToken()).toBe(TOKEN);
+  });
+});
+
+describe("équipe complète (ECA-03)", () => {
+  it("409 team_full : texte neutre sans chiffre, jeton conservé, nouvel essai possible", async () => {
+    mockApi({ accept: apiError(409, "team_full") });
+    renderPage();
+    fireEvent.click(await screen.findByRole("button", { name: "Rejoindre l'organisation" }));
+    const card = await screen.findByRole("alert");
+    expect(card).toHaveTextContent("Cette équipe ne peut pas accueillir de nouveau membre pour le moment. Contactez l'organisation.");
+    expect(card).toHaveTextContent("Votre invitation reste valable");
+    expect(card.textContent).not.toMatch(/\d|formule|Message du serveur/);
+    expect(readInvitationToken()).toBe(TOKEN);
+    fireEvent.click(screen.getByRole("button", { name: "Réessayer" }));
+    expect(await screen.findByText("Boutique Lumière")).toBeInTheDocument();
   });
 });

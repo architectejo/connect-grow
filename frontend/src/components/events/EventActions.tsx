@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { CalendarClock, Loader2, Megaphone, ScanLine, XCircle } from "lucide-react";
 import type { ManagedEvent } from "@/api/types";
+import { TrashEventButton } from "@/components/events/TrashEventButton";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -21,7 +22,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useActiveContext } from "@/contexts/ActiveContextContext";
 import { useCancelEvent, usePostponeEvent, usePublishEvent } from "@/hooks/use-events";
 import { useOnlineStatus } from "@/hooks/use-online-status";
-import { CATEGORY_FIELD_ID, canOrganize, describeEventError, isFieldRefused, toApiDateTime, toLocalInput } from "@/lib/events";
+import { CATEGORY_FIELD_ID, canOrganize, describeEventError, hasEnded, isFieldRefused, toApiDateTime, toLocalInput } from "@/lib/events";
 
 /** Mène au champ « Catégorie » du formulaire voisin, au clavier comme au lecteur d'écran. */
 function focusCategoryField() {
@@ -93,6 +94,10 @@ export function EventActions({ event }: { event: ManagedEvent }) {
             <XCircle aria-hidden /> {t("events.actions.cancel")}
           </Button>
         )}
+        <TrashEventButton
+          event={event}
+          onCancelInstead={live && !hasEnded(event) && canOrganize(active, "cancel") ? () => setConfirmCancel(true) : undefined}
+        />
         <Button asChild variant="ghost">
           <Link to={`/events/${event.id}`}>{t("events.actions.viewPublic")}</Link>
         </Button>

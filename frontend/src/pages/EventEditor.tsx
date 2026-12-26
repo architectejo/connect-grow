@@ -7,6 +7,7 @@ import { EventActions } from "@/components/events/EventActions";
 import { EventForm } from "@/components/events/EventForm";
 import { EventStatusBadge } from "@/components/events/EventStatusBadge";
 import { EventSummaryPanel } from "@/components/events/EventSummaryPanel";
+import { TrashEventButton } from "@/components/events/TrashEventButton";
 import { TicketTypesPanel } from "@/components/events/TicketTypesPanel";
 import { AccountShell } from "@/components/layout/AccountShell";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -72,6 +73,7 @@ function Edit({ id }: { id: string }) {
               {event.image && <p className="text-sm text-muted-foreground">{t("events.manage.photoStillRemovable")}</p>}
             </section>
           )}
+          <TrashEventButton event={event} />
         </>
       ) : (
         <div className="grid gap-6 xl:grid-cols-[1fr_420px]">

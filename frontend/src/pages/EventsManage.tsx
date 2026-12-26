@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { CalendarDays, Loader2, Plus, ScanLine } from "lucide-react";
+import { CalendarDays, Loader2, Plus, ScanLine, Trash2 } from "lucide-react";
 import { AccessDenied, EmptyState, ErrorState, PageHeader } from "@/components/common";
 import { EventStatusBadge } from "@/components/events/EventStatusBadge";
 import { AccountShell } from "@/components/layout/AccountShell";
@@ -46,13 +46,20 @@ const EventsManage = () => {
         title={t("events.manage.title")}
         description={t("events.manage.description")}
         actions={
-          canOrganize(active, "create") && (
-            <Button asChild>
-              <Link to="/events/manage/new">
-                <Plus aria-hidden /> {t("events.manage.create")}
+          <div className="flex flex-wrap gap-2">
+            <Button asChild variant="outline">
+              <Link to="/events/manage/trash">
+                <Trash2 aria-hidden /> {t("events.trash.link")}
               </Link>
             </Button>
-          )
+            {canOrganize(active, "create") && (
+              <Button asChild>
+                <Link to="/events/manage/new">
+                  <Plus aria-hidden /> {t("events.manage.create")}
+                </Link>
+              </Button>
+            )}
+          </div>
         }
       />
 

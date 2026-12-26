@@ -79,7 +79,7 @@ beforeAll(async () => {
 });
 beforeEach(() => {
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
-  state.active = { type: "USER", id: "u1", name: "Rose", role: null, confirmed: true, capabilities: ["offer.publish", "offer.edit", "offer.delete", "stats.view"] };
+  state.active = { type: "USER", id: "u1", name: "Rose", role: null, confirmed: true, capabilities: ["offer.publish", "offer.view_internal", "offer.edit", "offer.delete", "stats.view"] };
   answers = {};
   get = vi.spyOn(apiClient, "get").mockImplementation((async (url: string) => {
     const answer = answers[url];

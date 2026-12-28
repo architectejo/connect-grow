@@ -302,7 +302,7 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name='organizationrestriction',
-            constraint=models.CheckConstraint(check=models.Q(models.Q(('scope_id__isnull', True), ('scope_type', 'ORGANIZATION')), models.Q(models.Q(('scope_type', 'ORGANIZATION'), _negated=True), ('scope_id__isnull', False)), _connector='OR'), name='orgrestr_scope_consistent'),
+            constraint=models.CheckConstraint(condition=models.Q(models.Q(('scope_id__isnull', True), ('scope_type', 'ORGANIZATION')), models.Q(models.Q(('scope_type', 'ORGANIZATION'), _negated=True), ('scope_id__isnull', False)), _connector='OR'), name='orgrestr_scope_consistent'),
         ),
         migrations.AddIndex(
             model_name='organizationlifecycletransition',

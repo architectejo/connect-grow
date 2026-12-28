@@ -44,6 +44,6 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name='organizationinvitation',
-            constraint=models.CheckConstraint(check=models.Q(('role', 'OWNER'), _negated=True), name='orginv_role_not_owner'),
+            constraint=models.CheckConstraint(condition=models.Q(('role', 'OWNER'), _negated=True), name='orginv_role_not_owner'),
         ),
     ]

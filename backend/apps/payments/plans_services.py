@@ -789,7 +789,21 @@ def on_payment_succeeded(payload):
         Purchase.objects.filter(pk=purchase.pk, status=purchase.status).update(
             status=Purchase.COMPLETED, close_reason='', paid_at=timezone.now(), payment_id=payment.id)
         purchase.refresh_from_db()
-        _activate(purchase, transition_id, reopen=reopen)
+        # Confirmation livrée après le remboursement total (reprise tardive) : `on_refund_changed` n'a alors trouvé
+        # aucun droit actif. Le droit ne doit ni devenir actif ni ouvrir de crédits.
+        if payment_services.get_refund_summary(payment.id)['scope'] == 'total':
+            _suspend_before_activation(purchase, transition_id)
+        else:
+            _activate(purchase, transition_id, reopen=reopen)
+
+
+def _suspend_before_activation(purchase, transition_id):
+    """À appeler sous le verrou du titulaire : le droit d'un achat déjà remboursé naît suspendu, sans période."""
+    entitlement = Entitlement.objects.filter(purchase=purchase).order_by('created_at').first()
+    from_status = entitlement.status
+    Entitlement.objects.filter(pk=entitlement.pk).update(status=Entitlement.SUSPENDED, status_reason='refunded')
+    _history(entitlement, from_status, Entitlement.SUSPENDED, 'refunded', transition_id)
+    _audit('ENTITLEMENT_SUSPENDED', purchase, 'reason=refunded_before_activation')
 
 
 def on_payment_closed(payload):

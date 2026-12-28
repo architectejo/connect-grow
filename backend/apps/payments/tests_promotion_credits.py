@@ -24,12 +24,14 @@ from apps.marketplace.tests import make_test_image, owner_kwargs
 from apps.marketplace.tests_quotas import FileDatabaseTestCase
 from apps.moderation.models import AuditLog, Sanction
 from apps.platform_core import quotas
+from apps.platform_core.models import OutboxDelivery
+from apps.platform_core.testing import dispatch_outbox_now
 
 from . import plans_services, promotions_services, services
 from .models import (
     Capability, Entitlement, EntitlementsSettings, FakeProviderEntry, HolderLock, Payment, PaymentsSettings, Product,
     ProductVersion, ProductVersionCapability, Promotion, PromotionCreditUse, PromotionPackage, PromotionPackagePrice,
-    PromotionsSettings,
+    PromotionsSettings, Purchase, Refund,
 )
 from .providers.fake import deliver_entry
 from .tests_plans import PlanBase
@@ -498,6 +500,10 @@ class EntitlementLifecycleTests(CreditBase):
         self.assert_denied(self.promote(), limit=0, used=0)
 
 
+def purchase_refund_id(purchase):
+    return Refund.objects.get(payment_id=purchase.payment_id).pk
+
+
 class PlanRefundTests(CreditBase):
     """ECA-03-R1 : le remboursement total d'un plan suspend les promotions financées par ses crédits."""
 
@@ -532,7 +538,9 @@ class PlanRefundTests(CreditBase):
         self.assertEqual(Entitlement.objects.get().status, Entitlement.SUSPENDED)
         self.assertEqual(self.state(promotion), ('SUSPENDED', 'plan_refunded'))
         self.assertIsNotNone(promotion.suspended_at)
-        self.assertEqual(self.suspensions(promotion), ['reason=plan_refunded'])
+        refund_id = purchase_refund_id(purchase)
+        self.assertEqual(
+            self.suspensions(promotion), [f'reason=plan_refunded; purchase={purchase.pk}; refund={refund_id}'])
         self.assertEqual(self.client.get(SPONSORED).json()['results'], [])
         self.assertIsNone(PromotionCreditUse.objects.get().released_at)
         self.assert_denied(self.promote(self.offers[1]), limit=0, used=0)
@@ -548,7 +556,7 @@ class PlanRefundTests(CreditBase):
         self.replay(purchase)
         promotion.refresh_from_db()
         self.assertEqual(promotion.suspended_at, first)
-        self.assertEqual(self.suspensions(promotion), ['reason=plan_refunded'])
+        self.assertEqual(len(self.suspensions(promotion)), 1)
 
     def test_a_partial_refund_changes_nothing_until_the_total_is_reached(self):
         purchase = self.pay_and_activate()
@@ -576,7 +584,7 @@ class PlanRefundTests(CreditBase):
         promotion = self.promoted()
         self.refund(premium.purchase)  # le droit qui n'a fourni qu'une partie, et expire en dernier
         self.assertEqual(self.state(promotion), ('SUSPENDED', 'plan_refunded'))
-        self.assertEqual(self.suspensions(promotion), ['reason=plan_refunded'])
+        self.assertEqual(len(self.suspensions(promotion)), 1)
         self.assertFalse(PromotionCreditUse.objects.filter(released_at__isnull=False).exists())
 
     def test_finished_promotions_are_not_touched(self):
@@ -615,12 +623,58 @@ class PlanRefundTests(CreditBase):
         promotion.refresh_from_db()
         first = promotion.suspended_at
         self.refund(purchase)
-        self.assertEqual(self.state(promotion), ('SUSPENDED', 'plan_refunded'))
+        self.assertEqual(self.state(promotion), ('SUSPENDED', 'plan_refunded_held'))
         self.assertEqual(promotion.suspended_at, first)
-        self.assertIn('reason=plan_refunded; previous_reason=content', self.suspensions(promotion))
+        self.assertTrue(any(
+            d.startswith('reason=plan_refunded_held; ') and d.endswith('; previous_reason=content')
+            for d in self.suspensions(promotion)))
         with self.assertRaises(CodedAPIException) as caught:
             promotions_services.reinstate_promotion(promotion.pk, User.objects.get(email='staff@example.com'))
         self.assertEqual(caught.exception.get_codes(), 'promotion_not_reinstatable')
+        again = self.promote(self.offers[0], funding=None, payment={'method': 'MPESA', 'msisdn': msisdn('0001')})
+        self.assertEqual((again.status_code, again.json()['code']), (409, 'promotion_already_open'))
+        self.replay(purchase)
+        self.assertEqual(self.state(promotion), ('SUSPENDED', 'plan_refunded_held'))
+
+    def test_the_staff_reason_is_a_short_code_and_never_a_system_one(self):
+        self.pay_and_activate()
+        promotion = self.promoted()
+        staff = self.moderator()
+        for value in ('plan_refunded', 'plan_refunded_held', 'refunded', 'period_elapsed', 'Texte libre', 'x' * 31):
+            with self.assertRaises(CodedAPIException) as caught:
+                promotions_services.suspend_promotion(promotion.pk, staff, value)
+            self.assertEqual(caught.exception.status_code, 400, value)
+        self.assertEqual(self.state(promotion), ('ACTIVE', ''))
+
+    def test_a_refund_handled_before_the_activation_opens_no_right_nor_credit(self):
+        response = self.buy()
+        for entry in FakeProviderEntry.objects.all():
+            deliver_entry(entry)
+        activation = OutboxDelivery.objects.filter(handler='payments.activate_plan_on_payment')
+        activation.update(next_attempt_at=timezone.now() + timedelta(hours=1))  # reprise tardive
+        dispatch_outbox_now()
+        purchase = Purchase.objects.get(pk=response.json()['id'])
+        self.refund(purchase)
+        self.assertEqual(self.entitlement().status, Entitlement.PENDING)
+        activation.update(next_attempt_at=timezone.now())
+        dispatch_outbox_now()
+        entitlement = self.entitlement()
+        self.assertEqual((entitlement.status, entitlement.status_reason), ('SUSPENDED', 'refunded'))
+        self.assertEqual(Purchase.objects.get(pk=purchase.pk).status, Purchase.COMPLETED)
+        self.assert_denied(self.promote(), limit=0, used=0)
+
+    def test_a_failure_on_the_promotions_keeps_the_right_and_the_retry_applies_both(self):
+        purchase = self.pay_and_activate()
+        promotion = self.promoted()
+        with mock.patch.object(promotions_services, 'on_plan_refunded', side_effect=RuntimeError('panne')), \
+                self.assertLogs('apps.platform_core', level='ERROR'):
+            self.refund(purchase)
+        self.assertEqual(self.entitlement().status, Entitlement.ACTIVE)
+        self.assertEqual(self.state(promotion), ('ACTIVE', ''))
+        OutboxDelivery.objects.filter(status=OutboxDelivery.PENDING).update(next_attempt_at=timezone.now())
+        dispatch_outbox_now()
+        self.assertEqual(self.entitlement().status, Entitlement.SUSPENDED)
+        self.assertEqual(self.state(promotion), ('SUSPENDED', 'plan_refunded'))
 
 
 class StaffReleaseTests(CreditBase):

@@ -33,7 +33,9 @@ def close_promotion_on_payment_end(event):
 @subscribe('payments.refund_changed', name='payments.reevaluate_plan_on_refund')
 def reevaluate_plan_on_refund(event):
     plans_services.on_refund_changed(event.payload)
-    # Même abonné, dans cet ordre : le droit est suspendu avant qu'on cherche les promotions qu'il a financées.
+    # Couplage voulu dans UN abonné : l'outbox l'exécute dans une seule transaction (un échec du second appel annule
+    # aussi la suspension du droit, et la reprise rejoue les deux). Ordre : le droit est suspendu avant qu'on cherche
+    # les promotions qu'il a financées. Ne pas séparer en deux abonnés.
     promotions_services.on_plan_refunded(event.payload)
 
 

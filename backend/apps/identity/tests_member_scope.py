@@ -632,7 +632,8 @@ def _applied():
 class MigrationRollbackGuardTests(TransactionTestCase):
     serialized_rollback = True  # restaure les données semées par les migrations (exigences KYB…) pour la suite
 
-    def _fixture_setup(self):
+    @classmethod
+    def _fixture_setup(cls):
         # Un TransactionTestCase précédent (conversion legacy) vide la base par `flush` AVEC le signal post_migrate,
         # qui recrée les types de contenu : la restauration sérialisée entrerait en conflit (unicité). On vide donc
         # sans ce signal, comme le fait Django lui-même entre deux tests à `serialized_rollback`.

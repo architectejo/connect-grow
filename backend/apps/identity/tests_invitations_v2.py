@@ -1347,7 +1347,8 @@ class InvitationConfirmationMigrationTests(TransactionTestCase):
 
     serialized_rollback = True
 
-    def _fixture_setup(self):
+    @classmethod
+    def _fixture_setup(cls):
         # Même précaution que `tests_member_scope.MigrationRollbackGuardTests` (vidage sans `post_migrate`).
         call_command('flush', verbosity=0, interactive=False, inhibit_post_migrate=True)
         super()._fixture_setup()

@@ -1,0 +1,33 @@
+# Versions figées des dépendances transitives (SEC-DJ52, ADR 0014). Les dépendances directes sont dans requirements.txt.
+# Usage : pip install -r requirements.txt -c constraints.txt
+# Ce fichier n'installe rien par lui-même. Le mettre à jour avec requirements.txt.
+asgiref==3.14.0
+attrs==26.1.0
+autobahn==26.11.2
+Automat==25.4.16
+cbor2==6.3.0
+cffi==2.1.1
+constantly==23.10.4
+hyperlink==21.0.0
+idna==3.22
+Incremental==24.11.0
+inflection==0.6.1
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+msgpack==1.2.4
+packaging==26.4
+pycparser==3.12
+PyJWT==2.15.1
+pyOpenSSL==26.5.1
+PyYAML==6.0.5
+referencing==0.37.0
+rpds-py==2026.12.2
+service-identity==26.1.0
+sqlparse==0.6.1
+Twisted==26.10.0
+txaio==26.12.1
+typing_extensions==4.16.0
+tzdata==2026.6
+ujson==6.1.0
+uritemplate==4.2.0
+zope.interface==8.7

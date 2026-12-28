@@ -2,8 +2,8 @@
 
 Complète `tests.py` et `tests_perf.py` sans les dupliquer : paramètres de pagination ignorés, bords du paramètre
 `blocks`, HEAD et méthodes refusées, `generated_at`, égalité stricte avec les listes publiques, ordre organique,
-absence de clés privées, session et `X-Context`, invalidation par les vrais parcours (annulation et report d'un
-événement), événements d'organisation, borne de fraîcheur d'un retrait sans événement, limite de débit avec jeton,
+absence de clés privées, session et `X-Context`, invalidation par les vrais parcours (annulation, report, mise à la corbeille
+et changement d'affiche d'un événement), événements d'organisation, borne de fraîcheur d'un retrait sans événement, limite de débit avec jeton,
 OpenAPI.
 """
 import json
@@ -19,8 +19,10 @@ from drf_spectacular.generators import SchemaGenerator
 from rest_framework.throttling import SimpleRateThrottle
 from rest_framework_simplejwt.tokens import RefreshToken
 
+from apps.common.factories import make_test_image
 from apps.marketplace import services as marketplace_services
 from apps.marketplace.models import Favorite, Offer
+from apps.platform_core.models import OutboxEvent
 from apps.platform_core.services import publish_event
 from apps.platform_core.testing import dispatch_outbox_now
 
@@ -207,6 +209,48 @@ class Perf1bCacheRecetteTests(HomeBase):
         dispatch_outbox_now()
         ids = [e['id'] for e in self.anon.get(URL).json()['blocks']['events']['results']]
         self.assertEqual(ids, [str(kept.pk)])
+
+    def home_events(self):
+        return self.anon.get(URL).json()['blocks']['events']['results']
+
+    def test_event_moved_to_the_trash_through_the_api_leaves_the_home_at_once(self):
+        kept, trashed = self.create_event(), self.create_event()
+        self.assertEqual(len(self.home_events()), 2)
+        client, _ = self.organizer()
+        response = client.post(reverse('events-trash', args=[trashed.pk]))
+        self.assertEqual(response.status_code, 200, response.content)
+        dispatch_outbox_now()
+        self.assertEqual([e['id'] for e in self.home_events()], [str(kept.pk)])
+        published = OutboxEvent.objects.get(event_type='events.event_unlisted')
+        self.assertEqual(published.payload, {'event_id': str(trashed.pk), 'reason': 'trashed'})
+        client.post(reverse('events-trash', args=[trashed.pk]))  # rejeu : aucun second événement
+        self.assertEqual(OutboxEvent.objects.filter(event_type='events.event_unlisted').count(), 1)
+
+    def test_refused_trash_publishes_nothing_and_keeps_the_home(self):
+        event = self.create_event()
+        self.home_events()
+        response = self.anon.post(reverse('events-trash', args=[event.pk]))
+        self.assertEqual(response.status_code, 401, response.content)
+        self.assertFalse(OutboxEvent.objects.filter(event_type='events.event_unlisted').exists())
+        self.assertIsNotNone(cached('events'))
+
+    def test_trashed_draft_publishes_nothing(self):
+        draft = self.create_event(published=False)
+        client, _ = self.organizer()
+        response = client.post(reverse('events-trash', args=[draft.pk]))
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertFalse(OutboxEvent.objects.filter(event_type='events.event_unlisted').exists())
+
+    def test_changed_or_removed_photo_of_a_published_event_reaches_the_home_at_once(self):
+        event = self.create_event()
+        client, _ = self.organizer()
+        for photo in (make_test_image(), ''):
+            before = self.home_events()[0]['image']
+            response = client.patch(reverse('events-manage-detail', args=[event.pk]), {'image': photo},
+                                    format='multipart')
+            self.assertEqual(response.status_code, 200, response.content)
+            dispatch_outbox_now()
+            self.assertNotEqual(self.home_events()[0]['image'], before)
 
     def test_perf1b_event_postponed_through_the_api_shows_new_dates(self):
         event = self.create_event()

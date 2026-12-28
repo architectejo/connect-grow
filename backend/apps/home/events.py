@@ -32,3 +32,13 @@ def invalidate_on_event_cancelled(event):
 @subscribe('events.event_postponed', name='home.invalidate_on_event_postponed')
 def invalidate_on_event_postponed(event):
     services.invalidate(('events',))
+
+
+@subscribe('events.event_unlisted', name='home.invalidate_on_event_unlisted')
+def invalidate_on_event_unlisted(event):
+    services.invalidate(('events',))
+
+
+@subscribe('events.event_photo_changed', name='home.invalidate_on_event_photo_changed')
+def invalidate_on_event_photo_changed(event):
+    services.invalidate(('events',))

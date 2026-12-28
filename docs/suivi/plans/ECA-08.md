@@ -211,3 +211,8 @@ apparition hors ciblage ou hors surface ; ordre organique inchangé ; crédit su
 | Q-ECA-08-6 | Le profil d'un prestataire individuel doit-il être promouvable ? Emplacements sur l'accueil (« en haut du fil ») ? | Hors ECA-08 : deux lignes de backlog distinctes |
 
 Aucune question ne bloque S1. Q1 bloque S2, Q2 bloque les écrans de S3 à S5, Q3 bloque l'ouverture des campagnes.
+
+## Décisions (28/12/2026)
+
+- Q2 et Q3 : recommandations acceptées par l’utilisateur (emplacement « Sponsorisé » en fin de liste de moins de 5 résultats ; promotion des campagnes livrée coupée tant que « ONG vérifiée » n’existe pas). Q2 déroge au « 1 sur 5 » du CDC : à reporter au CDC.
+- Q1, Q4, Q5 : recommandations du plan appliquées par le chef de projet (choix réversibles, signalés à l’utilisateur).

@@ -45,6 +45,17 @@ EXPECTED_MATRIX = {
     'offer.publish': {OWNER, ADMIN, EDITOR},
     'offer.edit': {OWNER, ADMIN, EDITOR},
     'offer.delete': {OWNER, ADMIN, EDITOR},
+    'job.view_internal': {OWNER, ADMIN, EDITOR, ANALYST},  # ECA-09-S1
+    'job.publish': {OWNER, ADMIN, EDITOR},
+    'job.edit': {OWNER, ADMIN, EDITOR},
+    'job.withdraw': {OWNER, ADMIN, EDITOR},
+    'job.view_applications': {OWNER, ADMIN},
+    'job.manage_applications': {OWNER, ADMIN},
+    'campaign.view_internal': {OWNER, ADMIN, EDITOR, ANALYST},  # ECA-11-S1
+    'campaign.publish': {OWNER, ADMIN},
+    'campaign.edit': {OWNER, ADMIN},
+    'campaign.withdraw': {OWNER, ADMIN},
+    'campaign.view_donors': {OWNER, ADMIN},
     'event.view_internal': {OWNER, ADMIN, EDITOR, ANALYST},  # ECA-06-S3
     'event.publish': {OWNER, ADMIN, EDITOR},
     'event.edit': {OWNER, ADMIN, EDITOR},

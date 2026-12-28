@@ -47,7 +47,7 @@ const CampaignsManage = () => {
         title={t("campaigns.manage.title")}
         description={t("campaigns.manage.description")}
         actions={
-          access.canWrite && (
+          access.canPublish && (
             <Button asChild>
               <Link to="/campaigns/manage/new">
                 <Plus aria-hidden /> {t("campaigns.manage.create")}

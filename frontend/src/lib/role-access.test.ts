@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import fr from "@/i18n/locales/fr";
-import { ACCESS_GROUPS, CAPABILITY_GROUPS, capabilityLabelKey, groupCapabilities } from "./role-access";
+import { ACCESS_GROUPS, CAPABILITY_GROUPS, capabilitiesForOrgType, capabilityLabelKey, groupCapabilities } from "./role-access";
 
 type Tree = { [key: string]: string | Tree };
 const lookup = (path: string) => path.split(".").reduce<string | Tree | undefined>((node, part) => (typeof node === "object" ? node[part] : undefined), fr as unknown as Tree);
@@ -29,6 +29,22 @@ describe("groupCapabilities (spec D2 §9.2)", () => {
       { group: "reviews", codes: ["review.reply"] },
     ]);
     expect(result.others).toBe(0);
+  });
+
+  it("les emplois et les campagnes ont leur thème, après les événements, et ne sont plus comptés dans « autres » (ECA-09-S1, ECA-11-S1)", () => {
+    const jobs = ["job.view_internal", "job.publish", "job.edit", "job.withdraw", "job.view_applications", "job.manage_applications"];
+    const campaigns = ["campaign.view_internal", "campaign.publish", "campaign.edit", "campaign.withdraw", "campaign.view_donors"];
+    const result = groupCapabilities([...campaigns, ...jobs, "event.edit", "review.reply"].reverse());
+    expect(result.groups.map((entry) => entry.group)).toEqual(["events", "jobs", "campaigns", "reviews"]);
+    expect(result.groups[1].codes).toEqual(jobs);
+    expect(result.groups[2].codes).toEqual(campaigns);
+    expect(result.others).toBe(0);
+  });
+
+  it("hors ONG, les accès aux campagnes sont retirés avant le regroupement", () => {
+    const codes = ["campaign.view_internal", "campaign.publish", "job.publish"];
+    expect(capabilitiesForOrgType(codes, "ONG")).toEqual(codes);
+    expect(capabilitiesForOrgType(codes, "BOUTIQUE")).toEqual(["job.publish"]);
   });
 
   it("rôle Membre : deux accès dans « Organisation »", () => {

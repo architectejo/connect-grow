@@ -51,7 +51,7 @@ const BRAND_WORDMARK = "Connecte";
 /** Schéma d'autorisation HTTP : valeur technique, jamais affichée. */
 const AUTH_SCHEME = /^Bearer\s*$/;
 /** Codes de capacité renvoyés par l'API (`org.edit_profile`) : des identifiants, pas des clés de traduction. */
-const CAPABILITY_CODE = /^((org|contact|offer|review|message|stats)\.[a-z]+(_[a-z]+)+|org\.(archive|leave))$/;
+const CAPABILITY_CODE = /^((org|contact|offer|review|message|stats|job|campaign)\.[a-z]+(_[a-z]+)+|org\.(archive|leave))$/;
 const CLASS_CALLEES = new Set(["cn", "cva", "clsx", "twMerge"]);
 
 const calleeName = (call: ts.CallExpression | ts.NewExpression): string => {

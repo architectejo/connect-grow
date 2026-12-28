@@ -28,8 +28,11 @@ function OfferRow({ org, offer, online, onEdit }: { org: OrganizationInternal; o
   const update = useUpdateJobOffer(org.id);
   const [confirmClose, setConfirmClose] = useState(false);
   const [error, setError] = useState<string>();
-  const canEdit = org.capabilities.includes("offer.edit");
-  const canReadApplications = org.capabilities.includes("contact.manage_channels");
+  const canEdit = org.capabilities.includes("job.edit");
+  const canWithdraw = org.capabilities.includes("job.withdraw");
+  // Publier ou rouvrir demande de modifier ET de publier
+  const canSetPublished = canEdit && org.capabilities.includes("job.publish");
+  const canReadApplications = org.capabilities.includes("job.view_applications");
 
   const setStatus = (status: JobStatus) => {
     setError(undefined);
@@ -65,22 +68,20 @@ function OfferRow({ org, offer, online, onEdit }: { org: OrganizationInternal; o
           </Button>
         )}
         {canEdit && (
-          <>
-            <Button type="button" variant="outline" size="sm" disabled={!online || update.isPending} onClick={() => onEdit(offer)}>
-              {t("jobs.org.edit")}
-            </Button>
-            {offer.status === "PUBLISHED" && (
-              <Button type="button" variant="ghost" size="sm" disabled={!online || update.isPending} onClick={() => setConfirmClose(true)}>
-                {t("jobs.org.close")}
-              </Button>
-            )}
-            {offer.status !== "PUBLISHED" && (
-              <Button type="button" variant="ghost" size="sm" disabled={!online || update.isPending} onClick={() => setStatus("PUBLISHED")}>
-                {update.isPending && <Loader2 className="animate-spin" aria-hidden />}
-                {offer.status === "DRAFT" ? t("jobs.org.publish") : t("jobs.org.reopen")}
-              </Button>
-            )}
-          </>
+          <Button type="button" variant="outline" size="sm" disabled={!online || update.isPending} onClick={() => onEdit(offer)}>
+            {t("jobs.org.edit")}
+          </Button>
+        )}
+        {canWithdraw && offer.status === "PUBLISHED" && (
+          <Button type="button" variant="ghost" size="sm" disabled={!online || update.isPending} onClick={() => setConfirmClose(true)}>
+            {t("jobs.org.close")}
+          </Button>
+        )}
+        {canSetPublished && offer.status !== "PUBLISHED" && (
+          <Button type="button" variant="ghost" size="sm" disabled={!online || update.isPending} onClick={() => setStatus("PUBLISHED")}>
+            {update.isPending && <Loader2 className="animate-spin" aria-hidden />}
+            {offer.status === "DRAFT" ? t("jobs.org.publish") : t("jobs.org.reopen")}
+          </Button>
         )}
       </div>
       <AlertDialog open={confirmClose} onOpenChange={setConfirmClose}>
@@ -106,7 +107,7 @@ function JobsContent({ org }: { org: OrganizationInternal }) {
   const list = useOrgJobOffers(org.id);
   const create = useCreateJobOffer(org.id);
   const update = useUpdateJobOffer(org.id);
-  const canPublish = org.capabilities.includes("offer.publish");
+  const canPublish = org.capabilities.includes("job.publish");
   const openEdit = (offer: ManagedJobOffer) => {
     create.reset();
     update.reset();
@@ -188,7 +189,7 @@ const OrganizationJobs = () => {
   return (
     <OrganizationPage section="jobs">
       {(org) =>
-        org.capabilities.includes("offer.view_internal") ? <JobsContent org={org} /> : <AccessDenied description={t("recruitment.noAccess")} />
+        org.capabilities.includes("job.view_internal") ? <JobsContent org={org} /> : <AccessDenied description={t("recruitment.noAccess")} />
       }
     </OrganizationPage>
   );

@@ -438,3 +438,17 @@ Développeurs seuls (relecture, audit, recette et design formel reportés après
 - **Relectures et audits** : aucune remarque bloquante restante ; audits de sécurité favorables.
 - **Contrôles** : suite backend complète, 3 700 tests, 3 échecs : un venait du lot (un test de `marketplace` appelait l'administration des comptes avec un formulaire simplifié), corrigé et rejoué avec les tests voisins (226 verts) ; la suite entière n'a pas été relancée après. Les deux autres sont des tests d'audit de dev-A sensibles à l'horodatage, verts rejoués seuls. `makemigrations --check` : aucun changement. Front : suite complète de 2 223 tests en 8 tranches, 5 échecs : le garde-fou i18n venait du lot (corrigé, fichiers touchés rejoués) ; deux tests de l'accueil passent seuls (charge) ; deux tests de soumissions de dev-A échouent aussi sur `main` sans le lot. Lint sans erreur, types et build réussis
 - **Points ouverts** : L1-24-KYC (bloquant avant production), ECA-06-S7-F, ECA-06-S7-H, ECA-05-R, MOD-EVT, BUG-PHOTO-b2, SEC-ADMIN-b. Aucun essai dans un navigateur, sur téléphone ni sur MySQL.
+
+## 26/12/2026 — [dev-A] Migration Django 5.2 LTS approuvée ; ECA-03 en intégration
+
+- **Décision de l'utilisateur** : migration vers Django 5.2 LTS approuvée (ADR 0014), après la fusion d'ECA-03, avec les quatre points de l'ADR.
+- **ECA-03** : Q1, Q2, Q3 et les suites de relecture (ECA-03-S) assemblés avec Django 4.2.30 sur la branche `integ/ECA-03`, sans conflit. Suite complète en cours, relancée application par application après deux coupures. Q4 (crédits de promotion) et F1 (écrans) lancés en parallèle.
+
+## 28/12/2026 — [dev-A] ECA-03 (quotas des plans) fusionné en local
+
+- **Demande de l'utilisateur** : travailler en local, sans push ; recommandations acceptées.
+- **Livré** : ECA-03 Q1 à Q4, ECA-03-S, écrans F1, Django 4.2.30.
+- **Décision** : au remboursement total d'une formule, les promotions payées avec ses crédits sont suspendues sans restitution (ECA-03-R1, dev-paiements). La relecture et l'audit ont fait ajouter : sanction du personnel conservée, remboursement traité avant l'activation (plan et promotion à l'unité, ECA-03-R2).
+- **Correctif** : le code d'erreur d'un téléchargement refusé se lit sans `Blob.text` (deux tests d'écrans d'ECA-02).
+- **Contrôles** : suite backend complète, 37 lots, 4 050 tests verts ; paiements 353 tests verts après R1 et R2 ; front en 8 tranches, les échecs rejoués puis corrigés.
+- **Points ouverts** : recette de Q2 à F1, R1 et R2 ; ECA-03-R1-F, ECA-03-R3, ECA-03-S2, ECA-03-S3 ; conditions de vente (LEG-PAY-05).

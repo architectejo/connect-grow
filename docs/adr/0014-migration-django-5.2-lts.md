@@ -1,6 +1,6 @@
 # ADR 0014 — Migration de Django 4.2 vers Django 5.2 LTS
 
-- **Statut :** proposé (préparation approuvée par l'utilisateur le 25/12/2026 ; la migration reste à approuver)
+- **Statut :** accepté. Migration approuvée par l'utilisateur le 26/12/2026, après la fusion d'ECA-03, avec : DRF, Daphne, Pillow et cryptography dans le même lot ; réécriture de syntaxe des 4 migrations `identity` partagées ; recréation des deux environnements Python partagés en accord avec dev-B ; branche poussée et demande de fusion ouverte sur GitHub pour la CI
 - **Date :** 25/12/2026
 - **Décideurs :** utilisateur (Anicet ou Jonathan), architecte technique
 - **Story :** SEC-DJ52 — CDC v1.2 §4.2 ; CLAUDE.md §5 ; ADR 0001

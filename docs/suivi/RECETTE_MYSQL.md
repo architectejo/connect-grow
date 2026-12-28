@@ -17,5 +17,6 @@ Sous SQLite, `select_for_update` est sans effet et les écritures sont sérialis
 | MYSQL-09 | ADR 0010 (L1-01 B10) | Promotion d'un administrateur principal en parallèle de la désactivation de son compte (READ COMMITTED) | L'état `primary_admin_state` est rattrapé au plus tard par `sync_organization_governance` (une heure) ; la visibilité publique reste correcte (recalculée) | À faire |
 | MYSQL-10 | ADR 0012 (ECA-03 Q2) | N créations, reprises ou restaurations simultanées sur la dernière place d'offre (`SellerQuotaLock`), y compris sans ligne de verrou au départ | Un seul succès, les autres en `DENY_ENTITLEMENT`, aucune erreur 500 | À faire |
 | MYSQL-11 | ADR 0012 (ECA-03 Q3) | N acceptations, et une acceptation contre une confirmation, sur la dernière place d'équipe (verrou de l'organisation, sans effet sur SQLite) | Un seul succès ; l'invité refusé reçoit `team_full` et son invitation reste en attente | À faire |
+| MYSQL-12 | ADR 0012 (ECA-03 Q4) | Utilisations simultanées du dernier crédit de promotion, et première opération d'un titulaire sans ligne de verrou (`holder_lock`) | Un seul succès pour le dernier crédit ; aucune erreur 500 | À faire |
 
 Prérequis de production liés (voir ADR 0006 §18-19 et ADR 0008) : cache partagé entre processus pour les limiteurs, `NUM_PROXIES` et en-tête `X-Forwarded-For` réécrit par Nginx.

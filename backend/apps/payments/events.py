@@ -33,6 +33,8 @@ def close_promotion_on_payment_end(event):
 @subscribe('payments.refund_changed', name='payments.reevaluate_plan_on_refund')
 def reevaluate_plan_on_refund(event):
     plans_services.on_refund_changed(event.payload)
+    # Même abonné, dans cet ordre : le droit est suspendu avant qu'on cherche les promotions qu'il a financées.
+    promotions_services.on_plan_refunded(event.payload)
 
 
 @subscribe('payments.refund_changed', name='payments.reevaluate_promotion_on_refund')

@@ -470,20 +470,6 @@ class EntitlementLifecycleTests(CreditBase):
         with self.assertRaises(IntegrityError), transaction.atomic():
             PromotionCreditUse.objects.create(promotion=use.promotion, entitlement=use.entitlement, amount=1)
 
-    def test_a_full_refund_of_the_plan_removes_the_remaining_credits_but_no_promotion(self):
-        purchase = self.pay_and_activate()
-        promotion = self.promoted()
-        refund = services.request_refund(
-            purchase.payment_id, str(purchase.price_paid), 'goodwill', source='SYSTEM',
-            requested_by_id=self.owner.pk, idempotency_key='credit-refund-0001')
-        deliver_entry(FakeProviderEntry.objects.get(merchant_reference=refund.public_reference))
-        self.deliver_all()
-        self.assertEqual(Entitlement.objects.get().status, Entitlement.SUSPENDED)
-        self.assert_denied(self.promote(self.offers[1]), limit=0, used=0)
-        promotion.refresh_from_db()
-        self.assertEqual(promotion.status, Promotion.ACTIVE)
-        self.assertEqual(PromotionCreditUse.objects.count(), 1)
-
     def test_an_unlimited_credit_line(self):
         credit_line('PLAN_PRO_DEMO').update(limit_int=None, unlimited=True)
         self.pay_and_activate()
@@ -510,6 +496,131 @@ class EntitlementLifecycleTests(CreditBase):
         self.pay_and_activate()
         Capability.objects.filter(code=CAP).update(is_active=False)
         self.assert_denied(self.promote(), limit=0, used=0)
+
+
+class PlanRefundTests(CreditBase):
+    """ECA-03-R1 : le remboursement total d'un plan suspend les promotions financées par ses crédits."""
+
+    def refund(self, purchase, amount=None):
+        refund = services.request_refund(
+            purchase.payment_id, str(amount or purchase.price_paid), 'goodwill', source='SYSTEM',
+            requested_by_id=self.owner.pk, idempotency_key=f'credit-refund-{self.key()}')
+        deliver_entry(FakeProviderEntry.objects.get(merchant_reference=refund.public_reference))
+        self.deliver_all()
+
+    def state(self, promotion):
+        promotion.refresh_from_db()
+        return promotion.status, promotion.status_reason
+
+    def suspensions(self, promotion):
+        return list(AuditLog.objects.filter(
+            action='PROMOTION_SUSPENDED', target_id=promotion.pk).values_list('details', flat=True))
+
+    def replay(self, purchase):
+        promotions_services.on_plan_refunded({
+            'purpose_type': 'plan', 'purpose_id': str(purchase.pk), 'refund_status': 'REFUNDED', 'is_full': True})
+
+    def assert_not_reinstatable(self, promotion):
+        with self.assertRaises(CodedAPIException) as caught:
+            promotions_services.reinstate_promotion(promotion.pk, self.moderator())
+        self.assertEqual(caught.exception.get_codes(), 'promotion_not_reinstatable')
+
+    def test_a_full_refund_suspends_the_promotion_and_returns_no_credit(self):
+        purchase = self.pay_and_activate()
+        promotion = self.promoted()
+        self.refund(purchase)
+        self.assertEqual(Entitlement.objects.get().status, Entitlement.SUSPENDED)
+        self.assertEqual(self.state(promotion), ('SUSPENDED', 'plan_refunded'))
+        self.assertIsNotNone(promotion.suspended_at)
+        self.assertEqual(self.suspensions(promotion), ['reason=plan_refunded'])
+        self.assertEqual(self.client.get(SPONSORED).json()['results'], [])
+        self.assertIsNone(PromotionCreditUse.objects.get().released_at)
+        self.assert_denied(self.promote(self.offers[1]), limit=0, used=0)
+        read = self.client_for(self.owner).get(f'{PROMOTIONS}{promotion.pk}/').json()
+        self.assertEqual((read['status'], read['status_reason']), ('SUSPENDED', 'plan_refunded'))
+
+    def test_a_replay_changes_nothing(self):
+        purchase = self.pay_and_activate()
+        promotion = self.promoted()
+        self.refund(purchase)
+        promotion.refresh_from_db()
+        first = promotion.suspended_at
+        self.replay(purchase)
+        promotion.refresh_from_db()
+        self.assertEqual(promotion.suspended_at, first)
+        self.assertEqual(self.suspensions(promotion), ['reason=plan_refunded'])
+
+    def test_a_partial_refund_changes_nothing_until_the_total_is_reached(self):
+        purchase = self.pay_and_activate()
+        promotion = self.promoted()
+        self.refund(purchase, Decimal('1.00'))
+        self.assertEqual(self.state(promotion), ('ACTIVE', ''))
+        self.assertEqual(self.entitlement().status, Entitlement.ACTIVE)
+        self.refund(purchase, purchase.price_paid - Decimal('1.00'))
+        self.assertEqual(self.state(promotion), ('SUSPENDED', 'plan_refunded'))
+
+    def test_other_rights_and_paid_promotions_are_not_touched(self):
+        pro, premium = self.two_rights_of_one_credit()
+        from_pro = self.promoted(self.offers[0])
+        from_premium = self.promoted(self.offers[1])
+        paid = self.promoted(self.offers[2], funding=None, payment={'method': 'MPESA', 'msisdn': msisdn('0001')})
+        self.deliver_all()
+        self.refund(pro.purchase)
+        self.assertEqual(self.state(from_pro), ('SUSPENDED', 'plan_refunded'))
+        self.assertEqual(self.state(from_premium), ('ACTIVE', ''))
+        self.assertEqual(self.state(paid), ('ACTIVE', ''))
+
+    def test_a_promotion_partly_financed_by_the_refunded_right_is_suspended(self):
+        set_cost(2)
+        pro, premium = self.two_rights_of_one_credit()
+        promotion = self.promoted()
+        self.refund(premium.purchase)  # le droit qui n'a fourni qu'une partie, et expire en dernier
+        self.assertEqual(self.state(promotion), ('SUSPENDED', 'plan_refunded'))
+        self.assertEqual(self.suspensions(promotion), ['reason=plan_refunded'])
+        self.assertFalse(PromotionCreditUse.objects.filter(released_at__isnull=False).exists())
+
+    def test_finished_promotions_are_not_touched(self):
+        credit_line('PLAN_PRO_DEMO').update(limit_int=3)
+        purchase = self.pay_and_activate()
+        expired, elapsed, cancelled = (self.promoted(offer) for offer in self.offers[:3])
+        past = timezone.now() - timedelta(minutes=1)
+        Promotion.objects.filter(pk=expired.pk).update(status=Promotion.EXPIRED, status_reason='period_elapsed')
+        Promotion.objects.filter(pk=elapsed.pk).update(ends_at=past)  # échue, commande pas encore passée
+        Promotion.objects.filter(pk=cancelled.pk).update(status=Promotion.CANCELLED, status_reason='payment_closed')
+        self.refund(purchase)
+        self.assertEqual(self.state(expired), ('EXPIRED', 'period_elapsed'))
+        self.assertEqual(self.state(elapsed), ('ACTIVE', ''))
+        self.assertEqual(self.state(cancelled), ('CANCELLED', 'payment_closed'))
+
+    def test_a_running_promotion_of_an_expired_right_is_suspended_too(self):
+        purchase = self.pay_and_activate()
+        promotion = self.promoted()
+        Entitlement.objects.update(expires_at=timezone.now() - timedelta(seconds=1))
+        plans_services.expire_entitlements()
+        self.refund(purchase)
+        self.assertEqual(self.state(promotion), ('SUSPENDED', 'plan_refunded'))
+
+    def test_the_staff_cannot_reinstate_it_and_it_no_longer_blocks_its_target(self):
+        purchase = self.pay_and_activate()
+        promotion = self.promoted()
+        self.refund(purchase)
+        self.assert_not_reinstatable(promotion)
+        again = self.promote(self.offers[0], funding=None, payment={'method': 'MPESA', 'msisdn': msisdn('0001')})
+        self.assertEqual(again.status_code, 201, again.content)
+
+    def test_a_promotion_already_suspended_by_the_staff_cannot_come_back_after_the_refund(self):
+        purchase = self.pay_and_activate()
+        promotion = self.promoted()
+        promotions_services.suspend_promotion(promotion.pk, self.moderator(), 'content')
+        promotion.refresh_from_db()
+        first = promotion.suspended_at
+        self.refund(purchase)
+        self.assertEqual(self.state(promotion), ('SUSPENDED', 'plan_refunded'))
+        self.assertEqual(promotion.suspended_at, first)
+        self.assertIn('reason=plan_refunded; previous_reason=content', self.suspensions(promotion))
+        with self.assertRaises(CodedAPIException) as caught:
+            promotions_services.reinstate_promotion(promotion.pk, User.objects.get(email='staff@example.com'))
+        self.assertEqual(caught.exception.get_codes(), 'promotion_not_reinstatable')
 
 
 class StaffReleaseTests(CreditBase):

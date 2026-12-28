@@ -39,6 +39,9 @@ from .models import (
 )
 
 SPONSORED_LABEL = 'Sponsorisé'
+# Motif (`status_reason`) d'une promotion suspendue parce que le plan qui a fourni un de ses crédits a été remboursé en
+# totalité (ECA-03-R1). Elle ne peut plus être reprise et ne bloque plus sa cible.
+REASON_PLAN_REFUNDED = 'plan_refunded'
 TARGET_TYPES = (Promotion.TARGET_OFFER, Promotion.TARGET_ORGANIZATION)
 _RELEASE_REASON_RE = re.compile(r'^[a-z0-9_]{1,30}$')  # un code, jamais du texte libre (journal sans donnée personnelle)
 
@@ -186,13 +189,14 @@ def create_promotion(*, user, ctx, target_type, target_id, package_code, currenc
 
 
 def _ensure_no_open_promotion(target_type, target_id, city_id, category_id):
-    """Une seule promotion en cours par cible et ciblage. Une promotion suspendue dont le crédit a été rendu ne peut
-    plus être reprise : elle ne bloque plus sa cible."""
+    """Une seule promotion en cours par cible et ciblage. Une promotion suspendue qui ne peut plus être reprise (crédit
+    rendu, ou plan remboursé) ne bloque plus sa cible."""
     released = PromotionCreditUse.objects.filter(released_at__isnull=False).values('promotion_id')
     open_promotion = Promotion.objects.filter(
         target_type=target_type, target_id=target_id, city_id=city_id, category_id=category_id,
         status__in=(Promotion.PENDING_PAYMENT, Promotion.ACTIVE, Promotion.SUSPENDED),
-    ).exclude(status=Promotion.SUSPENDED, pk__in=released).first()
+    ).exclude(status=Promotion.SUSPENDED, pk__in=released).exclude(
+        status=Promotion.SUSPENDED, status_reason=REASON_PLAN_REFUNDED).first()
     if open_promotion is not None:
         raise CodedAPIException(
             "Une promotion est déjà en cours pour cette cible et ce ciblage.", 'promotion_already_open', 409,
@@ -316,6 +320,40 @@ def on_refund_changed(payload):
             _audit('PROMOTION_SUSPENDED', promotion, 'reason=refunded')
 
 
+def on_plan_refunded(payload):
+    """Remboursement TOTAL confirmé d'un plan : les promotions non terminées qui ont consommé au moins un crédit de ses
+    droits sont suspendues (décision du 28/12/2026). Le crédit n'est pas rendu. Un remboursement partiel ne change
+    rien ; les promotions payées à l'unité ou financées par d'autres droits ne sont pas touchées.
+
+    À appeler APRÈS `plans_services.on_refund_changed` : le droit est alors suspendu et ne peut plus financer de
+    promotion. Une promotion déjà suspendue par le personnel prend ce motif, pour ne plus pouvoir être reprise (l'ancien
+    motif reste au journal). Rejeu sans effet."""
+    if payload.get('purpose_type') != states.PURPOSE_PLAN or payload.get('refund_status') != states.R_REFUNDED \
+            or not payload.get('is_full'):
+        return
+    purchase_id = parse_uuid(payload.get('purpose_id'))
+    entitlement = Entitlement.objects.filter(purchase_id=purchase_id).first() if purchase_id else None
+    if entitlement is None:
+        return
+    lock_id = plans_services.holder_lock(entitlement.holder_type, entitlement.holder_id)
+    with transaction.atomic():
+        lock_row(HolderLock, lock_id)
+        now = timezone.now()
+        # Les deux conditions sur `credit_uses` dans le même `filter` : elles portent sur la même ligne de crédit.
+        affected = Promotion.objects.filter(
+            status__in=(Promotion.ACTIVE, Promotion.SUSPENDED), ends_at__gt=now,
+            credit_uses__entitlement__purchase_id=purchase_id, credit_uses__released_at__isnull=True,
+        ).exclude(status_reason=REASON_PLAN_REFUNDED).distinct()
+        for promotion in list(affected):
+            details = f'reason={REASON_PLAN_REFUNDED}'
+            if promotion.status == Promotion.SUSPENDED:
+                details += f'; previous_reason={promotion.status_reason}'
+            if Promotion.objects.filter(pk=promotion.pk, status=promotion.status).update(
+                    status=Promotion.SUSPENDED, status_reason=REASON_PLAN_REFUNDED,
+                    suspended_at=promotion.suspended_at or now):
+                _audit('PROMOTION_SUSPENDED', promotion, details)
+
+
 # --- Personnel : suspension et reprise (journalisées) ----------------------------------------------------------------------
 
 def _ensure_moderator(actor):
@@ -353,6 +391,10 @@ def reinstate_promotion(promotion_id, actor):
         if PromotionCreditUse.objects.filter(promotion_id=promotion.pk, released_at__isnull=False).exists():
             raise CodedAPIException("Le crédit de cette promotion a été rendu : elle ne peut pas être reprise.",
                                     'promotion_not_reinstatable', 409)
+        if Promotion.objects.filter(pk=promotion.pk, status_reason=REASON_PLAN_REFUNDED).exists():
+            raise CodedAPIException(
+                "Le plan qui a financé cette promotion a été remboursé : elle ne peut pas être reprise.",
+                'promotion_not_reinstatable', 409)
         if Promotion.objects.filter(pk=promotion.pk, status=Promotion.SUSPENDED, ends_at__gt=timezone.now()).update(
                 status=Promotion.ACTIVE, status_reason='', suspended_at=None) == 0:
             raise CodedAPIException("Cette promotion ne peut pas être reprise.", 'promotion_not_reinstatable', 409)

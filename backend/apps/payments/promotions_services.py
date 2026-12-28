@@ -196,13 +196,15 @@ def create_promotion(*, user, ctx, target_type, target_id, package_code, currenc
 
 def _ensure_no_open_promotion(target_type, target_id, city_id, category_id):
     """Une seule promotion en cours par cible et ciblage. Une promotion suspendue dont le crédit a été rendu, ou
-    suspendue par le seul remboursement du plan, ne bloque plus sa cible."""
+    suspendue par le seul remboursement du plan, ne bloque plus sa cible. De même une promotion suspendue sans avoir
+    jamais été diffusée (remboursée avant activation) : sans échéance, elle la bloquerait pour toujours."""
     released = PromotionCreditUse.objects.filter(released_at__isnull=False).values('promotion_id')
     open_promotion = Promotion.objects.filter(
         target_type=target_type, target_id=target_id, city_id=city_id, category_id=category_id,
         status__in=(Promotion.PENDING_PAYMENT, Promotion.ACTIVE, Promotion.SUSPENDED),
     ).exclude(status=Promotion.SUSPENDED, pk__in=released).exclude(
-        status=Promotion.SUSPENDED, status_reason=REASON_PLAN_REFUNDED).first()
+        status=Promotion.SUSPENDED, status_reason=REASON_PLAN_REFUNDED).exclude(
+        status=Promotion.SUSPENDED, ends_at__isnull=True).first()
     if open_promotion is not None:
         raise CodedAPIException(
             "Une promotion est déjà en cours pour cette cible et ce ciblage.", 'promotion_already_open', 409,
@@ -293,6 +295,13 @@ def on_payment_succeeded(payload):
         if promotion.status != Promotion.PENDING_PAYMENT and not reopen:
             return  # événement rejoué ou promotion déjà traitée : aucun second effet
         now = timezone.now()
+        # Confirmation livrée après le remboursement total (reprise tardive) : `on_refund_changed` n'a alors trouvé
+        # aucune promotion active. Elle n'est jamais diffusée : suspendue, sans période, donc non reprenable (ECA-03-R2).
+        if payment_services.get_refund_summary(payment.id)['scope'] == 'total':
+            Promotion.objects.filter(pk=promotion.pk, status=promotion.status).update(
+                status=Promotion.SUSPENDED, status_reason='refunded', suspended_at=now, payment_id=payment.id)
+            _audit('PROMOTION_SUSPENDED', promotion, f'reason=refunded_before_activation; payment={payment.id}')
+            return
         Promotion.objects.filter(pk=promotion.pk, status=promotion.status).update(
             status=Promotion.ACTIVE, status_reason='', starts_at=now, ends_at=now + timedelta(days=promotion.duration_days),
             payment_id=payment.id)

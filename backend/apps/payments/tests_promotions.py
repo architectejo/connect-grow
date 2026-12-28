@@ -5,15 +5,20 @@ import random
 from datetime import timedelta
 from decimal import Decimal
 
+from django.contrib.auth.models import Permission
 from django.utils import timezone
 
 from apps.catalog.models import Category, City
+from apps.common.exception_handler import CodedAPIException
 from apps.identity.models import User
 from apps.marketplace.models import Offer
 from apps.moderation.models import AuditLog
+from apps.platform_core.models import OutboxDelivery
+from apps.platform_core.testing import dispatch_outbox_now
 
-from . import promotions_services as ps
+from . import promotions_services as ps, services
 from .models import FakeProviderEntry, Payment, Promotion, PromotionPackage, PromotionPackagePrice, PromotionsSettings
+from .providers.fake import deliver_entry
 from .tests_support import PaymentsBase, ctx_header, fake_provider, msisdn
 
 PROMOTIONS = '/api/v1/promotions/'
@@ -319,3 +324,41 @@ class SponsoredSlotsTests(PromotionBase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response['Cache-Control'], 'no-store')
         self.assertEqual(self.client.get(f'{PROMOTIONS}packages/').status_code, 200)
+
+
+class RefundBeforeActivationTests(PromotionBase):
+    """ECA-03-R2 : remboursement total traité avant la confirmation de paiement (désordre de l'outbox)."""
+
+    def test_a_promotion_refunded_before_its_activation_is_never_served(self):
+        response = self.buy()
+        self.assertEqual(response.status_code, 201, response.content)
+        for entry in FakeProviderEntry.objects.all():
+            deliver_entry(entry)
+        activation = OutboxDelivery.objects.filter(handler='payments.activate_promotion_on_payment')
+        activation.update(next_attempt_at=timezone.now() + timedelta(hours=1))  # reprise tardive
+        dispatch_outbox_now()
+        promotion = Promotion.objects.get(pk=response.json()['id'])
+        refund = services.request_refund(
+            promotion.payment_id, str(promotion.price_paid), 'goodwill', source='SYSTEM',
+            requested_by_id=self.owner.pk, idempotency_key='early-refund-0001')
+        deliver_entry(FakeProviderEntry.objects.get(merchant_reference=refund.public_reference))
+        dispatch_outbox_now()
+        promotion.refresh_from_db()
+        self.assertEqual(promotion.status, Promotion.PENDING_PAYMENT)
+
+        activation.update(next_attempt_at=timezone.now())
+        dispatch_outbox_now()
+        promotion.refresh_from_db()
+        self.assertEqual(
+            (promotion.status, promotion.status_reason, promotion.starts_at, promotion.ends_at),
+            ('SUSPENDED', 'refunded', None, None))
+        self.assertEqual(self.sponsored()['results'], [])
+        self.assertEqual(AuditLog.objects.filter(action='PROMOTION_SUSPENDED', target_id=promotion.pk).count(), 1)
+        self.assertFalse(AuditLog.objects.filter(action='PROMOTION_ACTIVATED', target_id=promotion.pk).exists())
+        staff = User.objects.create_user(email='staff-r2@example.com', password='x', full_name='Personnel', is_staff=True)
+        staff.user_permissions.add(Permission.objects.get(codename='change_promotion'))
+        with self.assertRaises(CodedAPIException) as caught:
+            ps.reinstate_promotion(promotion.pk, User.objects.get(pk=staff.pk))
+        self.assertEqual(caught.exception.get_codes(), 'promotion_not_reinstatable')
+        again = self.buy()  # la cible n'est pas bloquée par une promotion jamais diffusée
+        self.assertEqual(again.status_code, 201, again.content)

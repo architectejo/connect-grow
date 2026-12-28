@@ -1,6 +1,6 @@
 import type { TFunction } from "i18next";
 import type { Currency } from "@/api/types";
-import { apiErrorCode, httpStatus } from "@/lib/errors";
+import { apiErrorCode, blobText, httpStatus } from "@/lib/errors";
 import { formatPrice } from "@/lib/format";
 import { downloadErrorMessage } from "@/lib/recruitment";
 
@@ -21,16 +21,6 @@ export function submissionPrice(submission: { amount: string | null; currency: C
 
 /** Un corps d'erreur `{detail, code}` tient en quelques centaines d'octets : au-delà, il n'est pas lu. */
 const MAX_ERROR_BODY_BYTES = 4096;
-
-function blobText(blob: Blob): Promise<string> {
-  if (typeof blob.text === "function") return blob.text();
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
-    reader.onerror = () => reject(reader.error);
-    reader.readAsText(blob);
-  });
-}
 
 /**
  * Code `{code}` d'une erreur de téléchargement. Le téléchargement demande un blob (`responseType: "blob"`) : le corps

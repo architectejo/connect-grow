@@ -2,7 +2,7 @@ import type { TFunction } from "i18next";
 import apiClient from "@/api/client";
 import type { ApplicationStatus, ContractType, JobOfferBody, ManagedJobOffer, ManagedTender, TenderBody, TenderStatus } from "@/api/types";
 import { describeApiError, isNetworkError } from "@/lib/api-errors";
-import { apiErrorCode, httpStatus } from "@/lib/errors";
+import { apiErrorCode, blobText, httpStatus } from "@/lib/errors";
 import { DISPLAY_TIME_ZONE, formatClockTime, formatLongDate } from "@/lib/format";
 import { parseApiErrors } from "@/lib/validation-core";
 
@@ -155,7 +155,7 @@ async function withJsonBody(error: unknown): Promise<unknown> {
   const response = (error as { response?: { data?: unknown } } | null)?.response;
   if (response?.data instanceof Blob) {
     try {
-      response.data = JSON.parse(await response.data.text());
+      response.data = JSON.parse(await blobText(response.data));
     } catch {
       response.data = {};
     }

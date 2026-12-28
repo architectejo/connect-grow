@@ -1,6 +1,6 @@
 import apiClient from "@/api/client";
 import type { FinanceExportKind } from "@/api/types";
-import { apiErrorCode, httpStatus } from "@/lib/errors";
+import { apiErrorCode, blobText, httpStatus } from "@/lib/errors";
 
 /** Codes de la seconde authentification (contrat L1-15). */
 export const STEP_UP_REQUIRED = "second_factor_required";
@@ -53,7 +53,7 @@ async function unwrapBlobError(error: unknown): Promise<unknown> {
   const response = (error as { response?: { data?: unknown } }).response;
   if (response?.data instanceof Blob) {
     try {
-      response.data = JSON.parse(await response.data.text());
+      response.data = JSON.parse(await blobText(response.data));
     } catch {
       response.data = {};
     }

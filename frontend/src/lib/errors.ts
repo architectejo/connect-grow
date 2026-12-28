@@ -15,6 +15,17 @@ export function apiErrorCode(error: unknown): string | undefined {
   return typeof code === "string" ? code : undefined;
 }
 
+/** Texte d'un Blob. `Blob.text()` manque sur les navigateurs anciens (et sous jsdom) : repli sur FileReader. */
+export function blobText(blob: Blob): Promise<string> {
+  if (typeof blob.text === "function") return blob.text();
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
+    reader.onerror = () => reject(reader.error);
+    reader.readAsText(blob);
+  });
+}
+
 export const isRateLimited = (error: unknown) => httpStatus(error) === 429;
 
 function readHeader(headers: ErrorResponse["headers"], name: string): string | undefined {

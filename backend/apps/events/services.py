@@ -348,7 +348,8 @@ def update_event(user, event_id, data) -> Event:
             event.save()
             if 'image' in data:
                 delete_image_after_commit(old_image, f"l'événement {event.pk}")
-                if event.published_at is not None:  # un brouillon n'est affiché nulle part
+                # Rien à annoncer pour un brouillon (affiché nulle part) ni sans affiche avant comme après.
+                if event.published_at is not None and (old_image or event.image):
                     publish_event('events.event_photo_changed', aggregate_type='event', aggregate_id=event.id,
                                   payload={'event_id': str(event.id)})
             _audit(user, 'EVENT_UPDATED', event, event, 'fields=' + ','.join(sorted(data)))

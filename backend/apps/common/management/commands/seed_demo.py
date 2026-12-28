@@ -577,11 +577,21 @@ class Command(BaseCommand):
                             'name': name, 'price': Decimal(price), 'currency': currency, 'quota': quota,
                         })
                     event = events_services.publish(actor, event.pk)
+                elif event.category_id is None:  # semé avant les catégories
+                    self._categorize_event(actor, event, spec)
                 events[spec['key']] = event
             except APIException as exc:
                 self.warnings.append(f"Événement « {spec['title']} » non créé : {exc.detail}")
         self.events_count = len(events)
         self._ticket_orders(users, events)
+
+    def _categorize_event(self, actor, event, spec):
+        """Un refus (événement annulé ou terminé) n'écarte pas l'événement du reste de la démonstration."""
+        try:
+            events_services.update_event(
+                actor, event.pk, {'category_id': events_services.get_category_id_by_slug(spec['category'])})
+        except APIException as exc:
+            self.warnings.append(f"Catégorie de l'événement « {spec['title']} » non renseignée : {exc.detail}")
 
     def _ticket_orders(self, users, events):
         provider_ready = (

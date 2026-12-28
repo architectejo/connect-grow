@@ -155,6 +155,12 @@ class SeedDemoTests(TestCase):
             user = get_user_model().objects.get(email=f'demo.{key}@{demo_data.EMAIL_DOMAIN}')
             self.assertTrue(legal.get_acceptance_status(user)['up_to_date'], key)
 
+        # Événements semés avant les catégories : complétés ; un annulé est signalé, sans être modifié.
+        cancelled = Event.objects.get(title=demo_data.EVENTS[0]['title'])
+        Event.objects.filter(pk=cancelled.pk).update(status=Event.CANCELLED)
+        Event.objects.update(category=None)
         second = _run(password=PASSWORD)
         self.assertEqual(_counts(), first)
+        self.assertIn(f"Catégorie de l'événement « {cancelled.title} » non renseignée", second)
+        self.assertEqual(list(Event.objects.filter(category=None)), [cancelled])
         self.assertNotIn('impossible', second)

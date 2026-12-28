@@ -223,7 +223,8 @@ class Perf1bCacheRecetteTests(HomeBase):
         self.assertEqual([e['id'] for e in self.home_events()], [str(kept.pk)])
         published = OutboxEvent.objects.get(event_type='events.event_unlisted')
         self.assertEqual(published.payload, {'event_id': str(trashed.pk), 'reason': 'trashed'})
-        client.post(reverse('events-trash', args=[trashed.pk]))  # rejeu : aucun second événement
+        replay = client.post(reverse('events-trash', args=[trashed.pk]))  # rejeu : aucun second événement
+        self.assertEqual(replay.status_code, 200, replay.content)
         self.assertEqual(OutboxEvent.objects.filter(event_type='events.event_unlisted').count(), 1)
 
     def test_refused_trash_publishes_nothing_and_keeps_the_home(self):
@@ -251,6 +252,19 @@ class Perf1bCacheRecetteTests(HomeBase):
             self.assertEqual(response.status_code, 200, response.content)
             dispatch_outbox_now()
             self.assertNotEqual(self.home_events()[0]['image'], before)
+
+    def test_photo_events_are_not_published_without_a_visible_change(self):
+        draft, published = self.create_event(published=False), self.create_event()
+        client, _ = self.organizer()
+        changes = (
+            (draft, {'image': make_test_image()}),  # affiche d'un brouillon
+            (published, {'title': 'Nouveau titre'}),  # modification sans image
+            (published, {'image': ''}),  # retrait alors qu'il n'y avait pas d'affiche
+        )
+        for event, data in changes:
+            response = client.patch(reverse('events-manage-detail', args=[event.pk]), data, format='multipart')
+            self.assertEqual(response.status_code, 200, response.content)
+        self.assertFalse(OutboxEvent.objects.filter(event_type='events.event_photo_changed').exists())
 
     def test_perf1b_event_postponed_through_the_api_shows_new_dates(self):
         event = self.create_event()

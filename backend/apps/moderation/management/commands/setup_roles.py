@@ -44,6 +44,7 @@ ADMINISTRATOR_EXTRA_PERMISSIONS = {
     'visibility.visibilitysettings': ['view', 'change'],
     'marketplace.marketplacesettings': ['view', 'change'],
     'events.eventssettings': ['view', 'change'],
+    'events.eventcategory': ['view', 'add', 'change', 'delete'],  # une catégorie utilisée reste protégée (`PROTECT`)
     'moderation.auditlog': ['view'],  # journal en lecture seule : jamais modifiable
     'reviews.reviewsettings': ['view', 'change'],
     'moderation.moderationsettings': ['view', 'change'],

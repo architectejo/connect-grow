@@ -142,6 +142,7 @@ class Command(BaseCommand):
         self.warnings = []
 
         call_command('seed_catalog', verbosity=0)
+        call_command('seed_event_categories', verbosity=0)
         call_command('setup_roles', verbosity=0)
         self._load_catalog()
         users, password = self._accounts(options['password'])
@@ -566,6 +567,7 @@ class Command(BaseCommand):
                         'title': spec['title'],
                         'description': f"{spec['title']}. Événement fictif publié pour la démonstration de Connecte+.",
                         'city_id': self.city_id, 'commune_id': self._commune(spec['commune']),
+                        'category_id': events_services.get_category_id_by_slug(spec['category']),
                         'venue_name': spec['venue'], 'starts_at': starts_at,
                         'ends_at': starts_at + timedelta(hours=spec['hours']),
                         'image': _picture(spec['title'], spec['color'], f"event-{spec['key']}.jpg"),

@@ -9,7 +9,7 @@ from django.utils import timezone
 from datetime import timedelta
 
 from apps.campaigns.models import Campaign, Donation
-from apps.events.models import Event, Ticket, TicketOrder
+from apps.events.models import Event, EventCategory, Ticket, TicketOrder
 from apps.follows.models import Follow, Post
 from apps.geo.models import GeoConsent, GeoPoint
 from apps.common import demo_data
@@ -35,7 +35,7 @@ FAKE_PROVIDER = {
 COUNTED = (
     get_user_model(), Organization, Membership, Offer, OfferImage, Post, Follow, ContactEvent, Message, Review,
     DailyVisibilityCounter, DailySponsoredCounter, Payment, ProviderEvent, Promotion,
-    Event, Ticket, TicketOrder, Campaign, Donation, SubscriptionPlan, Subscription, SubscriptionCharge,
+    EventCategory, Event, Ticket, TicketOrder, Campaign, Donation, SubscriptionPlan, Subscription, SubscriptionCharge,
     GeoPoint, GeoConsent, SocialConnection, SocialPost, SupportTicket, PushSubscription, KycDocument,
     LegalAcceptance,
 )
@@ -101,6 +101,12 @@ class SeedDemoTests(TestCase):
         self.assertEqual(ProviderEvent.objects.filter(payment__purpose_type='promotion').count(), 2)
         # Billets (DEMO-D) : payants émis par le webhook signé, gratuits émis directement.
         self.assertTrue(4 <= first['Event'] <= 6)
+        # Catégories semées, et chaque événement de démonstration porte la sienne (ECA-06-S1, demande D1).
+        self.assertGreater(first['EventCategory'], 0)
+        self.assertEqual(
+            {e.title: e.category.slug for e in Event.objects.select_related('category')},
+            {spec['title']: spec['category'] for spec in demo_data.EVENTS},
+        )
         self.assertEqual((first['TicketOrder'], first['Ticket']), (5, 7))
         self.assertEqual(set(TicketOrder.objects.values_list('status', flat=True)), {'CONFIRMED'})
         self.assertEqual(ProviderEvent.objects.filter(payment__purpose_type='ticket').count(), 3)

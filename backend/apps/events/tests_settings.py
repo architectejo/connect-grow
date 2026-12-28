@@ -25,6 +25,16 @@ class SettingsBackOfficeTests(TestCase):
         self.assertFalse(any(granted.values()), granted)
         self.assertTrue(Permission.objects.filter(codename='delete_eventssettings').exists())  # existe, non accordée
 
+    def test_only_administrators_manage_the_event_categories(self):
+        granted = {
+            group.name: set(group.permissions.filter(content_type__app_label='events',
+                                                     content_type__model='eventcategory')
+                            .values_list('codename', flat=True))
+            for group in Group.objects.all()}
+        self.assertEqual(granted.pop('Administrateur'), {
+            'view_eventcategory', 'add_eventcategory', 'change_eventcategory', 'delete_eventcategory'})
+        self.assertFalse(any(granted.values()), granted)
+
     def test_an_administrator_changes_a_setting_and_it_is_audited(self):
         staff = User.objects.create_user(email='adm@example.com', password='x', full_name='Admin', is_staff=True)
         staff.groups.add(Group.objects.get(name='Administrateur'))

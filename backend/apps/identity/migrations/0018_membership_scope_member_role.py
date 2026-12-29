@@ -67,15 +67,15 @@ class Migration(migrations.Migration):
         ),
         migrations.AddConstraint(
             model_name='membership',
-            constraint=models.CheckConstraint(check=models.Q(('role', 'OWNER'), models.Q(('scope_type', 'ORGANIZATION'), _negated=True), _negated=True), name='membership_owner_org_scope'),
+            constraint=models.CheckConstraint(condition=models.Q(('role', 'OWNER'), models.Q(('scope_type', 'ORGANIZATION'), _negated=True), _negated=True), name='membership_owner_org_scope'),
         ),
         migrations.AddConstraint(
             model_name='membership',
-            constraint=models.CheckConstraint(check=models.Q(models.Q(('scope_id__isnull', True), ('scope_type', 'ORGANIZATION')), models.Q(models.Q(('scope_type', 'ORGANIZATION'), _negated=True), ('scope_id__isnull', False)), _connector='OR'), name='membership_scope_consistent'),
+            constraint=models.CheckConstraint(condition=models.Q(models.Q(('scope_id__isnull', True), ('scope_type', 'ORGANIZATION')), models.Q(models.Q(('scope_type', 'ORGANIZATION'), _negated=True), ('scope_id__isnull', False)), _connector='OR'), name='membership_scope_consistent'),
         ),
         migrations.AddConstraint(
             model_name='organizationinvitation',
-            constraint=models.CheckConstraint(check=models.Q(models.Q(('scope_id__isnull', True), ('scope_type', 'ORGANIZATION')), models.Q(models.Q(('scope_type', 'ORGANIZATION'), _negated=True), ('scope_id__isnull', False)), _connector='OR'), name='orginv_scope_consistent'),
+            constraint=models.CheckConstraint(condition=models.Q(models.Q(('scope_id__isnull', True), ('scope_type', 'ORGANIZATION')), models.Q(models.Q(('scope_type', 'ORGANIZATION'), _negated=True), ('scope_id__isnull', False)), _connector='OR'), name='orginv_scope_consistent'),
         ),
         # Garde de données : sans effet à l'aller ; à l'inverse, exécutée AVANT le retrait des colonnes.
         migrations.RunPython(forwards_noop, refuse_rollback_with_new_data, elidable=False),

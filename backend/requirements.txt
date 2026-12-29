@@ -1,19 +1,19 @@
 # --- Framework et API ---
-Django==4.2.30
-djangorestframework==3.16.1
+Django==5.2.20
+djangorestframework==3.18.3
 djangorestframework_simplejwt==5.5.1
 django-cors-headers==4.9.0
 drf-spectacular==0.30.0
 
 # --- Temps réel (Channels / ASGI) ---
-daphne==4.2.1
+daphne==4.2.3
 channels==4.3.2
 
 # --- Médias ---
-Pillow==12.1.1
+Pillow==13.0.0
 
 # --- Chiffrement (soumissions d'appels d'offres, jetons sociaux) ---
-cryptography==46.0.5
+cryptography==50.0.2
 
 # --- Configuration ---
 python-dotenv==1.2.2

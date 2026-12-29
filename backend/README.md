@@ -2,6 +2,13 @@
 
 Base SQLite seule (ADR 0001). Voir `CLAUDE.md` section 7 pour les commandes hors Docker.
 
+## Prérequis et dépendances (SEC-DJ52, ADR 0014)
+
+- Django 5.2 LTS. Python 3.11 au minimum (référence du projet : 3.12), SQLite 3.31 au minimum.
+- Installation, depuis `backend/` (PowerShell ou bash) : `pip install -r requirements.txt -c constraints.txt`. `constraints.txt` fige les dépendances transitives : le mettre à jour avec `requirements.txt`.
+- Environnement créé avant cette version : le recréer (`python -m venv`) plutôt que de le mettre à jour.
+- Si `pip` échoue avec `CERTIFICATE_VERIFY_FAILED` (Windows, `pip` 24.0 d'un environnement neuf) : utiliser un `pip` 24.2 ou plus récent, par exemple celui d'un autre environnement avec `pip --python <interpréteur cible> install ...`. Ne pas désactiver la vérification TLS (`--trusted-host`).
+
 ## Données persistantes sous Docker
 
 | Volume | Contenu |

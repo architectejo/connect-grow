@@ -338,8 +338,8 @@ class ContactPoint(BaseModel):
         constraints = [
             # Exactement un propriétaire : un compte ou une organisation (ADR 0006 §4.4).
             models.CheckConstraint(
-                check=(models.Q(user__isnull=False, organization__isnull=True)
-                       | models.Q(user__isnull=True, organization__isnull=False)),
+                condition=(models.Q(user__isnull=False, organization__isnull=True)
+                         | models.Q(user__isnull=True, organization__isnull=False)),
                 name='contact_point_exactly_one_owner',
             ),
         ]
@@ -396,8 +396,8 @@ class ContactConsent(BaseModel):
             # Les valeurs nulles ne se comparent pas : portable SQLite et MySQL, inconditionnelle.
             models.UniqueConstraint(fields=['organization', 'channel'], name='contact_consent_org_channel_uniq'),
             models.CheckConstraint(
-                check=(models.Q(user__isnull=False, organization__isnull=True)
-                       | models.Q(user__isnull=True, organization__isnull=False)),
+                condition=(models.Q(user__isnull=False, organization__isnull=True)
+                         | models.Q(user__isnull=True, organization__isnull=False)),
                 name='contact_consent_exactly_one_owner',
             ),
         ]
@@ -844,7 +844,7 @@ class OrganizationRestriction(BaseModel):
     class Meta:
         constraints = [
             models.CheckConstraint(
-                check=(
+                condition=(
                     models.Q(scope_type=SCOPE_ORGANIZATION, scope_id__isnull=True)
                     | (~models.Q(scope_type=SCOPE_ORGANIZATION) & models.Q(scope_id__isnull=False))
                 ),
@@ -1180,11 +1180,11 @@ class Membership(BaseModel):
         constraints = [
             models.UniqueConstraint(fields=['organization', 'user'], name='membership_org_user_uniq'),
             models.CheckConstraint(
-                check=~(models.Q(role=ROLE_OWNER) & ~models.Q(scope_type=SCOPE_ORGANIZATION)),
+                condition=~(models.Q(role=ROLE_OWNER) & ~models.Q(scope_type=SCOPE_ORGANIZATION)),
                 name='membership_owner_org_scope',
             ),
             models.CheckConstraint(
-                check=(
+                condition=(
                     models.Q(scope_type=SCOPE_ORGANIZATION, scope_id__isnull=True)
                     | (~models.Q(scope_type=SCOPE_ORGANIZATION) & models.Q(scope_id__isnull=False))
                 ),
@@ -1266,9 +1266,9 @@ class OrganizationInvitation(BaseModel):
 
     class Meta:
         constraints = [
-            models.CheckConstraint(check=~models.Q(role=ROLE_OWNER), name='orginv_role_not_owner'),
+            models.CheckConstraint(condition=~models.Q(role=ROLE_OWNER), name='orginv_role_not_owner'),
             models.CheckConstraint(
-                check=(
+                condition=(
                     models.Q(scope_type=SCOPE_ORGANIZATION, scope_id__isnull=True)
                     | (~models.Q(scope_type=SCOPE_ORGANIZATION) & models.Q(scope_id__isnull=False))
                 ),

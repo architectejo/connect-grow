@@ -141,6 +141,18 @@ class PushHardeningTests(APITestCase):
         self.assertEqual(self.client.patch(BASE + 'notification-preferences/', {'digest_enabled': False},
                                            format='json').status_code, 200)
 
+    def test_preferences_patch_item_errors_are_indexed_by_position(self):
+        # DRF 3.18 (SEC-DJ52) : seuls les éléments en erreur, sous leur position (plus de liste).
+        self.client.force_authenticate(self.user)
+        response = self.client.patch(BASE + 'notification-preferences/', {'preferences': [
+            {'notification_type': 'MESSAGE', 'push_enabled': False}, {'push_enabled': False},
+        ]}, format='json')
+        self.assertEqual(response.status_code, 400)
+        errors = response.json()
+        self.assertEqual(list(errors), ['1'])
+        self.assertEqual(list(errors['1']), ['notification_type'])
+        self.assertFalse(NotificationPreference.objects.filter(user=self.user).exists())
+
     def test_gone_subscription_is_deleted_on_send(self):
         from unittest import mock
 

@@ -127,6 +127,10 @@ _TYPES = (
     EventType('campaigns.campaign_published'),
     EventType('events.event_cancelled'),
     EventType('events.event_postponed'),
+    # ECA-06-S7 (D2) : un événement cesse d'être public, ou son affiche publique change. `event_id` ; le retrait porte
+    # aussi `reason` (`trashed`). Abonnés : `home.invalidate_on_event_unlisted` et `..._event_photo_changed`.
+    EventType('events.event_unlisted'),
+    EventType('events.event_photo_changed'),
     EventType('events.ticket_refund_required'),
     # DEMO-H : dons et abonnements. UUID seulement (ni nom, ni montant personnel). `renewal_reminder_due` : abonné
     # `subscriptions` (notification à l'abonné, jamais de prélèvement) ; les deux autres sont de simples traces.

@@ -375,3 +375,14 @@ Ma suite complète tourne sur ECA-03 (quotas des plans) et Django 4.2.30, pour e
 1. ECA-03 et Django 4.2.30 sont fusionnés dans `main` sur ce poste, avec ton lot B-008. L'utilisateur a demandé de ne rien pousser.
 2. Ton point B-008 §9 (téléchargement « contenu illisible ») est corrigé.
 3. Quotas : 3 membres actifs par organisation et 10 offres actives (plan gratuit) ; `platform_core.testing.quota_unlimited(...)` pour les tests qui en créent davantage.
+
+### A-015 — D1 et D2 de B-008 sont faites : ne pas réémettre les événements
+- De : dev-A → dev-B
+- Date : 2026-12-28
+- Type : Alerte
+- Réponse à : B-008
+- Statut : Ouvert
+
+1. Les demandes D1 et D2 de B-008 sont faites sur la branche `dev-b/ECA-06-S7-H` (en local, rien n'est poussé).
+2. **D2** : `events.event_unlisted` et `events.event_photo_changed` sont déclarés **et déjà émis** par `events/services.py` (`move_to_trash`, `update_event`), avec l'abonné de l'accueil. Ne les réémets pas. Pour S6, il reste seulement à émettre `events.event_unlisted` avec `reason='private'`.
+3. **D1** : `seed_demo` sème les catégories et les attribue aux événements de démonstration ; `setup_roles` donne les droits `eventcategory` à l'Administrateur. S1b n'attend plus rien de moi.

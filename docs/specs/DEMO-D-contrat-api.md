@@ -182,7 +182,7 @@ Réponse `201` (`200` avec `Idempotent-Replayed: true` au rejeu) : `Order`.
 | `POST manage/` | JSON ou multipart : `title` (5 à 150), `description` (10 à 5000), `category_id?`, `city_id`, `commune_id?`, `venue_name`, `address?`, `starts_at`, `ends_at`, `image?` | `201`, `DRAFT` |
 | `GET manage/<id>/` | | `ManagedEvent` |
 | `PATCH manage/<id>/` | mêmes champs, partiels. Après publication, `starts_at`, `ends_at` et `city_id` sont refusés (utiliser le report) | `ManagedEvent` |
-| `POST manage/<id>/publish/` | | `ManagedEvent` |
+| `POST manage/<id>/publish/` | sans catégorie : `400 {"category_id": ["Choisissez une catégorie avant de publier."]}`, contrôlé après `event_not_publishable` et `organizer_not_public` ; une catégorie désactivée depuis suffit | `ManagedEvent` |
 | `POST manage/<id>/postpone/` | `{"starts_at": "…", "ends_at": "…"}` | `ManagedEvent` `POSTPONED` ; détenteurs notifiés, billets conservés |
 | `POST manage/<id>/cancel/` | `{"message": "…"}` (public, 500 au plus) | `ManagedEvent` `CANCELLED` ; billets invalidés, demandes de remboursement ouvertes (aucun argent remboursé automatiquement) |
 | `POST manage/<id>/ticket-types/` | `name`, `description?`, `price`, `currency`, `quota`, `max_per_order?` (absent : réglage `default_max_per_order`, ramené à `max_tickets_per_order` s'il le dépasse), `sales_start?`, `sales_end?` | `201`, `ManagedEvent` |
@@ -201,7 +201,7 @@ Réponse `201` (`200` avec `Idempotent-Replayed: true` au rejeu) : `Order`.
 
 Erreurs : `403 organizer_context_required` (contexte personnel) ; `409` `organizer_not_public`, `event_not_editable`, `event_not_publishable`, `event_not_postponable`, `event_not_cancellable`, `ticket_type_locked`, `quota_below_committed`, `ticket_type_limit_reached` ; `400` erreurs de champ.
 
-Catégorie (`category_id`, UUID ou `null`) : contrôlée seulement si elle change. Inconnue ou désactivée : `400` sur `category_id` ; un événement garde sa catégorie désactivée depuis. La retirer (`null`) n'est possible que sur un brouillon. Elle deviendra obligatoire à la publication avec ECA-06-S1b (`400` sur `category_id`).
+Catégorie (`category_id`, UUID ou `null`) : contrôlée seulement si elle change. Inconnue ou désactivée : `400` sur `category_id` ; un événement garde sa catégorie désactivée depuis. La retirer (`null`) n'est possible que sur un brouillon. Elle est obligatoire à la publication (ECA-06-S1b).
 
 Photo (`image`) : `400` sur `image` si elle est trop lourde, trop grande, illisible ou d'un format refusé. La remplacer ou la retirer (`image: null`) efface l'ancien fichier. Envoyé seul, ce retrait reste accepté pour un événement annulé ou terminé.
 

@@ -9,6 +9,7 @@ from django.core.checks import Error
 from django.test import override_settings
 from django.utils import timezone
 
+from apps.common.testing_clock import OrderedClockMixin
 from apps.identity.models import User
 from apps.moderation.models import AuditLog
 from apps.platform_core.models import OutboxEvent
@@ -295,7 +296,7 @@ STAFF_SETTINGS = dict(PAYMENTS_DEMO_STAFF_BYPASS=True)
 
 
 @fake_provider
-class RefundTests(PaymentsBase):
+class RefundTests(OrderedClockMixin, PaymentsBase):
     def setUp(self):
         super().setUp()
         self.staff1 = User.objects.create_superuser(email='fin1@example.com', password='x', full_name='Finance Un')
@@ -460,7 +461,7 @@ class ReconciliationTests(PaymentsBase):
 
 
 @fake_provider
-class StateMachineAndLedgerTests(PaymentsBase):
+class StateMachineAndLedgerTests(OrderedClockMixin, PaymentsBase):
     def test_transition_table_is_closed(self):
         self.assertEqual(states.PAYMENT_TRANSITIONS[states.SUCCESSFUL], frozenset())
         for source in (states.FAILED, states.EXPIRED, states.CANCELLED):

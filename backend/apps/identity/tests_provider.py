@@ -13,6 +13,7 @@ from apps.catalog.models import Category
 from apps.common.contexts import (
     CONTEXT_PROVIDER, DENY_CONTEXT, DENY_OBJECT_STATE, DENY_SECURITY, ContextDenied,
 )
+from apps.common.testing_clock import OrderedClockMixin
 from apps.moderation.models import AuditLog, Sanction
 from apps.platform_core.models import OutboxEvent
 
@@ -329,7 +330,7 @@ class CategoryTests(ProviderBase):
         self.assertEqual(ProviderProfile.objects.count(), 0)
 
 
-class ArchiveTests(ProviderBase):
+class ArchiveTests(OrderedClockMixin, ProviderBase):
     def setUp(self):
         super().setUp()
         self.profile_id = self.activate(display_name='A archiver', bio='Conservée').json()['id']

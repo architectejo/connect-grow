@@ -36,6 +36,7 @@ from rest_framework.exceptions import NotFound
 from apps.catalog.models import Category, City, Commune
 from apps.common.contexts import ContextDenied
 from apps.common.factories import make_test_image
+from apps.common.testing_clock import OrderedClockMixin
 from apps.identity import services as identity_services
 from apps.identity.models import Membership, Organization, User
 from apps.identity.testing import make_suspended
@@ -543,7 +544,7 @@ class LimitReachedAuditTests(QuotaBase):
 
 # --- Plans : achat, expiration, récapitulatif ---------------------------------------------------------------------
 
-class QuotaPlanTests(PlanBase):
+class QuotaPlanTests(OrderedClockMixin, PlanBase):
     LIMIT = 2
 
     def setUp(self):

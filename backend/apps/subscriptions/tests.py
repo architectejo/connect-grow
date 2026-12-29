@@ -10,6 +10,7 @@ from django.urls import reverse
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from apps.common.testing_clock import OrderedClockMixin
 from apps.moderation.models import AuditLog
 from apps.notifications.models import Notification
 from apps.payments import services as payment_services
@@ -428,7 +429,7 @@ class CancelTests(SubscriptionsBase):
         self.assertEqual(self.sub.current_period_end, services.add_months(old_end, 1))  # la période payée est acquise
 
 
-class DueDatesTests(SubscriptionsBase):
+class DueDatesTests(OrderedClockMixin, SubscriptionsBase):
     def setUp(self):
         super().setUp()
         self.plan = self.create_plan()

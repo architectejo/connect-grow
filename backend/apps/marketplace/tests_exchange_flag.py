@@ -4,6 +4,7 @@ from django.test import RequestFactory
 from django.urls import reverse
 from rest_framework import status
 
+from apps.common.testing_clock import OrderedClockMixin
 from apps.identity.models import User
 from apps.moderation.models import AuditLog
 from apps.platform_core.models import OutboxEvent
@@ -103,7 +104,7 @@ class FeaturesEndpointTests(MarketplaceTestBase):
         self.assertEqual(self.client.post('/api/v1/config/features/', {}).status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
 
 
-class ExchangeSettingAuditTests(MarketplaceTestBase):
+class ExchangeSettingAuditTests(OrderedClockMixin, MarketplaceTestBase):
     def test_change_in_admin_is_audited(self):
         from unittest import mock
         admin = User.objects.create_user(email='adm@example.com', password='x', full_name='A', is_staff=True)

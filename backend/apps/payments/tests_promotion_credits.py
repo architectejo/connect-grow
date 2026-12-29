@@ -17,6 +17,7 @@ from django.utils import timezone
 
 from apps.catalog.models import Category, City, Commune
 from apps.common.exception_handler import CodedAPIException
+from apps.common.testing_clock import OrderedClockMixin
 from apps.identity import services as identity_services
 from apps.identity.models import Membership, Organization, User
 from apps.marketplace.models import Offer
@@ -358,7 +359,7 @@ class AuthorizationTests(CreditBase):
         self.assertEqual((Promotion.objects.count(), PromotionCreditUse.objects.count()), (0, 0))
 
 
-class EntitlementLifecycleTests(CreditBase):
+class EntitlementLifecycleTests(OrderedClockMixin, CreditBase):
     def test_unused_credits_expire_with_the_right_and_the_running_promotion_stays(self):
         self.pay_and_activate()
         promotion = self.promoted()

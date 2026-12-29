@@ -25,6 +25,7 @@ from django.urls import reverse
 from django.views.debug import ExceptionReporter
 from rest_framework.test import APIClient
 
+from apps.common.testing_clock import OrderedClockMixin
 from apps.moderation.models import AuditLog
 from apps.platform_core.models import OutboxEvent
 
@@ -111,7 +112,7 @@ class RecetteBase(Base):
 
 
 @override_settings(**QA)
-class ECA02StorageTests(RecetteBase):
+class ECA02StorageTests(OrderedClockMixin, RecetteBase):
     """C1 : montant, devise, note et PDF chiffrés (AES-256-GCM, DEK par soumission enveloppée par la KEK active)."""
 
     def test_ECA02_C1_bid_is_stored_as_an_aes256gcm_envelope_and_nothing_is_in_clear(self):

@@ -8,6 +8,7 @@ from django.test import override_settings
 from django.utils import timezone
 from rest_framework.test import APIClient
 
+from apps.common.testing_clock import OrderedClockMixin
 from apps.identity.models import Membership, Organization, User
 from apps.moderation.models import AuditLog, Sanction
 from apps.platform_core.models import OutboxEvent
@@ -68,7 +69,7 @@ class ActiveOffersServiceTests(ContextBase):
 
 
 @override_settings(CACHES=LOCMEM_CACHE)
-class LastEffectiveOwnerWithOffersTests(ContextBase):
+class LastEffectiveOwnerWithOffersTests(OrderedClockMixin, ContextBase):
     def setUp(self):
         super().setUp()
         cache.clear()

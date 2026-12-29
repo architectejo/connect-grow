@@ -10,6 +10,7 @@ from django.db import IntegrityError, transaction
 from django.test import SimpleTestCase, TestCase
 from rest_framework.exceptions import ValidationError
 
+from apps.common.testing_clock import OrderedClockMixin
 from apps.identity.testing import archive_as_member
 from apps.catalog.models import Category, City, Commune
 from apps.common.contexts import (
@@ -163,7 +164,7 @@ class ContextConstantsTests(SimpleTestCase):
         self.assertEqual(audit_context_args(None), (None, None))
 
 
-class TeamTestBase(TestCase):
+class TeamTestBase(OrderedClockMixin, TestCase):
     def setUp(self):
         # L'équipe construite ici (4 membres actifs par `add_member`) dépasse le socle gratuit semé (3 membres,
         # `payments` 0003) : ces tests tournent sans le quota `CAP-TEAM-MEMBER` (les autres capacités restent

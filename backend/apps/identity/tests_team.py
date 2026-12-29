@@ -15,6 +15,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.common.contexts import DENY_OBJECT_STATE, DENY_PERMISSION, DENY_RELATION, DENY_SECURITY
+from apps.common.testing_clock import OrderedClockMixin
 from apps.moderation.models import AuditLog, Sanction
 from apps.notifications.models import Notification
 from apps.platform_core.models import OutboxEvent
@@ -61,7 +62,7 @@ def login(user):
 
 
 @override_settings(CACHES=LOCMEM_CACHE)
-class TeamBase(TestCase):
+class TeamBase(OrderedClockMixin, TestCase):
     # L'équipe de base compte 4 membres actifs, au-delà du socle gratuit semé (3 membres, `payments` 0003) : les tests
     # d'équipe tournent sans le quota `CAP-TEAM-MEMBER` (les autres capacités restent appliquées). Le quota d'équipe
     # (ECA-03 Q3) est vérifié par `tests_team_quota`, qui remet `quotas_off` à faux.

@@ -8,6 +8,7 @@ from django.core.files.storage import FileSystemStorage, default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
 from PIL import Image
 
+from apps.common.testing_clock import OrderedClockMixin
 from apps.moderation.models import AuditLog
 
 from .factories import make_test_image
@@ -81,7 +82,7 @@ class RefusedImagesMixin:
         self.assertEqual(stored_files(folder), before)
 
 
-class EditablePhotoContract(RefusedImagesMixin):
+class EditablePhotoContract(OrderedClockMixin, RefusedImagesMixin):
     """Contrat d'une fiche dont l'API modifie la photo (`events`, `campaigns`). La classe concrète fournit :
     `photo_folder`, `audit_action`, `services_path`, `api` (client du propriétaire), `create_with(image)` (réponse de la
     création), `new_record()` (fiche publiée sans photo) et `record_url(fiche)`."""

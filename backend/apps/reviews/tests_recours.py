@@ -13,6 +13,7 @@ from django.utils import timezone
 from rest_framework import status
 from rest_framework.throttling import ScopedRateThrottle
 
+from apps.common.testing_clock import OrderedClockMixin
 from apps.identity.models import User
 from apps.marketplace import services as marketplace_services
 from apps.marketplace.models import ContactEvent, Offer
@@ -53,7 +54,7 @@ class RecoursBase(EligibilityBase):
         return self.client.post(f'{REPORTS_URL}{report.id}/author-response/', {'author_response': text}, format='json')
 
 
-class AuthorNotificationTests(RecoursBase):
+class AuthorNotificationTests(OrderedClockMixin, RecoursBase):
     def notifications(self):
         return list(Notification.objects.filter(user=self.buyer).order_by('created_at'))
 

@@ -18,7 +18,8 @@ from apps.platform_core.testing import dispatch_outbox_now
 
 from . import promotions_services as ps
 from .models import (
-    FakeProviderEntry, Payment, Promotion, PromotionCreditUse, PromotionPackage, PromotionPackagePrice, Refund,
+    FakeProviderEntry, Payment, Promotion, PromotionCreditUse, PromotionPackage, PromotionPackagePrice,
+    ReconciliationCase, Refund,
 )
 from .providers.fake import deliver_entry
 from .tests_promotion_credits import CreditBase
@@ -147,7 +148,10 @@ class LateConfirmationOnTakenTargetTests(PromotionBase):
         refund = Refund.objects.get()
         self.assertEqual((refund.payment_id, refund.status, refund.reason_code),
                          (payment.pk, 'REQUESTED', 'service_not_rendered'))
-        self.assertEqual(AuditLog.objects.filter(action='PAYMENT_UNSERVED_FLAGGED').count(), 1)
+        flagged = AuditLog.objects.get(action='PAYMENT_UNSERVED_FLAGGED')
+        self.assertEqual(flagged.details, 'detail=target_already_promoted')
+        case = ReconciliationCase.objects.get(dedup_key=f'UNSERVED:{payment.pk}')
+        self.assertEqual(case.detail_code, 'target_already_promoted')
 
     def test_another_active_promotion_keeps_the_late_one_out(self):
         first, second, payment = self.failed_then_bought_again()

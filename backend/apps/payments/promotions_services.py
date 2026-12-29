@@ -323,7 +323,7 @@ def on_payment_succeeded(payload):
                 status=Promotion.CANCELLED, status_reason=REASON_TARGET_TAKEN, payment_id=payment.id)
             _audit('PROMOTION_CANCELLED', promotion,
                    f'reason={REASON_TARGET_TAKEN}; payment={payment.id}; other={other.id}')
-            payment_services.flag_unserved(payment)
+            payment_services.flag_unserved(payment, detail=REASON_TARGET_TAKEN)
             return
         Promotion.objects.filter(pk=promotion.pk, status=promotion.status).update(
             status=Promotion.ACTIVE, status_reason='', starts_at=now, ends_at=now + timedelta(days=promotion.duration_days),

@@ -285,13 +285,13 @@ def flag_unserved_payment(payment_id, detail='amount_mismatch'):
     return open_refund_request(payment_id, reason_code='service_not_rendered', idempotency_key=f'unserved:{payment_id}')
 
 
-def flag_unserved(payment):
+def flag_unserved(payment, detail='amount_mismatch'):
     """Point d'entrée des abonnés : `payment` est None (introuvable) -> rien à signaler, erreur permanente."""
     from apps.platform_core.registry import PermanentEventError
 
     if payment is None:
         raise PermanentEventError("paiement inconnu")
-    return flag_unserved_payment(payment.id)
+    return flag_unserved_payment(payment.id, detail)
 
 
 def needs_submission(payment_id) -> bool:

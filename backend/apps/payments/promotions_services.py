@@ -197,14 +197,16 @@ def create_promotion(*, user, ctx, target_type, target_id, package_code, currenc
 def _ensure_no_open_promotion(target_type, target_id, city_id, category_id):
     """Une seule promotion en cours par cible et ciblage. Une promotion suspendue dont le crédit a été rendu, ou
     suspendue par le seul remboursement du plan, ne bloque plus sa cible. De même une promotion suspendue sans avoir
-    jamais été diffusée (remboursée avant activation) : sans échéance, elle la bloquerait pour toujours."""
+    jamais été diffusée (remboursée avant activation) : sans échéance, elle la bloquerait pour toujours.
+    Une période écoulée ne bloque plus, sans attendre la commande d'échéance (horaire) : elle n'est déjà plus diffusée
+    et ne peut plus être reprise."""
     released = PromotionCreditUse.objects.filter(released_at__isnull=False).values('promotion_id')
     open_promotion = Promotion.objects.filter(
         target_type=target_type, target_id=target_id, city_id=city_id, category_id=category_id,
         status__in=(Promotion.PENDING_PAYMENT, Promotion.ACTIVE, Promotion.SUSPENDED),
     ).exclude(status=Promotion.SUSPENDED, pk__in=released).exclude(
         status=Promotion.SUSPENDED, status_reason=REASON_PLAN_REFUNDED).exclude(
-        status=Promotion.SUSPENDED, ends_at__isnull=True).first()
+        status=Promotion.SUSPENDED, ends_at__isnull=True).exclude(ends_at__lte=timezone.now()).first()
     if open_promotion is not None:
         raise CodedAPIException(
             "Une promotion est déjà en cours pour cette cible et ce ciblage.", 'promotion_already_open', 409,

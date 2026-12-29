@@ -327,6 +327,24 @@ describe("espace organisateur", () => {
     expect(screen.getByRole("link", { name: "Contrôler les entrées" })).toHaveAttribute("href", "/events/manage/e1/scan");
   });
 
+  it.each([
+    ["publié", true],
+    ["refusé", false],
+  ])("événement %s : le partage n'est proposé qu'après la publication", async (_case, accepted) => {
+    state.active = { type: "ORGANIZATION", id: "o1", name: "Démo Scène", role: "OWNER", confirmed: true, capabilities: ["event.view_internal", "event.publish"] };
+    const event = { ...detail(), published_at: null, cancelled_at: null, ticket_types: [] };
+    const post = vi.spyOn(apiClient, "post");
+    if (accepted) post.mockResolvedValue({ data: event } as never);
+    else post.mockRejectedValue({ isAxiosError: true, response: { status: 403, data: { detail: "Refus.", code: "DENY_PERMISSION" }, headers: {} } });
+    renderAt("/", "/", <EventActions event={{ ...event, status: "DRAFT" } as unknown as ManagedEvent} />);
+    fireEvent.click(screen.getByRole("button", { name: /Publier/ }));
+    if (accepted) expect(await screen.findByRole("dialog", { name: "Publier aussi sur mes réseaux" })).toBeInTheDocument();
+    else {
+      expect(await screen.findByRole("alert")).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    }
+  });
+
   it("annulation refusée à un éditeur, des billets étant émis : le refus dit qui peut annuler", async () => {
     state.active = { type: "ORGANIZATION", id: "o1", name: "Démo Scène", role: "EDITOR", confirmed: true, capabilities: ["event.view_internal", "event.edit", "event.cancel"] };
     vi.spyOn(apiClient, "post").mockRejectedValue({ isAxiosError: true, response: { status: 403, data: { detail: "Refus.", code: "DENY_PERMISSION" }, headers: {} } });

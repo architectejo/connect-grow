@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { waitFor, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
@@ -99,6 +99,25 @@ describe("publication : « Publier aussi sur mes réseaux »", () => {
     expect(screen.getByRole("link", { name: "LinkedIn (nouvel onglet)" }).getAttribute("href")).toContain("j2");
     fireEvent.click(screen.getByRole("button", { name: "Pas maintenant" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["publiée", "Publier l", "PUBLISHED"],
+    ["enregistrée en brouillon", "brouillon", "DRAFT"],
+  ])("offre créée %s : partage proposé seulement si elle est en ligne", async (_case, button, status) => {
+    org.capabilities = ["job.view_internal", "job.publish"];
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ data: offer("j3", status) } as never);
+    openOffers();
+    fireEvent.click(await screen.findByRole("button", { name: "Nouvelle offre" }));
+    const fill = (id: string, value: string) => fireEvent.change(document.getElementById(`job-${id}`)!, { target: { value } });
+    fill("title", "Comptable");
+    fill("contract", "CDI");
+    fill("description", "Tenue des comptes et déclarations de l'organisation à Kinshasa.");
+    fill("deadline", "2099-01-01T10:00");
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(button) }));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    await screen.findByRole("button", { name: "Nouvelle offre", hidden: true });
+    expect(screen.queryByRole("dialog") !== null).toBe(status === "PUBLISHED");
   });
 
   it("ne propose rien si la publication est refusée", async () => {

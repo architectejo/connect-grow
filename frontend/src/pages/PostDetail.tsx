@@ -140,6 +140,9 @@ const PostDetail = () => {
   const sellerName = sellerDisplayName(post.seller);
   const badges = getPostBadges(post);
   const requireAuth = (open: () => void) => () => (isAuthenticated ? open() : navigate(loginPath(`/post/${post.id}`)));
+  // Seulement pour une offre encore en ligne : l'état de navigation survit au rechargement et au retour en arrière
+  const isLive = (post.status ?? "ACTIVE") === "ACTIVE" && !post.is_hidden_by_moderation;
+  const shareJustPublished = isOwner && isLive && !!(location.state as { justPublished?: boolean } | null)?.justPublished;
   const shareProps = {
     url: serverShareUrl("offer", post.id, url!),
     title: post.title,
@@ -367,7 +370,7 @@ const PostDetail = () => {
       {exchangeable && <ExchangeDialog post={post} open={exchangeOpen} onOpenChange={setExchangeOpen} />}
       {/* Arrivée depuis l'éditeur après une première publication ; l'état est effacé à la fermeture */}
       <SharePrompt
-        publication={isOwner && (location.state as { justPublished?: boolean } | null)?.justPublished ? { kind: "offer", id: post.id, title: post.title } : null}
+        publication={shareJustPublished ? { kind: "offer", id: post.id, title: post.title } : null}
         onClose={() => navigate(location.pathname + location.search, { replace: true, state: null })}
       />
     </AppShell>

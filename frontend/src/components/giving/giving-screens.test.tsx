@@ -208,6 +208,24 @@ describe("espace de l'ONG : suivi agrégé", () => {
     expect(screen.getByText("Dons anonymes")).toBeTruthy();
   });
 
+  it.each([
+    ["publiée", true],
+    ["refusée", false],
+  ])("campagne %s : le partage n'est proposé qu'après la publication", async (_case, accepted) => {
+    state.active = { type: "ORGANIZATION", id: "o1", name: "ONG Exemple Avenir", role: "OWNER", orgType: "ONG", confirmed: true, capabilities: ["campaign.view_internal", "campaign.publish"], restrictedCapabilities: [] };
+    answers["campaigns/manage/c1/"] = managed({ status: "DRAFT", published_at: null });
+    const post = vi.spyOn(apiClient, "post");
+    if (accepted) post.mockResolvedValue({ data: managed() });
+    else post.mockRejectedValue({ isAxiosError: true, response: { status: 400, data: { detail: "Refus." }, headers: {} } });
+    renderAt("/campaigns/manage/c1", "/campaigns/manage/:id", <CampaignEditor />);
+    fireEvent.click(await screen.findByRole("button", { name: /Publier/ }));
+    if (accepted) expect(await screen.findByRole("dialog", { name: "Publier aussi sur mes réseaux" })).toBeInTheDocument();
+    else {
+      expect(await screen.findByRole("alert")).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    }
+  });
+
   it("chaque geste suit sa capacité : sans campaign.view_donors, la liste des dons est refusée et le formulaire reste", async () => {
     state.active = { type: "ORGANIZATION", id: "o1", name: "ONG Exemple Avenir", role: "OWNER", orgType: "ONG", confirmed: true, capabilities: ["campaign.view_internal", "campaign.edit"], restrictedCapabilities: [] };
     answers["campaigns/manage/c1/"] = managed();

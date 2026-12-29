@@ -1,19 +1,22 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
 import apiClient from "@/api/client";
 import identity from "@/api/__fixtures__/backend-identity.json";
+import { writeDraft } from "@/lib/draft";
 import PostEditor from "./PostEditor";
 
 vi.mock("@/components/layout/AppShell", () => ({ AppShell: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
 vi.mock("@/components/layout/AccountShell", () => ({ RequireAuth: ({ children }: { children: ReactNode }) => <>{children}</> }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { id: "u1" }, isAuthenticated: true }) }));
 vi.mock("@/contexts/ActiveContextContext", () => ({
-  useActiveContext: () => ({ active: { type: "USER", id: "u1", name: "Marie", capabilities: [], confirmed: true }, contexts: [], isLoading: false }),
+  useActiveContext: () => ({ active: { type: "USER", id: "u1", name: "Marie", capabilities: ["offer.publish"], confirmed: true }, contexts: [], isLoading: false }),
 }));
+// jsdom ne sait pas redimensionner une image
+vi.mock("@/lib/image", async (original) => ({ ...(await original<typeof import("@/lib/image")>()), compressImage: async (file: File) => file }));
 vi.mock("@/hooks/use-features", () => ({ useFeatures: () => ({ exchangeEnabled: false }) }));
 
 const post = {
@@ -42,13 +45,15 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const ShownState = () => <p>fiche : {JSON.stringify(useLocation().state)}</p>;
+
 async function openPriceStep() {
   render(
     <MemoryRouter initialEntries={["/edit-post/p1"]}>
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
         <Routes>
           <Route path="/edit-post/:id" element={<PostEditor />} />
-          <Route path="/post/:id" element={<p>fiche</p>} />
+          <Route path="/post/:id" element={<ShownState />} />
         </Routes>
       </QueryClientProvider>
     </MemoryRouter>,
@@ -91,5 +96,47 @@ describe("Éditeur d'offre : « Sur devis »", () => {
     await publishFromPreview();
     expect(await screen.findByText("Le prix ne peut pas être négatif.")).toBeInTheDocument();
     expect(screen.getByRole("textbox", { name: "Prix" })).toBeInTheDocument();
+  });
+});
+
+describe("Éditeur d'offre : proposition de partage (CDC 3.8)", () => {
+  it("la création mène à la fiche avec « justPublished »", async () => {
+    URL.createObjectURL = () => "blob:photo";
+    URL.revokeObjectURL = () => {};
+    writeDraft("u1:USER:u1", {
+      post_type: "SERVICE",
+      category: "cat1",
+      title: "Réparation de plomberie",
+      description: "Intervention rapide dans toute la ville de Kinshasa.",
+      is_quote_only: true,
+      commune: "m1",
+    });
+    vi.spyOn(apiClient, "post").mockResolvedValue({ data: { ...post, id: "p2" } } as never);
+    render(
+      <MemoryRouter initialEntries={["/create-post"]}>
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <Routes>
+            <Route path="/create-post" element={<PostEditor />} />
+            <Route path="/post/:id" element={<ShownState />} />
+          </Routes>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.change(document.querySelector('input[type="file"]')!, { target: { files: [new File(["x"], "a.jpg", { type: "image/jpeg" })] } });
+    await screen.findByRole("img");
+    for (const nextStep of ["Titre", "Prix", null]) {
+      fireEvent.click(screen.getByRole("button", { name: /Continuer/ }));
+      if (nextStep) await screen.findByRole("textbox", { name: new RegExp(nextStep) }).catch(() => undefined);
+    }
+    fireEvent.click(await screen.findByRole("button", { name: /Publier/ }));
+    expect(await screen.findByText('fiche : {"justPublished":true}')).toBeInTheDocument();
+    localStorage.clear();
+  });
+
+  it("la modification ne propose rien", async () => {
+    vi.spyOn(apiClient, "patch").mockResolvedValue({ data: post } as never);
+    await openPriceStep();
+    await publishFromPreview();
+    expect(await screen.findByText("fiche : null")).toBeInTheDocument();
   });
 });

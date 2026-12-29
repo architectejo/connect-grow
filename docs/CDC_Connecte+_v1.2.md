@@ -315,7 +315,7 @@ La note des avis n'entre pas dans ce score : le visiteur peut trier ou filtrer p
 
 - Durée : 24 heures, 3 jours, 7 jours ou 30 jours ; tarifs configurables dans le back-office.
 - Ciblage : ville, commune et catégorie.
-- Affichage dans des emplacements réservés : 1 résultat sur 5 au maximum, en haut du fil et des résultats, uniquement si l'objet correspond à la recherche ou à la catégorie consultée.
+- Affichage dans des emplacements réservés : 1 résultat sur 5 au maximum, en haut du fil et des résultats, uniquement si l'objet correspond à la recherche ou à la catégorie consultée. Exception (décision du 28/12/2026) : une liste de moins de 5 résultats, et d'au moins un, affiche un seul emplacement « Sponsorisé » après le dernier résultat ; l'ordre organique ne change pas. Le seuil de 5 suit le réglage du back-office.
 - Libellé « Sponsorisé » toujours visible ; un enregistrement de promotion conserve l'objet, la période, le ciblage, le paiement et le statut.
 - Une offre en infraction ou un compte sanctionné ne peut pas être promu ; la promotion est suspendue en cas de modération.
 

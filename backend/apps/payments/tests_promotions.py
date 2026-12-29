@@ -286,7 +286,7 @@ class SponsoredSlotsTests(PromotionBase):
         positions = [i for i, x in enumerate(merged) if isinstance(x, dict)]
         self.assertEqual(positions, [5, 11])  # un après le 5e, un après le 10e : au plus 1 sur 5
         self.assertLessEqual(len(positions), len(organic) // 5)
-        self.assertEqual(ps.merge_sponsored(organic[:4], sponsored, every_n=5), organic[:4])  # moins de 5 : aucun
+        self.assertEqual(ps.merge_sponsored(organic[:4], sponsored, every_n=5), organic[:4] + sponsored[:1])  # moins de 5 : un, en fin
         self.assertEqual(ps.merge_sponsored(organic, [], every_n=5), organic)
 
     def test_the_interleaving_ratio_is_a_setting(self):

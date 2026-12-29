@@ -1,8 +1,8 @@
 """Promotions « Sponsorisé » (L1-13) : achat, activation sur paiement confirmé, expiration, suspension, emplacements.
 
 Règle 5 : une promotion n'entre jamais dans le classement organique ; les emplacements sponsorisés forment une liste
-SÉPARÉE, libellée « Sponsorisé », intercalée au plus 1 sur N (5 par défaut, réglage) sans jamais réordonner les
-résultats organiques. Règle 7 : ACTIVE seulement après `payments.payment_succeeded`. Règle 8 : l'état de la promotion
+SÉPARÉE, libellée « Sponsorisé », intercalée au plus 1 sur N (5 par défaut, réglage ; en fin de liste si elle compte
+moins de N résultats) sans jamais réordonner les résultats organiques. Règle 7 : ACTIVE seulement après `payments.payment_succeeded`. Règle 8 : l'état de la promotion
 est indépendant de celui du paiement et du remboursement. Règle 11 : formules, durées et prix sont en base.
 
 POINT D'INTÉGRATION POUR `marketplace` (aucune modification des vues ici) :
@@ -116,8 +116,13 @@ def _resolve_target(user, ctx, target_type, target_id):
     raise CodedAPIException({'target_type': ["Type de cible inconnu."]}, 'invalid', 400)
 
 
+def _find_commune(commune_id):
+    """Commune du référentiel (avec sa ville), ou `None` (absente ou inconnue)."""
+    return catalog_services.get_communes_by_ids([commune_id]).get(commune_id) if commune_id is not None else None
+
+
 def create_promotion(*, user, ctx, target_type, target_id, package_code, currency, city_id, category_id, method,
-                     msisdn, idempotency_key, funding=Promotion.FUNDING_PAYMENT):
+                     msisdn, idempotency_key, funding=Promotion.FUNDING_PAYMENT, commune_id=None):
     """Crée une promotion. Renvoie `(promotion, created)`.
 
     `funding=PAYMENT` : achat. Le prix vient de la base ; la promotion reste PENDING_PAYMENT jusqu'à la confirmation
@@ -126,17 +131,23 @@ def create_promotion(*, user, ctx, target_type, target_id, package_code, currenc
     appel au fournisseur et à prix nul ; `method` et `msisdn` sont ignorés. La règle 7 est respectée : aucun paiement
     n'est déclaré réussi, le droit qui porte le crédit a été payé et confirmé à l'achat du plan.
     Autorisation d'abord (acheteur puis cible), crédit ensuite : un acteur sans permission ne voit jamais un refus de
-    quota (règle 2)."""
+    quota (règle 2).
+    `commune_id` impose sa ville : elle est déduite si `city_id` est absent, et refusée si elle diffère."""
     plans_services.ensure_billing(ctx, 'purchase')
     if funding not in Promotion.FUNDINGS:
         raise CodedAPIException({'funding': ["Mode de financement inconnu."]}, 'invalid', 400)
     by_credit = funding == Promotion.FUNDING_CREDIT
-    wanted = (target_type, target_id, package_code, currency, city_id, category_id, ctx.type, ctx.id, funding)
+    # La commune impose sa ville (déduite ici, avant la comparaison de rejeu ; une incohérence est refusée plus bas).
+    commune = _find_commune(commune_id)
+    if commune is not None and city_id is None:
+        city_id = commune.city_id
+    wanted = (target_type, target_id, package_code, currency, city_id, category_id, ctx.type, ctx.id, funding,
+              commune_id)
 
     def replay(existing):
         if (existing.target_type, existing.target_id, existing.package_code, existing.currency, existing.city_id,
                 existing.category_id, existing.owner_context_type, existing.owner_context_id,
-                existing.funding) != wanted:
+                existing.funding, existing.commune_id) != wanted:
             raise payment_services.IdempotencyConflict()
         if existing.status == Promotion.PENDING_PAYMENT and (
                 existing.payment_id is None or payment_services.needs_submission(existing.payment_id)):
@@ -159,6 +170,12 @@ def create_promotion(*, user, ctx, target_type, target_id, package_code, currenc
             "Cette formule ne peut pas être financée par un crédit.", 'package_not_creditable', 409)
     if city_id is not None and not catalog_services.city_exists(city_id):
         raise CodedAPIException({'city_id': ["Ville inconnue."]}, 'invalid', 400)
+    if commune_id is not None:
+        if commune is None:
+            raise CodedAPIException({'commune_id': ["Commune inconnue."]}, 'invalid', 400)
+        if commune.city_id != city_id:
+            raise CodedAPIException(
+                {'commune_id': ["Cette commune n'appartient pas à la ville choisie."]}, 'invalid', 400)
     if category_id is not None and not catalog_services.category_exists(category_id):
         raise CodedAPIException({'category_id': ["Catégorie inconnue."]}, 'invalid', 400)
     _resolve_target(user, ctx, target_type, target_id)
@@ -168,7 +185,8 @@ def create_promotion(*, user, ctx, target_type, target_id, package_code, currenc
     fields = dict(
         target_type=target_type, target_id=target_id, owner_context_type=ctx.type, owner_context_id=ctx.id,
         buyer_id=user.pk, package=package, package_code=package.code, duration_days=package.duration_days,
-        currency=currency, city_id=city_id, category_id=category_id, idempotency_key=idempotency_key, funding=funding,
+        currency=currency, city_id=city_id, commune_id=commune_id, category_id=category_id,
+        idempotency_key=idempotency_key, funding=funding,
     )
     lock_id = plans_services.holder_lock(ctx.type, ctx.id)
     with _journal_credit_refusal(user, ctx):
@@ -181,7 +199,7 @@ def create_promotion(*, user, ctx, target_type, target_id, package_code, currenc
                     # suspension ou mise hors ligne survenus entre-temps).
                     plans_services.ensure_billing_on(user, ctx.type, ctx.id, 'purchase')
                     _resolve_target(user, ctx, target_type, target_id)
-                _ensure_no_open_promotion(target_type, target_id, city_id, category_id)
+                _ensure_no_open_promotion(target_type, target_id, city_id, category_id, commune_id)
                 if by_credit:
                     promotion = _create_with_credit(user, ctx, package, fields)
                 else:
@@ -197,7 +215,7 @@ def create_promotion(*, user, ctx, target_type, target_id, package_code, currenc
     return promotion, True
 
 
-def _open_promotions(target_type, target_id, city_id, category_id):
+def _open_promotions(target_type, target_id, city_id, category_id, commune_id):
     """Promotions qui occupent une cible pour un ciblage. Une promotion suspendue dont le crédit a été rendu, ou
     suspendue par le seul remboursement du plan, ne bloque plus sa cible. De même une promotion suspendue sans avoir
     jamais été diffusée (remboursée avant activation) : sans échéance, elle la bloquerait pour toujours.
@@ -205,16 +223,16 @@ def _open_promotions(target_type, target_id, city_id, category_id):
     et ne peut plus être ni suspendue ni reprise."""
     released = PromotionCreditUse.objects.filter(released_at__isnull=False).values('promotion_id')
     return Promotion.objects.filter(
-        target_type=target_type, target_id=target_id, city_id=city_id, category_id=category_id,
+        target_type=target_type, target_id=target_id, city_id=city_id, category_id=category_id, commune_id=commune_id,
         status__in=(Promotion.PENDING_PAYMENT, Promotion.ACTIVE, Promotion.SUSPENDED),
     ).exclude(status=Promotion.SUSPENDED, pk__in=released).exclude(
         status=Promotion.SUSPENDED, status_reason=REASON_PLAN_REFUNDED).exclude(
         status=Promotion.SUSPENDED, ends_at__isnull=True).exclude(ends_at__lte=timezone.now())
 
 
-def _ensure_no_open_promotion(target_type, target_id, city_id, category_id):
+def _ensure_no_open_promotion(target_type, target_id, city_id, category_id, commune_id):
     """Une seule promotion en cours par cible et ciblage (voir `_open_promotions`)."""
-    open_promotion = _open_promotions(target_type, target_id, city_id, category_id).first()
+    open_promotion = _open_promotions(target_type, target_id, city_id, category_id, commune_id).first()
     if open_promotion is not None:
         raise CodedAPIException(
             "Une promotion est déjà en cours pour cette cible et ce ciblage.", 'promotion_already_open', 409,
@@ -317,7 +335,7 @@ def on_payment_succeeded(payload):
         # l'activer doublerait la diffusion ou contournerait la suspension. Rien n'est servi : cas de rapprochement et
         # remboursement à approuver. Le motif reste sur la promotion : elle ne sera pas activée par un rejeu.
         other = _open_promotions(promotion.target_type, promotion.target_id, promotion.city_id,
-                                 promotion.category_id).exclude(pk=promotion.pk).first()
+                                 promotion.category_id, promotion.commune_id).exclude(pk=promotion.pk).first()
         if other is not None:
             Promotion.objects.filter(pk=promotion.pk, status=promotion.status).update(
                 status=Promotion.CANCELLED, status_reason=REASON_TARGET_TAKEN, payment_id=payment.id)
@@ -562,25 +580,38 @@ def is_promotion_serving(promotion_id, now=None) -> bool:
 
 # --- Emplacements sponsorisés (liste séparée du classement organique) --------------------------------------------------
 
-def _active_promotions(now, city_id, category_id):
+def _active_promotions(now, city_id, category_id, commune_id):
     qs = Promotion.objects.filter(status=Promotion.ACTIVE, starts_at__lte=now, ends_at__gt=now)
     if city_id is not None:
         qs = qs.filter(city_id__isnull=True) | qs.filter(city_id=city_id)
     if category_id is not None:
         qs = qs.filter(category_id__isnull=True) | qs.filter(category_id=category_id)
+    # Commune : strict (ECA-08, Q1). Sans consultation de cette commune, une promotion qui la cible n'est pas servie.
+    if commune_id is None:
+        qs = qs.filter(commune_id__isnull=True)
+    else:
+        qs = qs.filter(commune_id__isnull=True) | qs.filter(commune_id=commune_id)
     return list(qs.order_by('created_at'))
 
 
-def sponsored_slots(*, city_id=None, category_id=None, limit=None, exclude_ids=(), rng=None, now=None) -> list:
+def sponsored_slots(*, city_id=None, category_id=None, limit=None, exclude_ids=(), rng=None, now=None,
+                    commune_id=None) -> list:
     """Emplacements sponsorisés pour un contexte de résultats. Chaque entrée porte `sponsored: True` et le libellé
     « Sponsorisé » : le front ne peut pas la confondre avec un résultat organique. Une cible qui n'est plus publique
-    (offre retirée, vendeur suspendu…) n'est jamais servie. Ordre aléatoire équitable entre les promotions."""
+    (offre retirée, vendeur suspendu…) n'est jamais servie. Ordre aléatoire équitable entre les promotions.
+    La consultation d'une commune vaut consultation de sa ville ; commune inconnue ou hors de la ville demandée : aucun
+    emplacement (un filtre incohérent ne s'élargit jamais)."""
     now = now or timezone.now()
     cfg = get_settings()
     if not cfg.promotions_enabled:
         return []
+    if commune_id is not None:
+        commune = _find_commune(commune_id)
+        if commune is None or (city_id is not None and city_id != commune.city_id):
+            return []
+        city_id = commune.city_id
     cap = min(limit, cfg.max_sponsored_per_page) if limit else cfg.max_sponsored_per_page
-    promotions = _active_promotions(now, city_id, category_id)
+    promotions = _active_promotions(now, city_id, category_id, commune_id)
     excluded = {str(x) for x in exclude_ids}
     offers = marketplace_services.get_offers_by_ids([p.target_id for p in promotions if p.target_type == Promotion.TARGET_OFFER])
     organizations = _public_organization_summaries(
@@ -631,11 +662,15 @@ def _slot(promotion, offers, organizations):
 
 def merge_sponsored(organic: list, sponsored: list, every_n=None) -> list:
     """Intercale les emplacements : un seul après chaque bloc de `every_n` résultats organiques (au plus 1 sur N), jamais
-    avant le premier bloc complet. Les résultats organiques gardent leur ordre et leur contenu."""
+    avant le premier bloc complet. Exception (ECA-08, Q2) : une liste de 1 à `every_n - 1` résultats reçoit UN seul
+    emplacement, en fin de liste. `organic` est donc la liste entière (ou un bloc d'au moins `every_n` résultats), pas
+    la dernière page d'une liste plus longue. Les résultats organiques gardent leur ordre et leur contenu."""
     every_n = every_n or get_settings().sponsored_every_n
     result, queue = [], list(sponsored)
     for index, item in enumerate(organic, start=1):
         result.append(item)
         if index % every_n == 0 and queue:
             result.append(queue.pop(0))
+    if 0 < len(organic) < every_n and queue:
+        result.append(queue.pop(0))
     return result

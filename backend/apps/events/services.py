@@ -364,6 +364,8 @@ def publish(user, event_id) -> Event:
         if not identity_services.is_seller_context_public(event.organizer_context_type, event.organizer_context_id):
             raise _error("L'organisateur n'est pas public : l'événement ne peut pas être publié.",
                          'organizer_not_public')
+        if event.category_id is None:
+            raise _field_error('category_id', "Choisissez une catégorie avant de publier.")
         event.status, event.published_at = Event.PUBLISHED, timezone.now()
         event.save(update_fields=['status', 'published_at', 'updated_at'])
         _audit(user, 'EVENT_PUBLISHED', event, event)

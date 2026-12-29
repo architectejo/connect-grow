@@ -27,7 +27,7 @@ from apps.platform_core.models import OutboxDelivery
 from apps.platform_core.testing import dispatch_outbox_now
 
 from . import services, subscribers, tokens
-from .models import Event, EventsSettings, Ticket, TicketOrder, TicketType
+from .models import Event, EventCategory, EventsSettings, Ticket, TicketOrder, TicketType
 
 
 @fake_provider
@@ -46,11 +46,17 @@ class EventsBase(PaymentsBase):
         return User.objects.create_user(email=email, password='x', full_name=name)
 
     # --- fabriques (par l'API) ------------------------------------------------------------------------------
+    def default_category(self):
+        """Obligatoire pour publier. Créée à la demande : sans événement, la liste des catégories reste vide."""
+        return EventCategory.objects.get_or_create(slug='categorie-de-test', defaults={'name': 'Catégorie de test'})[0]
+
     def organizer(self, user=None):
         return self.client_for(user or self.owner), ctx_header('ORGANIZATION', self.org.pk)
 
     def event_data(self, **overrides):
         start = timezone.now() + timedelta(days=10)
+        if 'category_id' not in overrides:
+            overrides['category_id'] = str(self.default_category().pk)
         return {
             'title': 'Concert de démonstration', 'description': 'Une soirée fictive de démonstration.',
             'city_id': str(self.city.id), 'commune_id': str(self.commune.id), 'venue_name': 'Salle Exemple',

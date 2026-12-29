@@ -23,7 +23,7 @@ from apps.identity.testing import make_archived, make_closing, make_dormant, mak
 from apps.moderation.models import Sanction
 
 from . import services, tokens
-from .models import Event, Ticket, TicketOrder, TicketType
+from .models import Event, EventCategory, Ticket, TicketOrder, TicketType
 
 ROLES = ('OWNER', 'ADMIN', 'EDITOR', 'ANALYST', 'MEMBER')
 
@@ -148,6 +148,7 @@ class EventRightsBase(APITestCase):
     @classmethod
     def setUpTestData(cls):
         cls.city = City.objects.create(name='Kinshasa')
+        cls.category = EventCategory.objects.create(name='Culture')
         cls.org = Organization.objects.create(name='Atelier Démo', org_type='ENTREPRISE')
         cls.users = {}
         for role in ROLES:
@@ -172,6 +173,7 @@ class EventRightsBase(APITestCase):
         return Event.objects.create(
             organizer_context_type=context_type, organizer_context_id=context_id, created_by_id=uuid.uuid4(),
             title='Concert de démonstration', description='Une soirée fictive.', city_id=cls.city.pk,
+            category=cls.category,
             venue_name='Salle Exemple', starts_at=starts_at, ends_at=starts_at + timedelta(hours=3), status=status,
             published_at=None if status == Event.DRAFT else timezone.now())
 

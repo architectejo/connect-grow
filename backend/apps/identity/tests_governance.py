@@ -22,6 +22,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework.throttling import SimpleRateThrottle
 
+from apps.common.testing_clock import OrderedClockMixin
 from apps.identity.testing import archive_as_member
 from apps.catalog.models import Category
 from apps.common.contexts import DENY_OBJECT_STATE, DENY_PERMISSION, DENY_RELATION, DENY_SECURITY, ContextDenied
@@ -311,7 +312,7 @@ class CreationTests(Base):
 
 # --- Acceptation, refus ------------------------------------------------------------------------------------------
 
-class AcceptanceTests(Base):
+class AcceptanceTests(OrderedClockMixin, Base):
     def accept(self, nomination, user=None, confirm=True):
         return login(user or self.users[EDITOR]).post(
             url_action(self.org, nomination, 'accept'), {'confirm': confirm}, format='json',

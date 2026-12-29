@@ -22,6 +22,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework.throttling import SimpleRateThrottle
 
+from apps.common.testing_clock import OrderedClockMixin
 from apps.identity.testing import archive_as_member
 from apps.catalog.models import Category, City, Commune
 from apps.common.contexts import ContextDenied, DENY_PERMISSION
@@ -202,7 +203,7 @@ class PendingReviewsCapTests(Base):
 
 # --- Plafond technique caché : refus neutre -------------------------------------------------------------------
 
-class HardLimitTests(Base):
+class HardLimitTests(OrderedClockMixin, Base):
     def assertNeutral(self, response, status_code=409):
         self.assertEqual(response.status_code, status_code, response.content)
         body = response.json()

@@ -14,6 +14,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.catalog.models import City
+from apps.common.testing_clock import OrderedClockMixin
 from apps.moderation.models import AuditLog
 from apps.notifications.models import Notification
 from apps.payments import services as payment_services
@@ -31,7 +32,7 @@ from .models import Event, EventsSettings, Ticket, TicketOrder, TicketType
 
 
 @fake_provider
-class EventsBase(PaymentsBase):
+class EventsBase(OrderedClockMixin, PaymentsBase):
     def setUp(self):
         super().setUp()
         payment_services.set_purpose_enabled('ticket', True)

@@ -4,6 +4,7 @@ from unittest import mock
 from django.contrib.admin.sites import site as admin_site
 from django.test import RequestFactory, TestCase
 
+from apps.common.testing_clock import OrderedClockMixin
 from apps.identity.models import User
 from apps.marketplace.models import MarketplaceSettings
 from apps.moderation.models import AuditLog, ModerationSettings
@@ -20,7 +21,7 @@ CASES = [
 ]
 
 
-class SettingsAuditTests(TestCase):
+class SettingsAuditTests(OrderedClockMixin, TestCase):
     def test_each_settings_change_is_audited_with_old_and_new_value(self):
         admin = User.objects.create_user(email='a@example.com', password='x', full_name='A', is_staff=True)
         request = RequestFactory().post('/admin/')

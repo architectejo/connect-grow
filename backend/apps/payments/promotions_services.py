@@ -45,9 +45,12 @@ REASON_PLAN_REFUNDED = 'plan_refunded'
 # Même cas pour une promotion DÉJÀ suspendue par le personnel : non reprenable, mais elle bloque toujours sa cible
 # (sinon un rachat contournerait la sanction).
 REASON_PLAN_REFUNDED_HELD = 'plan_refunded_held'
+# Paiement confirmé pour une cible déjà occupée par une autre promotion : jamais activée (remboursement à approuver)
+REASON_TARGET_TAKEN = 'target_already_promoted'
 PLAN_REFUND_REASONS = (REASON_PLAN_REFUNDED, REASON_PLAN_REFUNDED_HELD)
 # Motifs posés par le système : le personnel ne peut pas les saisir.
-RESERVED_REASONS = frozenset(PLAN_REFUND_REASONS + ('refunded', 'payment_closed', 'no_payment', 'period_elapsed'))
+RESERVED_REASONS = frozenset(PLAN_REFUND_REASONS + (
+    'refunded', 'payment_closed', 'no_payment', 'period_elapsed', REASON_TARGET_TAKEN))
 TARGET_TYPES = (Promotion.TARGET_OFFER, Promotion.TARGET_ORGANIZATION)
 _RELEASE_REASON_RE = re.compile(r'^[a-z0-9_]{1,30}$')  # un code, jamais du texte libre (journal sans donnée personnelle)
 
@@ -194,19 +197,24 @@ def create_promotion(*, user, ctx, target_type, target_id, package_code, currenc
     return promotion, True
 
 
-def _ensure_no_open_promotion(target_type, target_id, city_id, category_id):
-    """Une seule promotion en cours par cible et ciblage. Une promotion suspendue dont le crédit a été rendu, ou
+def _open_promotions(target_type, target_id, city_id, category_id):
+    """Promotions qui occupent une cible pour un ciblage. Une promotion suspendue dont le crédit a été rendu, ou
     suspendue par le seul remboursement du plan, ne bloque plus sa cible. De même une promotion suspendue sans avoir
     jamais été diffusée (remboursée avant activation) : sans échéance, elle la bloquerait pour toujours.
     Une période écoulée ne bloque plus, sans attendre la commande d'échéance (horaire) : elle n'est déjà plus diffusée
-    et ne peut plus être reprise."""
+    et ne peut plus être ni suspendue ni reprise."""
     released = PromotionCreditUse.objects.filter(released_at__isnull=False).values('promotion_id')
-    open_promotion = Promotion.objects.filter(
+    return Promotion.objects.filter(
         target_type=target_type, target_id=target_id, city_id=city_id, category_id=category_id,
         status__in=(Promotion.PENDING_PAYMENT, Promotion.ACTIVE, Promotion.SUSPENDED),
     ).exclude(status=Promotion.SUSPENDED, pk__in=released).exclude(
         status=Promotion.SUSPENDED, status_reason=REASON_PLAN_REFUNDED).exclude(
-        status=Promotion.SUSPENDED, ends_at__isnull=True).exclude(ends_at__lte=timezone.now()).first()
+        status=Promotion.SUSPENDED, ends_at__isnull=True).exclude(ends_at__lte=timezone.now())
+
+
+def _ensure_no_open_promotion(target_type, target_id, city_id, category_id):
+    """Une seule promotion en cours par cible et ciblage (voir `_open_promotions`)."""
+    open_promotion = _open_promotions(target_type, target_id, city_id, category_id).first()
     if open_promotion is not None:
         raise CodedAPIException(
             "Une promotion est déjà en cours pour cette cible et ce ciblage.", 'promotion_already_open', 409,
@@ -294,7 +302,8 @@ def on_payment_succeeded(payload):
         lock_row(HolderLock, lock_id)
         promotion = Promotion.objects.get(pk=promotion.pk)
         reopen = promotion.status == Promotion.CANCELLED  # un paiement valide ne reste jamais sans effet
-        if promotion.status != Promotion.PENDING_PAYMENT and not reopen:
+        if (promotion.status != Promotion.PENDING_PAYMENT and not reopen) \
+                or promotion.status_reason == REASON_TARGET_TAKEN:
             return  # événement rejoué ou promotion déjà traitée : aucun second effet
         now = timezone.now()
         # Confirmation livrée après le remboursement total (reprise tardive) : `on_refund_changed` n'a alors trouvé
@@ -303,6 +312,18 @@ def on_payment_succeeded(payload):
             Promotion.objects.filter(pk=promotion.pk, status=promotion.status).update(
                 status=Promotion.SUSPENDED, status_reason='refunded', suspended_at=now, payment_id=payment.id)
             _audit('PROMOTION_SUSPENDED', promotion, f'reason=refunded_before_activation; payment={payment.id}')
+            return
+        # Confirmation tardive alors qu'une autre promotion occupe la cible (rachat, ou suspension par le personnel) :
+        # l'activer doublerait la diffusion ou contournerait la suspension. Rien n'est servi : cas de rapprochement et
+        # remboursement à approuver. Le motif reste sur la promotion : elle ne sera pas activée par un rejeu.
+        other = _open_promotions(promotion.target_type, promotion.target_id, promotion.city_id,
+                                 promotion.category_id).exclude(pk=promotion.pk).first()
+        if other is not None:
+            Promotion.objects.filter(pk=promotion.pk, status=promotion.status).update(
+                status=Promotion.CANCELLED, status_reason=REASON_TARGET_TAKEN, payment_id=payment.id)
+            _audit('PROMOTION_CANCELLED', promotion,
+                   f'reason={REASON_TARGET_TAKEN}; payment={payment.id}; other={other.id}')
+            payment_services.flag_unserved(payment)
             return
         Promotion.objects.filter(pk=promotion.pk, status=promotion.status).update(
             status=Promotion.ACTIVE, status_reason='', starts_at=now, ends_at=now + timedelta(days=promotion.duration_days),
@@ -396,8 +417,10 @@ def suspend_promotion(promotion_id, actor, reason_code):
     lock_id = plans_services.holder_lock(promotion.owner_context_type, promotion.owner_context_id)
     with transaction.atomic():
         lock_row(HolderLock, lock_id)
-        if Promotion.objects.filter(pk=promotion.pk, status=Promotion.ACTIVE).update(
-                status=Promotion.SUSPENDED, status_reason=reason_code, suspended_at=timezone.now()) == 0:
+        now = timezone.now()
+        # Une période écoulée n'est plus suspendable : elle ne bloque plus sa cible et rien n'est plus diffusé.
+        if Promotion.objects.filter(pk=promotion.pk, status=Promotion.ACTIVE, ends_at__gt=now).update(
+                status=Promotion.SUSPENDED, status_reason=reason_code, suspended_at=now) == 0:
             raise CodedAPIException("Seule une promotion active peut être suspendue.", 'promotion_not_suspendable', 409)
         _audit('PROMOTION_SUSPENDED', promotion, f'reason={reason_code}', actor=actor)
     promotion.refresh_from_db()

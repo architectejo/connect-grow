@@ -3,7 +3,8 @@
 Prix fictifs (`is_demo` : jamais vendables en production), modifiables au back-office comme le coût en crédits
 (règle 11). Les formules de démonstration de 7 et 30 jours sont décalées dans la liste pour qu'elle reste triée par
 durée, sauf si leur ordre a été réglé au back-office. Une formule existant déjà sous le même code n'est pas touchée.
-Retour arrière : supprime les formules semées jamais utilisées, désactive les autres (historique conservé).
+Retour arrière : supprime les formules semées jamais utilisées, désactive les autres (historique conservé). Une
+formule ainsi désactivée le reste si la migration est réappliquée : il faut la réactiver au back-office.
 """
 from django.db import migrations
 

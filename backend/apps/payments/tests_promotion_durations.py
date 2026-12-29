@@ -4,16 +4,21 @@ import importlib
 import io
 from datetime import timedelta
 from decimal import Decimal
+from unittest import mock
 
 from django.apps import apps
 from django.core.management import call_command
 from django.test import override_settings
+from django.utils import timezone
 
+from apps.common.exception_handler import CodedAPIException
+from apps.identity.models import User
+from apps.moderation.models import AuditLog
 from apps.platform_core.testing import dispatch_outbox_now
 
 from . import promotions_services as ps
 from .models import (
-    FakeProviderEntry, Payment, Promotion, PromotionCreditUse, PromotionPackage, PromotionPackagePrice,
+    FakeProviderEntry, Payment, Promotion, PromotionCreditUse, PromotionPackage, PromotionPackagePrice, Refund,
 )
 from .providers.fake import deliver_entry
 from .tests_promotion_credits import CreditBase
@@ -110,6 +115,94 @@ class ShortDurationPaymentTests(PromotionBase):
         self.assertEqual(first.status, Promotion.EXPIRED)
 
 
+class LateConfirmationOnTakenTargetTests(PromotionBase):
+    """Échec, rachat de la même cible, puis deux signaux de succès tardifs pour le premier paiement."""
+
+    def staff(self):
+        return User.objects.create_superuser(email='mod@example.com', password='x', full_name='Modération')
+
+    def failed_then_bought_again(self):
+        response = self.buy(package='BOOST_24H_DEMO', last4='0004')
+        payment = Payment.objects.get()
+        self.webhook(self.event_body(payment, kind='payment.failed'))
+        dispatch_outbox_now()
+        first = Promotion.objects.get(pk=response.json()['id'])
+        self.assertEqual(first.status, Promotion.CANCELLED)
+        again = self.buy(package='BOOST_24H_DEMO')
+        self.deliver_all()
+        return first, Promotion.objects.get(pk=again.json()['id']), payment
+
+    def late_success(self, payment):
+        for number in (1, 2):
+            payment.refresh_from_db()
+            self.webhook(self.event_body(payment, event_id=f'evt_late_{number}'))
+            dispatch_outbox_now()
+        payment.refresh_from_db()
+        self.assertEqual(payment.status, 'SUCCESSFUL')
+
+    def assert_not_activated(self, first, payment):
+        first.refresh_from_db()
+        self.assertEqual((first.status, first.status_reason, first.starts_at, first.payment_id),
+                         (Promotion.CANCELLED, 'target_already_promoted', None, payment.pk))
+        refund = Refund.objects.get()
+        self.assertEqual((refund.payment_id, refund.status, refund.reason_code),
+                         (payment.pk, 'REQUESTED', 'service_not_rendered'))
+        self.assertEqual(AuditLog.objects.filter(action='PAYMENT_UNSERVED_FLAGGED').count(), 1)
+
+    def test_another_active_promotion_keeps_the_late_one_out(self):
+        first, second, payment = self.failed_then_bought_again()
+        self.late_success(payment)
+        self.assert_not_activated(first, payment)
+        self.assertEqual([s['promotion_id'] for s in ps.sponsored_slots()], [str(second.pk)])
+
+    def test_a_staff_suspension_is_not_bypassed_and_a_replay_stays_without_effect(self):
+        first, second, payment = self.failed_then_bought_again()
+        ps.suspend_promotion(second.pk, self.staff(), 'non_compliant')
+        self.late_success(payment)
+        self.assert_not_activated(first, payment)
+        self.assertEqual(ps.sponsored_slots(), [])
+        # La cible se libère ensuite : un rejeu de la confirmation n'active toujours pas le paiement à rembourser.
+        Promotion.objects.filter(pk=second.pk).update(ends_at=timezone.now() - timedelta(minutes=1))
+        ps.on_payment_succeeded({'purpose_type': 'promotion', 'purpose_id': str(first.pk),
+                                 'payment_id': str(payment.pk), 'total_amount': str(payment.total_amount)})
+        self.assert_not_activated(first, payment)
+        self.assertEqual(ps.sponsored_slots(), [])
+
+
+class PeriodBoundaryTests(PromotionBase):
+    def staff(self):
+        return User.objects.create_superuser(email='mod@example.com', password='x', full_name='Modération')
+
+    def ensure_free(self, promotion, now):
+        with mock.patch.object(timezone, 'now', return_value=now):
+            ps._ensure_no_open_promotion(promotion.target_type, promotion.target_id, None, None)
+
+    def test_the_target_is_free_exactly_at_the_end_and_not_before(self):
+        promotion = self.active_promotion(package='BOOST_24H_DEMO')
+        with self.assertRaises(CodedAPIException):
+            self.ensure_free(promotion, promotion.ends_at - timedelta(microseconds=1))
+        self.ensure_free(promotion, promotion.ends_at)
+
+    def test_an_elapsed_promotion_can_no_longer_be_suspended(self):
+        promotion = self.active_promotion(package='BOOST_24H_DEMO')
+        staff = self.staff()
+        with mock.patch.object(timezone, 'now', return_value=promotion.ends_at):
+            with self.assertRaises(CodedAPIException) as refused:
+                ps.suspend_promotion(promotion.pk, staff, 'non_compliant')
+        self.assertEqual(refused.exception.status_code, 409)
+        promotion.refresh_from_db()
+        self.assertEqual(promotion.status, Promotion.ACTIVE)
+        self.assertFalse(AuditLog.objects.filter(action='PROMOTION_SUSPENDED').exists())
+
+    def test_a_suspended_and_elapsed_promotion_no_longer_blocks(self):
+        promotion = self.active_promotion(package='BOOST_24H_DEMO')
+        ps.suspend_promotion(promotion.pk, self.staff(), 'non_compliant')
+        self.assertEqual(self.buy(package='BOOST_24H_DEMO').json()['code'], 'promotion_already_open')
+        Promotion.objects.filter(pk=promotion.pk).update(ends_at=timezone.now() - timedelta(minutes=1))
+        response = self.buy(package='BOOST_24H_DEMO')
+        self.assertEqual(response.status_code, 201, response.content)
+
+
 class ShortDurationCreditTests(CreditBase):
     def test_a_credit_pays_24_hours_or_3_days_without_any_payment(self):
         self.pay_and_activate()
@@ -122,6 +215,14 @@ class ShortDurationCreditTests(CreditBase):
         self.assertEqual(list(PromotionCreditUse.objects.values_list('amount', flat=True)), [1, 1])
         self.assertEqual(Payment.objects.count(), payments)
         self.assert_denied(self.promote(self.offers[2], package='BOOST_24H_DEMO'), limit=2, used=2)
+
+    def test_a_demo_formula_is_not_creditable_in_production(self):
+        self.pay_and_activate()
+        with override_settings(DJANGO_ENV='production'):
+            for code, *_ in SHORT:
+                response = self.promote(package=code)
+                self.assertEqual((response.status_code, response.json()['code']), (409, 'package_not_purchasable'))
+        self.assertEqual((Promotion.objects.count(), PromotionCreditUse.objects.count()), (0, 0))
 
     def test_the_credit_cost_of_a_short_formula_is_set_in_the_back_office(self):
         self.pay_and_activate()

@@ -15,10 +15,12 @@ Backend : apps `jobs` et `tenders`. Réf. CDC v1.2 §3.13, JOB-001, JOB-003, JOB
 
 | Action | Capacité | Rôles |
 | --- | --- | --- |
-| Voir la liste de gestion des offres | `offer.view_internal` | OWNER, ADMIN, EDITOR, ANALYST |
-| Créer une offre d'emploi | `offer.publish` | OWNER, ADMIN, EDITOR |
-| Modifier, fermer, supprimer une offre d'emploi | `offer.edit` | OWNER, ADMIN, EDITOR |
-| Lire les candidatures, télécharger les CV, changer un statut | `contact.manage_channels` | OWNER, ADMIN |
+| Voir la liste de gestion des offres | `job.view_internal` | OWNER, ADMIN, EDITOR, ANALYST |
+| Créer une offre d'emploi | `job.publish` | OWNER, ADMIN, EDITOR |
+| Modifier une offre d'emploi (publier, rouvrir ou fermer un brouillon : `job.edit` **et** `job.publish`) | `job.edit` | OWNER, ADMIN, EDITOR |
+| Fermer ou dépublier (statut envoyé seul), supprimer une offre d'emploi | `job.withdraw` | OWNER, ADMIN, EDITOR |
+| Lire les candidatures, télécharger les CV | `job.view_applications` | OWNER, ADMIN |
+| Changer le statut d'une candidature | `job.manage_applications` | OWNER, ADMIN |
 | Voir la liste de gestion des appels d'offres (avec le nombre de soumissions) | `offer.view_internal` | OWNER, ADMIN, EDITOR, ANALYST |
 | Créer, modifier, annuler, attribuer un appel d'offres ; lire les soumissions après clôture | `contact.manage_channels` | OWNER, ADMIN |
 | Déposer, lire, retirer une soumission au nom d'une organisation | `contact.manage_channels` | OWNER, ADMIN |

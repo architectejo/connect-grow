@@ -1289,6 +1289,10 @@ export interface ManagedTicketType extends EventTicketType {
 export interface ManagedEvent extends Omit<EventDetail, "ticket_types"> {
     published_at: string | null;
     cancelled_at: string | null;
+    /** Mise à la corbeille ; nul hors corbeille. */
+    deleted_at: string | null;
+    /** Date à partir de laquelle un événement en corbeille est supprimé définitivement ; nul hors corbeille. */
+    purge_at: string | null;
     /** Plafond par commande que recevra un type de billet créé sans `max_per_order`. Absent d'un serveur antérieur à ECA-17c. */
     default_max_per_order?: number;
     ticket_types: ManagedTicketType[];

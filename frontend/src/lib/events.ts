@@ -221,6 +221,9 @@ export const reservationElapsed = (order: Pick<EventOrder, "reserved_until">, no
 
 export const isEventOnSale = (status: EventStatus): boolean => status === "PUBLISHED" || status === "POSTPONED";
 
+/** Événement terminé : il ne s'annule plus et, s'il était en ligne, ne se restaure plus. */
+export const hasEnded = (event: Pick<EventCard, "ends_at">, now: number = Date.now()): boolean => new Date(event.ends_at).getTime() <= now;
+
 /** Billet à présenter à l'entrée : valide et muni de son jeton. */
 export const showsQr = (ticket: Pick<Ticket, "status" | "qr_token">): boolean => ticket.status === "VALID" && !!ticket.qr_token;
 
@@ -232,12 +235,13 @@ export function priceFromLabels(card: Pick<EventCard, "is_free" | "price_from">,
 
 // --- Droits d'affichage (le serveur décide ; ceci masque seulement des boutons inutiles) ---
 
-export type EventAction = "create" | "edit" | "cancel" | "checkin" | "view";
+export type EventAction = "create" | "edit" | "cancel" | "delete" | "checkin" | "view";
 
 const CAPABILITY: Record<EventAction, string> = {
   create: "event.publish",
   edit: "event.edit",
   cancel: "event.cancel",
+  delete: "event.delete",
   checkin: "event.check_in",
   view: "event.view_internal",
 };

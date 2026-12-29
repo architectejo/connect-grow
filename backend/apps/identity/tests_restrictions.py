@@ -28,15 +28,20 @@ from .tests_organizations import ADMIN, ANALYST, EDITOR, OWNER, TeamTestBase, ma
 
 ORGS = '/api/v1/accounts/organizations/'
 
-# Table de l'ADR 0011 §4.2, complétée par son §18 (`event.*`) : capacités retirées aux MEMBRES par chaque mesure ciblée.
+# Table de l'ADR 0011 §4.2, complétée par ses §18 (`event.*`) et §19 (`job.*`, `campaign.*`) : capacités retirées aux
+# MEMBRES par chaque mesure ciblée.
 BLOCKED = {
-    'PUBLICATION_BLOCK': {'offer.publish', 'offer.edit', 'event.publish', 'event.edit'},
+    'PUBLICATION_BLOCK': {
+        'offer.publish', 'offer.edit', 'event.publish', 'event.edit', 'job.publish', 'job.edit', 'job.withdraw',
+    },
     'PUBLIC_VISIBILITY_HIDDEN': set(),
     'CONTACT_BLOCK': set(),
     'MESSAGING_BLOCK': {'message.reply'},
     'REVIEW_REPLY_BLOCK': {'review.reply'},
     'TEAM_CHANGES_BLOCK': {'org.manage_members', 'org.manage_roles'},
-    'PROFILE_EDIT_BLOCK': {'org.edit_profile'},
+    'PROFILE_EDIT_BLOCK': {
+        'org.edit_profile', 'campaign.publish', 'campaign.edit', 'campaign.withdraw', 'campaign.view_donors',
+    },
 }
 TARGETED = tuple(BLOCKED)
 DENIAL_DETAIL = "Cette action est actuellement restreinte pour cette organisation."
@@ -354,7 +359,8 @@ class RestrictionsRouteTests(RestrictionBase):
         body = self.client_for(self.editor).get(f'{ORGS}{self.org.pk}/internal/').json()
         self.assertEqual(body['restrictions'], {'suspended': False, 'measures': ['PUBLICATION_BLOCK']})
         self.assertEqual(
-            body['restricted_capabilities'], ['event.edit', 'event.publish', 'offer.edit', 'offer.publish'])
+            body['restricted_capabilities'],
+            ['event.edit', 'event.publish', 'job.edit', 'job.publish', 'job.withdraw', 'offer.edit', 'offer.publish'])
         # Un membre ordinaire voit les mesures mais jamais la catégorie ni le motif (Q33, D4).
         self.assertNotIn('other', json.dumps(body['restrictions']))
 
@@ -776,7 +782,8 @@ class BatchReadersTests(RestrictionBase):
         self.impose('PUBLICATION_BLOCK')
         item = next(c for c in services.get_contexts_for_user(self.editor) if c.id == self.org.pk)
         self.assertEqual(
-            item.restricted_capabilities, ('event.edit', 'event.publish', 'offer.edit', 'offer.publish'))
+            item.restricted_capabilities,
+            ('event.edit', 'event.publish', 'job.edit', 'job.publish', 'job.withdraw', 'offer.edit', 'offer.publish'))
         self.assertNotIn('offer.publish', item.capabilities)
 
 

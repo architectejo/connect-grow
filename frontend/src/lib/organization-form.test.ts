@@ -166,6 +166,10 @@ describe("capabilityLabelKeys", () => {
     expect(capabilityLabelKeys(org.capabilities)).toEqual(["capability.offers", "capability.events", "capability.event_check_in"]);
     expect(capabilityLabelKeys(org.capabilities.filter((c) => !isCapabilityRestricted(org, c)))).toEqual(["capability.event_check_in"]);
   });
+  it("nomme les emplois, les candidatures et les campagnes ; les capacités offer.* et contact.* ne les annoncent plus", () => {
+    expect(capabilityLabelKeys(["job.publish", "job.view_applications", "campaign.publish"])).toEqual(["capability.jobs", "capability.applications", "capability.campaigns"]);
+    expect(capabilityLabelKeys(["offer.publish", "contact.manage_channels"])).toEqual(["capability.offers", "capability.manage_channels"]);
+  });
   it("rôle Membre (org.leave, org.view_internal) : une ligne « Consulter l'espace… » plutôt qu'une liste vide", () => {
     expect(capabilityLabelKeys(["org.leave", "org.view_internal"])).toEqual(["capability.view_internal"]);
     // Les autres rôles gardent leur liste, sans ligne ajoutée

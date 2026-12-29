@@ -34,7 +34,7 @@ CONTEXTS = '/api/v1/accounts/contexts/'
 SUSPENSION_ALLOWED = {'org.leave', 'org.view_restrictions', 'org.archive'}
 CLOSING_ALLOWED = {
     'org.view_internal', 'org.leave', 'org.archive', 'org.view_restrictions', 'offer.view_internal', 'stats.view',
-    'event.view_internal',
+    'event.view_internal', 'job.view_internal', 'campaign.view_internal',
 }
 ARCHIVED_ALLOWED = {'org.leave', 'org.view_restrictions'}
 STATES = ('ACTIVE', 'DORMANT', 'CLOSING', 'ARCHIVED')
@@ -115,7 +115,7 @@ class GateMatrixTests(SimpleTestCase):
                     self.assertTrue(restricted <= granted)
         self.assertEqual(
             capabilities.restricted_capabilities(EDITOR, org_scope, 'PUBLICATION_BLOCK'),
-            ['event.edit', 'event.publish', 'offer.edit', 'offer.publish'],
+            ['event.edit', 'event.publish', 'job.edit', 'job.publish', 'job.withdraw', 'offer.edit', 'offer.publish'],
         )
         self.assertEqual(capabilities.restricted_capabilities(ANALYST, org_scope, 'PUBLICATION_BLOCK'), [])
 
@@ -127,8 +127,8 @@ class GateMatrixTests(SimpleTestCase):
         )
         self.assertEqual(
             capabilities.exercisable_capabilities(OWNER, ('ORGANIZATION', None), 'CLOSING', ''),
-            ['event.view_internal', 'offer.view_internal', 'org.archive', 'org.leave', 'org.view_internal',
-             'org.view_restrictions', 'stats.view'],
+            ['campaign.view_internal', 'event.view_internal', 'job.view_internal', 'offer.view_internal', 'org.archive',
+             'org.leave', 'org.view_internal', 'org.view_restrictions', 'stats.view'],
         )
 
     def test_summary_helpers(self):
@@ -236,7 +236,8 @@ class ContextsContractTests(StateBase):
         item = next(r for r in self.contexts(self.editor)['results'] if r['type'] == 'ORGANIZATION')
         self.assertEqual(item['restrictions'], {'suspended': False, 'measures': ['PUBLICATION_BLOCK']})
         self.assertEqual(
-            item['restricted_capabilities'], ['event.edit', 'event.publish', 'offer.edit', 'offer.publish'])
+            item['restricted_capabilities'],
+            ['event.edit', 'event.publish', 'job.edit', 'job.publish', 'job.withdraw', 'offer.edit', 'offer.publish'])
         self.assertNotIn('offer.publish', item['capabilities'])
         self.assertIn('offer.delete', item['capabilities'])
         self.assertFalse(set(item['capabilities']) & set(item['restricted_capabilities']))
@@ -263,8 +264,8 @@ class ContextsContractTests(StateBase):
         item = self.contexts(self.owner)['unavailable'][0]
         self.assertEqual(
             item['capabilities'],
-            ['event.view_internal', 'offer.view_internal', 'org.archive', 'org.leave', 'org.view_internal',
-             'org.view_restrictions', 'stats.view'],
+            ['campaign.view_internal', 'event.view_internal', 'job.view_internal', 'offer.view_internal', 'org.archive',
+             'org.leave', 'org.view_internal', 'org.view_restrictions', 'stats.view'],
         )
         self.assertEqual((item['lifecycle_status'], item['status']), ('CLOSING', 'ARCHIVED'))
         make_suspended(self.org)

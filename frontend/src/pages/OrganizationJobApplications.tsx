@@ -21,7 +21,7 @@ const SELECT_CLASS =
 type EditableStatus = Exclude<ApplicationStatus, "WITHDRAWN">;
 
 /** Une candidature : nom du candidat SEULEMENT (jamais de téléphone ni d'e-mail), message, statut, CV. */
-function ApplicationRow({ orgId, offerId, application, online }: { orgId: string; offerId: string; application: OrgJobApplication; online: boolean }) {
+function ApplicationRow({ orgId, offerId, application, online, canManage }: { orgId: string; offerId: string; application: OrgJobApplication; online: boolean; canManage: boolean }) {
   const { t } = useTranslation();
   const setStatus = useSetApplicationStatus(orgId, offerId);
   const download = usePrivateDownload();
@@ -41,27 +41,29 @@ function ApplicationRow({ orgId, offerId, application, online }: { orgId: string
         </p>
       )}
       <div className="flex flex-wrap items-end gap-3">
-        <div className="space-y-1">
-          <Label htmlFor={`status-${application.id}`} className="text-xs">
-            {t("jobs.org.changeStatus")}
-          </Label>
-          <select
-            id={`status-${application.id}`}
-            className={SELECT_CLASS}
-            value={application.status}
-            disabled={!online || setStatus.isPending}
-            onChange={(event) => {
-              setError(undefined);
-              setStatus.mutate({ id: application.id, status: event.target.value as EditableStatus }, { onError: (err) => setError(recruitmentErrorMessage(t, err)) });
-            }}
-          >
-            {APPLICATION_STATUSES.map((status) => (
-              <option key={status} value={status}>
-                {t(`jobs.status.${status}`)}
-              </option>
-            ))}
-          </select>
-        </div>
+        {canManage && (
+          <div className="space-y-1">
+            <Label htmlFor={`status-${application.id}`} className="text-xs">
+              {t("jobs.org.changeStatus")}
+            </Label>
+            <select
+              id={`status-${application.id}`}
+              className={SELECT_CLASS}
+              value={application.status}
+              disabled={!online || setStatus.isPending}
+              onChange={(event) => {
+                setError(undefined);
+                setStatus.mutate({ id: application.id, status: event.target.value as EditableStatus }, { onError: (err) => setError(recruitmentErrorMessage(t, err)) });
+              }}
+            >
+              {APPLICATION_STATUSES.map((status) => (
+                <option key={status} value={status}>
+                  {t(`jobs.status.${status}`)}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         {application.cv_url && (
           <Button
             type="button"
@@ -90,8 +92,9 @@ function ApplicationsContent({ org }: { org: OrganizationInternal }) {
   const { offerId } = useParams();
   const online = useOnlineStatus();
   const [filter, setFilter] = useState<ApplicationStatus | "">("");
-  // Lire les candidatures et les CV est réservé aux rôles autorisés (contact.manage_channels) : aucune requête sinon
-  const allowed = org.capabilities.includes("contact.manage_channels");
+  // Lire les candidatures et les CV est réservé aux rôles autorisés (job.view_applications) : aucune requête sinon
+  const allowed = org.capabilities.includes("job.view_applications");
+  const canManage = org.capabilities.includes("job.manage_applications");
   const query = useOrgApplications(org.id, offerId, filter, allowed);
 
   const back = (
@@ -142,7 +145,7 @@ function ApplicationsContent({ org }: { org: OrganizationInternal }) {
           </p>
           <ul className="space-y-4">
             {query.data?.applications.map((application) => (
-              <ApplicationRow key={application.id} orgId={org.id} offerId={offerId ?? ""} application={application} online={online} />
+              <ApplicationRow key={application.id} orgId={org.id} offerId={offerId ?? ""} application={application} online={online} canManage={canManage} />
             ))}
           </ul>
           {query.hasNextPage && (

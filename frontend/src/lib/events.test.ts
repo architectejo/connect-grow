@@ -288,8 +288,10 @@ describe("règles de cache et de profil", () => {
     expect(rule).toBeLessThan(config.indexOf('handler: "CacheFirst"'));
     expect(rule).toBeLessThan(config.indexOf('handler: "NetworkFirst"'));
   });
-  it("seuls « mes événements » et la création portent le profil actif", () => {
+  it("seuls « mes événements », leur corbeille et la création portent le profil actif", () => {
     expect(isContextScopedRequest("get", "events/manage/")).toBe(true);
+    expect(isContextScopedRequest("get", "events/manage/trash/")).toBe(true);
+    for (const write of ["trash", "restore", "delete"]) expect(isContextScopedRequest("post", `events/manage/abc/${write}/`)).toBe(false);
     expect(isContextScopedRequest("post", "events/manage/")).toBe(true);
     expect(isContextScopedRequest("get", "events/manage/abc/")).toBe(false);
     expect(isContextScopedRequest("post", "events/manage/abc/check-in/")).toBe(false);

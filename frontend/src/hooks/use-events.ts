@@ -1,6 +1,8 @@
 import { useRef } from "react";
+import { toast } from "sonner";
+import i18n from "@/i18n";
 import { isUuid } from "@/lib/organization-filter";
-import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import apiClient, { unwrapList } from "@/api/client";
 import type {
   CheckInAccepted,
@@ -42,7 +44,9 @@ export const eventKeys = {
   order: (id: Uuid) => ["events", "order", id] as const,
   tickets: (status: string) => ["events", "tickets", status] as const,
   manageAll: ["events", "manage"] as const,
+  manageLists: ["events", "manage", "list"] as const,
   manageList: (status: string) => ["events", "manage", "list", status] as const,
+  manageTrash: ["events", "manage", "trash"] as const,
   manageDetail: (id: Uuid) => ["events", "manage", "detail", id] as const,
   summary: (id: Uuid) => ["events", "manage", "summary", id] as const,
 };
@@ -215,6 +219,9 @@ function useAfterWrite() {
   };
 }
 
+/** Les listes de l'accueil montrent les événements en ligne. */
+const refreshHome = (queryClient: QueryClient) => void queryClient.invalidateQueries({ queryKey: ["home"] });
+
 export function useCreateEvent() {
   const afterWrite = useAfterWrite();
   return useMutation({
@@ -248,10 +255,14 @@ export function useRemoveEventPhoto(id: Uuid) {
 }
 
 export function usePublishEvent(id: Uuid) {
+  const queryClient = useQueryClient();
   const afterWrite = useAfterWrite();
   return useMutation({
     mutationFn: async () => (await apiClient.post<ManagedEvent>(`events/manage/${id}/publish/`)).data,
-    onSuccess: afterWrite,
+    onSuccess: (event) => {
+      afterWrite(event);
+      refreshHome(queryClient);
+    },
   });
 }
 
@@ -264,10 +275,90 @@ export function usePostponeEvent(id: Uuid) {
 }
 
 export function useCancelEvent(id: Uuid) {
+  const queryClient = useQueryClient();
   const afterWrite = useAfterWrite();
   return useMutation({
     mutationFn: async (message: string) => (await apiClient.post<ManagedEvent>(`events/manage/${id}/cancel/`, { message })).data,
-    onSuccess: afterWrite,
+    onSuccess: (event) => {
+      afterWrite(event);
+      refreshHome(queryClient);
+    },
+  });
+}
+
+// --- Corbeille (ECA-06-S7) ---
+
+export function useTrashedEvents(enabled = true) {
+  const { isAuthenticated } = useAuth();
+  return useInfiniteQuery({
+    queryKey: eventKeys.manageTrash,
+    queryFn: async ({ pageParam }) =>
+      (await apiClient.get<Paginated<ManagedEvent>>("events/manage/trash/", { params: pageParam > 1 ? { page: pageParam } : {} })).data,
+    initialPageParam: 1,
+    getNextPageParam: nextPage,
+    enabled: enabled && isAuthenticated,
+    staleTime: 0,
+    retry: shouldRetryQuery,
+    select: (data) => dedupe(data.pages),
+  });
+}
+
+/** Retire tout de suite la ligne de la corbeille en mémoire : la relecture qui suit peut échouer. */
+function dropFromTrash(queryClient: QueryClient, id: Uuid) {
+  queryClient.setQueryData<InfiniteData<Paginated<ManagedEvent>>>(eventKeys.manageTrash, (data) =>
+    data && { ...data, pages: data.pages.map((page) => ({ ...page, results: page.results.filter((event) => event.id !== id) })) },
+  );
+}
+
+/**
+ * L'événement quitte la liste et les pages publiques. Ses fiches répondent désormais 404 : elles sont retirées du cache
+ * sans être relues. Jamais mise en pause hors ligne pour partir plus tard.
+ */
+export function useTrashEvent(id: Uuid) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    networkMode: "always",
+    mutationFn: async () => (await apiClient.post<ManagedEvent>(`events/manage/${id}/trash/`)).data,
+    onSuccess: () => {
+      for (const queryKey of [eventKeys.manageDetail(id), eventKeys.summary(id), eventKeys.detail(id)]) queryClient.removeQueries({ queryKey });
+      for (const queryKey of [eventKeys.manageLists, eventKeys.manageTrash, ["events", "list"], ["events", "calendar"]]) {
+        void queryClient.invalidateQueries({ queryKey });
+      }
+      refreshHome(queryClient);
+      toast.success(i18n.t("events.trash.moved"));
+    },
+  });
+}
+
+export function useRestoreEvent(id: Uuid) {
+  const queryClient = useQueryClient();
+  const afterWrite = useAfterWrite();
+  return useMutation({
+    networkMode: "always",
+    mutationFn: async () => (await apiClient.post<ManagedEvent>(`events/manage/${id}/restore/`)).data,
+    onSuccess: (event) => {
+      dropFromTrash(queryClient, id);
+      afterWrite(event);
+      refreshHome(queryClient);
+      toast.success(i18n.t("events.trash.restored"));
+    },
+  });
+}
+
+/** Suppression définitive, après confirmation à l'écran. Irréversible : jamais différée au retour du réseau. */
+export function useDeleteEvent(id: Uuid) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    networkMode: "always",
+    mutationFn: async () => {
+      await apiClient.post(`events/manage/${id}/delete/`, { confirm: true });
+    },
+    onSuccess: () => {
+      dropFromTrash(queryClient, id);
+      queryClient.removeQueries({ queryKey: eventKeys.manageDetail(id) });
+      void queryClient.invalidateQueries({ queryKey: eventKeys.manageTrash });
+      toast.success(i18n.t("events.trash.deleted"));
+    },
   });
 }
 

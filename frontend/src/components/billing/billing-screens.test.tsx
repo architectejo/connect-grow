@@ -176,6 +176,26 @@ describe("promotion", () => {
   });
 });
 
+describe("promotion : durées courtes", () => {
+  const boost = (code: string, days: number, amount: string) => (
+    { code, name: code, duration_days: days, prices: [{ currency: "USD", amount }], purchasable_currencies: ["USD"] }
+  );
+
+  it("annonce « 24 heures » pour un jour et « 3 jours » au-delà, puis achète la formule choisie", async () => {
+    answers["promotions/packages/"] = page([boost("BOOST_24H_DEMO", 1, "1.00"), boost("BOOST_3_DEMO", 3, "2.00")]);
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ data: { id: "m1" } });
+    renderAt("/promote/offer/o1", "/promote/:targetType/:id", <Promote />);
+    expect(await screen.findByText(/24 heures/)).toBeInTheDocument();
+    expect(screen.getByText(/3 jours/)).toBeInTheDocument();
+    expect(screen.queryByText(/1 jour\b/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: /BOOST_3_DEMO/ }));
+    fireEvent.change(screen.getByLabelText("Numéro Mobile Money"), { target: { value: "+243810000001" } });
+    fireEvent.click(screen.getByRole("button", { name: "Demander le paiement" }));
+    await screen.findByText("ailleurs");
+    expect(post.mock.calls[0][1]).toMatchObject({ package_code: "BOOST_3_DEMO" });
+  });
+});
+
 describe("suivi", () => {
   const open = () => renderAt("/billing/promotions/m1", "/billing/promotions/:id", <PaymentTracking kind="promotion" />);
 

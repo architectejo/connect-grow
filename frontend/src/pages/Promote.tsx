@@ -147,7 +147,8 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
             options={list.map((item) => ({
               value: item.code,
               label: item.name,
-              hint: `${t("pay.days", { count: item.duration_days })} · ${item.prices.map((p) => formatPrice(p.amount, p.currency)).join(" · ")}`,
+              // La formule d'un jour court sur 24 heures à partir de son activation, pas sur une journée civile
+              hint: `${item.duration_days === 1 ? t("pay.hours24") : t("pay.days", { count: item.duration_days })} · ${item.prices.map((p) => formatPrice(p.amount, p.currency)).join(" · ")}`,
             }))}
           />
           <div className="grid gap-4 sm:grid-cols-2">

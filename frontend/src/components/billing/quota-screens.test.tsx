@@ -349,7 +349,7 @@ describe("écran de promotion : crédits", () => {
     await screen.findByText("ailleurs");
     expect(post).toHaveBeenCalledWith(
       "promotions/",
-      { target_type: "OFFER", target_id: "o1", package_code: "BOOST_7_DEMO", city_id: null, category_id: null, funding: "CREDIT", currency: "USD" },
+      { target_type: "OFFER", target_id: "o1", package_code: "BOOST_7_DEMO", city_id: null, commune_id: null, category_id: null, funding: "CREDIT", currency: "USD" },
       { headers: { "Idempotency-Key": expect.any(String) } },
     );
   });
@@ -408,6 +408,7 @@ describe("écran de promotion : crédits", () => {
         currency: "USD",
         price_paid: "0.00",
         city_id: null,
+        commune_id: null,
         category_id: null,
         starts_at: "2026-12-26T10:00:00Z",
         ends_at: "2027-01-02T10:00:00Z",

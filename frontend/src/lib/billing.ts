@@ -89,8 +89,16 @@ export function pollInterval(needsPolling: boolean, error: unknown, expired: boo
 
 export type ResultEntry<T> = { kind: "organic"; item: T } | { kind: "sponsored"; slot: SponsoredSlot };
 
-/** Au plus 1 emplacement après chaque bloc COMPLET de `everyN` résultats ; l'ordre organique n'est jamais modifié. */
-export function interleaveSponsored<T>(organic: readonly T[], slots: readonly SponsoredSlot[], everyN: number): ResultEntry<T>[] {
+/**
+ * Au plus 1 emplacement après chaque bloc COMPLET de `everyN` résultats ; une liste entière (`complete`) de moins de
+ * `everyN` résultats en reçoit un seul, à la fin (ECA-08). L'ordre organique n'est jamais modifié.
+ */
+export function interleaveSponsored<T>(
+  organic: readonly T[],
+  slots: readonly SponsoredSlot[],
+  everyN: number,
+  complete = true,
+): ResultEntry<T>[] {
   const queue = everyN > 0 ? [...slots] : [];
   const out: ResultEntry<T>[] = [];
   organic.forEach((item, index) => {
@@ -98,6 +106,7 @@ export function interleaveSponsored<T>(organic: readonly T[], slots: readonly Sp
     const slot = (index + 1) % everyN === 0 ? queue.shift() : undefined;
     if (slot) out.push({ kind: "sponsored", slot });
   });
+  if (complete && organic.length > 0 && organic.length < everyN && queue.length > 0) out.push({ kind: "sponsored", slot: queue[0] });
   return out;
 }
 

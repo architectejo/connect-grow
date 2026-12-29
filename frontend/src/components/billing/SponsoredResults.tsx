@@ -52,14 +52,17 @@ interface SponsoredResultsProps<T extends { id: Uuid }> {
   /** Cibles de la première page organique, à ne pas doubler par un emplacement (stable pendant le défilement). */
   excludeIds: Uuid[];
   city?: string;
+  commune?: string;
   category?: string;
+  /** Faux tant que d'autres pages restent à charger : la liste n'est alors pas « courte ». */
+  complete?: boolean;
   children: (item: T) => ReactNode;
 }
 
 /** Intercale les emplacements sponsorisés dans une grille : rend des enfants directs de la grille, sans conteneur. */
-export function SponsoredResults<T extends { id: Uuid }>({ items, excludeIds, city, category, children }: SponsoredResultsProps<T>) {
-  const { data } = useSponsored({ city, category, exclude: excludeIds.slice(0, 100), enabled: items.length > 0 });
-  const entries = interleaveSponsored(items, data?.results ?? [], data?.every_n ?? 0);
+export function SponsoredResults<T extends { id: Uuid }>({ items, excludeIds, city, commune, category, complete, children }: SponsoredResultsProps<T>) {
+  const { data } = useSponsored({ city, commune, category, exclude: excludeIds.slice(0, 100), enabled: items.length > 0 });
+  const entries = interleaveSponsored(items, data?.results ?? [], data?.every_n ?? 0, complete);
 
   return (
     <>

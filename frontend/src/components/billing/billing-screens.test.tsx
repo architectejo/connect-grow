@@ -57,6 +57,7 @@ const promotion = (status: string, paymentStatus: string) => ({
   currency: "USD",
   price_paid: "3.00",
   city_id: null,
+  commune_id: null,
   category_id: null,
   ends_at: "2026-12-14T10:00:00Z",
   payment: payment(paymentStatus),
@@ -172,7 +173,7 @@ describe("promotion", () => {
     expect(screen.getByText("Sponsorisé")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Demander le paiement" }));
     await screen.findByText("ailleurs");
-    expect(post.mock.calls[0][1]).toMatchObject({ target_type: "OFFER", target_id: "o1", package_code: "BOOST_7_DEMO", city_id: null, category_id: null });
+    expect(post.mock.calls[0][1]).toMatchObject({ target_type: "OFFER", target_id: "o1", package_code: "BOOST_7_DEMO", city_id: null, commune_id: null, category_id: null });
   });
 });
 
@@ -193,6 +194,27 @@ describe("promotion : durées courtes", () => {
     fireEvent.click(screen.getByRole("button", { name: "Demander le paiement" }));
     await screen.findByText("ailleurs");
     expect(post.mock.calls[0][1]).toMatchObject({ package_code: "BOOST_3_DEMO" });
+  });
+});
+
+describe("promotion : ciblage par commune", () => {
+  window.HTMLElement.prototype.scrollIntoView = () => {};
+  it("envoie la commune choisie et prévient qui verra la promotion", async () => {
+    answers["promotions/packages/"] = page([
+      { code: "BOOST_7_DEMO", name: "Boost 7 jours", duration_days: 7, prices: [{ currency: "USD", amount: "3.00" }], purchasable_currencies: ["USD"] },
+    ]);
+    answers["marketplace/cities/"] = page([{ id: "c1", name: "Kinshasa", communes: [{ id: "k1", name: "Gombe", city: "c1" }] }]);
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ data: { id: "m1" } });
+    renderAt("/promote/offer/o1", "/promote/:targetType/:id", <Promote />);
+    fireEvent.change(await screen.findByLabelText("Numéro Mobile Money"), { target: { value: "+243810000001" } });
+    expect(screen.queryByText(/filtrent les annonces sur cette commune/)).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByLabelText("Commune ciblée")).toBeEnabled());
+    fireEvent.keyDown(screen.getByLabelText("Commune ciblée"), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("option", { name: "Gombe" }));
+    expect(screen.getByText(/filtrent les annonces sur cette commune/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Demander le paiement" }));
+    await screen.findByText("ailleurs");
+    expect(post.mock.calls[0][1]).toMatchObject({ commune_id: "k1" });
   });
 });
 
@@ -273,6 +295,29 @@ describe("emplacements sponsorisés", () => {
       "o1", "o2", "o3", "o4", "o5", "sponsor", "o6",
     ]);
     expect(get).toHaveBeenCalledWith("promotions/sponsored/", { params: { city: "c1", exclude: "o1,o2" } });
+  });
+
+  it("liste courte filtrée sur une commune : la commune est demandée et la carte vient en fin de liste", async () => {
+    const get = vi.mocked(apiClient.get);
+    answers["promotions/sponsored/"] = {
+      label: "Sponsorisé",
+      every_n: 5,
+      results: [{ sponsored: true, label: "Sponsorisé", promotion_id: "m1", target_type: "OFFER", target_id: "x9", title: "Offre payée", image_url: null }],
+    };
+    renderAt(
+      "/",
+      "/",
+      <div data-testid="grid">
+        <SponsoredResults items={items.slice(0, 2)} excludeIds={[]} commune="k1">
+          {(item) => <p>{item.id}</p>}
+        </SponsoredResults>
+      </div>,
+    );
+    await screen.findByRole("article", { name: "Sponsorisé : Offre payée" });
+    expect(Array.from(screen.getByTestId("grid").children).map((el) => (el.tagName === "ARTICLE" ? "sponsor" : el.textContent))).toEqual([
+      "o1", "o2", "sponsor",
+    ]);
+    expect(get).toHaveBeenCalledWith("promotions/sponsored/", { params: { commune: "k1" } });
   });
 
   it("en erreur, la liste organique reste intacte", async () => {

@@ -2633,6 +2633,7 @@ const fr = {
     demo: "Démonstration",
     days_one: "{{count}} jour",
     days_other: "{{count}} jours",
+    hours24: "24 heures",
     until: "Jusqu'au {{date}}",
     method: {
       MPESA: "M-Pesa",

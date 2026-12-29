@@ -129,7 +129,7 @@ Règles de `category_id` :
 ### 2.4 Services, back-office, fichiers
 
 - `services.py` : `active_categories()`, `resolve_category(raw)`, `get_category_id_by_slug(slug)` (pour `seed_demo`) ; `_check_content()` et `publish()` complétés.
-- `serializers.py` : `EventInput.category_id` ; `EventPresenter.__init__` charge les catégories de la page en **une** requête, comme les villes. Pas de `select_related` chez les appelants : `public_home_events` en profite sans modification.
+- `serializers.py` : `EventInput.category_id` ; `EventPresenter.__init__` charge les catégories de la page en **une** requête, comme les villes. Pas de `select_related` chez les appelants : `public_home_events` en profite sans modification. **Dérogation (S1b, décision du chef de projet)** : `public_home_events` joint la catégorie (`select_related('category')`) et `EventPresenter` réutilise les catégories déjà jointes, sinon la requête des catégories dépasse d'une unité les budgets de l'accueil (`apps/home/tests_perf.py`), laissés inchangés.
 - `views.py` : filtre dans `_apply_filters` (commun à la liste et au calendrier).
 - `admin.py` : `slug` en lecture seule après création ; audit `EVENT_CATEGORY_CREATED`, `EVENT_CATEGORY_UPDATED` (champ, ancienne et nouvelle valeur), `EVENT_CATEGORY_DELETED`. Suppression d'une catégorie utilisée : refusée par `PROTECT` (S1 CA-4). `category` dans `EventAdmin`.
 - Front : `EventForm.tsx` (liste chargée ; une catégorie inactive déjà portée reste affichée), `Events.tsx` (filtre dans l'adresse), `EventDetail.tsx`, `EventActions.tsx` (erreur `category_id` à la publication), `use-events.ts` (catégorie dans les clés de liste et de calendrier), `api/types.ts`, `fr-events.ts`.

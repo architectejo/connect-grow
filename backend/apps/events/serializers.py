@@ -80,7 +80,9 @@ class EventPresenter:
         self.request = request
         self.cities = catalog_services.get_cities_by_ids([e.city_id for e in events])
         self.communes = catalog_services.get_communes_by_ids([e.commune_id for e in events if e.commune_id])
-        self.categories = EventCategory.objects.in_bulk({e.category_id for e in events if e.category_id})
+        self.categories = {e.category_id: e.category for e in events if type(e).category.is_cached(e) and e.category_id}
+        self.categories.update(EventCategory.objects.in_bulk(
+            {e.category_id for e in events if e.category_id and e.category_id not in self.categories}))
         self.organizers = identity_services.get_seller_summaries(
             [(e.organizer_context_type, e.organizer_context_id) for e in events])
         self.types = {e.pk: [] for e in events}

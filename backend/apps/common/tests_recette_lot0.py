@@ -24,6 +24,7 @@ from rest_framework import status
 from rest_framework.test import APIClient, APITestCase
 
 from apps.common.factories import make_test_image
+from apps.common.testing_clock import OrderedClockMixin
 from apps.identity.models import KycDocument, Membership, Organization, OtpCode, User
 from apps.identity.testing import LEGAL_ACCEPTANCE_PAYLOAD
 from apps.marketplace import services as marketplace_services
@@ -764,7 +765,7 @@ class PrivacyThirdPartyTests(RecetteBase):
 # Règle 12 : les actions sensibles écrivent un AuditLog
 # =========================================================================================
 
-class AuditTrailTests(RecetteBase):
+class AuditTrailTests(OrderedClockMixin, RecetteBase):
     def test_rule12_suspension_ban_lift_and_login_effect(self):
         target = User.objects.create_user(email='cible@example.com', password=PASSWORD, full_name='Cible')
         admin = self.as_user(self.admin)
@@ -887,7 +888,7 @@ class AuditTrailTests(RecetteBase):
 # =========================================================================================
 
 @override_settings(OUTBOX_MAX_ATTEMPTS=2)
-class OutboxScenarioTests(RecetteBase):
+class OutboxScenarioTests(OrderedClockMixin, RecetteBase):
     def make_contacts(self, count=5):
         buyers = [User.objects.create_user(email=f'ob{i}@example.com', password=PASSWORD, full_name=f'Client {i}') for i in range(count)]
         for buyer in buyers:

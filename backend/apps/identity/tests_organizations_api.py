@@ -13,6 +13,7 @@ from rest_framework.throttling import SimpleRateThrottle
 from apps.catalog.models import Category, City, Commune
 from apps.common.contexts import CONTEXT_ORGANIZATION, DENY_OBJECT_STATE, DENY_PERMISSION, DENY_RELATION, DENY_SECURITY
 from apps.common.factories import make_test_image
+from apps.common.testing_clock import OrderedClockMixin
 from apps.common.testing_images import DAMAGED_EXIF
 from apps.moderation.models import AuditLog, Sanction
 from apps.platform_core.models import OutboxEvent
@@ -638,7 +639,7 @@ class WriteThrottleTests(ApiBase):
 
 # --- Archivage et sortie -------------------------------------------------------------------------------------
 
-class ArchiveAndLeaveTests(ApiBase):
+class ArchiveAndLeaveTests(OrderedClockMixin, ApiBase):
     def setUp(self):
         super().setUp()
         self.org = make_org('Atelier')

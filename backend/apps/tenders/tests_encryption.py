@@ -24,6 +24,7 @@ from rest_framework.response import Response
 
 from apps.common.exception_handler import CodedAPIException
 from apps.common.private_files import PrivateDocumentStorage
+from apps.common.testing_clock import OrderedClockMixin
 from apps.moderation.models import AuditLog
 
 from . import checks, crypto, files, key_migration, services, views
@@ -274,7 +275,7 @@ class DurableFileTests(SimpleTestCase):
         self.assertEqual(storage.listdir('bids')[1], [])
 
 
-class EncryptedSubmissionTests(Base):
+class EncryptedSubmissionTests(OrderedClockMixin, Base):
     def stored_bytes(self, submission):
         with submission.document.storage.open(submission.document.name, 'rb') as handle:
             return handle.read()

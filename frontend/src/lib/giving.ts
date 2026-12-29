@@ -98,13 +98,33 @@ export const hasAccessUntilEnd = (subscription: Pick<ServiceSubscription, "statu
 // --- Droits d'affichage (le serveur décide ; ceci masque seulement des boutons inutiles) ---
 
 type Actor = Pick<ActiveContext, "type" | "orgType" | "role" | "confirmed">;
+type CampaignActor = Pick<ActiveContext, "type" | "orgType" | "confirmed" | "capabilities" | "restrictedCapabilities">;
 
-/** Espace des campagnes : profil organisation de type ONG. Lecture : tous sauf Membre ; écriture : Administrateur principal et Administrateur. */
-export function campaignAccess(active: Actor): { canView: boolean; canWrite: boolean } {
-  if (active.type !== "ORGANIZATION") return { canView: false, canWrite: false };
-  if (active.orgType && active.orgType !== "ONG") return { canView: false, canWrite: false };
-  if (!active.confirmed || !active.role) return { canView: true, canWrite: true };
-  return { canView: active.role !== "MEMBER", canWrite: active.role === "OWNER" || active.role === "ADMIN" };
+export interface CampaignAccess {
+  canView: boolean;
+  canPublish: boolean;
+  canEdit: boolean;
+  canWithdraw: boolean;
+  canSeeDonors: boolean;
+}
+
+const campaignRights = (has: (capability: string) => boolean): CampaignAccess => ({
+  canView: has("campaign.view_internal"),
+  canPublish: has("campaign.publish"),
+  canEdit: has("campaign.edit"),
+  canWithdraw: has("campaign.withdraw"),
+  canSeeDonors: has("campaign.view_donors"),
+});
+
+/**
+ * Espace des campagnes : profil organisation de type ONG, puis les capacités `campaign.*` servies par le serveur. Une capacité
+ * retirée par une mesure compte comme détenue : le bouton reste, le refus du serveur dit quelle mesure s'applique. Tant que le
+ * serveur n'a pas confirmé le profil, rien n'est masqué.
+ */
+export function campaignAccess(active: CampaignActor): CampaignAccess {
+  if (active.type !== "ORGANIZATION" || (active.orgType && active.orgType !== "ONG")) return campaignRights(() => false);
+  if (!active.confirmed) return campaignRights(() => true);
+  return campaignRights((capability) => active.capabilities.includes(capability) || active.restrictedCapabilities.includes(capability));
 }
 
 /** Formules d'abonnement : organisation ou prestataire. Lecture : tous sauf Membre ; écriture : Administrateur principal, Administrateur, Éditeur. */

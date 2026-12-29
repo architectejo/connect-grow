@@ -11,6 +11,7 @@ rattrapage de la migration 0024.
 import importlib
 import io
 import uuid
+from apps.common.testing_clock import OrderedClockMixin
 from apps.identity.testing import archive_as_member
 from apps.identity.lifecycle import legacy_status
 from apps.identity.testing import new_org
@@ -66,7 +67,7 @@ def login(user):
     return client
 
 
-class Base(TestCase):
+class Base(OrderedClockMixin, TestCase):
     def setUp(self):
         cache.clear()
         self.org = Organization.objects.create(name='Atelier Orphelin', org_type='ENTREPRISE')

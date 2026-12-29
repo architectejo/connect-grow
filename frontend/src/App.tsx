@@ -33,6 +33,7 @@ const ForgotPassword = lazy(() => import("./pages/ForgotPassword.tsx"));
 const Dashboard = lazy(() => import("./pages/Dashboard.tsx"));
 const PostEditor = lazy(() => import("./pages/PostEditor.tsx"));
 const Trash = lazy(() => import("./pages/Trash.tsx"));
+const EventsTrash = lazy(() => import("./pages/EventsTrash.tsx"));
 const Favorites = lazy(() => import("./pages/Favorites.tsx"));
 const Notifications = lazy(() => import("./pages/Notifications.tsx"));
 const DigestUnsubscribe = lazy(() => import("./pages/DigestUnsubscribe.tsx"));
@@ -227,6 +228,7 @@ const App = () => {
                   <Route path="/events/orders/:id" element={<EventOrder />} />
                   <Route path="/events/manage" element={<EventsManage />} />
                   <Route path="/events/manage/new" element={<EventEditor />} />
+                  <Route path="/events/manage/trash" element={<EventsTrash />} />
                   <Route path="/events/manage/:id" element={<EventEditor />} />
                   <Route path="/events/manage/:id/scan" element={<EventCheckIn />} />
                   <Route path="/events/:id" element={<EventDetailPage />} />

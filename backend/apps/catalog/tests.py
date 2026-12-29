@@ -12,6 +12,7 @@ from django.core.management.base import CommandError
 from django.test import TestCase
 from rest_framework.test import APIClient
 
+from apps.common.testing_clock import OrderedClockMixin
 from apps.identity.models import User
 
 from . import services
@@ -249,7 +250,7 @@ class CommuneIdCapTests(TestCase):
             self.assertEqual(len(services.search_commune_ids('Commune')), 3)
 
 
-class ForbiddenItemAuditTests(TestCase):
+class ForbiddenItemAuditTests(OrderedClockMixin, TestCase):
     def setUp(self):
         from apps.moderation.models import AuditLog
 

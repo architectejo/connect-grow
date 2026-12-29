@@ -9,6 +9,7 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 from rest_framework.throttling import SimpleRateThrottle
 
+from apps.common.testing_clock import OrderedClockMixin
 from apps.identity import services as identity_services
 from apps.identity.models import CONTACT_CONSENT_TEXT_VERSION, ContactConsent, ContactPoint, User
 from apps.moderation import services as moderation_services
@@ -569,7 +570,7 @@ class RevealIpThrottleTests(RevealTestBase):
             self.assertNotIn('198.51.100', text)
 
 
-class ReceivedRevealsTests(RevealTestBase):
+class ReceivedRevealsTests(OrderedClockMixin, RevealTestBase):
     def test_the_seller_sees_who_asked_without_number_or_identifier(self):
         self.reveal()
         self.reveal(channel='WHATSAPP')

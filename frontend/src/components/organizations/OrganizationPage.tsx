@@ -29,13 +29,9 @@ function OrganizationTabs({ org, section }: { org: OrganizationInternal; section
     { key: "team", to: `/organizations/${org.id}/team`, end: false },
     // Diffusion sur Facebook (L2-10) : réservée à `org.edit_profile`
     ...(canEdit ? [{ key: "social", to: `/organizations/${org.id}/social`, end: false }] : []),
-    // Emplois et appels d'offres (DEMO-E) : visibles avec la capacité de lecture interne des offres (le serveur reste le juge)
-    ...(org.capabilities.includes("offer.view_internal")
-      ? [
-          { key: "jobs", to: `/organizations/${org.id}/jobs`, end: false },
-          { key: "tenders", to: `/organizations/${org.id}/tenders`, end: false },
-        ]
-      : []),
+    // Emplois et appels d'offres (DEMO-E) : chacun visible avec sa capacité de lecture interne (le serveur reste le juge)
+    ...(org.capabilities.includes("job.view_internal") ? [{ key: "jobs", to: `/organizations/${org.id}/jobs`, end: false }] : []),
+    ...(org.capabilities.includes("offer.view_internal") ? [{ key: "tenders", to: `/organizations/${org.id}/tenders`, end: false }] : []),
   ];
   return (
     <nav aria-label={t("org.tabs.aria")} className="-mx-4 mb-6 flex gap-2 overflow-x-auto px-4 pb-1 scrollbar-none">

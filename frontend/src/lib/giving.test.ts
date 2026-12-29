@@ -157,12 +157,31 @@ describe("formulaire de formule d'abonnement", () => {
 
 describe("droits d'affichage", () => {
   const actor = (over: object) => ({ type: "ORGANIZATION" as const, orgType: "ONG" as const, role: "OWNER" as const, confirmed: true, ...over });
-  it("campagnes : ONG seulement, lecture sauf Membre, écriture Administrateur principal et Administrateur", () => {
-    expect(campaignAccess(actor({}))).toEqual({ canView: true, canWrite: true });
-    expect(campaignAccess(actor({ role: "EDITOR" }))).toEqual({ canView: true, canWrite: false });
-    expect(campaignAccess(actor({ role: "MEMBER" }))).toEqual({ canView: false, canWrite: false });
-    expect(campaignAccess(actor({ orgType: "ENTREPRISE" }))).toEqual({ canView: false, canWrite: false });
-    expect(campaignAccess(actor({ type: "USER", orgType: null, role: null }))).toEqual({ canView: false, canWrite: false });
+  const campaignActor = (capabilities: string[], over: object = {}) => ({ ...actor(over), capabilities, restrictedCapabilities: [] as string[] });
+  const NOTHING = { canView: false, canPublish: false, canEdit: false, canWithdraw: false, canSeeDonors: false };
+  const EVERYTHING = { canView: true, canPublish: true, canEdit: true, canWithdraw: true, canSeeDonors: true };
+
+  it.each([
+    ["campaign.view_internal", "canView"],
+    ["campaign.publish", "canPublish"],
+    ["campaign.edit", "canEdit"],
+    ["campaign.withdraw", "canWithdraw"],
+    ["campaign.view_donors", "canSeeDonors"],
+  ])("campagnes : %s n'ouvre que %s", (capability, right) => {
+    expect(campaignAccess(campaignActor([capability]))).toEqual({ ...NOTHING, [right]: true });
+  });
+
+  it("campagnes : ONG seulement ; les capacités offer.* et org.edit_profile n'ouvrent plus rien", () => {
+    const own = ["campaign.view_internal", "campaign.publish", "campaign.edit", "campaign.withdraw", "campaign.view_donors"];
+    expect(campaignAccess(campaignActor(["offer.view_internal", "offer.publish", "offer.edit", "org.edit_profile"]))).toEqual(NOTHING);
+    expect(campaignAccess(campaignActor(own, { orgType: "ENTREPRISE" }))).toEqual(NOTHING);
+    expect(campaignAccess(campaignActor(own, { type: "USER", orgType: null, role: null }))).toEqual(NOTHING);
+  });
+
+  it("campagnes : une capacité retirée par une mesure reste affichée ; profil non confirmé, rien n'est masqué", () => {
+    const restricted = { ...campaignActor(["campaign.view_internal"]), restrictedCapabilities: ["campaign.publish", "campaign.edit", "campaign.withdraw", "campaign.view_donors"] };
+    expect(campaignAccess(restricted)).toEqual(EVERYTHING);
+    expect(campaignAccess(campaignActor([], { confirmed: false }))).toEqual(EVERYTHING);
   });
   it("formules : organisation ou prestataire ; l'éditeur écrit, le membre ne voit pas", () => {
     expect(planAccess(actor({ role: "EDITOR" }))).toEqual({ canView: true, canWrite: true });

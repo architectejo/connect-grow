@@ -4,7 +4,7 @@
  * `billing.*` est un accès de rôle, jamais un droit commercial ni une promesse de plan (règle 2).
  */
 
-export const ACCESS_GROUPS = ["organization", "team", "offers", "events", "reviews", "contact", "messages", "stats", "billing"] as const;
+export const ACCESS_GROUPS = ["organization", "team", "offers", "events", "jobs", "campaigns", "reviews", "contact", "messages", "stats", "billing"] as const;
 export type AccessGroup = (typeof ACCESS_GROUPS)[number];
 
 /** Code de capacité → thème. L'ordre dans chaque thème est celui de la table de la spec. */
@@ -28,6 +28,17 @@ export const CAPABILITY_GROUPS: Readonly<Record<string, AccessGroup>> = {
   "event.cancel": "events",
   "event.delete": "events",
   "event.check_in": "events",
+  "job.view_internal": "jobs",
+  "job.publish": "jobs",
+  "job.edit": "jobs",
+  "job.withdraw": "jobs",
+  "job.view_applications": "jobs",
+  "job.manage_applications": "jobs",
+  "campaign.view_internal": "campaigns",
+  "campaign.publish": "campaigns",
+  "campaign.edit": "campaigns",
+  "campaign.withdraw": "campaigns",
+  "campaign.view_donors": "campaigns",
   "review.reply": "reviews",
   "contact.view_requesters": "contact",
   "contact.manage_channels": "contact",
@@ -38,6 +49,13 @@ export const CAPABILITY_GROUPS: Readonly<Record<string, AccessGroup>> = {
 };
 
 const ORDER = Object.keys(CAPABILITY_GROUPS);
+
+/**
+ * La matrice dépend du rôle, pas du type d'organisation : hors ONG, les accès aux campagnes sont retirés AVANT le regroupement
+ * (le serveur les refuserait). Ils ne sont ni affichés ni comptés dans « et N autres accès ».
+ */
+export const capabilitiesForOrgType = (codes: readonly string[], orgType: string): string[] =>
+  orgType === "ONG" ? [...codes] : codes.filter((code) => !code.startsWith("campaign."));
 
 /** Clé i18n du libellé d'une capacité connue (`access.cap.org_view_internal`). */
 export const capabilityLabelKey = (code: string) => `access.cap.${code.replace(/\./g, "_")}`;

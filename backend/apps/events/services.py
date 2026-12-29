@@ -348,6 +348,10 @@ def update_event(user, event_id, data) -> Event:
             event.save()
             if 'image' in data:
                 delete_image_after_commit(old_image, f"l'événement {event.pk}")
+                # Rien à annoncer pour un brouillon (affiché nulle part) ni sans affiche avant comme après.
+                if event.published_at is not None and (old_image or event.image):
+                    publish_event('events.event_photo_changed', aggregate_type='event', aggregate_id=event.id,
+                                  payload={'event_id': str(event.id)})
             _audit(user, 'EVENT_UPDATED', event, event, 'fields=' + ','.join(sorted(data)))
     return event
 
@@ -360,6 +364,8 @@ def publish(user, event_id) -> Event:
         if not identity_services.is_seller_context_public(event.organizer_context_type, event.organizer_context_id):
             raise _error("L'organisateur n'est pas public : l'événement ne peut pas être publié.",
                          'organizer_not_public')
+        if event.category_id is None:
+            raise _field_error('category_id', "Choisissez une catégorie avant de publier.")
         event.status, event.published_at = Event.PUBLISHED, timezone.now()
         event.save(update_fields=['status', 'published_at', 'updated_at'])
         _audit(user, 'EVENT_PUBLISHED', event, event)
@@ -466,6 +472,9 @@ def move_to_trash(user, event_id) -> Event:
         event.deleted_at = timezone.now()
         event.save(update_fields=['deleted_at', 'updated_at'])
         _audit(user, 'EVENT_TRASHED', event, event, f'status={event.status}')
+        if event.published_at is not None:  # un brouillon jamais publié n'était pas public
+            publish_event('events.event_unlisted', aggregate_type='event', aggregate_id=event.id,
+                          payload={'event_id': str(event.id), 'reason': 'trashed'})
     return event
 
 
@@ -976,6 +985,8 @@ def public_home_events(request, limit: int) -> list:
     """Prochains événements publics (même filtre et même tri que `GET events/?when=upcoming`), cartes par lot."""
     from .serializers import EventPresenter
 
-    events = list(public_queryset().filter(ends_at__gt=timezone.now()).order_by('starts_at', 'id')[:limit])
+    # Catégorie jointe : l'accueil tient son budget de requêtes (apps/home/tests_perf.py)
+    upcoming = public_queryset().select_related('category').filter(ends_at__gt=timezone.now())
+    events = list(upcoming.order_by('starts_at', 'id')[:limit])
     presenter = EventPresenter(request, events)
     return [presenter.card(event) for event in events]

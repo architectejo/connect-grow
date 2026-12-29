@@ -10,6 +10,7 @@ from django.db import IntegrityError, transaction
 from django.test import SimpleTestCase, TestCase
 from rest_framework.exceptions import ValidationError
 
+from apps.common.testing_clock import OrderedClockMixin
 from apps.identity.testing import archive_as_member
 from apps.catalog.models import Category, City, Commune
 from apps.common.contexts import (
@@ -45,6 +46,17 @@ EXPECTED_MATRIX = {
     'offer.publish': {OWNER, ADMIN, EDITOR},
     'offer.edit': {OWNER, ADMIN, EDITOR},
     'offer.delete': {OWNER, ADMIN, EDITOR},
+    'job.view_internal': {OWNER, ADMIN, EDITOR, ANALYST},  # ECA-09-S1
+    'job.publish': {OWNER, ADMIN, EDITOR},
+    'job.edit': {OWNER, ADMIN, EDITOR},
+    'job.withdraw': {OWNER, ADMIN, EDITOR},
+    'job.view_applications': {OWNER, ADMIN},
+    'job.manage_applications': {OWNER, ADMIN},
+    'campaign.view_internal': {OWNER, ADMIN, EDITOR, ANALYST},  # ECA-11-S1
+    'campaign.publish': {OWNER, ADMIN},
+    'campaign.edit': {OWNER, ADMIN},
+    'campaign.withdraw': {OWNER, ADMIN},
+    'campaign.view_donors': {OWNER, ADMIN},
     'event.view_internal': {OWNER, ADMIN, EDITOR, ANALYST},  # ECA-06-S3
     'event.publish': {OWNER, ADMIN, EDITOR},
     'event.edit': {OWNER, ADMIN, EDITOR},
@@ -152,7 +164,7 @@ class ContextConstantsTests(SimpleTestCase):
         self.assertEqual(audit_context_args(None), (None, None))
 
 
-class TeamTestBase(TestCase):
+class TeamTestBase(OrderedClockMixin, TestCase):
     def setUp(self):
         # L'équipe construite ici (4 membres actifs par `add_member`) dépasse le socle gratuit semé (3 membres,
         # `payments` 0003) : ces tests tournent sans le quota `CAP-TEAM-MEMBER` (les autres capacités restent

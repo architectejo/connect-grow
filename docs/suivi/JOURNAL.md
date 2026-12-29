@@ -452,3 +452,8 @@ Développeurs seuls (relecture, audit, recette et design formel reportés après
 - **Correctif** : le code d'erreur d'un téléchargement refusé se lit sans `Blob.text` (deux tests d'écrans d'ECA-02).
 - **Contrôles** : suite backend complète, 37 lots, 4 050 tests verts ; paiements 353 tests verts après R1 et R2 ; front en 8 tranches, les échecs rejoués puis corrigés.
 - **Points ouverts** : recette de Q2 à F1, R1 et R2 ; ECA-03-R1-F, ECA-03-R3, ECA-03-S2, ECA-03-S3 ; conditions de vente (LEG-PAY-05).
+
+## 29/12/2026 — [dev-B] Droits emplois et campagnes, corbeille, accueil, catégorie obligatoire
+
+- ECA-CAP (droits `job.*` et `campaign.*`), ECA-06-S7-F (écrans de la corbeille), ECA-06-S7-H avec D1 et D2 (événement retiré de l’accueil, catégories semées et droits).
+- ECA-06-S1b : la catégorie est désormais obligatoire pour publier un événement ; lancer `seed_event_categories` avant toute publication sur un nouvel environnement.

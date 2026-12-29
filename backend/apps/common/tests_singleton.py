@@ -20,6 +20,7 @@ from django.test import RequestFactory, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from apps.common.testing_clock import OrderedClockMixin
 from apps.geo.models import GeoSettings
 from apps.identity.admin import IdentitySettingsAdmin
 from apps.identity.models import ContactConsent, IdentitySettings, Organization, User
@@ -708,7 +709,7 @@ class SensitiveChangesTests(TestCase):
         self.assertEqual(sensitive_switches(GeoSettings, {'max_radius_km': 50.0}, {'max_radius_km': 10.0}), [])
 
 
-class SensitiveSwitchCommandTests(CommandTestCase):
+class SensitiveSwitchCommandTests(OrderedClockMixin, CommandTestCase):
     """Bout en bout : changements sensibles refusés sans `--allow-sensitive`, signalés en tête de la simulation."""
 
     CASES = (

@@ -37,8 +37,11 @@ from .models import Campaign, CampaignsSettings, Donation
 
 PURPOSE_DONATION = 'donation'
 NGO_TYPE = 'ONG'
-CAP_MANAGE = 'org.edit_profile'  # propriétaire et administrateur : engage l'organisation et lit les donateurs
-CAP_VIEW = 'offer.view_internal'
+CAP_VIEW = 'campaign.view_internal'
+CAP_CREATE = 'campaign.publish'  # créer et publier : engage l'organisation
+CAP_EDIT = 'campaign.edit'
+CAP_WITHDRAW = 'campaign.withdraw'  # clôturer, mettre les dons en pause, retirer la photo
+CAP_VIEW_DONORS = 'campaign.view_donors'
 ORPHAN_DONATION_MINUTES = 30
 PENDING_WINDOW_MINUTES = 60
 STAFF_PERMISSION = 'campaigns.change_campaign'
@@ -144,26 +147,30 @@ def ensure_ngo(organization_id):
         raise _error("Seule une organisation de type ONG peut lancer une campagne.", 'ngo_required', 403)
 
 
-def get_managed_campaign(user, campaign_id, capability):
-    """`(campagne, contexte)` d'après l'organisation DÉTENTRICE de la campagne (jamais l'en-tête). 404 pour un tiers."""
+def get_managed_campaign(user, campaign_id, capability, *alternatives):
+    """`(campagne, contexte)` d'après l'organisation DÉTENTRICE de la campagne (jamais l'en-tête). 404 pour un tiers.
+    Une des capacités citées suffit ; sinon le refus de la première."""
     campaign = Campaign.objects.filter(pk=campaign_id).first()
     if campaign is None:
         raise NotFound("Campagne introuvable.")
-    try:
-        ctx = identity_services.authorize_on(user, CONTEXT_ORGANIZATION, campaign.organization_id, capability)
-    except ContextDenied as exc:
-        if exc.get_codes() == DENY_RELATION:
-            raise NotFound("Campagne introuvable.") from None
-        raise
-    return campaign, ctx
+    denials = []
+    for candidate in (capability, *alternatives):
+        try:
+            return campaign, identity_services.authorize_on(
+                user, CONTEXT_ORGANIZATION, campaign.organization_id, candidate)
+        except ContextDenied as exc:
+            denials.append(exc)
+    if denials[0].get_codes() == DENY_RELATION:
+        raise NotFound("Campagne introuvable.")
+    raise denials[0]
 
 
-def _locked_managed_campaign(user, campaign_id, capability):
+def _locked_managed_campaign(user, campaign_id, capability, *alternatives):
     """Dans une transaction : verrou de la campagne puis autorisation refaite (écriture sensible)."""
     if not Campaign.objects.filter(pk=campaign_id).exists():
         raise NotFound("Campagne introuvable.")
     lock_row(Campaign, campaign_id)
-    return get_managed_campaign(user, campaign_id, capability)
+    return get_managed_campaign(user, campaign_id, capability, *alternatives)
 
 
 def _audit(actor, action, campaign, details=''):
@@ -189,20 +196,28 @@ def _check_content(data, campaign=None):
 
 def create_campaign(user, ctx, data) -> Campaign:
     ensure_organization_context(ctx)
-    identity_services.authorize_on(user, ctx.type, ctx.id, CAP_MANAGE)
+    identity_services.authorize_on(user, ctx.type, ctx.id, CAP_CREATE)
     ensure_ngo(ctx.id)
     _check_content(data)
     with transaction.atomic():
         campaign = Campaign(organization_id=ctx.id, created_by_id=user.pk, **data)
         campaign.save()
-        identity_services.authorize_on(user, ctx.type, ctx.id, CAP_MANAGE)  # refaite sous transaction
+        identity_services.authorize_on(user, ctx.type, ctx.id, CAP_CREATE)  # refaite sous transaction
         _audit(user, 'CAMPAIGN_CREATED', campaign, f'goal={campaign.goal_amount} {campaign.currency}')
     return campaign
 
 
+def _is_withdrawal(data) -> bool:
+    """Modification qui ne fait que réduire l'exposition : dons mis en pause, photo retirée, et rien d'autre."""
+    return (bool(data) and set(data) <= {'donations_enabled', 'image'}
+            and data.get('donations_enabled', False) is False and data.get('image') is None)
+
+
 def update_campaign(user, campaign_id, data) -> Campaign:
     with transaction.atomic():
-        campaign, _ = _locked_managed_campaign(user, campaign_id, CAP_MANAGE)
+        campaign, _ = _locked_managed_campaign(user, campaign_id, CAP_EDIT, CAP_WITHDRAW)
+        identity_services.authorize_on(  # le droit du geste, avant toute règle métier
+            user, CONTEXT_ORGANIZATION, campaign.organization_id, CAP_WITHDRAW if _is_withdrawal(data) else CAP_EDIT)
         photo_removal = data == {'image': None}  # réduit l'exposition : permis aussi après la clôture
         # Campagne arrêtée par le personnel : sa photo peut être la preuve du motif, l'ONG ne l'efface plus.
         stopped_by_staff = campaign.status == Campaign.SUSPENDED or campaign.status_reason == CLOSED_BY_STAFF
@@ -230,7 +245,7 @@ def update_campaign(user, campaign_id, data) -> Campaign:
 
 def publish(user, campaign_id) -> Campaign:
     with transaction.atomic():
-        campaign, _ = _locked_managed_campaign(user, campaign_id, CAP_MANAGE)
+        campaign, _ = _locked_managed_campaign(user, campaign_id, CAP_CREATE)
         if campaign.status != Campaign.DRAFT or campaign.ends_at <= timezone.now():
             raise _error("Seul un brouillon dont la fin est à venir peut être publié.", 'campaign_not_publishable')
         ensure_ngo(campaign.organization_id)
@@ -255,7 +270,7 @@ def _close_locked(campaign, reason, actor=None, action='CAMPAIGN_CLOSED'):
 def close(user, campaign_id) -> Campaign:
     """Clôture par l'ONG. Les dons en cours de paiement restent confirmables (l'argent peut déjà être parti)."""
     with transaction.atomic():
-        campaign, _ = _locked_managed_campaign(user, campaign_id, CAP_MANAGE)
+        campaign, _ = _locked_managed_campaign(user, campaign_id, CAP_WITHDRAW)
         if campaign.status != Campaign.ACTIVE:
             raise _error("Seule une campagne active peut être clôturée.", 'campaign_not_closable')
         _close_locked(campaign, 'closed_by_organization', user)

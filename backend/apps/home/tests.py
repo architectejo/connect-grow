@@ -409,7 +409,8 @@ class CacheAndInvalidationTests(HomeBase):
     def test_subscribers_are_registered(self):
         from apps.platform_core import registry
         for name in ('home.invalidate_on_seller_status', 'home.invalidate_on_event_cancelled',
-                     'home.invalidate_on_event_postponed'):
+                     'home.invalidate_on_event_postponed', 'home.invalidate_on_event_unlisted',
+                     'home.invalidate_on_event_photo_changed'):
             self.assertIsNotNone(registry.get_subscriber(name), name)
 
     def test_event_cancellation_clears_events_block(self):

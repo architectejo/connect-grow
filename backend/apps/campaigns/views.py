@@ -178,7 +178,7 @@ class ManageDetailView(_ObjectView):
         return _managed(request, campaign)
 
     def patch(self, request, pk):
-        services.get_managed_campaign(request.user, pk, services.CAP_MANAGE)
+        services.get_managed_campaign(request.user, pk, services.CAP_EDIT, services.CAP_WITHDRAW)
         values = _validated(CampaignInput, request.data, partial=True)
         return _managed(request, services.update_campaign(request.user, pk, values))
 
@@ -187,7 +187,7 @@ class PublishView(_ObjectView):
     http_method_names = ['post', 'options']
 
     def post(self, request, pk):
-        services.get_managed_campaign(request.user, pk, services.CAP_MANAGE)
+        services.get_managed_campaign(request.user, pk, services.CAP_CREATE)
         return _managed(request, services.publish(request.user, pk))
 
 
@@ -195,7 +195,7 @@ class CloseView(_ObjectView):
     http_method_names = ['post', 'options']
 
     def post(self, request, pk):
-        services.get_managed_campaign(request.user, pk, services.CAP_MANAGE)
+        services.get_managed_campaign(request.user, pk, services.CAP_WITHDRAW)
         return _managed(request, services.close(request.user, pk))
 
 
@@ -203,7 +203,7 @@ class ManageDonationsView(_ObjectView):
     http_method_names = ['get', 'head', 'options']
 
     def get(self, request, pk):
-        campaign, _ = services.get_managed_campaign(request.user, pk, services.CAP_MANAGE)
+        campaign, _ = services.get_managed_campaign(request.user, pk, services.CAP_VIEW_DONORS)
         status = _status_filter(request, [value for value, _ in Donation.STATUS_CHOICES]) or Donation.CONFIRMED
         queryset = services.donations_of_campaign(campaign.pk, status)
         return no_store(_page(self, queryset, managed_donations))

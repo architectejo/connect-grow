@@ -61,6 +61,20 @@ describe("en-tête X-Context du client API", () => {
     expect(headerOf()).toBe(`PROVIDER:${provider.id}`);
   });
 
+  it("corbeille des événements : en-tête sur la liste seulement, les écritures se décident sur l'événement", async () => {
+    activeContextStore.set(toSelection(personal.id, shop));
+    await apiClient.get("events/manage/trash/");
+    await apiClient.get("events/manage/trash/", { params: { page: 2 } });
+    await apiClient.post("events/manage/e1/trash/");
+    await apiClient.post("events/manage/e1/restore/");
+    await apiClient.post("events/manage/e1/delete/", { confirm: true });
+    activeContextStore.set(toSelection(personal.id, provider));
+    await apiClient.get("events/manage/trash/");
+    expect(seen.map((call) => call.header)).toEqual([
+      `ORGANIZATION:${shop.id}`, `ORGANIZATION:${shop.id}`, undefined, undefined, undefined, `PROVIDER:${provider.id}`,
+    ]);
+  });
+
   it("jamais pour contact, avis, favoris, signalement, notifications, me/, offres publiques", async () => {
     activeContextStore.set(toSelection(personal.id, shop));
     await apiClient.post("interactions/contacts/", {});

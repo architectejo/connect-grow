@@ -1,9 +1,8 @@
-"""ECA-06-S1 : catégories d'événements (référentiel, filtre public, choix de l'organisateur, back-office, semis).
-
-CA-5 (catégorie obligatoire à la publication) arrive avec S1b."""
+"""ECA-06-S1 : catégories d'événements (référentiel, filtre public, choix de l'organisateur, back-office, semis)."""
 import uuid
 from datetime import timedelta
 from io import StringIO
+from unittest import mock
 
 from django.contrib import admin
 from django.contrib.auth.models import Permission
@@ -18,6 +17,7 @@ from django.utils import timezone
 from apps.catalog.models import City, Commune
 from apps.identity.models import User
 from apps.moderation.models import AuditLog
+from apps.platform_core.models import OutboxEvent
 
 from . import services
 from .models import Event, EventCategory, TicketType
@@ -32,6 +32,16 @@ class CategoriesBase(EventsBase):
         self.culture = EventCategory.objects.create(name='Culture', position=20)
         self.sport = EventCategory.objects.create(name='Sport', position=10)
         self.closed = EventCategory.objects.create(name='Interne', position=5, is_active=False)
+
+    def default_category(self):
+        return self.culture  # aucune catégorie en plus dans les listes attendues
+
+    def create_event_without_category(self, **overrides):
+        """Événement publié avant les catégories : l'API ne permet plus d'en publier un."""
+        event = self.create_event(**overrides)
+        Event.objects.filter(pk=event.pk).update(category=None)
+        event.refresh_from_db()
+        return event
 
     def deactivate(self, category):
         category.is_active = False
@@ -64,7 +74,7 @@ class PublicCategoriesTests(CategoriesBase):
         self.assertEqual(self.client_for(self.owner).post(CATEGORIES, {'name': 'X'}, format='json').status_code, 405)
 
     def test_an_event_without_category_stays_readable(self):  # CA-7
-        event = self.create_event()
+        event = self.create_event_without_category()
         self.assertIsNone(event.category_id)
         detail = self.anon.get(reverse('events-detail', args=[event.pk]))
         self.assertEqual((detail.status_code, detail.json()['category']), (200, None))
@@ -91,7 +101,7 @@ class CategoryFilterTests(CategoriesBase):
         self.paid = self.create_event(title='Concert payant', category_id=str(self.culture.pk), commune_id=None)
         self.add_type(self.paid)
         self.race = self.create_event(title='Course à pied', category_id=str(self.sport.pk))
-        self.plain = self.create_event(title='Sans catégorie')
+        self.plain = self.create_event_without_category(title='Sans catégorie')
         self.month = f'{timezone.localtime(self.concert.starts_at):%Y-%m}'
 
     def titles(self, **params):
@@ -190,6 +200,29 @@ class OrganizerChoiceTests(CategoriesBase):
         draft.refresh_from_db()
         self.assertEqual(draft.category_id, self.sport.pk)
 
+    def test_a_draft_without_category_cannot_be_published(self):  # CA-5
+        draft = self.create_event(published=False, category_id=None)
+        url, client = reverse('events-publish', args=[draft.pk]), self.client_for(self.owner)
+        outbox = OutboxEvent.objects.filter(event_type='events.event_published')
+        self.assert_field_error(client.post(url), 'category_id', "Choisissez une catégorie avant de publier.")
+        draft.refresh_from_db()
+        self.assertEqual((draft.status, draft.published_at), (Event.DRAFT, None))
+        self.assertFalse(AuditLog.objects.filter(action='EVENT_PUBLISHED', target_id=draft.pk).exists())
+        self.assertFalse(outbox.exists())
+        self.assertEqual(self.patch(draft, category_id=str(self.culture.pk)).status_code, 200)
+        self.assertEqual(client.post(url).status_code, 200)
+        self.assertEqual(outbox.count(), 1)
+
+    def test_the_category_is_checked_after_the_state_and_the_organizer(self):
+        client = self.client_for(self.owner)
+        published = self.create_event_without_category()
+        response = client.post(reverse('events-publish', args=[published.pk]))
+        self.assertEqual((response.status_code, response.json()['code']), (409, 'event_not_publishable'))
+        draft = self.create_event(published=False, category_id=None)
+        with mock.patch('apps.identity.services.is_seller_context_public', return_value=False):
+            response = client.post(reverse('events-publish', args=[draft.pk]))
+        self.assertEqual((response.status_code, response.json()['code']), (409, 'organizer_not_public'))
+
     def test_an_event_keeps_a_category_deactivated_since(self):  # CA-6
         event = self.create_event(category_id=str(self.sport.pk))
         self.deactivate(self.sport)
@@ -214,7 +247,7 @@ class OrganizerChoiceTests(CategoriesBase):
         self.assertEqual(event.category_id, self.culture.pk)
 
     def test_an_event_older_than_the_categories_stays_editable(self):  # CA-7
-        event = self.create_event()
+        event = self.create_event_without_category()
         self.assertIsNone(self.patch(event, venue_name='Autre salle', category_id=None).json()['category'])
         self.assertEqual(self.patch(event, category_id=str(self.culture.pk)).json()['category']['slug'], 'culture')
         details = AuditLog.objects.filter(action='EVENT_UPDATED', target_id=event.pk).first().details

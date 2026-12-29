@@ -985,6 +985,8 @@ def public_home_events(request, limit: int) -> list:
     """Prochains événements publics (même filtre et même tri que `GET events/?when=upcoming`), cartes par lot."""
     from .serializers import EventPresenter
 
-    events = list(public_queryset().filter(ends_at__gt=timezone.now()).order_by('starts_at', 'id')[:limit])
+    # Catégorie jointe : l'accueil tient son budget de requêtes (apps/home/tests_perf.py)
+    upcoming = public_queryset().select_related('category').filter(ends_at__gt=timezone.now())
+    events = list(upcoming.order_by('starts_at', 'id')[:limit])
     presenter = EventPresenter(request, events)
     return [presenter.card(event) for event in events]

@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { CalendarClock, Loader2, Megaphone, ScanLine, XCircle } from "lucide-react";
 import type { ManagedEvent } from "@/api/types";
+import { SharePrompt } from "@/components/common/SharePrompt";
 import { TrashEventButton } from "@/components/events/TrashEventButton";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
@@ -45,6 +46,7 @@ export function EventActions({ event }: { event: ManagedEvent }) {
   const [datesInvalid, setDatesInvalid] = useState(false);
   const [message, setMessage] = useState("");
   const [confirmCancel, setConfirmCancel] = useState(false);
+  const [proposeShare, setProposeShare] = useState(false);
 
   // Catégorie enregistrée depuis : le refus de publier ne vaut plus
   const { reset: resetPublish } = publish;
@@ -72,7 +74,7 @@ export function EventActions({ event }: { event: ManagedEvent }) {
 
       <div className="flex flex-wrap gap-2">
         {event.status === "DRAFT" && canOrganize(active, "create") && (
-          <Button type="button" onClick={() => publish.mutate()} disabled={publish.isPending || !online}>
+          <Button type="button" onClick={() => publish.mutate(undefined, { onSuccess: () => setProposeShare(true) })} disabled={publish.isPending || !online}>
             {publish.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Megaphone aria-hidden />}
             {t("events.actions.publish")}
           </Button>
@@ -142,6 +144,8 @@ export function EventActions({ event }: { event: ManagedEvent }) {
           </Button>
         </div>
       )}
+
+      <SharePrompt publication={proposeShare ? { kind: "event", id: event.id, title: event.title } : null} onClose={() => setProposeShare(false)} />
 
       <AlertDialog open={confirmCancel} onOpenChange={setConfirmCancel}>
         <AlertDialogContent>

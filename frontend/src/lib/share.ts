@@ -29,7 +29,7 @@ export function serverSellerShareUrl(type: string, id: string, fallbackUrl: stri
   return serverShareUrl("seller", `${type.toLowerCase()}/${id}`, fallbackUrl, apiUrl);
 }
 
-export type ShareNetwork = "whatsapp" | "facebook" | "x";
+export type ShareNetwork = "whatsapp" | "facebook" | "x" | "linkedin";
 
 /** Liens de partage des réseaux : de simples URL, aucun script tiers chargé, aucun numéro de téléphone (règle 10). */
 export function shareTargets(url: string, text: string): { network: ShareNetwork; href: string }[] {
@@ -38,5 +38,7 @@ export function shareTargets(url: string, text: string): { network: ShareNetwork
     { network: "whatsapp", href: `https://api.whatsapp.com/send?text=${encodeURIComponent(`${text} ${url}`)}` },
     { network: "facebook", href: `https://www.facebook.com/sharer/sharer.php?u=${link}` },
     { network: "x", href: `https://twitter.com/intent/tweet?url=${link}&text=${encodeURIComponent(text)}` },
+    // LinkedIn n'accepte que l'adresse : le titre et l'image viennent de l'Open Graph de la page
+    { network: "linkedin", href: `https://www.linkedin.com/sharing/share-offsite/?url=${link}` },
   ];
 }

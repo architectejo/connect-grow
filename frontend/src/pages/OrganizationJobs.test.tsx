@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
@@ -82,6 +82,30 @@ describe("offres d'emploi d'une organisation", () => {
     expect(await screen.findByText("Votre rôle dans cette organisation ne permet pas de voir cette section.")).toBeTruthy();
     expect(screen.queryByText("Offre PUBLISHED")).toBeNull();
     expect(apiClient.get).not.toHaveBeenCalled();
+  });
+});
+
+describe("publication : « Publier aussi sur mes réseaux »", () => {
+  const publishDraft = async () => {
+    org.capabilities = ["job.view_internal", "job.edit", "job.publish"];
+    openOffers();
+    fireEvent.click(await screen.findByRole("button", { name: "Publier" }));
+  };
+
+  it("propose les liens de partage une fois l'offre publiée par le serveur, puis se ferme", async () => {
+    vi.spyOn(apiClient, "patch").mockResolvedValue({ data: offer("j2", "PUBLISHED") } as never);
+    await publishDraft();
+    expect(await screen.findByRole("dialog", { name: "Publier aussi sur mes réseaux" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "LinkedIn (nouvel onglet)" }).getAttribute("href")).toContain("j2");
+    fireEvent.click(screen.getByRole("button", { name: "Pas maintenant" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("ne propose rien si la publication est refusée", async () => {
+    vi.spyOn(apiClient, "patch").mockRejectedValue({ response: { status: 400, data: { deadline: ["Date passée."] } } });
+    await publishDraft();
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });
 

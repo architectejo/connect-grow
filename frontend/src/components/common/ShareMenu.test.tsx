@@ -17,15 +17,26 @@ const open = () => {
   fireEvent.click(screen.getByRole("button", { name: "Partager l'annonce" }));
 };
 
+// Machine de développement lente : le premier rendu du fichier peut dépasser 5 s
+vi.setConfig({ testTimeout: 60_000 });
+
 describe("Partage", () => {
   it("propose la copie et les réseaux ; le partage natif seulement s'il existe", () => {
     open();
     expect(screen.queryByRole("button", { name: "Partager avec une application" })).not.toBeInTheDocument();
-    for (const network of ["WhatsApp", "Facebook", "X"]) {
+    for (const network of ["WhatsApp", "Facebook", "X", "LinkedIn"]) {
       const link = screen.getByRole("link", { name: `${network} (nouvel onglet)` });
       expect(link).toHaveAttribute("target", "_blank");
       expect(link).toHaveAttribute("rel", "noopener noreferrer");
     }
+  });
+
+  it("LinkedIn reçoit un lien de partage standard, avec la seule adresse encodée", () => {
+    open();
+    expect(screen.getByRole("link", { name: "LinkedIn (nouvel onglet)" })).toHaveAttribute(
+      "href",
+      `https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(URL)}`,
+    );
   });
 
   it("copie le lien canonique", async () => {

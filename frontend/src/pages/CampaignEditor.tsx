@@ -5,6 +5,7 @@ import { ArrowLeft, HeartHandshake, Loader2, Megaphone, XCircle } from "lucide-r
 import type { ManagedCampaign } from "@/api/types";
 import { AccessDenied, ErrorState, PageHeader } from "@/components/common";
 import { PhotoField, type PhotoRemoval } from "@/components/common/PhotoField";
+import { SharePrompt } from "@/components/common/SharePrompt";
 import { CampaignStatusBadge } from "@/components/giving/badges";
 import { CampaignForm } from "@/components/giving/CampaignForm";
 import { AccountShell } from "@/components/layout/AccountShell";
@@ -52,13 +53,14 @@ function Actions({ campaign, canPublish, canWithdraw }: { campaign: ManagedCampa
   const publish = usePublishCampaign(campaign.id);
   const close = useCloseCampaign(campaign.id);
   const [confirmClose, setConfirmClose] = useState(false);
+  const [proposeShare, setProposeShare] = useState(false);
 
   return (
     <section aria-labelledby="actions-title" className="space-y-4 rounded-2xl border bg-card p-5 shadow-soft">
       <h2 id="actions-title" className="font-display text-lg font-bold">{t("campaigns.actions.title")}</h2>
       <div className="flex flex-wrap gap-2">
         {campaign.status === "DRAFT" && canPublish && (
-          <Button type="button" onClick={() => publish.mutate()} disabled={publish.isPending || !online}>
+          <Button type="button" onClick={() => publish.mutate(undefined, { onSuccess: () => setProposeShare(true) })} disabled={publish.isPending || !online}>
             {publish.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <Megaphone aria-hidden />}
             {t("campaigns.actions.publish")}
           </Button>
@@ -81,6 +83,8 @@ function Actions({ campaign, canPublish, canWithdraw }: { campaign: ManagedCampa
           <AlertDescription>{describeGivingError(publish.error)}</AlertDescription>
         </Alert>
       )}
+
+      <SharePrompt publication={proposeShare ? { kind: "campaign", id: campaign.id, title: campaign.title } : null} onClose={() => setProposeShare(false)} />
 
       <AlertDialog open={confirmClose} onOpenChange={setConfirmClose}>
         <AlertDialogContent>

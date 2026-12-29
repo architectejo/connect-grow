@@ -29,4 +29,4 @@ RUN sed -i 's/\r$//' /app/docker-entrypoint.sh /app/docker-entrypoint-cron.sh \
     && chmod +x /app/docker-entrypoint.sh /app/docker-entrypoint-cron.sh
 
 ENTRYPOINT ["/app/docker-entrypoint.sh"]
-CMD ["daphne", "-b", "0.0.0.0", "-p", "8000", "backend.asgi:application"]
+CMD ["daphne", "-b", "0.0.0.0", "-p", "8000", "--websocket-max-message-size", "16384", "--websocket-max-frame-size", "16384", "backend.asgi:application"]

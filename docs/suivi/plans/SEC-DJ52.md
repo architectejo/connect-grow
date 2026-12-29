@@ -216,7 +216,7 @@ Décider aussi **quel environnement fait référence** ; en garder deux entretie
 | Moment | Procédure | Base de données |
 |---|---|---|
 | Avant fusion | abandonner la branche et l'environnement isolé | rien |
-| Après fusion | annuler ensemble les commits DJ-1 et DJ-2 (`condition=` empêche Django 4.2 de démarrer), puis DJ-3 ; remettre les anciens environnements | rien : mêmes migrations ; les mots de passe re-hachés restent vérifiables |
+| Après fusion | annuler ensemble les commits DJ-1 et DJ-2 (`condition=` empêche Django 4.2 de démarrer), puis DJ-3, ainsi que le correctif des tests de migration (`7bd2947`, `_fixture_setup` en méthode de classe) ; remettre les anciens environnements | rien : mêmes migrations ; les mots de passe re-hachés restent vérifiables |
 
 Revenir en arrière rétablit des versions avec des CVE connues : à réserver à un blocage, avec une date de reprise.
 

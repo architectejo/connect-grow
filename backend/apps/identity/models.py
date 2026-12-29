@@ -339,7 +339,7 @@ class ContactPoint(BaseModel):
             # Exactement un propriétaire : un compte ou une organisation (ADR 0006 §4.4).
             models.CheckConstraint(
                 condition=(models.Q(user__isnull=False, organization__isnull=True)
-                       | models.Q(user__isnull=True, organization__isnull=False)),
+                         | models.Q(user__isnull=True, organization__isnull=False)),
                 name='contact_point_exactly_one_owner',
             ),
         ]
@@ -397,7 +397,7 @@ class ContactConsent(BaseModel):
             models.UniqueConstraint(fields=['organization', 'channel'], name='contact_consent_org_channel_uniq'),
             models.CheckConstraint(
                 condition=(models.Q(user__isnull=False, organization__isnull=True)
-                       | models.Q(user__isnull=True, organization__isnull=False)),
+                         | models.Q(user__isnull=True, organization__isnull=False)),
                 name='contact_consent_exactly_one_owner',
             ),
         ]

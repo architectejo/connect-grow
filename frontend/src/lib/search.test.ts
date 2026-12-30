@@ -45,10 +45,11 @@ describe("prix et partage", () => {
 
   it("encode le lien pour chaque réseau", () => {
     const targets = shareTargets("https://site.test/post/1", "Vélo & casque");
-    expect(targets.map((t) => t.network)).toEqual(["whatsapp", "facebook", "x"]);
+    expect(targets.map((t) => t.network)).toEqual(["whatsapp", "facebook", "x", "linkedin"]);
     expect(targets[0].href).toBe(`https://api.whatsapp.com/send?text=${encodeURIComponent("Vélo & casque https://site.test/post/1")}`);
     // Partage seulement : aucun numéro de destinataire (règle 10)
     expect(targets[0].href).not.toContain("phone=");
     expect(targets[1].href).toContain("u=https%3A%2F%2Fsite.test%2Fpost%2F1");
+    expect(targets[3].href).toBe(`https://www.linkedin.com/sharing/share-offsite/?url=https%3A%2F%2Fsite.test%2Fpost%2F1`);
   });
 });

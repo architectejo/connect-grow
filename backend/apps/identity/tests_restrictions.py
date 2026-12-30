@@ -38,7 +38,7 @@ BLOCKED = {
     'CONTACT_BLOCK': set(),
     'MESSAGING_BLOCK': {'message.reply'},
     'REVIEW_REPLY_BLOCK': {'review.reply'},
-    'TEAM_CHANGES_BLOCK': {'org.manage_members', 'org.manage_roles'},
+    'TEAM_CHANGES_BLOCK': {'org.manage_members', 'org.manage_roles', 'event.manage_staff'},
     'PROFILE_EDIT_BLOCK': {
         'org.edit_profile', 'campaign.publish', 'campaign.edit', 'campaign.withdraw', 'campaign.view_donors',
     },

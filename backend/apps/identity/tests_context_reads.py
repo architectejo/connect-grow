@@ -1,6 +1,7 @@
 """Lectures par lot des contextes (ADR 0006, T6) : droits (`get_capable_contexts` == `can`), destinataires d'une
 organisation quel que soit son état, noms, libellés, requêtes constantes."""
 from django.db import connection
+from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
 from apps.moderation.models import Sanction
@@ -8,7 +9,7 @@ from apps.moderation.models import Sanction
 from . import capabilities, services
 from .models import Membership, Organization, ProviderProfile, User
 from .tests_organizations import EDITOR, OWNER, TeamTestBase
-from apps.identity.testing import new_org, set_org_status
+from apps.identity.testing import make_closing, new_org, set_org_status
 
 
 class CapableContextsTests(TeamTestBase):
@@ -104,3 +105,36 @@ class NamesAndLabelsTests(TeamTestBase):
         self.assertEqual(services.get_document_type_label('RCCM'), 'RCCM')
         self.assertEqual(services.get_document_type_label('ARRETE_ONG'), "Arrêté d'enregistrement de l'ONG")
         self.assertEqual(services.get_role_label(None), '')
+
+
+class MemberReadsTests(TestCase):
+    """ECA-06-S4 : lectures de membres pour la désignation au contrôle (sans téléphone ni e-mail)."""
+
+    def setUp(self):
+        self.org = Organization.objects.create(name='Équipe', org_type='ENTREPRISE')
+        self.other = Organization.objects.create(name='Autre', org_type='ENTREPRISE')
+        self.user = User.objects.create_user(
+            email='marie@example.com', password='x', full_name='Marie Kabila')
+        self.gone = User.objects.create_user(email='parti@example.com', password='x', full_name='Ancien Membre')
+        self.off = User.objects.create_user(email='inactif@example.com', password='x', full_name='Compte Fermé')
+        self.membership = Membership.objects.create(organization=self.org, user=self.user, role='MEMBER')
+        Membership.objects.create(
+            organization=self.org, user=self.gone, role='MEMBER', status=Membership.STATUS_REVOKED)
+        Membership.objects.create(organization=self.org, user=self.off, role='MEMBER')
+        User.objects.filter(pk=self.off.pk).update(is_active=False)
+
+    def test_active_members_only_in_one_query(self):
+        with self.assertNumQueries(1):
+            members = services.get_active_members(self.org.pk)
+        self.assertEqual(members, [services.MemberInfo(
+            self.membership.pk, self.user.pk, 'Marie K.', 'MEMBER', self.membership.joined_at)])
+        self.assertEqual(services.get_active_members(self.other.pk, membership_ids=[self.membership.pk]), [])
+        self.assertEqual(services.get_active_members(self.org.pk, user_ids=[self.gone.pk]), [])
+
+    def test_member_since_follows_the_state_of_organization_and_account(self):
+        read = services.get_member_since_by_organization
+        self.assertEqual(read(self.user.pk, 'event.check_in'), {self.org.pk: self.membership.joined_at})
+        self.assertEqual(read(self.gone.pk, 'event.check_in'), {})
+        self.assertEqual(read(self.off.pk, 'event.check_in'), {})
+        make_closing(self.org)
+        self.assertEqual(read(self.user.pk, 'event.check_in'), {})

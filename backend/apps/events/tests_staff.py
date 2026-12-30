@@ -22,11 +22,13 @@ from apps.identity import services as identity_services
 from apps.identity.models import Membership, Organization
 from apps.identity.testing import make_closing, make_suspended
 from apps.moderation.models import AuditLog, Sanction
+from apps.payments import plans_services
+from apps.payments.tests_plans import PlanBase
 from apps.platform_core.models import FeatureFlag
 
 from . import services, tokens
 from . import tests_capabilities as matrix
-from .models import Event, EventsSettings, EventStaffAssignment, Ticket, TicketOrder
+from .models import Event, EventsSettings, EventStaffAssignment, Ticket, TicketOrder, TicketType
 from .tests_capabilities import OK, PERMISSION, undone
 
 
@@ -381,6 +383,18 @@ class DesignationTests(StaffBase):
         self.assertEqual(len(re.findall(r'_is_designated\(', source)), 2)  # définition et `authorize_check_in`
 
 
+class StaffListQueryTests(StaffBase):
+    def test_the_number_of_queries_does_not_grow_with_the_team(self):
+        self.assign()
+        with CaptureQueriesContext(connection) as one:
+            self.listed()
+        expected = len(one)  # lu aussitôt : les requêtes HTTP suivantes vident le journal
+        for role in ('ANALYST', 'EDITOR', 'ADMIN'):
+            self.assertEqual(self.assign(self.users[role]).status_code, 201)
+        with self.assertNumQueries(expected):
+            self.assertEqual(len(self.listed().json()['results']), 4)
+
+
 class FeatureSwitchTests(StaffBase):
     def test_reads_stay_open_and_writes_follow_the_switches(self):
         assignment_id = self.assign().json()['id']
@@ -393,6 +407,48 @@ class FeatureSwitchTests(StaffBase):
                 self.assertEqual(self.verify().status_code, 200 if verify_open else 403)
                 self.assertEqual(self.assign(self.users['ANALYST']).status_code, 201 if team_open else 403)
                 self.assertEqual(self.revoke(assignment_id).status_code, 204 if team_open else 403)
+
+
+class PaidPlanTests(PlanBase):
+    """Règle 2 : désigner, scanner et le plafond, avant et après l'activation du plan le plus élevé."""
+
+    def test_a_paid_plan_changes_neither_the_designation_nor_the_scan_nor_the_ceiling(self):
+        EventsSettings.objects.update_or_create(
+            pk=EventsSettings.get_solo().pk, defaults={'max_staff_per_event': 1})
+        first, second = self.member('MEMBER'), self.member('ANALYST')
+        starts_at = timezone.now() + timedelta(hours=2)
+        event = Event.objects.create(
+            organizer_context_type=CONTEXT_ORGANIZATION, organizer_context_id=self.org.pk, created_by_id=self.owner.pk,
+            title='Concert', description='Une soirée fictive.', city_id=uuid.uuid4(), venue_name='Salle',
+            starts_at=starts_at, ends_at=starts_at + timedelta(hours=3), status=Event.PUBLISHED,
+            published_at=timezone.now())
+        kind = TicketType.objects.create(event=event, name='Entrée', price=0, currency='USD', quota=10)
+        order = TicketOrder.objects.create(
+            event=event, ticket_type=kind, buyer_id=uuid.uuid4(), quantity=2, unit_price=0, total_amount=0,
+            currency='USD', status=TicketOrder.CONFIRMED, idempotency_key='plan-fixture')
+        tickets = [Ticket.objects.create(
+            order=order, sequence=n, event=event, ticket_type=kind, holder_id=order.buyer_id) for n in range(2)]
+
+        def check(ticket, expected):
+            member_id = Membership.objects.get(organization=self.org, user=first).pk
+            url = reverse('events-staff', args=[event.pk])
+            owner = self.client_for(self.owner)
+            designated = owner.post(url, {'membership_id': str(member_id)}, format='json')
+            self.assertEqual(designated.status_code, expected, designated.content)
+            over = owner.post(url, {'membership_id': str(Membership.objects.get(
+                organization=self.org, user=second).pk)}, format='json')
+            self.assertEqual((over.status_code, over.json()['limit']), (409, 1), over.content)
+            scanned = self.client_for(first).post(
+                reverse('events-check-in', args=[event.pk]), {'token': tokens.build_token(ticket.pk, event.pk)},
+                format='json')
+            self.assertEqual(scanned.status_code, 200, scanned.content)
+
+        check(tickets[0], 201)
+        self.pay_and_activate(product='PLAN_PREMIUM_DEMO')
+        limits = plans_services.get_effective_limits('ORGANIZATION', self.org.pk)
+        self.assertEqual(limits['CAP-ANALYTICS']['level'], 'ADVANCED')  # le plan est bien en vigueur
+        check(tickets[1], 200)
+        self.assertEqual(EventsSettings.get_solo().max_staff_per_event, 1)
 
 
 class MyCheckInsTests(StaffBase):
@@ -415,7 +471,24 @@ class MyCheckInsTests(StaffBase):
         settings_pk = EventsSettings.get_solo().pk
         EventsSettings.objects.filter(pk=settings_pk).update(check_in_listed_hours_after=4)
         self.assertEqual([r['event']['id'] for r in self.mine().json()['results']], [str(published)])
-        self.assertEqual(self.scan().status_code, 200)  # la liste n'est pas la règle de scan
+        self.assertRefusedScan(self.scan())  # même délai pour le contrôle par désignation
+
+    def test_a_designation_dies_after_the_delay_but_a_role_does_not(self):
+        analyst = self.users['ANALYST']
+        self.assign()
+        self.assign(analyst)
+        now = timezone.now()
+        Event.objects.filter(pk=self.doors).update(
+            starts_at=now - timedelta(hours=20), ends_at=now - timedelta(hours=11))
+        self.assertEqual(self.info().status_code, 200)  # encore dans le délai (12 h)
+        self.assertEqual(self.verify().status_code, 200)
+        Event.objects.filter(pk=self.doors).update(ends_at=now - timedelta(hours=13))
+        for response in (self.info(), self.verify()):
+            self.assertCode(response, 404, 'not_found')
+        self.assertRefusedScan(self.scan())
+        self.assertRefusedScan(self.scan(analyst), 403, 'DENY_PERMISSION')
+        self.assertEqual(self.info(self.users['EDITOR']).status_code, 200)
+        self.assertEqual(self.scan(self.users['EDITOR']).status_code, 200)
 
     def test_a_role_without_designation_lists_nothing(self):
         self.assign()

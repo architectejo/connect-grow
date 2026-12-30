@@ -290,7 +290,7 @@ EventBrief:      {"id", "title", "status", "starts_at", "ends_at", "venue_name"}
 | 409 | `event_not_editable` | désignation sur un événement annulé ou terminé |
 | 409 | `event_staff_limit_reached` (`limit`) | plafond `max_staff_per_event` atteint |
 
-`my-check-ins/` : événements publiés ou reportés, terminés depuis moins de `check_in_listed_hours_after` heures. Ce délai ne limite pas le scan. Fonction « Événements » coupée : lectures ouvertes, désignation et révocation refusées (`403 feature_disabled`) ; « Billetterie » coupée : seul `POST check-in/` est refusé.
+`my-check-ins/` : événements publiés ou reportés, terminés depuis moins de `check_in_listed_hours_after` heures. Le même délai limite le contrôle **par désignation** (`check-in/`, `verify/`) : au-delà, réponse d'une personne non désignée (`404`, ou `403` pour un analyste). Le contrôle permis par un rôle reste sans limite. Fonction « Événements » coupée : lectures ouvertes, désignation et révocation refusées (`403 feature_disabled`) ; « Billetterie » coupée : seul `POST check-in/` est refusé.
 
 ## 8. Réglages (back-office)
 

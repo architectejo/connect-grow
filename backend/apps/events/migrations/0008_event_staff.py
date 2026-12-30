@@ -16,7 +16,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='eventssettings',
             name='check_in_listed_hours_after',
-            field=models.PositiveSmallIntegerField(default=12, help_text='Durée pendant laquelle un événement terminé reste dans « Mes contrôles ». Sans effet sur le scan.', validators=[django.core.validators.MinValueValidator(1), django.core.validators.MaxValueValidator(72)], verbose_name='Affichage dans « Mes contrôles » après la fin (heures)'),
+            field=models.PositiveSmallIntegerField(default=12, help_text="Après la fin d'un événement, durée pendant laquelle un membre désigné peut encore le contrôler et le voit dans « Mes contrôles ». Ne concerne pas le contrôle permis par un rôle.", validators=[django.core.validators.MinValueValidator(1), django.core.validators.MaxValueValidator(72)], verbose_name='Contrôle par désignation après la fin (heures)'),
         ),
         migrations.AddField(
             model_name='eventssettings',

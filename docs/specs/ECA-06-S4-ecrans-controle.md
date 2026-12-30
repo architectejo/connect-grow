@@ -172,7 +172,7 @@ Les droits par **rôle** n'y figurent pas (contrat) : un éditeur non désigné 
 
 - Fin un autre jour (`kinshasaDay` différent) : `events.myCheckIns.range`.
 - Bouton : `default` si le contrôle est ouvert, `outline` sinon, **toujours actif** (l'horloge du téléphone peut être fausse ; le serveur tranche). Nom accessible : `events.myCheckIns.openNamed`. Lien vers `/events/manage/<id>/scan` avec `state: { from: "check-ins" }`.
-- **Événement terminé** (`ends_at` passé) : il reste dans la liste pendant une durée réglée au back-office (12 h par défaut), car une soirée peut déborder et le serveur accepte encore les billets. La ligne d'état devient `events.myCheckIns.ended` ; le bouton ne change pas. Le front n'applique ni n'affiche cette durée : il montre ce que le serveur renvoie.
+- **Événement terminé** (`ends_at` passé) : il reste dans la liste pendant une durée réglée au back-office (12 h par défaut), car une soirée peut déborder et le serveur accepte encore les billets (passé ce délai, la désignation ne permet plus le contrôle). La ligne d'état devient `events.myCheckIns.ended` ; le bouton ne change pas. Le front n'applique ni n'affiche cette durée : il montre ce que le serveur renvoie.
 - Pas d'image, de prix, ni de lien vers la fiche gérée.
 - Si `BarcodeDetector` est absent et la liste non vide : `Alert` d'information `events.myCheckIns.noScanner` en tête. La personne le découvre avant le jour J, pas à la porte.
 

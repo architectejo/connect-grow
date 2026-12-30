@@ -75,9 +75,10 @@ class EventsSettings(SingletonSettingsModel):
                   "ajouts.",
     )
     check_in_listed_hours_after = models.PositiveSmallIntegerField(
-        "Affichage dans « Mes contrôles » après la fin (heures)", default=12,
+        "Contrôle par désignation après la fin (heures)", default=12,
         validators=[MinValueValidator(1), MaxValueValidator(72)],
-        help_text="Durée pendant laquelle un événement terminé reste dans « Mes contrôles ». Sans effet sur le scan.",
+        help_text="Après la fin d'un événement, durée pendant laquelle un membre désigné peut encore le contrôler et le "
+                  "voit dans « Mes contrôles ». Ne concerne pas le contrôle permis par un rôle.",
     )
 
     class Meta:

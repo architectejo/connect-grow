@@ -250,7 +250,7 @@ Même migration, deux réglages dans `EventsSettings` (règle 11), modifiés et 
 | Réglage | Type | Défaut | Bornes | Effet |
 |---|---|---|---|---|
 | `max_staff_per_event` | `PositiveSmallIntegerField` | 20 | 1 à 100 | Désignations **valables** (§4.2) par événement |
-| `check_in_listed_hours_after` | `PositiveSmallIntegerField` | 12 | 1 à 72 | Temps pendant lequel « Mes contrôles » garde un événement terminé. **Sans effet sur le scan** |
+| `check_in_listed_hours_after` | `PositiveSmallIntegerField` | 12 | 1 à 72 | Temps pendant lequel « Mes contrôles » garde un événement terminé. Limite aussi le contrôle par désignation (§4.5) |
 
 Défauts : 20 couvre plusieurs portes et une relève ; 12 h est le pendant de `check_in_opens_hours_before` et couvre une soirée qui déborde. Le plafond est le même pour tous et ne dépend d'aucun plan (règle 2, S4 CA-12). Le baisser ne révoque personne : il bloque seulement les ajouts.
 
@@ -323,7 +323,7 @@ Ordre à l'ajout : autorisation, `event_staff_not_supported`, `event_not_editabl
 
 - `CheckInInfo` ne contient ni billets émis, ni recettes, ni détenteur : `checked_in` est le seul nombre (S4 CA-4).
 - `my-check-ins/` : désignations valables, événements vivants, `PUBLISHED` ou `POSTPONED`, avec `ends_at` postérieur à maintenant moins `check_in_listed_hours_after`. Nombre de requêtes constant.
-- **La liste n'est pas la règle de scan.** `check_in()` et `verify_ticket()` ne lisent pas `ends_at` : un billet valide est accepté sans limite de temps après la fin. Cela ne change pas. Une fois l'événement sorti de la liste, l'adresse directe `manage/<id>/check-in/` répond encore.
+- **Amendé après relecture et audit :** passé ce délai, `authorize_check_in()` ignore aussi la désignation. Le contrôle permis par un rôle reste sans limite de temps.
 - S4 CA-13 (« un terminé » absent de la liste) se lit : terminé depuis plus longtemps que ce délai.
 - Audit `EVENT_STAFF_ASSIGNED`, `EVENT_STAFF_REVOKED` : cible = l'événement ; détails = `assignment=<uuid>; user=<uuid>`.
 - Désignation et révocation se font sous `lock_row(Event)` : deux envois simultanés donnent une ligne et un audit (S4 CA-10).

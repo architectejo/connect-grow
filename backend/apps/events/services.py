@@ -985,20 +985,24 @@ def revoke_staff(user, event_id, assignment_id) -> None:
         _audit(user, 'EVENT_STAFF_REVOKED', event, event, f'assignment={assignment.pk}; user={assignment.user_id}')
 
 
+def _staff_ended_after():
+    """Un événement terminé avant cet instant n'est plus contrôlable par désignation (les rôles ne sont pas concernés)."""
+    return timezone.now() - timedelta(hours=get_settings().check_in_listed_hours_after)
+
+
 def my_check_ins(user):
-    """Événements que ce compte contrôle par désignation : à venir, en cours, ou terminés depuis peu. Ce n'est pas la
-    règle de scan, qui ne lit pas la fin de l'événement."""
+    """Événements que ce compte contrôle par désignation : à venir, en cours, ou terminés depuis peu (même délai que le
+    contrôle lui-même)."""
     since = identity_services.get_member_since_by_organization(user.pk, CAP_CHECK_IN)
     if not since:
         return Event.objects.none()
     current = Q()
     for organization_id, joined_at in since.items():
         current |= Q(organizer_context_id=organization_id, staff__assigned_at__gte=joined_at)
-    ended_after = timezone.now() - timedelta(hours=get_settings().check_in_listed_hours_after)
     # Un seul `filter()` : les conditions sur `staff__` portent sur la même désignation.
     return live_events().filter(
         current, organizer_context_type=CONTEXT_ORGANIZATION, staff__user_id=user.pk,
-        staff__status=EventStaffAssignment.ACTIVE, status__in=Event.ON_SALE_STATUSES, ends_at__gt=ended_after,
+        staff__status=EventStaffAssignment.ACTIVE, status__in=Event.ON_SALE_STATUSES, ends_at__gt=_staff_ended_after(),
     ).order_by('starts_at', 'id')
 
 
@@ -1008,7 +1012,11 @@ def authorize_check_in(user, event_id) -> tuple:
     """`(événement, 'role' | 'staff')` : SEUL point de passage du contrôle des entrées (ADR 0006 §22.3).
 
     La désignation ne remplace que le rôle. `DENY_PERMISSION` est le seul refus qu'elle lève : `authorize_on` ne le rend
-    qu'après l'appartenance active, l'état de l'organisation et l'état du compte."""
+    qu'après l'appartenance active, l'état de l'organisation et l'état du compte. Elle s'éteint après la fin de
+    l'événement, au bout du délai réglé ; le droit tiré d'un rôle, non.
+
+    Périmètres `CITY` et `UNIT` (inactifs en V1) : `authorize_on` rend aussi `DENY_PERMISSION` quand le périmètre ne
+    couvre pas l'événement, et la désignation lèverait ce refus. À trancher avant de les activer (ADR 0006 §22.7)."""
     event = live_events().filter(pk=event_id).first()
     if event is None:
         raise NotFound("Événement introuvable.")
@@ -1020,7 +1028,7 @@ def authorize_check_in(user, event_id) -> tuple:
             raise NotFound("Événement introuvable.") from None
         if exc.get_codes() != DENY_PERMISSION:
             raise
-        if _is_designated(event, user.pk):
+        if _is_designated(event, user.pk) and event.ends_at > _staff_ended_after():
             return event, VIA_STAFF
         # Qui voit l'événement apprend que son rôle ne suffit pas ; les autres n'apprennent rien.
         if identity_services.can(user.pk, *organizer, CAP_VIEW):
@@ -1108,7 +1116,8 @@ def verify_ticket(user, event_id, token) -> dict:
             result = {'status': 'cancelled', **info}
     # Trace sans jeton ni condensé de la saisie : le résultat et la longueur seulement.
     length = len(token) if isinstance(token, str) else 0
-    record_audit(user, 'TICKET_VERIFIED', target=event, details=f'result={result["status"]}; input_length={length}; via={via}',
+    record_audit(user, 'TICKET_VERIFIED', target=event,
+                 details=f'result={result["status"]}; input_length={length}; via={via}',
                  context=(event.organizer_context_type, event.organizer_context_id))
     return result
 

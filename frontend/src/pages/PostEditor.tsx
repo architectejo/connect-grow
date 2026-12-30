@@ -368,7 +368,8 @@ function PostEditorForm({ post }: { post?: Post }) {
         toast.warning(t("editor.savedPartial"), { description: galleryMessage || undefined });
       }
       else toast.success(isEdit ? t("editor.updated") : t("editor.published"));
-      navigate(`/post/${saved.id}`, { replace: true });
+      // Première publication : la fiche propose le partage (CDC 3.8)
+      navigate(`/post/${saved.id}`, { replace: true, state: isEdit ? null : { justPublished: true } });
     } catch (error) {
       // Quota atteint : ce n'est pas un refus d'accès ; le brouillon reste dans le formulaire
       const refused = quotaDenial(error);

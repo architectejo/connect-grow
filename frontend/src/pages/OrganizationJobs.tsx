@@ -5,6 +5,7 @@ import { Briefcase, Loader2, Plus } from "lucide-react";
 import { toast } from "sonner";
 import type { JobStatus, ManagedJobOffer, OrganizationInternal } from "@/api/types";
 import { AccessDenied, EmptyState, ErrorState, PageHeader } from "@/components/common";
+import { SharePrompt, type Publication } from "@/components/common/SharePrompt";
 import { JobForm } from "@/components/jobs/JobForm";
 import { OrganizationPage } from "@/components/organizations/OrganizationPage";
 import { Pill } from "@/components/recruitment/Pill";
@@ -23,7 +24,15 @@ const STATUS_TONE: Record<JobStatus, string> = {
 
 type Mode = { kind: "list" } | { kind: "form"; offer?: ManagedJobOffer };
 
-function OfferRow({ org, offer, online, onEdit }: { org: OrganizationInternal; offer: ManagedJobOffer; online: boolean; onEdit: (offer: ManagedJobOffer) => void }) {
+interface OfferRowProps {
+  org: OrganizationInternal;
+  offer: ManagedJobOffer;
+  online: boolean;
+  onEdit: (offer: ManagedJobOffer) => void;
+  onPublished: (offer: ManagedJobOffer) => void;
+}
+
+function OfferRow({ org, offer, online, onEdit, onPublished }: OfferRowProps) {
   const { t } = useTranslation();
   const update = useUpdateJobOffer(org.id);
   const [confirmClose, setConfirmClose] = useState(false);
@@ -40,7 +49,10 @@ function OfferRow({ org, offer, online, onEdit }: { org: OrganizationInternal; o
       // Publier ou rouvrir : la date limite est celle de l'offre (le serveur refuse une date passée : champ `deadline`)
       { id: offer.id, body: { status } },
       {
-        onSuccess: () => toast.success(t(status === "CLOSED" ? "jobs.org.closedToast" : "jobs.org.publishedToast")),
+        onSuccess: (saved) => {
+          toast.success(t(status === "CLOSED" ? "jobs.org.closedToast" : "jobs.org.publishedToast"));
+          if (status === "PUBLISHED") onPublished(saved);
+        },
         onError: (err) => setError(recruitmentErrorMessage(t, err)),
       },
     );
@@ -108,6 +120,9 @@ function JobsContent({ org }: { org: OrganizationInternal }) {
   const create = useCreateJobOffer(org.id);
   const update = useUpdateJobOffer(org.id);
   const canPublish = org.capabilities.includes("job.publish");
+  // Offre qui vient d'être publiée : le partage est proposé (CDC 3.8)
+  const [published, setPublished] = useState<Publication | null>(null);
+  const proposeShare = ({ id, title }: ManagedJobOffer) => setPublished({ kind: "job", id, title });
   const openEdit = (offer: ManagedJobOffer) => {
     create.reset();
     update.reset();
@@ -130,7 +145,13 @@ function JobsContent({ org }: { org: OrganizationInternal }) {
               setMode({ kind: "list" });
             };
             if (editing) update.mutate({ id: editing.id, body: { ...body, status: undefined } }, { onSuccess: done });
-            else create.mutate(body, { onSuccess: done });
+            else
+              create.mutate(body, {
+                onSuccess: (saved) => {
+                  done();
+                  if (saved.status === "PUBLISHED") proposeShare(saved);
+                },
+              });
           }}
         />
       </>
@@ -169,7 +190,7 @@ function JobsContent({ org }: { org: OrganizationInternal }) {
         <EmptyState icon={Briefcase} title={t("jobs.org.empty")} description={t("jobs.org.emptyHint")} />
       ) : (
         <>
-          <ul className="space-y-4">{list.data?.map((offer) => <OfferRow key={offer.id} org={org} offer={offer} online={online} onEdit={openEdit} />)}</ul>
+          <ul className="space-y-4">{list.data?.map((offer) => <OfferRow key={offer.id} org={org} offer={offer} online={online} onEdit={openEdit} onPublished={proposeShare} />)}</ul>
           {list.hasNextPage && (
             <div className="mt-8 flex justify-center">
               <Button variant="outline" onClick={() => list.fetchNextPage()} disabled={list.isFetchingNextPage}>
@@ -180,6 +201,7 @@ function JobsContent({ org }: { org: OrganizationInternal }) {
           )}
         </>
       )}
+      <SharePrompt publication={published} onClose={() => setPublished(null)} />
     </>
   );
 }

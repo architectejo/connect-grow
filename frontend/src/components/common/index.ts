@@ -7,6 +7,7 @@ export { PriceTag } from "./PriceTag";
 export { RatingBlock, RatingValue } from "./Rating";
 export { SellerCard } from "./SellerCard";
 export { ShareMenu } from "./ShareMenu";
+export { SharePrompt, type Publication } from "./SharePrompt";
 export { AccessDenied } from "./AccessDenied";
 export { EmptyState, ErrorState } from "./StateViews";
 export { StatusBadge, type StatusBadgeKind } from "./StatusBadge";

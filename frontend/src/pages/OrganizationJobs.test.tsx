@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen } from "@testing-library/react";
+import { waitFor, fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
@@ -82,6 +82,49 @@ describe("offres d'emploi d'une organisation", () => {
     expect(await screen.findByText("Votre rôle dans cette organisation ne permet pas de voir cette section.")).toBeTruthy();
     expect(screen.queryByText("Offre PUBLISHED")).toBeNull();
     expect(apiClient.get).not.toHaveBeenCalled();
+  });
+});
+
+describe("publication : « Publier aussi sur mes réseaux »", () => {
+  const publishDraft = async () => {
+    org.capabilities = ["job.view_internal", "job.edit", "job.publish"];
+    openOffers();
+    fireEvent.click(await screen.findByRole("button", { name: "Publier" }));
+  };
+
+  it("propose les liens de partage une fois l'offre publiée par le serveur, puis se ferme", async () => {
+    vi.spyOn(apiClient, "patch").mockResolvedValue({ data: offer("j2", "PUBLISHED") } as never);
+    await publishDraft();
+    expect(await screen.findByRole("dialog", { name: "Publier aussi sur mes réseaux" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "LinkedIn (nouvel onglet)" }).getAttribute("href")).toContain("j2");
+    fireEvent.click(screen.getByRole("button", { name: "Pas maintenant" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["publiée", "Publier l", "PUBLISHED"],
+    ["enregistrée en brouillon", "brouillon", "DRAFT"],
+  ])("offre créée %s : partage proposé seulement si elle est en ligne", async (_case, button, status) => {
+    org.capabilities = ["job.view_internal", "job.publish"];
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ data: offer("j3", status) } as never);
+    openOffers();
+    fireEvent.click(await screen.findByRole("button", { name: "Nouvelle offre" }));
+    const fill = (id: string, value: string) => fireEvent.change(document.getElementById(`job-${id}`)!, { target: { value } });
+    fill("title", "Comptable");
+    fill("contract", "CDI");
+    fill("description", "Tenue des comptes et déclarations de l'organisation à Kinshasa.");
+    fill("deadline", "2099-01-01T10:00");
+    fireEvent.click(screen.getByRole("button", { name: new RegExp(button) }));
+    await waitFor(() => expect(post).toHaveBeenCalled());
+    await screen.findByRole("button", { name: "Nouvelle offre", hidden: true });
+    expect(screen.queryByRole("dialog") !== null).toBe(status === "PUBLISHED");
+  });
+
+  it("ne propose rien si la publication est refusée", async () => {
+    vi.spyOn(apiClient, "patch").mockRejectedValue({ response: { status: 400, data: { deadline: ["Date passée."] } } });
+    await publishDraft();
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 });
 

@@ -1,11 +1,11 @@
 import { lazy, Suspense, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { ArrowLeft, ChevronRight, Clock, Eye, Heart, Lightbulb, MapPin, Pencil, Repeat, SearchX } from "lucide-react";
 import type { Post } from "@/api/types";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AppShell } from "@/components/layout/AppShell";
-import { EmptyState, ErrorState, PostCard, PostGrid, PriceTag, RatingBlock, SellerCard, ShareMenu, StatusBadge } from "@/components/common";
+import { EmptyState, ErrorState, PostCard, PostGrid, PriceTag, RatingBlock, SellerCard, ShareMenu, SharePrompt, StatusBadge } from "@/components/common";
 import { ContactActions } from "@/components/post/ContactActions";
 import { useTranslation } from "react-i18next";
 import { useFeatures } from "@/hooks/use-features";
@@ -77,6 +77,7 @@ function SimilarPosts({ post }: { post: Post }) {
 const PostDetail = () => {
   const { id } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
   const { user, isAuthenticated } = useAuth();
   const { contexts } = useActiveContext();
   const { data: post, isLoading, isError, error, refetch, isRefetching } = usePost(id);
@@ -139,6 +140,9 @@ const PostDetail = () => {
   const sellerName = sellerDisplayName(post.seller);
   const badges = getPostBadges(post);
   const requireAuth = (open: () => void) => () => (isAuthenticated ? open() : navigate(loginPath(`/post/${post.id}`)));
+  // Seulement pour une offre encore en ligne : l'état de navigation survit au rechargement et au retour en arrière
+  const isLive = (post.status ?? "ACTIVE") === "ACTIVE" && !post.is_hidden_by_moderation;
+  const shareJustPublished = isOwner && isLive && !!(location.state as { justPublished?: boolean } | null)?.justPublished;
   const shareProps = {
     url: serverShareUrl("offer", post.id, url!),
     title: post.title,
@@ -364,6 +368,11 @@ const PostDetail = () => {
 
       <ContactDialog post={post} open={contactOpen} onOpenChange={setContactOpen} />
       {exchangeable && <ExchangeDialog post={post} open={exchangeOpen} onOpenChange={setExchangeOpen} />}
+      {/* Arrivée depuis l'éditeur après une première publication ; l'état est effacé à la fermeture */}
+      <SharePrompt
+        publication={shareJustPublished ? { kind: "offer", id: post.id, title: post.title } : null}
+        onClose={() => navigate(location.pathname + location.search, { replace: true, state: null })}
+      />
     </AppShell>
   );
 };

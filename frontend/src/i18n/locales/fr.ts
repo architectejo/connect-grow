@@ -7,6 +7,7 @@ import { legalUpdate, legalVersions } from "./fr-legal";
 import { nameChange } from "./fr-name-change";
 import { pushSettings } from "./fr-push";
 import quota from "./fr-quota";
+import { sharePrompt } from "./fr-share";
 import { backoffice } from "./fr-backoffice";
 import { social } from "./fr-social";
 import { help, support } from "./fr-support";
@@ -119,6 +120,7 @@ const fr = {
     whatsapp: "WhatsApp",
     facebook: "Facebook",
     x: "X",
+    linkedin: "LinkedIn",
     newTab: "{{network}} (nouvel onglet)",
     pageTitle: "{{title}} | Connecte+",
     text: "{{title}} sur Connecte+",
@@ -126,6 +128,7 @@ const fr = {
     jobLabel: "Partager l'offre d'emploi",
     campaignLabel: "Partager la campagne",
   },
+  sharePrompt,
   rating: {
     offer: "Note de l'offre",
     seller: "Note du vendeur",

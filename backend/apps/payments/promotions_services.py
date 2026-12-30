@@ -30,6 +30,7 @@ from apps.common.utils import parse_uuid
 from apps.identity import services as identity_services
 from apps.marketplace import services as marketplace_services
 from apps.moderation.services import record_audit
+from apps.notifications import services as notifications_services
 from apps.platform_core import features, quotas
 from apps.platform_core.registry import PermanentEventError
 
@@ -105,9 +106,9 @@ class TargetTypeDisabled(CodedAPIException):
 
 
 def _authorized_target(user, ctx, kind, target_id):
-    """Cible d'un autre domaine : propriété du contexte actif (404 sinon), droit, puis interrupteur."""
+    """Cible d'un autre domaine : propriété du contexte actif et hors corbeille (404 sinon), droit, puis interrupteur."""
     info = kind.read([target_id]).get(target_id)
-    if info is None or (info.owner_context_type, info.owner_context_id) != (ctx.type, ctx.id):
+    if info is None or info.is_removed or (info.owner_context_type, info.owner_context_id) != (ctx.type, ctx.id):
         raise NotFound("Cible introuvable.")
     identity_services.authorize_on(user, ctx.type, ctx.id, kind.capability)
     if not features.is_enabled(kind.feature):
@@ -220,7 +221,8 @@ def create_promotion(*, user, ctx, target_type, target_id, package_code, currenc
                 existing.funding, existing.commune_id) != wanted:
             raise payment_services.IdempotencyConflict()
         if existing.status == Promotion.PENDING_PAYMENT and (
-                existing.payment_id is None or payment_services.needs_submission(existing.payment_id)):
+                existing.payment_id is None or payment_services.needs_submission(existing.payment_id)) \
+                and not _is_target_unavailable(existing):  # jamais de débit pour une cible qui ne sera pas servie
             _pay(existing, user, method, msisdn)
         existing.refresh_from_db()
         return existing, False
@@ -405,8 +407,9 @@ def on_payment_succeeded(payload):
                 status=Promotion.SUSPENDED, status_reason='refunded', suspended_at=now, payment_id=payment.id)
             _audit('PROMOTION_SUSPENDED', promotion, f'reason=refunded_before_activation; payment={payment.id}')
             return
-        # Cible terminée ou disparue entre l'achat et la confirmation : jamais diffusée, remboursement à approuver.
-        if _is_target_ended(promotion):
+        # Cible terminée, disparue ou retirée du public entre l'achat et la confirmation : jamais diffusée,
+        # remboursement à approuver.
+        if _is_target_unavailable(promotion):
             Promotion.objects.filter(pk=promotion.pk, status=promotion.status).update(
                 status=Promotion.SUSPENDED, status_reason=REASON_TARGET_UNAVAILABLE, suspended_at=now,
                 payment_id=payment.id)
@@ -433,6 +436,7 @@ def on_payment_succeeded(payload):
 
 
 def _is_target_ended(promotion) -> bool:
+    """Fin sans retour (annulé, date passée, disparu) : la promotion ne peut plus être reprise."""
     kind = promotion_targets.KINDS.get(promotion.target_type)
     if kind is None:
         return False
@@ -440,19 +444,51 @@ def _is_target_ended(promotion) -> bool:
     return info is None or info.is_ended
 
 
+def _is_target_unavailable(promotion) -> bool:
+    """La cible ne serait pas servie maintenant (terminée, disparue, corbeille, propriétaire non public) : on n'encaisse
+    pas et on n'active pas."""
+    kind = promotion_targets.KINDS.get(promotion.target_type)
+    if kind is None:
+        return False
+    info = kind.read([promotion.target_id]).get(promotion.target_id)
+    return info is None or not info.is_promotable
+
+
 def on_target_ended(target_type, target_id):
-    """Fin définitive d'une cible (annulation) : ses promotions en cours sont suspendues, non reprenables. Ni
-    remboursement ni restitution de crédit automatiques (règles 8 et 9). Rejeu sans effet."""
+    """Fin définitive d'une cible (annulation) : ses promotions en cours sont suspendues, non reprenables. Un paiement
+    encaissé ouvre un cas à examiner par le personnel ; ni remboursement ni restitution de crédit automatiques (règles 8
+    et 9). L'acheteur est averti. Rejeu sans effet."""
     if target_id is None:
         return
-    live = Promotion.objects.filter(target_type=target_type, target_id=target_id, status=Promotion.ACTIVE)
-    for promotion in list(live.filter(ends_at__gt=timezone.now())):
+    # Les promotions en attente sont prises aussi : une confirmation concurrente peut les activer avant le verrou.
+    candidates = Promotion.objects.filter(
+        target_type=target_type, target_id=target_id, status__in=(Promotion.PENDING_PAYMENT, Promotion.ACTIVE))
+    for promotion in list(candidates):
         lock_id = plans_services.holder_lock(promotion.owner_context_type, promotion.owner_context_id)
         with transaction.atomic():
             lock_row(HolderLock, lock_id)
-            if Promotion.objects.filter(pk=promotion.pk, status=Promotion.ACTIVE).update(
-                    status=Promotion.SUSPENDED, status_reason=REASON_TARGET_ENDED, suspended_at=timezone.now()):
-                _audit('PROMOTION_SUSPENDED', promotion, f'reason={REASON_TARGET_ENDED}')
+            now = timezone.now()
+            if not Promotion.objects.filter(pk=promotion.pk, status=Promotion.ACTIVE, ends_at__gt=now).update(
+                    status=Promotion.SUSPENDED, status_reason=REASON_TARGET_ENDED, suspended_at=now):
+                continue
+            current = Promotion.objects.get(pk=promotion.pk)
+            _audit('PROMOTION_SUSPENDED', current, f'reason={REASON_TARGET_ENDED}')
+            paid = current.funding == Promotion.FUNDING_PAYMENT and current.payment_id is not None
+            if paid:
+                payment_services.flag_for_review(current.payment_id, 'PROMOTION_TARGET_ENDED', REASON_TARGET_ENDED)
+            _notify_target_ended(current, paid)
+
+
+def _notify_target_ended(promotion, paid):
+    if not identity_services.get_full_names([promotion.buyer_id]):
+        return  # compte supprimé : la suspension reste
+    follow_up = ("Notre équipe examine votre paiement ; aucun remboursement n'est automatique." if paid
+                 else "Le crédit utilisé n'est pas rendu automatiquement ; contactez le support.")
+    notifications_services.notify(
+        user_id=promotion.buyer_id, notification_type=notifications_services.SYSTEM, title="Promotion arrêtée",
+        content=f"L'élément promu a été annulé : votre promotion « Sponsorisé » n'est plus diffusée. {follow_up}",
+        link=f'/billing/promotions/{promotion.id}',
+        context=(promotion.owner_context_type, promotion.owner_context_id))
 
 
 def on_payment_closed(payload):

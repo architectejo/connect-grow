@@ -20,3 +20,4 @@ class PromotionTargetInfo:
     date: Optional[datetime]  # début de l'événement
     is_promotable: bool  # public et ouvert maintenant
     is_ended: bool  # terminé sans retour possible
+    is_removed: bool = False  # retiré par son propriétaire (corbeille), restaurable

@@ -128,7 +128,7 @@ def get_promotion_targets(ids) -> dict:
             id=e.pk, owner_context_type=e.organizer_context_type, owner_context_id=e.organizer_context_id,
             title=e.title, image_url=e.image.url if e.image else None, city_id=e.city_id, commune_id=e.commune_id,
             category_id=e.category_id, date=e.starts_at, is_promotable=e.pk in public,
-            is_ended=e.status == Event.CANCELLED or e.ends_at <= now,
+            is_ended=e.status == Event.CANCELLED or e.ends_at <= now, is_removed=e.deleted_at is not None,
         )
         for e in events
     }

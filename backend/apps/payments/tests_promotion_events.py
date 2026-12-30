@@ -1,8 +1,11 @@
 """L'événement comme cible de promotion (ECA-08-S3) : achat, ciblage, surface, fin de la cible, statistiques.
 Règles 2, 5, 7, 8 et 11."""
 from datetime import timedelta
+from unittest import mock
 
 from django.contrib.auth.models import Permission
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from apps.catalog.models import City, Commune
@@ -10,12 +13,14 @@ from apps.events.models import Event
 from apps.events.tests import EventsBase
 from apps.identity.models import Organization, User
 from apps.moderation.models import AuditLog
+from apps.notifications.models import Notification
 from apps.platform_core import features
 from apps.platform_core.testing import dispatch_outbox_now
 
 from . import promotions_services as ps
 from .models import FakeProviderEntry, Payment, Promotion, ReconciliationCase, Refund
-from .providers.fake import deliver_entry
+from .providers.base import ProviderTimeout
+from .providers.fake import FakeProvider, deliver_entry
 from .tests_promotion_credits import CreditBase
 from .tests_support import ctx_header, fake_provider, msisdn
 
@@ -144,6 +149,18 @@ class DeliveryTests(EventPromotionBase):
                        {'city': 'illisible'}, {'exclude': str(self.event.pk)}):
             self.assertEqual(self.slots(**params), [], params)
 
+    def test_the_number_of_queries_does_not_grow_with_the_promotions(self):
+        def queries(expected):
+            with CaptureQueriesContext(connection) as captured:
+                self.assertEqual(len(self.slots()), expected)
+            return len(captured)
+
+        self.active()
+        one = queries(1)
+        for number in range(3):
+            self.active(self.create_event(title=f'Concert numéro {number}'))
+        self.assertEqual(queries(4), one)
+
     def test_a_commune_targeted_promotion_needs_that_commune(self):
         self.active(commune_id=str(self.commune.pk))
         self.assertEqual(self.slots(), [])
@@ -167,7 +184,14 @@ class EndOfTargetTests(EventPromotionBase):
         promotion.refresh_from_db()
         self.assertEqual((promotion.status, promotion.status_reason), (Promotion.SUSPENDED, 'target_ended'))
         self.assertEqual(Refund.objects.count(), 0)
+        case = ReconciliationCase.objects.get()
+        self.assertEqual((case.case_type, case.status, case.payment_id),
+                         ('PROMOTION_TARGET_ENDED', 'OPEN', promotion.payment_id))
+        notice = Notification.objects.get(title="Promotion arrêtée")
+        self.assertEqual((notice.user_id, notice.link), (self.owner.pk, f'/billing/promotions/{promotion.pk}'))
         ps.on_target_ended(Promotion.TARGET_EVENT, self.event.pk)  # rejeu : sans effet
+        self.assertEqual((ReconciliationCase.objects.count(),
+                          Notification.objects.filter(title="Promotion arrêtée").count()), (1, 1))
         self.assertEqual(AuditLog.objects.filter(action='PROMOTION_SUSPENDED').count(), 1)
         staff = User.objects.create_user(email='staff@example.com', password='x', full_name='Staff', is_staff=True)
         staff.user_permissions.add(Permission.objects.get(codename='change_promotion', content_type__app_label='payments'))
@@ -189,6 +213,48 @@ class EndOfTargetTests(EventPromotionBase):
         self.assertEqual((Refund.objects.count(), ReconciliationCase.objects.count()), (1, 1))
 
 
+    def test_a_confirmation_winning_the_race_with_the_cancellation_is_still_suspended(self):
+        promotion = Promotion.objects.get(pk=self.promote().json()['id'])
+        real = ps.lock_row
+
+        def confirmed_just_before_the_lock(model, pk):
+            Promotion.objects.filter(pk=promotion.pk, status=Promotion.PENDING_PAYMENT).update(
+                status=Promotion.ACTIVE, starts_at=timezone.now(), ends_at=timezone.now() + timedelta(days=7))
+            return real(model, pk)
+
+        with mock.patch.object(ps, 'lock_row', confirmed_just_before_the_lock):
+            ps.on_target_ended(Promotion.TARGET_EVENT, self.event.pk)
+        promotion.refresh_from_db()
+        self.assertEqual((promotion.status, promotion.status_reason), (Promotion.SUSPENDED, 'target_ended'))
+
+    def test_trashed_before_confirmation_is_never_served(self):
+        response = self.promote()
+        Event.objects.filter(pk=self.event.pk).update(deleted_at=timezone.now())
+        self.deliver()
+        promotion = Promotion.objects.get(pk=response.json()['id'])
+        self.assertEqual((promotion.status, promotion.status_reason, promotion.starts_at),
+                         (Promotion.SUSPENDED, 'target_unavailable', None))
+        self.assertEqual((Refund.objects.count(), ReconciliationCase.objects.count()), (1, 1))
+
+    def test_cancellation_of_a_pending_promotion_then_failed_payment(self):
+        response = self.promote(last4='0002')
+        self.cancel()
+        self.deliver()
+        promotion = Promotion.objects.get(pk=response.json()['id'])
+        self.assertEqual((promotion.status, promotion.status_reason), (Promotion.CANCELLED, 'payment_closed'))
+        self.assertEqual((Refund.objects.count(), ReconciliationCase.objects.count()), (0, 0))
+
+    def test_replaying_a_purchase_never_submits_the_debit_for_a_finished_event(self):
+        with mock.patch.object(FakeProvider, 'create_payment', side_effect=ProviderTimeout()):
+            first = self.promote(key='event-replay-0001')
+        self.assertEqual(first.status_code, 201, first.content)
+        self.cancel()
+        with mock.patch.object(FakeProvider, 'create_payment') as submit:
+            again = self.promote(key='event-replay-0001')
+        self.assertEqual((again.status_code, again.json()['id']), (200, first.json()['id']))
+        submit.assert_not_called()
+
+
 class TargetEndpointAndStatsTests(EventPromotionBase):
     def url(self, pk=None, kind='event'):
         return f'{PROMOTIONS}targets/{kind}/{pk or self.event.pk}/'
@@ -208,6 +274,14 @@ class TargetEndpointAndStatsTests(EventPromotionBase):
         features.set_enabled('events', False)
         response = self.client_for(self.owner).get(self.url(), **self.headers())
         self.assertEqual((response.status_code, response.json()['code']), (409, 'target_type_disabled'))
+
+    def test_an_anonymous_call_is_refused(self):
+        self.assertEqual(self.client.get(self.url(), **self.headers()).status_code, 401)
+
+    def test_a_trashed_event_is_not_found(self):
+        Event.objects.filter(pk=self.event.pk).update(deleted_at=timezone.now())
+        self.assertEqual(self.client_for(self.owner).get(self.url(), **self.headers()).status_code, 404)
+        self.assertEqual(self.promote().status_code, 404)
 
     def test_statistics_name_the_event_and_carry_no_activity(self):
         promotion = self.active()

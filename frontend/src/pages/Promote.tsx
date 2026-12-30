@@ -106,6 +106,12 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
     setCity(value);
     if (value && !cities.data?.find((item) => item.id === value)?.communes.some((item) => item.id === commune)) setCommune("");
   };
+  // Choisir une commune renseigne sa ville
+  const selectCommune = (value: string) => {
+    setCommune(value);
+    const owner = cities.data?.find((item) => item.communes.some((c) => c.id === value));
+    if (owner) setCity(owner.id);
+  };
   const selectPackage = (value: string) => {
     // Le refus affiché concernait l'autre formule ; la clé d'idempotence, elle, reste gardée par le hook
     promotion.reset();
@@ -170,7 +176,7 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
             />
             <div className="space-y-1.5">
               <Label htmlFor="promo-commune">{t("pay.promote.commune")}</Label>
-              <CommuneSelect id="promo-commune" value={commune} cityId={city || undefined} onChange={setCommune} />
+              <CommuneSelect id="promo-commune" value={commune} cityId={city || undefined} onChange={selectCommune} />
             </div>
             <TargetingSelect
               id="promo-category"

@@ -214,7 +214,29 @@ describe("promotion : ciblage par commune", () => {
     expect(screen.getByText(/filtrent les annonces sur cette commune/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Demander le paiement" }));
     await screen.findByText("ailleurs");
-    expect(post.mock.calls[0][1]).toMatchObject({ commune_id: "k1" });
+    expect(post.mock.calls[0][1]).toMatchObject({ commune_id: "k1", city_id: "c1" }); // la commune renseigne sa ville
+  });
+
+  it("changer de ville retire une commune qui n'en fait pas partie", async () => {
+    answers["promotions/packages/"] = page([
+      { code: "BOOST_7_DEMO", name: "Boost 7 jours", duration_days: 7, prices: [{ currency: "USD", amount: "3.00" }], purchasable_currencies: ["USD"] },
+    ]);
+    answers["marketplace/cities/"] = page([
+      { id: "c1", name: "Kinshasa", communes: [{ id: "k1", name: "Gombe", city: "c1" }] },
+      { id: "c2", name: "Lubumbashi", communes: [{ id: "k2", name: "Katuba", city: "c2" }] },
+    ]);
+    const post = vi.spyOn(apiClient, "post").mockResolvedValue({ data: { id: "m1" } });
+    renderAt("/promote/offer/o1", "/promote/:targetType/:id", <Promote />);
+    fireEvent.change(await screen.findByLabelText("Numéro Mobile Money"), { target: { value: "+243810000001" } });
+    await waitFor(() => expect(screen.getByLabelText("Commune ciblée")).toBeEnabled());
+    fireEvent.keyDown(screen.getByLabelText("Commune ciblée"), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("option", { name: "Gombe" }));
+    fireEvent.keyDown(screen.getByLabelText("Ville ciblée"), { key: "Enter" });
+    fireEvent.click(await screen.findByRole("option", { name: "Lubumbashi" }));
+    expect(screen.queryByText(/filtrent les annonces sur cette commune/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Demander le paiement" }));
+    await screen.findByText("ailleurs");
+    expect(post.mock.calls[0][1]).toMatchObject({ commune_id: null, city_id: "c2" });
   });
 });
 

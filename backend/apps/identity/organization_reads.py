@@ -56,7 +56,12 @@ def get_internal_verification(organization) -> dict:
 
 def get_category_ids_by_organization(organizations_list) -> dict:
     """UUID de catégories triés, par organisation (une requête)."""
-    ids = [o.pk for o in organizations_list]
+    return get_category_ids_by_organization_ids(o.pk for o in organizations_list)
+
+
+def get_category_ids_by_organization_ids(organization_ids) -> dict:
+    """Idem à partir des identifiants, pour les autres domaines (qui n'ont pas les modèles)."""
+    ids = list(organization_ids)
     result = defaultdict(list)
     for organization_id, category_id in OrganizationCategory.objects.filter(
         organization_id__in=ids,

@@ -600,7 +600,9 @@ def sponsored_slots(*, city_id=None, category_id=None, limit=None, exclude_ids=(
     « Sponsorisé » : le front ne peut pas la confondre avec un résultat organique. Une cible qui n'est plus publique
     (offre retirée, vendeur suspendu…) n'est jamais servie. Ordre aléatoire équitable entre les promotions.
     La consultation d'une commune vaut consultation de sa ville ; commune inconnue ou hors de la ville demandée : aucun
-    emplacement (un filtre incohérent ne s'élargit jamais)."""
+    emplacement (un filtre incohérent ne s'élargit jamais).
+    La CIBLE doit aussi correspondre à la ville et à la catégorie consultées (CDC §3.5), quel que soit le ciblage acheté.
+    La commune ne filtre que le ciblage : la commune de la cible n'est pas comparée."""
     now = now or timezone.now()
     cfg = get_settings()
     if not cfg.promotions_enabled:
@@ -616,6 +618,7 @@ def sponsored_slots(*, city_id=None, category_id=None, limit=None, exclude_ids=(
     offers = marketplace_services.get_offers_by_ids([p.target_id for p in promotions if p.target_type == Promotion.TARGET_OFFER])
     organizations = _public_organization_summaries(
         [p.target_id for p in promotions if p.target_type != Promotion.TARGET_OFFER])
+    matches = _target_matcher(offers, organizations, city_id, category_id)
     shuffled = list(promotions)
     (rng or random).shuffle(shuffled)
     slots, seen = [], set()
@@ -626,11 +629,35 @@ def sponsored_slots(*, city_id=None, category_id=None, limit=None, exclude_ids=(
         if key in seen or str(promotion.target_id) in excluded:
             continue
         item = _slot(promotion, offers, organizations)
-        if item is None:
+        if item is None or not matches(key):
             continue
         seen.add(key)
         slots.append(item)
     return slots
+
+
+def _target_matcher(offers, organizations, city_id, category_id):
+    """Prédicat `(target_type, target_id)` : la cible correspond-elle à la ville et à la catégorie consultées ? Offre : la
+    ville de sa commune et sa catégorie. Organisation : la ville de son profil et l'une de ses catégories liées. Une
+    donnée absente ne correspond à aucun filtre. Lectures par lot, et seulement si un filtre les demande."""
+    communes, organization_categories = {}, {}
+    if city_id is not None:
+        communes = catalog_services.get_communes_by_ids(offer.commune_id for offer in offers.values())
+    if category_id is not None and organizations:
+        organization_categories = identity_services.get_category_ids_by_organization_ids(organizations)
+
+    def matches(key):
+        target_type, target_id = key
+        if target_type == Promotion.TARGET_OFFER:
+            offer = offers[target_id]
+            commune = communes.get(offer.commune_id)
+            target_city, categories = commune.city_id if commune else None, (offer.category_id,)
+        else:
+            target_city = organizations[target_id].city_id
+            categories = organization_categories.get(target_id, ())
+        return (city_id is None or target_city == city_id) and (category_id is None or category_id in categories)
+
+    return matches
 
 
 def _public_organization_summaries(organization_ids) -> dict:

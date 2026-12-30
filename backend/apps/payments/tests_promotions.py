@@ -8,7 +8,7 @@ from decimal import Decimal
 from django.contrib.auth.models import Permission
 from django.utils import timezone
 
-from apps.catalog.models import Category, City
+from apps.catalog.models import Category, City, Commune
 from apps.common.exception_handler import CodedAPIException
 from apps.identity.models import User
 from apps.marketplace.models import Offer
@@ -250,9 +250,11 @@ class SponsoredSlotsTests(PromotionBase):
         self.assertEqual(self.sponsored(city=str(other_city.pk))['results'], [])
         self.assertEqual(self.sponsored(category=str(other_cat.pk))['results'], [])
         self.assertEqual(len(self.sponsored()['results']), 1)  # sans filtre : tout ciblage
-        other_offer = self.make_offer(owner=self.owner, title='Une autre offre à promouvoir')
-        self.active_promotion(offer=other_offer)  # sans ciblage : partout
-        self.assertEqual(len(self.sponsored(city=str(other_city.pk))['results']), 1)
+        other_offer = self.make_offer(owner=self.owner, title='Une autre offre à promouvoir',
+                                      commune_id=Commune.objects.create(city=other_city, name='Katuba').pk)
+        self.active_promotion(offer=other_offer)  # sans ciblage : partout où l'offre correspond
+        self.assertEqual([r['target_id'] for r in self.sponsored(city=str(other_city.pk))['results']],
+                         [str(other_offer.pk)])
         self.assertTrue(targeted.pk)
 
     def test_unavailable_targets_are_never_served(self):

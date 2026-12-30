@@ -74,6 +74,10 @@ class OfferInfo:
     is_deleted: bool
     is_hidden_by_moderation: bool = False
     seller_is_public: bool = True
+    # Références `catalog` de l'offre : un emplacement sponsorisé n'est servi que si elles correspondent à la
+    # consultation (CDC §3.5).
+    commune_id: Optional[uuid.UUID] = None
+    category_id: Optional[uuid.UUID] = None
 
     @property
     def is_available(self) -> bool:
@@ -87,6 +91,7 @@ def _info(offer: Offer) -> OfferInfo:
         title=offer.title, main_image_url=offer.main_image.url if offer.main_image else None,
         is_active=offer.is_active, is_deleted=offer.is_deleted,
         is_hidden_by_moderation=offer.is_hidden_by_moderation, seller_is_public=offer.seller_is_public,
+        commune_id=offer.commune_id, category_id=offer.category_id,
     )
 
 

@@ -4,12 +4,15 @@ import uuid
 
 from django.core.exceptions import ValidationError
 
-from apps.catalog.models import City, Commune
+from apps.catalog.models import Category, City, Commune
+from apps.identity.models import OrganizationCategory
+from apps.platform_core.testing import dispatch_outbox_now
 
 from . import promotions_services as ps
 from .models import Payment, Promotion, PromotionPackage
 from .tests_promotion_credits import CreditBase
 from .tests_promotions import PromotionBase
+from .tests_support import ctx_header
 
 
 class CommuneFixtures:
@@ -109,6 +112,99 @@ class CommuneDeliveryTests(CommuneFixtures, PromotionBase):
             self.assertEqual(ps.merge_sponsored(organic[:size], sponsored, every_n=5), organic[:size] + [{'n': 1}])
         self.assertEqual(ps.merge_sponsored([], sponsored, every_n=5), [])
         self.assertEqual(ps.merge_sponsored(organic, [], every_n=5), organic)
+
+
+class TargetMatchingTests(CommuneFixtures, PromotionBase):
+    """La cible doit correspondre à la ville et à la catégorie consultées (CDC §3.5)."""
+
+    def setUp(self):
+        super().setUp()
+        self.make_places()
+        self.other_category = Category.objects.create(name='Mode', slug='mode-ciblage')
+
+    def served(self, **params):
+        return [s['target_id'] for s in self.sponsored(**params)['results']]
+
+    def test_an_offer_outside_the_browsed_city_or_category_is_not_served(self):
+        self.active_promotion()  # sans ciblage : l'offre est à Gombe (Kinshasa)
+        offer = [str(self.offer.pk)]
+        self.assertEqual(self.served(city=str(self.city.pk)), offer)
+        self.assertEqual(self.served(category=str(self.category.pk)), offer)
+        self.assertEqual(self.served(city=str(self.other_city.pk)), [])
+        self.assertEqual(self.served(commune=str(self.katuba.pk)), [])  # la commune consultée vaut sa ville
+        self.assertEqual(self.served(category=str(self.other_category.pk)), [])
+
+    def test_the_commune_of_the_offer_is_never_compared(self):
+        self.active_promotion()  # offre à Gombe, promotion non ciblée
+        self.assertEqual(self.served(commune=str(self.limete.pk)), [str(self.offer.pk)])
+
+    def test_the_bought_targeting_never_widens_the_target(self):
+        self.active_promotion(city_id=str(self.other_city.pk))  # offre de Kinshasa qui cible Lubumbashi
+        self.assertEqual(self.served(city=str(self.other_city.pk)), [])
+
+    def test_an_organization_matches_by_its_profile_city_and_any_of_its_categories(self):
+        self.org.city_id = self.city.pk
+        self.org.save(update_fields=['city_id'])
+        for category in (self.category, self.other_category):
+            OrganizationCategory.objects.create(organization=self.org, category_id=category.pk)
+        response = self.buy(target_type='ORGANIZATION', target_id=self.org.pk,
+                            headers=ctx_header('ORGANIZATION', self.org.pk))
+        self.assertEqual(response.status_code, 201, response.content)
+        self.deliver_all()
+        org = [str(self.org.pk)]
+        for params in ({'city': str(self.city.pk)}, {'category': str(self.category.pk)},
+                       {'category': str(self.other_category.pk)}, {'commune': str(self.limete.pk)}):
+            self.assertEqual(self.served(**params), org, params)
+        self.assertEqual(self.served(city=str(self.other_city.pk)), [])
+        third = Category.objects.create(name='Autre', slug='autre-ciblage')
+        self.assertEqual(self.served(category=str(third.pk)), [])
+
+    def test_an_organization_without_city_nor_category_appears_only_without_these_filters(self):
+        self.buy(target_type='ORGANIZATION', target_id=self.org.pk, headers=ctx_header('ORGANIZATION', self.org.pk))
+        self.deliver_all()
+        self.assertEqual(self.served(), [str(self.org.pk)])
+        self.assertEqual(self.served(city=str(self.city.pk)), [])
+        self.assertEqual(self.served(category=str(self.category.pk)), [])
+
+    def test_a_well_formed_unknown_city_or_category_serves_nothing(self):
+        self.active_promotion()
+        for params in ({'city': str(uuid.uuid4())}, {'category': str(uuid.uuid4())}):
+            self.assertEqual(self.served(**params), [], params)
+
+
+class CommuneLateConfirmationTests(CommuneFixtures, PromotionBase):
+    """Échec, rachat de la même offre, puis succès tardif du premier paiement : le ciblage décide."""
+
+    def setUp(self):
+        super().setUp()
+        self.make_places()
+
+    def late_success_after_buying(self, **second_targeting):
+        response = self.buy(commune_id=str(self.gombe.pk), last4='0004')
+        payment = Payment.objects.get()
+        self.webhook(self.event_body(payment, kind='payment.failed'))
+        dispatch_outbox_now()
+        first = Promotion.objects.get(pk=response.json()['id'])
+        self.assertEqual(first.status, Promotion.CANCELLED)
+        self.assertEqual(self.buy(**second_targeting).status_code, 201)
+        self.deliver_all()
+        payment.refresh_from_db()
+        self.webhook(self.event_body(payment, event_id='evt_late_commune'))
+        dispatch_outbox_now()
+        first.refresh_from_db()
+        return first
+
+    def test_the_same_commune_keeps_the_late_payment_out(self):
+        first = self.late_success_after_buying(commune_id=str(self.gombe.pk))
+        self.assertEqual((first.status, first.status_reason), (Promotion.CANCELLED, 'target_already_promoted'))
+
+    def test_another_commune_lets_the_late_payment_activate(self):
+        first = self.late_success_after_buying(commune_id=str(self.limete.pk))
+        self.assertEqual((first.status, first.status_reason), (Promotion.ACTIVE, ''))
+
+    def test_the_whole_city_lets_the_late_payment_activate(self):
+        first = self.late_success_after_buying(city_id=str(self.city.pk))
+        self.assertEqual((first.status, first.status_reason), (Promotion.ACTIVE, ''))
 
 
 class CommuneCreditTests(CommuneFixtures, CreditBase):

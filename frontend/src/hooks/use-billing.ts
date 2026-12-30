@@ -13,6 +13,8 @@ import type {
   PurchaseBody,
   SponsoredResponse,
   Uuid,
+  PromotionTarget,
+  PromotionTargetType,
 } from "@/api/types";
 import { useAuth } from "@/contexts/AuthContext";
 import {
@@ -33,8 +35,8 @@ import { shouldRetryQuery } from "@/lib/errors";
 export const catalogKeys = {
   plans: ["catalog", "plans"] as const,
   packages: ["catalog", "promotion-packages"] as const,
-  sponsored: (city: string, commune: string, category: string, exclude: string) =>
-    ["catalog", "sponsored", city, commune, category, exclude] as const,
+  sponsored: (surface: string, city: string, commune: string, category: string, exclude: string) =>
+    ["catalog", "sponsored", surface, city, commune, category, exclude] as const,
 };
 
 /** Données du profil actif : en mémoire seulement, réinitialisées au changement de profil (lib/active-context). */
@@ -45,6 +47,7 @@ export const billingKeys = {
   promotions: ["billing", "promotions"] as const,
   purchase: (id: Uuid) => ["billing", "purchase", id] as const,
   promotion: (id: Uuid) => ["billing", "promotion", id] as const,
+  target: (type: string, id: Uuid) => ["billing", "promotion-target", type, id] as const,
 };
 
 const CATALOG_STALE_TIME = 60 * 1000;
@@ -68,14 +71,23 @@ export function usePromotionPackages() {
 }
 
 /** Emplacements sponsorisés : liste séparée du classement organique. Un échec n'affiche rien et ne gêne pas la recherche. */
-export function useSponsored(params: { city?: string; commune?: string; category?: string; exclude: Uuid[]; enabled: boolean }) {
+export function useSponsored(params: {
+  /** Page qui affiche les emplacements ; sans valeur : la marketplace. */
+  surface?: "events";
+  city?: string;
+  commune?: string;
+  category?: string;
+  exclude: Uuid[];
+  enabled: boolean;
+}) {
   const exclude = params.exclude.join(",");
   return useQuery({
-    queryKey: catalogKeys.sponsored(params.city ?? "", params.commune ?? "", params.category ?? "", exclude),
+    queryKey: catalogKeys.sponsored(params.surface ?? "", params.city ?? "", params.commune ?? "", params.category ?? "", exclude),
     queryFn: async () =>
       (
         await apiClient.get<SponsoredResponse>("promotions/sponsored/", {
           params: {
+            ...(params.surface ? { surface: params.surface } : {}),
             ...(params.city ? { city: params.city } : {}),
             ...(params.commune ? { commune: params.commune } : {}),
             ...(params.category ? { category: params.category } : {}),
@@ -86,6 +98,16 @@ export function useSponsored(params: { city?: string; commune?: string; category
     enabled: params.enabled,
     staleTime: CATALOG_STALE_TIME,
     retry: false,
+  });
+}
+
+/** Cible tenue par un autre domaine que les offres et les organisations (événement) : titre, lieu, date. */
+export function usePromotionTarget(type: PromotionTargetType, id: Uuid, enabled: boolean) {
+  return useQuery({
+    queryKey: billingKeys.target(type, id),
+    queryFn: async () => (await apiClient.get<PromotionTarget>(`promotions/targets/${type.toLowerCase()}/${id}/`)).data,
+    enabled,
+    retry: shouldRetryQuery,
   });
 }
 

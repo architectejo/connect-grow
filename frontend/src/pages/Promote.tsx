@@ -13,11 +13,12 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useActiveContext } from "@/contexts/ActiveContextContext";
-import { useCreatePromotion, usePromotionPackages } from "@/hooks/use-billing";
+import { useCreatePromotion, usePromotionPackages, usePromotionTarget } from "@/hooks/use-billing";
 import { useCategories, useCities, useMyPosts } from "@/hooks/use-marketplace";
 import { useCredits } from "@/hooks/use-quota";
-import { billingAccess, keepsIdempotencyKey, openObjectPath } from "@/lib/billing";
-import { formatPrice } from "@/lib/format";
+import { billingAccess, describeBillingError, keepsIdempotencyKey, openObjectPath } from "@/lib/billing";
+import { formatDateTime, formatPrice } from "@/lib/format";
+import { httpStatus } from "@/lib/errors";
 import { includesNoCredit, lacksCredits, quotaDenial } from "@/lib/quota";
 import NotFound from "./NotFound";
 
@@ -60,6 +61,8 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
   const categories = useCategories();
   // Titre de l'offre pris dans « mes offres » : ouvrir la fiche compterait une vue
   const myPosts = useMyPosts(targetType === "OFFER");
+  const isEvent = targetType === "EVENT";
+  const target = usePromotionTarget(targetType, targetId, isEvent && billingAccess(active).canBuy);
   const promotion = useCreatePromotion();
   const [code, setCode] = useState("");
   const [city, setCity] = useState("");
@@ -75,12 +78,16 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
   const selected = list.find((item) => item.code === code) ?? list[0];
   if (!selected) return <EmptyState icon={Megaphone} title={t("pay.promote.emptyTitle")} description={t("pay.promote.emptyText")} />;
 
-  const targetName =
-    targetType === "OFFER"
+  const targetName = isEvent
+    ? target.data?.title
+    : targetType === "OFFER"
       ? myPosts.data?.find((post) => post.id === targetId)?.title
       : active.type === "ORGANIZATION" && active.id === targetId
         ? active.name
         : undefined;
+  // Un événement ne se cible que là où il a lieu : ailleurs, la promotion ne serait jamais affichée
+  const targetCities = isEvent ? (cities.data ?? []).filter((item) => item.id === target.data?.city_id) : (cities.data ?? []);
+  const targetCommunes = targetCities.flatMap((item) => item.communes).filter((item) => item.id === target.data?.commune_id);
   const wrongProfile = targetType === "ORGANIZATION" && !(active.type === "ORGANIZATION" && active.id === targetId);
   // Crédit proposé seulement pour une formule qui a un coût en crédits (ECA-03) ; la promotion reste « Sponsorisé ».
   // Formule du compte sans aucun crédit : « Payer » seul (sauf juste après un refus, dont le texte reste affiché).
@@ -131,7 +138,7 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
   return (
     <div className="mx-auto max-w-xl">
       <PageHeader
-        eyebrow={t(targetType === "OFFER" ? "pay.promote.offerEyebrow" : "pay.promote.organizationEyebrow")}
+        eyebrow={t(`pay.promote.${targetType === "OFFER" ? "offer" : targetType === "EVENT" ? "event" : "organization"}Eyebrow`)}
         title={targetName ?? t("pay.promote.title")}
         description={t(hasCreditable && creditsOffered ? "quota.credit.description" : "pay.promote.description")}
       />
@@ -151,8 +158,21 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
         />
       ) : !billingAccess(active).canBuy ? (
         <AccessDenied description={t("pay.errors.permission")} />
+      ) : isEvent && target.isLoading ? (
+        <Skeleton className="h-96 rounded-2xl" />
+      ) : isEvent && target.isError && [403, 404, 409].includes(httpStatus(target.error) ?? 0) ? (
+        <AccessDenied description={describeBillingError(target.error)} />
+      ) : isEvent && !target.data ? (
+        <ErrorState onRetry={() => void target.refetch()} isRetrying={target.isFetching} />
+      ) : isEvent && !target.data?.promotable ? (
+        <AccessDenied description={t("pay.promote.eventUnavailable")} />
       ) : (
         <div className="space-y-5">
+          {target.data?.date && (
+            <p className="rounded-xl border bg-card p-4 text-sm">
+              {t("pay.promote.eventNote", { date: formatDateTime(target.data.date) })}
+            </p>
+          )}
           <Choices
             legend={t("pay.promote.package")}
             value={selected.code}
@@ -172,22 +192,35 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
               allLabel={t("pay.promote.allCities")}
               value={city}
               onChange={selectCity}
-              options={cities.data ?? []}
+              options={targetCities}
             />
-            <div className="space-y-1.5">
-              <Label htmlFor="promo-commune">{t("pay.promote.commune")}</Label>
-              <CommuneSelect id="promo-commune" value={commune} cityId={city || undefined} onChange={selectCommune} />
-            </div>
-            <TargetingSelect
-              id="promo-category"
-              label={t("pay.promote.category")}
-              allLabel={t("pay.promote.allCategories")}
-              value={category}
-              onChange={setCategory}
-              options={categories.data ?? []}
-            />
+            {isEvent ? (
+              <TargetingSelect
+                id="promo-commune"
+                label={t("pay.promote.commune")}
+                allLabel={t("pay.promote.allCommunes")}
+                value={commune}
+                onChange={selectCommune}
+                options={targetCommunes}
+              />
+            ) : (
+              <>
+                <div className="space-y-1.5">
+                  <Label htmlFor="promo-commune">{t("pay.promote.commune")}</Label>
+                  <CommuneSelect id="promo-commune" value={commune} cityId={city || undefined} onChange={selectCommune} />
+                </div>
+                <TargetingSelect
+                  id="promo-category"
+                  label={t("pay.promote.category")}
+                  allLabel={t("pay.promote.allCategories")}
+                  value={category}
+                  onChange={setCategory}
+                  options={categories.data ?? []}
+                />
+              </>
+            )}
           </div>
-          {commune && <p className="text-sm text-muted-foreground">{t("pay.promote.communeNote")}</p>}
+          {commune && <p className="text-sm text-muted-foreground">{t(isEvent ? "pay.promote.eventCommuneNote" : "pay.promote.communeNote")}</p>}
           {hasCreditable && (
             <CreditBalance
               state={credits}
@@ -247,7 +280,8 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
 
 const Promote = () => {
   const { targetType, id } = useParams();
-  const type: PromotionTargetType | null = targetType === "offer" ? "OFFER" : targetType === "organization" ? "ORGANIZATION" : null;
+  const type: PromotionTargetType | null =
+    targetType === "offer" ? "OFFER" : targetType === "organization" ? "ORGANIZATION" : targetType === "event" ? "EVENT" : null;
   if (!type || !id) return <NotFound />;
   return (
     <AccountShell>

@@ -104,7 +104,7 @@ function PromotionTracking({ id }: { id: string }) {
       tracking={tracking}
       title={promotion ? promotion.package.name : t("pay.track.promotionTitle")}
       payment={promotion?.payment}
-      retryPath={promotion ? `/promote/${promotion.target.type === "OFFER" ? "offer" : "organization"}/${promotion.target.id}` : null}
+      retryPath={promotion ? `/promote/${promotion.target.type.toLowerCase()}/${promotion.target.id}` : null}
     >
       {promotion && (
         <section className="rounded-2xl border bg-card p-5 shadow-soft">
@@ -115,6 +115,9 @@ function PromotionTracking({ id }: { id: string }) {
           </div>
           {promotion.status === "ACTIVE" && promotion.ends_at && (
             <p className="mt-2 text-sm text-muted-foreground">{t("pay.until", { date: formatLongDate(promotion.ends_at) })}</p>
+          )}
+          {(promotion.status_reason === "target_ended" || promotion.status_reason === "target_unavailable") && (
+            <p className="mt-2 text-sm text-muted-foreground">{t(`pay.promotion.reason.${promotion.status_reason}`)}</p>
           )}
           {promotion.funding === "CREDIT" && <p className="mt-2 text-sm text-muted-foreground">{t("quota.credit.funded")}</p>}
           {promotion.status === "PENDING_PAYMENT" && <p className="mt-2 text-sm text-muted-foreground">{t("pay.promotion.notShownYet")}</p>}

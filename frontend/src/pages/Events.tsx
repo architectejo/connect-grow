@@ -3,6 +3,7 @@ import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { CalendarDays, List, Loader2, Ticket } from "lucide-react";
 import type { City, EventFilters } from "@/api/types";
+import { SponsoredResults } from "@/components/billing/SponsoredResults";
 import { EmptyState, ErrorState, PageHeader } from "@/components/common";
 import { EventCardItem } from "@/components/events/EventCardItem";
 import { EventCategoryFilter } from "@/components/events/EventCategoryFilter";
@@ -77,6 +78,9 @@ const Events = () => {
   const activeCity = city || (view === "calendar" ? (defaultCity?.id ?? "") : "");
   const communes = cities.find((c) => c.id === activeCity)?.communes ?? [];
   const free = freeOnly ? "true" : "";
+  // Emplacements « Sponsorisé » : seulement sur les événements à venir, et jamais avec un filtre que le serveur
+  // n'applique pas aux emplacements (gratuit, organisation)
+  const sponsorable = !past && !freeOnly && !organization;
 
   const filters = useMemo<EventFilters>(
     () => ({ city: activeCity, commune, free, when: past ? "past" : "upcoming", organization, category }),
@@ -230,7 +234,21 @@ const Events = () => {
               {t("events.count", { count: list.data?.count ?? 0 })}
             </p>
             <Grid>
-              {list.data?.events.map((event) => <EventCardItem key={event.id} event={event} listSearch={search} />)}
+              {sponsorable ? (
+                <SponsoredResults
+                  surface="events"
+                  items={list.data?.events ?? []}
+                  excludeIds={[]}
+                  city={activeCity}
+                  commune={commune}
+                  category={category}
+                  complete={!list.hasNextPage}
+                >
+                  {(event) => <EventCardItem event={event} listSearch={search} />}
+                </SponsoredResults>
+              ) : (
+                list.data?.events.map((event) => <EventCardItem key={event.id} event={event} listSearch={search} />)
+              )}
             </Grid>
             {list.hasNextPage && (
               <div className="mt-8 flex justify-center">

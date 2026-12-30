@@ -1159,7 +1159,20 @@ export interface PromotionPackage {
 
 export type PromotionFunding = "PAYMENT" | "CREDIT";
 export type PromotionStatus = "PENDING_PAYMENT" | "ACTIVE" | "SUSPENDED" | "EXPIRED" | "CANCELLED";
-export type PromotionTargetType = "OFFER" | "ORGANIZATION";
+export type PromotionTargetType = "OFFER" | "ORGANIZATION" | "EVENT";
+
+/** Cible vue par l'écran d'achat (`promotions/targets/<type>/<id>/`, ECA-08). */
+export interface PromotionTarget {
+    type: PromotionTargetType;
+    id: Uuid;
+    title: string;
+    city_id: Uuid | null;
+    commune_id: Uuid | null;
+    /** Début de l'événement. */
+    date: string | null;
+    promotable: boolean;
+    allows_category: boolean;
+}
 
 export interface Promotion {
     id: Uuid;
@@ -1220,6 +1233,8 @@ export interface SponsoredSlot {
     /** Organisation. */
     name?: string;
     image_url: string | null;
+    /** Événement : début. */
+    date?: string;
 }
 
 export interface SponsoredResponse {

@@ -2,6 +2,13 @@
 
 Une entrée par tâche terminée ou décision prise, la plus récente en haut.
 
+## 30/12/2026 — [dev-A] ECA-08-S3 et S3-F : l'événement comme cible de promotion
+
+- **Serveur** : cible `EVENT` (lecture par `events.services.get_promotion_targets`), registre des cibles et surfaces, `GET promotions/targets/event/<id>/`, `surface=events` sur `sponsored/`, suspension à l'annulation (`target_ended`), paiement confirmé sur un événement terminé jamais servi et remboursement à approuver (`target_unavailable`). Aucune migration.
+- **Écrans** : `/promote/event/:id`, bouton « Promouvoir » dans la gestion, carte « Sponsorisé » sur la liste des événements à venir.
+- **Écart avec S2** : sur les événements, la commune de la cible est comparée à la commune consultée (plan ECA-08 §4.2) ; sur la marketplace, rien ne change.
+- **À faire** : relecture, audit (paiement, permissions), recette.
+
 ## 09/10/2026 — L0-07, L0-08, L0-10 fusionnés (Trust Score retiré, avis après contact, classement organique)
 
 - **Livré (dev-backend, dev-frontend ; ADR 0004) :** `Review` réécrit (note d'offre + note de vendeur, preuve de contact, un avis par couple auteur-offre) ; `Deal`, `TrustScore`, badge « Vendeur fiable » supprimés ; éligibilité authentifiée, délai contact→avis (≥ 1 h, défaut 24 h), compte ≥ 24 h ; signalement « contact fictif » réservé au vendeur avec recours de l'auteur (notifications, réponse, verrou sur la seule suppression, délai de traitement 72 h) ; score organique E×R stocké, proximité D à la lecture (`near`), recalcul horaire ; réglages en base bornés (règle 11) avec audit. 678 tests backend, 155 front.

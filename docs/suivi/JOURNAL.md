@@ -457,3 +457,11 @@ Développeurs seuls (relecture, audit, recette et design formel reportés après
 
 - ECA-CAP (droits `job.*` et `campaign.*`), ECA-06-S7-F (écrans de la corbeille), ECA-06-S7-H avec D1 et D2 (événement retiré de l’accueil, catégories semées et droits).
 - ECA-06-S1b : la catégorie est désormais obligatoire pour publier un événement ; lancer `seed_event_categories` avant toute publication sur un nouvel environnement.
+
+## 30/12/2026 — [dev-A et dev-B] Ciblage par commune, partage LinkedIn, message de limitation
+
+- **ECA-08-S2** (dev-paiements) : promotions ciblées par commune ; une promotion n'est servie que si la ville et la catégorie de la cible correspondent à la consultation ; un ciblage jamais diffusable est refusé à l'achat, sans débit. Relecture, audit et contre-audit faits ; recette à faire.
+- **ECA-14** (dev-frontend) : partage LinkedIn et « Publier aussi sur mes réseaux », relu.
+- **C0-429** : le correctif était déjà en place ; test et backlog complétés.
+- **Contrôles** : front en 8 tranches, build et types ; les deux échecs (un test de partage à mettre à jour, un délai dépassé sous charge) ont été repris ; 188 tests serveur touchés, aucune migration oubliée. La suite serveur complète n'a pas été relancée.
+- **Points ouverts** : ECA-08-C, ECA-08-T, ECA-08-V (remboursement ou report : question au client, LEG-PAY) ; report des deux nouvelles règles du CDC dans le Claude Doc partagé.

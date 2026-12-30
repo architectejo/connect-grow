@@ -833,7 +833,9 @@ Le droit est **recalculé à chaque requête**. Il n'est pas retiré par un abon
 
 Une personne dont le **rôle** permet déjà le contrôle le garde après une révocation.
 
-Ne la font **pas** cesser : un changement de rôle, la fin de l'événement (le scan d'un billet valide reste accepté, comme pour un rôle), la fin ou le changement d'un plan.
+La fin de l'événement la fait cesser après le délai `check_in_listed_hours_after` (décision après relecture et audit de S4) ; le droit tiré d'un rôle n'a pas cette limite.
+
+Ne la font **pas** cesser : un changement de rôle, la fin ou le changement d'un plan.
 
 ### 22.5 Audit (règle 12)
 

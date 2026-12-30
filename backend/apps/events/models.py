@@ -69,6 +69,18 @@ class EventsSettings(SingletonSettingsModel):
         help_text="Vérifications d'authenticité de billets (sans validation d'entrée) par compte et par heure.",
     )
 
+    max_staff_per_event = models.PositiveSmallIntegerField(
+        "Contrôleurs désignés par événement", default=20, validators=[MinValueValidator(1), MaxValueValidator(100)],
+        help_text="Maximum de membres désignés au contrôle d'un événement. Le baisser ne retire personne : il bloque les "
+                  "ajouts.",
+    )
+    check_in_listed_hours_after = models.PositiveSmallIntegerField(
+        "Contrôle par désignation après la fin (heures)", default=12,
+        validators=[MinValueValidator(1), MaxValueValidator(72)],
+        help_text="Après la fin d'un événement, durée pendant laquelle un membre désigné peut encore le contrôler et le "
+                  "voit dans « Mes contrôles ». Ne concerne pas le contrôle permis par un rôle.",
+    )
+
     class Meta:
         verbose_name = "réglages de la billetterie"
         verbose_name_plural = "réglages de la billetterie"
@@ -199,6 +211,32 @@ class Event(BaseModel):
 
     def __str__(self):
         return self.title
+
+
+class EventStaffAssignment(BaseModel):
+    """Membre désigné au contrôle des entrées d'UN événement (ECA-06-S4). Une ligne par personne et par événement,
+    réactivée au besoin ; l'historique est dans le journal d'audit.
+
+    La ligne ne suffit pas à donner le droit : il est recalculé à chaque requête (`services.authorize_check_in`)."""
+
+    ACTIVE = 'ACTIVE'
+    REVOKED = 'REVOKED'
+    STATUS_CHOICES = ((ACTIVE, "Active"), (REVOKED, "Révoquée"))
+
+    event = models.ForeignKey(Event, on_delete=models.CASCADE, related_name='staff')
+    user_id = models.UUIDField()
+    status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=ACTIVE)
+    assigned_at = models.DateTimeField()  # comparé à l'arrivée dans l'organisation
+    assigned_by_id = models.UUIDField()
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    revoked_by_id = models.UUIDField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['event', 'user_id'], name='uniq_event_staff')]
+        indexes = [models.Index(fields=['user_id', 'status'], name='event_staff_user')]
+
+    def __str__(self):
+        return f"Contrôle {self.event_id} {self.status}"
 
 
 class TicketType(BaseModel):

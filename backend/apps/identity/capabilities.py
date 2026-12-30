@@ -12,7 +12,8 @@ Modèle Rôle -> Permissions -> Périmètre (réponse du client Q21) : une appar
 Points de lecture du rôle à réécrire le jour où une personne aura plusieurs rôles par organisation (table
 `RoleAssignment`, ADR 0010 §4.8) : `organizations.get_active_role`, `sellers.get_user_context_roles`,
 `organizations.count_active_owners`, `organizations.effective_owner_ids_by_organization` (et
-`count_effective_owners`), `context_reads.get_organization_recipients`, `acting._membership_state`.
+`count_effective_owners`), `context_reads.get_organization_recipients` et `context_reads.get_active_members`,
+`acting._membership_state`.
 """
 import uuid
 from typing import NamedTuple, Optional
@@ -79,6 +80,9 @@ CAPABILITIES = {
     'event.cancel': _NOT_ANALYST,
     'event.delete': _NOT_ANALYST,  # corbeille (ECA-06-S7)
     'event.check_in': _NOT_ANALYST,
+    # Désigner et révoquer les contrôleurs d'un événement (ECA-06-S4). La désignation elle-même n'est pas un rôle : elle vit
+    # dans `events` et ne remplace que le rôle au contrôle d'un événement (ADR 0006 §22.3).
+    'event.manage_staff': _OWNER_ADMIN,
     # Emplois (ECA-09-S1) : mêmes rôles que les capacités empruntées auparavant (`offer.*`, et `contact.manage_channels`
     # pour les candidatures et les CV, données personnelles). `job.publish` couvre la création et la réouverture ;
     # `job.withdraw`, la fermeture, la dépublication et la suppression.
@@ -274,8 +278,10 @@ MEASURE_CHOICES = (
 PUBLIC_HIDING_MEASURES = (MEASURE_FULL_SUSPENSION, MEASURE_PUBLIC_VISIBILITY_HIDDEN)
 
 # Capacités retirées aux MEMBRES par chaque mesure CIBLÉE (la suspension totale a sa propre règle, ci-dessous).
-# Réduire l'exposition reste toujours permis : `offer.delete` et la mise en pause ne sont jamais retirées.
-# De même `event.cancel` et `event.delete`, et `event.check_in` : les billets déjà émis doivent pouvoir être honorés à l'entrée.
+# Réduire l'exposition reste toujours permis : `offer.delete` et la mise en pause ne sont jamais retirées, ni
+# `event.cancel` et `event.delete`. `event.check_in` ne réduit pas l'exposition, mais reste permise : les billets déjà émis
+# doivent pouvoir être honorés à l'entrée. `event.manage_staff` est retirée par le blocage des changements d'équipe
+# (désigner donne un droit à une personne) ; `events` lit la liste et révoque avec `ignore_restrictions`.
 MEASURE_BLOCKED_CAPABILITIES = {
     MEASURE_FULL_SUSPENSION: frozenset(),
     MEASURE_PUBLICATION_BLOCK: frozenset({
@@ -285,7 +291,7 @@ MEASURE_BLOCKED_CAPABILITIES = {
     MEASURE_CONTACT_BLOCK: frozenset(),
     MEASURE_MESSAGING_BLOCK: frozenset({'message.reply'}),
     MEASURE_REVIEW_REPLY_BLOCK: frozenset({'review.reply'}),
-    MEASURE_TEAM_CHANGES_BLOCK: frozenset({'org.manage_members', 'org.manage_roles'}),
+    MEASURE_TEAM_CHANGES_BLOCK: frozenset({'org.manage_members', 'org.manage_roles', 'event.manage_staff'}),
     MEASURE_PROFILE_EDIT_BLOCK: frozenset({
         'org.edit_profile', 'campaign.publish', 'campaign.edit', 'campaign.withdraw', 'campaign.view_donors',
     }),
@@ -294,7 +300,8 @@ MEASURE_BLOCKED_CAPABILITIES = {
 # test échoue si une capacité nouvelle n'est dans aucune des deux tables.
 UNRESTRICTABLE_CAPABILITIES = frozenset({
     'org.view_internal', CAP_ORG_LEAVE, 'org.archive', 'org.verification_submit', 'org.view_restrictions',
-    'org.request_name_change', 'org.confirm_activity', 'offer.view_internal', 'offer.delete', 'contact.view_requesters', 'contact.manage_channels', 'stats.view',
+    'org.request_name_change', 'org.confirm_activity', 'offer.view_internal', 'offer.delete', 'contact.view_requesters',
+    'contact.manage_channels', 'stats.view',
     'event.view_internal', 'event.cancel', 'event.delete', 'event.check_in',
     'job.view_internal', 'job.view_applications', 'job.manage_applications', 'campaign.view_internal',
 })

@@ -168,6 +168,32 @@ def event_brief(event):
     }
 
 
+def staff_dict(assignment, member):
+    return {
+        'id': str(assignment.pk), 'membership_id': str(member.membership_id), 'display_name': member.display_name,
+        'role': member.role, 'joined_at': iso(member.joined_at), 'assigned_at': iso(assignment.assigned_at),
+    }
+
+
+def check_in_info_dict(event, opens_at, checked_in):
+    return {'event': event_brief(event), 'check_in_opens_at': iso(opens_at), 'checked_in': checked_in}
+
+
+def my_check_in_dicts(events):
+    """Page de « Mes contrôles » : noms des organisations et ouverture du contrôle lus une fois."""
+    config = services.get_settings()
+    names = identity_services.get_context_names(
+        [(e.organizer_context_type, e.organizer_context_id) for e in events])
+    return [{
+        'event': event_brief(event),
+        'organizer': {
+            'id': str(event.organizer_context_id),
+            'display_name': names.get((event.organizer_context_type, event.organizer_context_id)),
+        },
+        'check_in_opens_at': iso(services.check_in_opens_at(event, config)),
+    } for event in events]
+
+
 def ticket_dict(ticket, event=None, ticket_type=None):
     event, ticket_type = event or ticket.event, ticket_type or ticket.ticket_type
     return {

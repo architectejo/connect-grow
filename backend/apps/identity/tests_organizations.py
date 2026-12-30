@@ -63,6 +63,7 @@ EXPECTED_MATRIX = {
     'event.cancel': {OWNER, ADMIN, EDITOR},
     'event.delete': {OWNER, ADMIN, EDITOR},  # ECA-06-S7
     'event.check_in': {OWNER, ADMIN, EDITOR},
+    'event.manage_staff': {OWNER, ADMIN},  # ECA-06-S4
     'review.reply': {OWNER, ADMIN, EDITOR},
     'contact.view_requesters': {OWNER, ADMIN, EDITOR},
     'contact.manage_channels': {OWNER, ADMIN},

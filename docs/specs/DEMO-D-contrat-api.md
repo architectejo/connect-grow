@@ -14,12 +14,14 @@ Préfixe : `/api/v1/events/`. Dates ISO 8601 avec décalage. Montants en chaîne
 | Modifier, reporter, types de billets | mêmes rôles | `event.edit` |
 | Annuler | mêmes rôles ; s'il existe un billet valide ou utilisé : propriétaire, administrateur, prestataire | `event.cancel` |
 | Mettre à la corbeille, restaurer, supprimer définitivement | mêmes rôles ; restaurer un événement publié ou reporté exige aussi `event.publish` | `event.delete` |
-| Contrôler les entrées, vérifier un billet | mêmes rôles | `event.check_in` |
+| Contrôler les entrées, vérifier un billet | mêmes rôles, ou membre désigné sur cet événement (§7.2) | `event.check_in` |
+| Désigner, lister et révoquer les contrôleurs | propriétaire, administrateur (organisations seulement) | `event.manage_staff` |
 | Lire mes événements, la corbeille, le bilan | membres sauf `MEMBER` ; recettes : propriétaire, administrateur, prestataire | `event.view_internal` |
 
 Le front lit ces codes dans les listes `capabilities` et `restricted_capabilities` de `accounts/contexts/`, seule source des capacités exerçables. Dans `organizations/<id>/internal/`, `capabilities` est la liste brute du rôle : retirer `restricted_capabilities` avant d'afficher une action. Ils remplacent, pour les événements seulement, les codes `offer.*` empruntés jusqu'ici (ECA-06-S3) ; `offer.*` reste servi pour les annonces. Aucun plan payant n'ouvre ni ne ferme une capacité (règle 2).
 
 État de l'organisation :
+- changements d'équipe bloqués : seule la désignation d'un contrôleur est refusée ; liste et révocation restent permises ;
 - publication bloquée : `event.publish` et `event.edit` sont retirées (`403 DENY_RESTRICTION`, avec `measure`) ; lire, annuler, mettre à la corbeille, contrôler et vérifier restent permis ;
 - fermeture en cours : seules la fiche gérée et le bilan restent lisibles ; toute autre action, listes `GET manage/` et `GET manage/trash/` comprises, reçoit `403 DENY_OBJECT_STATE` ;
 - archivée : `403 DENY_OBJECT_STATE` partout ; suspension totale : `403 DENY_SECURITY` partout.
@@ -238,6 +240,8 @@ Un événement en corbeille garde son statut mais disparaît de toutes les sorti
 | 409 | `ticket_cancelled` | `ticket_code`, `ticket_type` |
 | 409 | `check_in_not_open` | `opens_at` : ouverture du contrôle (réglage `check_in_opens_hours_before`, 12 h avant le début par défaut) |
 
+Qui n'a ni le rôle ni une désignation reçoit `404` (un analyste, qui voit déjà l'événement : `403 DENY_PERMISSION`). Cela vaut aussi pour un `MEMBER`, auparavant `403`.
+
 `check_in_not_open` ne concerne qu'un billet encore valide présenté trop tôt : il n'est pas consommé et passera à l'ouverture.
 
 ### 7.1 Vérifier un billet sans l'utiliser
@@ -257,9 +261,40 @@ Un événement en corbeille garde son statut mais disparaît de toutes les sorti
 
 Aucune donnée sur le détenteur. `429` (code `throttled`) avec `Retry-After`, arrondi à la minute supérieure, au-delà du réglage `verify_per_hour_per_account` (600 par compte et par heure par défaut).
 
+### 7.2 Contrôleurs désignés (ECA-06-S4)
+
+| Route | Droit | Réponse |
+| --- | --- | --- |
+| `GET manage/<id>/staff/` | `event.manage_staff`, même si les changements d'équipe sont bloqués | page de `StaffAssignment` valables, plus anciennes d'abord |
+| `POST manage/<id>/staff/` `{"membership_id": "uuid"}` | `event.manage_staff` | `201 StaffAssignment` ; déjà désigné : `200` |
+| `DELETE manage/<id>/staff/<assignment_id>/` | comme la liste | `204`, y compris déjà révoquée |
+| `GET manage/<id>/check-in/` | contrôle (rôle ou désignation) | `CheckInInfo` |
+| `GET my-check-ins/` | compte connecté, `X-Context` ignoré | page de `MyCheckIn`, par date de début |
+
+```text
+StaffAssignment: {"id", "membership_id", "display_name": "Marie K.", "role", "joined_at", "assigned_at"}
+CheckInInfo:     {"event": EventBrief, "check_in_opens_at", "checked_in": 12}
+MyCheckIn:       {"event": EventBrief, "organizer": {"id", "display_name"}, "check_in_opens_at"}
+EventBrief:      {"id", "title", "status", "starts_at", "ends_at", "venue_name"}
+```
+
+`membership_id` vient de `GET accounts/organizations/<id>/members/`. Une désignation vaut tant que la personne est membre actif et a été désignée depuis son arrivée en cours ; le droit est recalculé à chaque requête.
+
+| Statut | `code` ou champ | Cas |
+| --- | --- | --- |
+| 400 | `membership_id` | « Ce membre ne peut pas être désigné. » : inconnu, autre organisation, ancien membre ou compte inactif (même réponse) |
+| 403 | `DENY_PERMISSION`, `DENY_SECURITY`, `DENY_OBJECT_STATE` | rôle insuffisant ; suspension ou sanction ; fermeture ou archivage |
+| 403 | `DENY_RESTRICTION` (`measure`) | désignation seulement, changements d'équipe bloqués |
+| 404 | `not_found` | étranger, événement en corbeille, désignation d'un autre événement |
+| 409 | `event_staff_not_supported` | événement d'un prestataire, après l'autorisation |
+| 409 | `event_not_editable` | désignation sur un événement annulé ou terminé |
+| 409 | `event_staff_limit_reached` (`limit`) | plafond `max_staff_per_event` atteint |
+
+`my-check-ins/` : événements publiés ou reportés, terminés depuis moins de `check_in_listed_hours_after` heures. Le même délai limite le contrôle **par désignation** (`check-in/`, `verify/`) : au-delà, réponse d'une personne non désignée (`404`, ou `403` pour un analyste). Le contrôle permis par un rôle reste sans limite. Fonction « Événements » coupée : lectures ouvertes, désignation et révocation refusées (`403 feature_disabled`) ; « Billetterie » coupée : seul `POST check-in/` est refusé.
+
 ## 8. Réglages (back-office)
 
-`EventsSettings` : `ticketing_enabled`, `reservation_minutes` (15), `max_tickets_per_order` (10), `default_max_per_order` (5), `max_pending_orders` (3), `max_ticket_types` (10), `check_in_opens_hours_before` (12, de 1 à 72), `verify_per_hour_per_account` (600), `trash_retention_days` (30, de 1 à 365). La vente payante exige aussi l'interrupteur `ticket` de `payments` (éteint par défaut, allumé par `seed_demo`) et un fournisseur capable de reverser directement au bénéficiaire (seul le faux fournisseur le simule aujourd'hui).
+`EventsSettings` : `ticketing_enabled`, `reservation_minutes` (15), `max_tickets_per_order` (10), `default_max_per_order` (5), `max_pending_orders` (3), `max_ticket_types` (10), `check_in_opens_hours_before` (12, de 1 à 72), `verify_per_hour_per_account` (600), `trash_retention_days` (30, de 1 à 365), `max_staff_per_event` (20, de 1 à 100), `check_in_listed_hours_after` (12, de 1 à 72). Audit des désignations : `EVENT_STAFF_ASSIGNED`, `EVENT_STAFF_REVOKED` (cible : l'événement) ; chaque scan et vérification porte `via=role` ou `via=staff`. La vente payante exige aussi l'interrupteur `ticket` de `payments` (éteint par défaut, allumé par `seed_demo`) et un fournisseur capable de reverser directement au bénéficiaire (seul le faux fournisseur le simule aujourd'hui).
 
 `EventCategory` (nom, ordre, description, proposée ou non) : le nom est unique sans tenir compte de la casse, le slug ne change plus après la création, une catégorie utilisée ne se supprime pas mais se désactive. Audit : `EVENT_CATEGORY_CREATED`, `EVENT_CATEGORY_UPDATED`, `EVENT_CATEGORY_DELETED`. Départ : `seed_event_categories`.
 
@@ -267,4 +302,4 @@ Purge de la corbeille : commande `purge_event_trash`, chaque nuit à 2 h 12 ; `-
 
 ## 9. Hors périmètre de cette démo
 
-Sous-catégories d'événements, lien en ligne, événement privé, vues semaine, image QR / PDF / e-mail côté serveur, contrôle hors ligne, membres désignés au contrôle.
+Sous-catégories d'événements, lien en ligne, événement privé, vues semaine, image QR / PDF / e-mail côté serveur, contrôle hors ligne, contrôleurs extérieurs à l'organisation.

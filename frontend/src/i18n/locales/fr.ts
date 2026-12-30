@@ -1940,6 +1940,7 @@ const fr = {
       event_cancel: "Annuler des événements (administrateurs seulement dès qu'un billet est émis)",
       event_delete: "Mettre des événements à la corbeille, les restaurer ou les supprimer",
       event_check_in: "Contrôler les entrées et vérifier les billets",
+      event_manage_staff: "Désigner des membres au contrôle des entrées",
       job_view_internal: "Voir les offres d'emploi, y compris les brouillons",
       job_publish: "Créer et publier des offres d'emploi",
       job_edit: "Modifier les offres d'emploi",

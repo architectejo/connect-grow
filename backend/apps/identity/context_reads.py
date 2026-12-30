@@ -2,11 +2,14 @@
 agissant pour un contexte, destinataires d'une organisation, noms (ADR 0006, 7.1, 9.8 et 19.3).
 
 Toutes les lectures ont un nombre de requêtes INDÉPENDANT du nombre d'objets (règle d'or contre le N+1).
-Aucune ne renvoie de téléphone, d'e-mail ni de nom de membre (règle 10). Aucun cache : tout est relu en base.
+Aucune ne renvoie de téléphone ni d'e-mail ; seule `get_active_members` nomme des membres, par leur nom abrégé
+(règle 10). Aucun cache : tout est relu en base.
 
 Ce module est exposé par `identity.services` ; les autres domaines n'importent jamais ce sous-module.
 """
-from typing import Iterable
+from datetime import datetime
+from typing import Iterable, NamedTuple
+from uuid import UUID
 
 from apps.common.contexts import CONTEXT_ORGANIZATION, CONTEXT_PROVIDER, CONTEXT_USER
 from apps.common.utils import parse_uuid
@@ -60,6 +63,53 @@ def get_capable_contexts(user_id, capability) -> set:
         ):
             result.add((CONTEXT_ORGANIZATION, organization_id))
     return result
+
+
+class MemberInfo(NamedTuple):
+    membership_id: UUID
+    user_id: UUID
+    display_name: str  # prénom et initiale (`public_display_name`), jamais le nom complet
+    role: str
+    joined_at: datetime  # arrivée de l'appartenance EN COURS (remise à neuf à chaque retour dans l'organisation)
+
+
+def get_active_members(organization_id, *, membership_ids=None, user_ids=None) -> list:
+    """Membres actifs d'une organisation, comptes désactivés exclus, filtrés au besoin par appartenances ou par comptes.
+    Une requête. Quel que soit l'état de l'organisation : l'appelant a déjà autorisé son acteur."""
+    from .services import public_display_name  # `services` réexporte ce module
+
+    parsed = parse_uuid(organization_id)
+    if parsed is None:
+        return []
+    rows = Membership.objects.filter(organization_id=parsed, status=Membership.STATUS_ACTIVE, user__is_active=True)
+    if membership_ids is not None:
+        rows = rows.filter(pk__in=list(membership_ids))
+    if user_ids is not None:
+        rows = rows.filter(user_id__in=list(user_ids))
+    return [
+        MemberInfo(pk, user_id, public_display_name(full_name), role, joined_at)
+        for pk, user_id, full_name, role, joined_at in rows.values_list(
+            'pk', 'user_id', 'user__full_name', 'role', 'joined_at')
+    ]
+
+
+def get_member_since_by_organization(user_id, capability) -> dict:
+    """`{organisation: joined_at}` des appartenances actives de ce compte, limitées aux organisations dont l'état
+    (cycle de vie, suspension, restrictions) permet la capacité. Le RÔLE n'est pas examiné : sert aux droits qui le
+    remplacent (désignation au contrôle d'un événement). Vide si le compte est désactivé ou sous sanction bloquante.
+    Nombre de requêtes constant."""
+    capabilities.role_has_capability(capabilities.ROLE_OWNER, capability)  # capacité inconnue : erreur de programmation
+    parsed = parse_uuid(user_id)
+    if parsed is None or not User.objects.filter(pk=parsed, is_active=True).exists() or is_user_restricted(parsed):
+        return {}
+    rows = Membership.objects.filter(user_id=parsed, status=Membership.STATUS_ACTIVE).values_list(
+        'organization_id', 'joined_at', 'organization__lifecycle_status', 'organization__active_restriction_measures')
+    return {
+        organization_id: joined_at
+        for organization_id, joined_at, lifecycle_status, measures in rows
+        if capabilities.organization_gate(capability, lifecycle_status, measures) is None
+        and capabilities.blocking_measure(capability, measures) is None
+    }
 
 
 def get_context_member_accounts(contexts: Iterable) -> dict:

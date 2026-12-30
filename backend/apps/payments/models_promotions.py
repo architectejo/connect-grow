@@ -1,4 +1,4 @@
-"""Promotions « Sponsorisé » (L1-13) : achat d'une mise en avant pour une offre ou une organisation.
+"""Promotions « Sponsorisé » (L1-13) : achat d'une mise en avant pour une offre, une organisation ou un événement.
 
 Une promotion payée n'est ACTIVE qu'après paiement confirmé par le fournisseur (règle 7). Une promotion financée par
 un crédit de plan (ECA-03 Q4) n'a AUCUN paiement : le droit qui porte le crédit a été payé à l'achat du plan. L'état
@@ -61,7 +61,7 @@ class PromotionPackagePrice(BaseModel):
 class Promotion(BaseModel):
     PENDING_PAYMENT, ACTIVE, EXPIRED, SUSPENDED, CANCELLED = 'PENDING_PAYMENT', 'ACTIVE', 'EXPIRED', 'SUSPENDED', 'CANCELLED'
     STATUSES = (PENDING_PAYMENT, ACTIVE, EXPIRED, SUSPENDED, CANCELLED)
-    TARGET_OFFER, TARGET_ORGANIZATION = 'OFFER', 'ORGANIZATION'
+    TARGET_OFFER, TARGET_ORGANIZATION, TARGET_EVENT = 'OFFER', 'ORGANIZATION', 'EVENT'
     FUNDING_PAYMENT, FUNDING_CREDIT = 'PAYMENT', 'CREDIT'
     FUNDINGS = (FUNDING_PAYMENT, FUNDING_CREDIT)
 

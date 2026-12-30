@@ -8,6 +8,7 @@ from apps.common.utils import parse_uuid
 from apps.platform_core.registry import PermanentEventError, subscribe
 
 from . import plans_services, promotions_services, services
+from .models import Promotion
 
 
 @subscribe('payments.payment_succeeded', name='payments.activate_plan_on_payment')
@@ -42,6 +43,11 @@ def reevaluate_plan_on_refund(event):
 @subscribe('payments.refund_changed', name='payments.reevaluate_promotion_on_refund')
 def reevaluate_promotion_on_refund(event):
     promotions_services.on_refund_changed(event.payload)
+
+
+@subscribe('events.event_cancelled', name='payments.suspend_promotions_on_event_cancellation')
+def suspend_promotions_on_event_cancellation(event):
+    promotions_services.on_target_ended(Promotion.TARGET_EVENT, parse_uuid(event.payload.get('event_id')))
 
 
 @subscribe('events.ticket_refund_required', name='payments.open_refund_request_for_ticket')

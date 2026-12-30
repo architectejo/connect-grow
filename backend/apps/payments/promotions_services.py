@@ -30,10 +30,10 @@ from apps.common.utils import parse_uuid
 from apps.identity import services as identity_services
 from apps.marketplace import services as marketplace_services
 from apps.moderation.services import record_audit
-from apps.platform_core import quotas
+from apps.platform_core import features, quotas
 from apps.platform_core.registry import PermanentEventError
 
-from . import conf, plans_services, services as payment_services, states
+from . import conf, plans_services, promotion_targets, services as payment_services, states
 from .models import (
     Entitlement, HolderLock, Promotion, PromotionCreditUse, PromotionPackage, PromotionsSettings,
 )
@@ -48,10 +48,14 @@ REASON_PLAN_REFUNDED_HELD = 'plan_refunded_held'
 # Paiement confirmé pour une cible déjà occupée par une autre promotion : jamais activée (remboursement à approuver)
 REASON_TARGET_TAKEN = 'target_already_promoted'
 PLAN_REFUND_REASONS = (REASON_PLAN_REFUNDED, REASON_PLAN_REFUNDED_HELD)
+# Fin définitive de la cible (ECA-08-S3) : en cours de diffusion, ou constatée à la confirmation du paiement.
+REASON_TARGET_ENDED = 'target_ended'
+REASON_TARGET_UNAVAILABLE = 'target_unavailable'
 # Motifs posés par le système : le personnel ne peut pas les saisir.
 RESERVED_REASONS = frozenset(PLAN_REFUND_REASONS + (
-    'refunded', 'payment_closed', 'no_payment', 'period_elapsed', REASON_TARGET_TAKEN))
-TARGET_TYPES = (Promotion.TARGET_OFFER, Promotion.TARGET_ORGANIZATION)
+    'refunded', 'payment_closed', 'no_payment', 'period_elapsed', REASON_TARGET_TAKEN, REASON_TARGET_ENDED,
+    REASON_TARGET_UNAVAILABLE))
+TARGET_TYPES = (Promotion.TARGET_OFFER, Promotion.TARGET_ORGANIZATION, Promotion.TARGET_EVENT)
 _RELEASE_REASON_RE = re.compile(r'^[a-z0-9_]{1,30}$')  # un code, jamais du texte libre (journal sans donnée personnelle)
 
 
@@ -94,7 +98,42 @@ def list_packages():
 
 # --- Achat ------------------------------------------------------------------------------------------------------------
 
-def _resolve_target(user, ctx, target_type, target_id, city_id, category_id):
+class TargetTypeDisabled(CodedAPIException):
+    def __init__(self):
+        super().__init__("La promotion de ce type d'élément est momentanément indisponible.", 'target_type_disabled',
+                         409)
+
+
+def _authorized_target(user, ctx, kind, target_id):
+    """Cible d'un autre domaine : propriété du contexte actif (404 sinon), droit, puis interrupteur."""
+    info = kind.read([target_id]).get(target_id)
+    if info is None or (info.owner_context_type, info.owner_context_id) != (ctx.type, ctx.id):
+        raise NotFound("Cible introuvable.")
+    identity_services.authorize_on(user, ctx.type, ctx.id, kind.capability)
+    if not features.is_enabled(kind.feature):
+        raise TargetTypeDisabled()
+    return info
+
+
+def get_target(user, ctx, target_type, target_id):
+    """Ce que l'écran d'achat doit savoir d'une cible avant de vendre : mêmes droits que l'achat."""
+    plans_services.ensure_billing(ctx, 'purchase')
+    kind = promotion_targets.KINDS.get(target_type)
+    if kind is None:
+        raise NotFound("Cible introuvable.")
+    return _authorized_target(user, ctx, kind, target_id)
+
+
+def get_target_name(target_type, target_id):
+    """Nom d'une cible tenue par un autre domaine (statistiques, L1-14) ; `None` pour une offre ou une organisation."""
+    kind = promotion_targets.KINDS.get(target_type)
+    if kind is None:
+        return None
+    info = kind.read([target_id]).get(target_id)
+    return info.title if info else kind.missing_name
+
+
+def _resolve_target(user, ctx, target_type, target_id, city_id, category_id, commune_id=None):
     """La cible appartient au contexte actif, peut être promue (404 sinon : aucun oracle d'existence) et le ciblage
     demandé peut la montrer."""
     if target_type == Promotion.TARGET_OFFER:
@@ -112,9 +151,25 @@ def _resolve_target(user, ctx, target_type, target_id, city_id, category_id):
         if not identity_services.is_seller_context_public(ctx.type, ctx.id):
             raise CodedAPIException("Cette organisation n'est pas publique : elle ne peut pas être promue.",
                                     'target_not_promotable', 409)
+    elif target_type in promotion_targets.KINDS:
+        info = _authorized_target(user, ctx, promotion_targets.KINDS[target_type], target_id)
+        if not info.is_promotable:
+            raise CodedAPIException("Cet élément n'est pas public ou est terminé : il ne peut pas être promu.",
+                                    'target_not_promotable', 409)
+        # Même règle que `_info_matches` : la ville ET la commune de la cible sont comparées à la consultation.
+        if (city_id is not None and city_id != info.city_id) \
+                or (commune_id is not None and commune_id != info.commune_id):
+            raise _targeting_unreachable()
+        return
     else:
         raise CodedAPIException({'target_type': ["Type de cible inconnu."]}, 'invalid', 400)
     _ensure_targeting_reachable(target_type, target_id, city_id, category_id)
+
+
+def _targeting_unreachable():
+    return CodedAPIException(
+        "Ce ciblage ne correspond pas à la ville, à la commune ou à la catégorie de l'élément : la promotion ne serait "
+        "jamais affichée.", 'targeting_unreachable', 400)
 
 
 def _ensure_targeting_reachable(target_type, target_id, city_id, category_id):
@@ -128,9 +183,7 @@ def _ensure_targeting_reachable(target_type, target_id, city_id, category_id):
     else:
         organizations = _public_organization_summaries([target_id])
     if not _target_matcher(offers, organizations, city_id, category_id)((target_type, target_id)):
-        raise CodedAPIException(
-            "Ce ciblage ne correspond pas à la ville ou à la catégorie de l'élément : la promotion ne serait jamais "
-            "affichée.", 'targeting_unreachable', 400)
+        raise _targeting_unreachable()
 
 
 def _find_commune(commune_id):
@@ -193,9 +246,13 @@ def create_promotion(*, user, ctx, target_type, target_id, package_code, currenc
         if commune.city_id != city_id:
             raise CodedAPIException(
                 {'commune_id': ["Cette commune n'appartient pas à la ville choisie."]}, 'invalid', 400)
+    if category_id is not None and target_type in promotion_targets.KINDS:
+        # Le référentiel des catégories est celui des offres (ECA-08, V1).
+        raise CodedAPIException(
+            {'category_id': ["Ce type d'élément ne se cible pas par catégorie."]}, 'invalid', 400)
     if category_id is not None and not catalog_services.category_exists(category_id):
         raise CodedAPIException({'category_id': ["Catégorie inconnue."]}, 'invalid', 400)
-    _resolve_target(user, ctx, target_type, target_id, city_id, category_id)
+    _resolve_target(user, ctx, target_type, target_id, city_id, category_id, commune_id)
     if not by_credit:
         payment_services.precheck_payment(purpose_type=states.PURPOSE_PROMOTION, currency=currency, method=method)
 
@@ -215,7 +272,7 @@ def create_promotion(*, user, ctx, target_type, target_id, package_code, currenc
                     # L'activation est immédiate : droits et cible sont revérifiés sous le verrou (retrait de rôle,
                     # suspension ou mise hors ligne survenus entre-temps).
                     plans_services.ensure_billing_on(user, ctx.type, ctx.id, 'purchase')
-                    _resolve_target(user, ctx, target_type, target_id, city_id, category_id)
+                    _resolve_target(user, ctx, target_type, target_id, city_id, category_id, commune_id)
                 _ensure_no_open_promotion(target_type, target_id, city_id, category_id, commune_id)
                 if by_credit:
                     promotion = _create_with_credit(user, ctx, package, fields)
@@ -348,6 +405,14 @@ def on_payment_succeeded(payload):
                 status=Promotion.SUSPENDED, status_reason='refunded', suspended_at=now, payment_id=payment.id)
             _audit('PROMOTION_SUSPENDED', promotion, f'reason=refunded_before_activation; payment={payment.id}')
             return
+        # Cible terminée ou disparue entre l'achat et la confirmation : jamais diffusée, remboursement à approuver.
+        if _is_target_ended(promotion):
+            Promotion.objects.filter(pk=promotion.pk, status=promotion.status).update(
+                status=Promotion.SUSPENDED, status_reason=REASON_TARGET_UNAVAILABLE, suspended_at=now,
+                payment_id=payment.id)
+            _audit('PROMOTION_SUSPENDED', promotion, f'reason={REASON_TARGET_UNAVAILABLE}; payment={payment.id}')
+            payment_services.flag_unserved(payment, detail=REASON_TARGET_UNAVAILABLE)
+            return
         # Confirmation tardive alors qu'une autre promotion occupe la cible (rachat, ou suspension par le personnel) :
         # l'activer doublerait la diffusion ou contournerait la suspension. Rien n'est servi : cas de rapprochement et
         # remboursement à approuver. Le motif reste sur la promotion : elle ne sera pas activée par un rejeu.
@@ -365,6 +430,29 @@ def on_payment_succeeded(payload):
             payment_id=payment.id)
         _audit('PAYMENT_LATE_CONFIRMATION_APPLIED' if reopen else 'PROMOTION_ACTIVATED', promotion,
                f'package={promotion.package_code}')
+
+
+def _is_target_ended(promotion) -> bool:
+    kind = promotion_targets.KINDS.get(promotion.target_type)
+    if kind is None:
+        return False
+    info = kind.read([promotion.target_id]).get(promotion.target_id)
+    return info is None or info.is_ended
+
+
+def on_target_ended(target_type, target_id):
+    """Fin définitive d'une cible (annulation) : ses promotions en cours sont suspendues, non reprenables. Ni
+    remboursement ni restitution de crédit automatiques (règles 8 et 9). Rejeu sans effet."""
+    if target_id is None:
+        return
+    live = Promotion.objects.filter(target_type=target_type, target_id=target_id, status=Promotion.ACTIVE)
+    for promotion in list(live.filter(ends_at__gt=timezone.now())):
+        lock_id = plans_services.holder_lock(promotion.owner_context_type, promotion.owner_context_id)
+        with transaction.atomic():
+            lock_row(HolderLock, lock_id)
+            if Promotion.objects.filter(pk=promotion.pk, status=Promotion.ACTIVE).update(
+                    status=Promotion.SUSPENDED, status_reason=REASON_TARGET_ENDED, suspended_at=timezone.now()):
+                _audit('PROMOTION_SUSPENDED', promotion, f'reason={REASON_TARGET_ENDED}')
 
 
 def on_payment_closed(payload):
@@ -477,6 +565,10 @@ def reinstate_promotion(promotion_id, actor):
             raise CodedAPIException(
                 "Le plan qui a financé cette promotion a été remboursé : elle ne peut pas être reprise.",
                 'promotion_not_reinstatable', 409)
+        current = Promotion.objects.get(pk=promotion.pk)
+        if current.status_reason in (REASON_TARGET_ENDED, REASON_TARGET_UNAVAILABLE) or _is_target_ended(current):
+            raise CodedAPIException("L'élément promu est terminé : cette promotion ne peut pas être reprise.",
+                                    'promotion_not_reinstatable', 409)
         if Promotion.objects.filter(pk=promotion.pk, status=Promotion.SUSPENDED, ends_at__gt=timezone.now()).update(
                 status=Promotion.ACTIVE, status_reason='', suspended_at=None) == 0:
             raise CodedAPIException("Cette promotion ne peut pas être reprise.", 'promotion_not_reinstatable', 409)
@@ -597,8 +689,9 @@ def is_promotion_serving(promotion_id, now=None) -> bool:
 
 # --- Emplacements sponsorisés (liste séparée du classement organique) --------------------------------------------------
 
-def _active_promotions(now, city_id, category_id, commune_id):
-    qs = Promotion.objects.filter(status=Promotion.ACTIVE, starts_at__lte=now, ends_at__gt=now)
+def _active_promotions(now, city_id, category_id, commune_id, target_types):
+    qs = Promotion.objects.filter(
+        status=Promotion.ACTIVE, starts_at__lte=now, ends_at__gt=now, target_type__in=target_types)
     if city_id is not None:
         qs = qs.filter(city_id__isnull=True) | qs.filter(city_id=city_id)
     if category_id is not None:
@@ -612,29 +705,39 @@ def _active_promotions(now, city_id, category_id, commune_id):
 
 
 def sponsored_slots(*, city_id=None, category_id=None, limit=None, exclude_ids=(), rng=None, now=None,
-                    commune_id=None) -> list:
+                    commune_id=None, surface=promotion_targets.SURFACE_MARKETPLACE) -> list:
     """Emplacements sponsorisés pour un contexte de résultats. Chaque entrée porte `sponsored: True` et le libellé
     « Sponsorisé » : le front ne peut pas la confondre avec un résultat organique. Une cible qui n'est plus publique
     (offre retirée, vendeur suspendu…) n'est jamais servie. Ordre aléatoire équitable entre les promotions.
     La consultation d'une commune vaut consultation de sa ville ; commune inconnue ou hors de la ville demandée : aucun
     emplacement (un filtre incohérent ne s'élargit jamais).
     La CIBLE doit aussi correspondre à la ville et à la catégorie consultées (CDC §3.5), quel que soit le ciblage acheté.
-    La commune ne filtre que le ciblage : la commune de la cible n'est pas comparée."""
+    Sur `marketplace`, la commune ne filtre que le ciblage : la commune de la cible n'est pas comparée. Sur les autres
+    surfaces, la commune de la cible doit aussi être la commune consultée, et `category_id` désigne une catégorie propre
+    au domaine de la cible. Une cible n'apparaît que sur sa surface ; interrupteur coupé : aucun emplacement."""
     now = now or timezone.now()
     cfg = get_settings()
-    if not cfg.promotions_enabled:
+    target_types = promotion_targets.SURFACES.get(surface)
+    if not cfg.promotions_enabled or target_types is None:
         return []
+    target_types = [t for t in target_types
+                    if t not in promotion_targets.KINDS or features.is_enabled(promotion_targets.KINDS[t].feature)]
     if commune_id is not None:
         commune = _find_commune(commune_id)
         if commune is None or (city_id is not None and city_id != commune.city_id):
             return []
         city_id = commune.city_id
     cap = min(limit, cfg.max_sponsored_per_page) if limit else cfg.max_sponsored_per_page
-    promotions = _active_promotions(now, city_id, category_id, commune_id)
+    promotions = _active_promotions(now, city_id, category_id, commune_id, target_types)
     excluded = {str(x) for x in exclude_ids}
     offers = marketplace_services.get_offers_by_ids([p.target_id for p in promotions if p.target_type == Promotion.TARGET_OFFER])
     organizations = _public_organization_summaries(
-        [p.target_id for p in promotions if p.target_type != Promotion.TARGET_OFFER])
+        [p.target_id for p in promotions if p.target_type == Promotion.TARGET_ORGANIZATION])
+    infos = {}
+    for target_type, kind in promotion_targets.KINDS.items():
+        ids = [p.target_id for p in promotions if p.target_type == target_type]
+        if ids:
+            infos.update({(target_type, pk): info for pk, info in kind.read(ids).items()})
     matches = _target_matcher(offers, organizations, city_id, category_id)
     shuffled = list(promotions)
     (rng or random).shuffle(shuffled)
@@ -645,8 +748,13 @@ def sponsored_slots(*, city_id=None, category_id=None, limit=None, exclude_ids=(
         key = (promotion.target_type, promotion.target_id)
         if key in seen or str(promotion.target_id) in excluded:
             continue
-        item = _slot(promotion, offers, organizations)
-        if item is None or not matches(key):
+        if promotion.target_type in promotion_targets.KINDS:
+            info = infos.get(key)
+            item = _info_slot(promotion, info) if info and _info_matches(info, city_id, commune_id, category_id) else None
+        else:
+            item = _slot(promotion, offers, organizations)
+            item = item if item and matches(key) else None
+        if item is None:
             continue
         seen.add(key)
         slots.append(item)
@@ -694,9 +802,25 @@ def _public_organization_summaries(organization_ids) -> dict:
     return {pk: summaries[(kind, pk)] for (kind, pk) in public if (kind, pk) in summaries}
 
 
-def _slot(promotion, offers, organizations):
-    base = {'sponsored': True, 'label': SPONSORED_LABEL, 'promotion_id': str(promotion.id),
+def _info_matches(info, city_id, commune_id, category_id) -> bool:
+    return ((city_id is None or info.city_id == city_id) and (commune_id is None or info.commune_id == commune_id)
+            and (category_id is None or info.category_id == category_id))
+
+
+def _slot_base(promotion):
+    return {'sponsored': True, 'label': SPONSORED_LABEL, 'promotion_id': str(promotion.id),
             'target_type': promotion.target_type, 'target_id': str(promotion.target_id)}
+
+
+def _info_slot(promotion, info):
+    if not info.is_promotable:
+        return None
+    return {**_slot_base(promotion), 'title': info.title, 'image_url': info.image_url, 'date': info.date,
+            'seller': {'type': info.owner_context_type, 'id': str(info.owner_context_id)}}
+
+
+def _slot(promotion, offers, organizations):
+    base = _slot_base(promotion)
     if promotion.target_type == Promotion.TARGET_OFFER:
         offer = offers.get(promotion.target_id)
         if offer is None or not (offer.is_available and offer.seller_is_public) or offer.is_hidden_by_moderation:

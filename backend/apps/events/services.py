@@ -29,6 +29,7 @@ from apps.common.contexts import (
 from apps.common.exception_handler import CodedAPIException
 from apps.common.image_uploads import delete_image_after_commit
 from apps.common.locking import LockTargetMissing, lock_row
+from apps.common.promotion_targets import PromotionTargetInfo
 from apps.common.utils import day_bounds, parse_uuid
 from apps.identity import services as identity_services
 from apps.moderation.services import audit_window as moderation_audit_window
@@ -111,6 +112,26 @@ def get_public_event(event_id) -> Event:
             event.organizer_context_type, event.organizer_context_id):
         raise NotFound("Événement introuvable.")
     return event
+
+
+def get_promotion_targets(ids) -> dict:
+    """`{id: PromotionTargetInfo}` des événements désignés, pour les promotions (ECA-08-S3). Lecture seule, nombre de
+    requêtes constant ; un identifiant inconnu est absent. Promouvable : public et non terminé (ni corbeille, ni
+    brouillon, ni annulé). Terminé sans retour : annulé ou date de fin passée."""
+    events = list(Event.objects.filter(pk__in=list(ids)))
+    if not events:
+        return {}
+    now = timezone.now()
+    public = set(public_queryset().filter(pk__in=[e.pk for e in events], ends_at__gt=now).values_list('pk', flat=True))
+    return {
+        e.pk: PromotionTargetInfo(
+            id=e.pk, owner_context_type=e.organizer_context_type, owner_context_id=e.organizer_context_id,
+            title=e.title, image_url=e.image.url if e.image else None, city_id=e.city_id, commune_id=e.commune_id,
+            category_id=e.category_id, date=e.starts_at, is_promotable=e.pk in public,
+            is_ended=e.status == Event.CANCELLED or e.ends_at <= now,
+        )
+        for e in events
+    }
 
 
 def month_bounds(month: date):

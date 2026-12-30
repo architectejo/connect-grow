@@ -56,6 +56,10 @@ HTTP_EXPECTED = {
     ('tenir', 'ACTIVE'):             (OK,          OK,          OK,          PERMISSION, PERMISSION, OK,       NOT_FOUND),
     ('tenir', 'PUBLICATION_BLOCK'):  (OK,          OK,          OK,          PERMISSION, PERMISSION, OK,       NOT_FOUND),
     ('tenir', 'CLOSING'):            (STATE,       STATE,       STATE,       STATE,      STATE,      OK,       NOT_FOUND),
+    # ECA-06-S4, seul changement voulu : au contrôle, un membre non désigné n'apprend rien de l'événement.
+    ('contrôler', 'ACTIVE'):            (OK,       OK,          OK,          PERMISSION, NOT_FOUND,  OK,       NOT_FOUND),
+    ('contrôler', 'PUBLICATION_BLOCK'): (OK,       OK,          OK,          PERMISSION, NOT_FOUND,  OK,       NOT_FOUND),
+    ('contrôler', 'CLOSING'):           (STATE,    STATE,       STATE,       STATE,      STATE,      OK,       NOT_FOUND),
 }
 # Action -> groupe d'attentes.
 HTTP_ACTIONS = {
@@ -64,7 +68,7 @@ HTTP_ACTIONS = {
     'créer': 'créer',
     'modifier': 'gérer', 'publier': 'gérer', 'reporter': 'gérer',
     'ajouter un type de billet': 'gérer', 'modifier un type de billet': 'gérer',
-    'annuler': 'tenir', 'scanner': 'tenir', 'vérifier': 'tenir',
+    'annuler': 'tenir', 'scanner': 'contrôler', 'vérifier': 'contrôler',
 }
 
 # --- Attentes par `authorize_on` (états sans parcours HTTP) ----------------------------------------------------------

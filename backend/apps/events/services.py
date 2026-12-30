@@ -7,6 +7,8 @@ Règles tenues ici :
 - annulation : billets invalidés et DEMANDES de remboursement (événement `events.ticket_refund_required`) ; aucun
   argent n'est remboursé sans approbation du personnel financier ;
 - corbeille : `live_events()` est le point de départ de toute lecture ; un événement commandé ne se supprime pas ;
+- contrôle des entrées : `authorize_check_in()` est le SEUL point qui lit les désignations pour autoriser ; le droit est
+  recalculé à chaque requête ;
 - aucune commission (règle 6) : le montant payé est `prix x quantité`, reversé au bénéficiaire par le fournisseur ;
 - autres domaines : uniquement leurs `services.py`.
 """
@@ -24,7 +26,7 @@ from rest_framework.exceptions import NotFound, Throttled
 
 from apps.catalog import services as catalog_services
 from apps.common.contexts import (
-    CONTEXT_ORGANIZATION, CONTEXT_PROVIDER, CONTEXT_USER, DENY_RELATION, ContextDenied,
+    CONTEXT_ORGANIZATION, CONTEXT_PROVIDER, CONTEXT_USER, DENY_PERMISSION, DENY_RELATION, ContextDenied,
 )
 from apps.common.exception_handler import CodedAPIException
 from apps.common.image_uploads import delete_image_after_commit
@@ -39,7 +41,9 @@ from apps.platform_core.registry import PermanentEventError
 from apps.platform_core.services import publish_event
 
 from . import tokens
-from .models import Event, EventCategory, EventsSettings, Ticket, TicketOrder, TicketType
+from .models import (
+    Event, EventCategory, EventsSettings, EventStaffAssignment, Ticket, TicketOrder, TicketType,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -54,6 +58,8 @@ CAP_CANCEL = 'event.cancel'
 CAP_DELETE = 'event.delete'  # corbeille : y mettre, restaurer, supprimer définitivement
 CAP_CHECK_IN = 'event.check_in'  # contrôler les entrées et vérifier un billet
 CAP_VIEW = 'event.view_internal'
+CAP_MANAGE_STAFF = 'event.manage_staff'  # désigner et révoquer les contrôleurs
+VIA_ROLE, VIA_STAFF = 'role', 'staff'  # source du droit de contrôle, portée au journal
 REVENUE_ROLES = ('OWNER', 'ADMIN')
 CALENDAR_LIMIT = 200
 PURGE_BATCH = 200
@@ -237,16 +243,18 @@ def managed_events(ctx, trashed=False):
     return events.filter(organizer_context_type=ctx.type, organizer_context_id=ctx.id)
 
 
-def get_managed_event(user, event_id, capability, trashed=False):
+def get_managed_event(user, event_id, capability, trashed=False, ignore_restrictions=False):
     """`(événement, contexte)` d'après le contexte DÉTENTEUR de l'événement (jamais l'en-tête). 404 pour un tiers et
-    pour un événement en corbeille. `trashed=None` (vivants et corbeille) est réservé aux services de la corbeille."""
+    pour un événement en corbeille. `trashed=None` (vivants et corbeille) est réservé aux services de la corbeille ;
+    `ignore_restrictions`, à la lecture et à la révocation des contrôleurs. Les désignations n'ouvrent rien ici."""
     events = Event.objects.all() if trashed is None else live_events()
     event = events.filter(pk=event_id).first()
     if event is None:
         raise NotFound("Événement introuvable.")
     try:
         ctx = identity_services.authorize_on(
-            user, event.organizer_context_type, event.organizer_context_id, capability)
+            user, event.organizer_context_type, event.organizer_context_id, capability,
+            ignore_restrictions=ignore_restrictions)
     except ContextDenied as exc:
         if exc.get_codes() == DENY_RELATION:
             raise NotFound("Événement introuvable.") from None
@@ -262,10 +270,10 @@ def _lock_event(event_id):
         raise NotFound("Événement introuvable.") from None
 
 
-def _locked_managed_event(user, event_id, capability, trashed=False):
+def _locked_managed_event(user, event_id, capability, trashed=False, ignore_restrictions=False):
     """Dans une transaction : verrou de l'événement puis autorisation refaite (écriture sensible)."""
     _lock_event(event_id)
-    return get_managed_event(user, event_id, capability, trashed)
+    return get_managed_event(user, event_id, capability, trashed, ignore_restrictions)
 
 
 def _audit(actor, action, target, event, details=''):
@@ -892,16 +900,154 @@ def holders_after_cancellation(event_id) -> dict:
     return {holder: asked is not None for holder, asked in rows.annotate(asked=Max('order__refund_requested_at'))}
 
 
+# --- Contrôleurs désignés (ECA-06-S4) ------------------------------------------------------------------------------
+
+def _require_organization(event):
+    if event.organizer_context_type != CONTEXT_ORGANIZATION:
+        raise _error("Seule une organisation peut désigner une équipe de contrôle.", 'event_staff_not_supported')
+
+
+def _is_current(assignment, member) -> bool:
+    """La désignation vaut pour l'appartenance EN COURS : après un départ, un retour dans l'équipe ne la ranime pas."""
+    return member is not None and assignment.assigned_at >= member.joined_at
+
+
+def _valid_staff(event) -> list:
+    """`[(désignation, membre)]` valables à cet instant, les plus anciennes d'abord."""
+    rows = list(event.staff.filter(status=EventStaffAssignment.ACTIVE).order_by('assigned_at', 'id'))
+    members = {m.user_id: m for m in identity_services.get_active_members(
+        event.organizer_context_id, user_ids=[row.user_id for row in rows])}
+    return [(row, members[row.user_id]) for row in rows if _is_current(row, members.get(row.user_id))]
+
+
+def _is_designated(event, user_id) -> bool:
+    if event.organizer_context_type != CONTEXT_ORGANIZATION:
+        return False
+    row = event.staff.filter(user_id=user_id, status=EventStaffAssignment.ACTIVE).first()
+    if row is None:
+        return False
+    members = identity_services.get_active_members(event.organizer_context_id, user_ids=[user_id])
+    return _is_current(row, members[0] if members else None)
+
+
+def list_staff(user, event_id) -> list:
+    """Lire n'agit pas : permis même quand les changements d'équipe sont bloqués."""
+    event, _ = get_managed_event(user, event_id, CAP_MANAGE_STAFF, ignore_restrictions=True)
+    _require_organization(event)
+    return _valid_staff(event)
+
+
+def assign_staff(user, event_id, membership_id) -> tuple:
+    """`(désignation, membre, créée)`. Déjà désigné : rien ne change, rien n'est journalisé, même au plafond."""
+    with transaction.atomic():
+        event, _ = _locked_managed_event(user, event_id, CAP_MANAGE_STAFF)
+        _require_organization(event)
+        if event.status == Event.CANCELLED or event.ends_at <= timezone.now():
+            raise _error("Cet événement est annulé ou terminé : la désignation n'est plus possible.",
+                         'event_not_editable')
+        parsed = parse_uuid(membership_id)
+        members = identity_services.get_active_members(
+            event.organizer_context_id, membership_ids=[parsed]) if parsed else []
+        if not members:
+            # Réponse unique (inconnu, autre organisation, ancien membre, compte inactif) : n'apprend rien des comptes.
+            raise _field_error('membership_id', "Ce membre ne peut pas être désigné.")
+        member = members[0]
+        assignment = event.staff.filter(user_id=member.user_id).first()
+        if (assignment is not None and assignment.status == EventStaffAssignment.ACTIVE
+                and _is_current(assignment, member)):
+            return assignment, member, False
+        limit = get_settings().max_staff_per_event
+        if len(_valid_staff(event)) >= limit:
+            raise _error("Le nombre maximal de contrôleurs désignés est atteint.", 'event_staff_limit_reached',
+                         limit=limit)
+        if assignment is None:
+            assignment = EventStaffAssignment(event=event, user_id=member.user_id)
+        assignment.status, assignment.assigned_at = EventStaffAssignment.ACTIVE, timezone.now()
+        assignment.assigned_by_id, assignment.revoked_at, assignment.revoked_by_id = user.pk, None, None
+        assignment.save()
+        _audit(user, 'EVENT_STAFF_ASSIGNED', event, event, f'assignment={assignment.pk}; user={member.user_id}')
+    return assignment, member, True
+
+
+def revoke_staff(user, event_id, assignment_id) -> None:
+    """Retirer un droit reste permis quand les changements d'équipe sont bloqués."""
+    with transaction.atomic():
+        event, _ = _locked_managed_event(user, event_id, CAP_MANAGE_STAFF, ignore_restrictions=True)
+        _require_organization(event)
+        assignment = event.staff.filter(pk=assignment_id).first()
+        if assignment is None:
+            raise NotFound("Désignation introuvable.")
+        if assignment.status == EventStaffAssignment.REVOKED:
+            return  # rejeu : sans effet
+        assignment.status, assignment.revoked_at = EventStaffAssignment.REVOKED, timezone.now()
+        assignment.revoked_by_id = user.pk
+        assignment.save(update_fields=['status', 'revoked_at', 'revoked_by_id', 'updated_at'])
+        _audit(user, 'EVENT_STAFF_REVOKED', event, event, f'assignment={assignment.pk}; user={assignment.user_id}')
+
+
+def my_check_ins(user):
+    """Événements que ce compte contrôle par désignation : à venir, en cours, ou terminés depuis peu. Ce n'est pas la
+    règle de scan, qui ne lit pas la fin de l'événement."""
+    since = identity_services.get_member_since_by_organization(user.pk, CAP_CHECK_IN)
+    if not since:
+        return Event.objects.none()
+    current = Q()
+    for organization_id, joined_at in since.items():
+        current |= Q(organizer_context_id=organization_id, staff__assigned_at__gte=joined_at)
+    ended_after = timezone.now() - timedelta(hours=get_settings().check_in_listed_hours_after)
+    # Un seul `filter()` : les conditions sur `staff__` portent sur la même désignation.
+    return live_events().filter(
+        current, organizer_context_type=CONTEXT_ORGANIZATION, staff__user_id=user.pk,
+        staff__status=EventStaffAssignment.ACTIVE, status__in=Event.ON_SALE_STATUSES, ends_at__gt=ended_after,
+    ).order_by('starts_at', 'id')
+
+
 # --- Contrôle des entrées ----------------------------------------------------------------------------------------
+
+def authorize_check_in(user, event_id) -> tuple:
+    """`(événement, 'role' | 'staff')` : SEUL point de passage du contrôle des entrées (ADR 0006 §22.3).
+
+    La désignation ne remplace que le rôle. `DENY_PERMISSION` est le seul refus qu'elle lève : `authorize_on` ne le rend
+    qu'après l'appartenance active, l'état de l'organisation et l'état du compte."""
+    event = live_events().filter(pk=event_id).first()
+    if event is None:
+        raise NotFound("Événement introuvable.")
+    organizer = (event.organizer_context_type, event.organizer_context_id)
+    try:
+        identity_services.authorize_on(user, *organizer, CAP_CHECK_IN)
+    except ContextDenied as exc:
+        if exc.get_codes() == DENY_RELATION:
+            raise NotFound("Événement introuvable.") from None
+        if exc.get_codes() != DENY_PERMISSION:
+            raise
+        if _is_designated(event, user.pk):
+            return event, VIA_STAFF
+        # Qui voit l'événement apprend que son rôle ne suffit pas ; les autres n'apprennent rien.
+        if identity_services.can(user.pk, *organizer, CAP_VIEW):
+            raise
+        raise NotFound("Événement introuvable.") from None
+    return event, VIA_ROLE
+
+
+def check_in_opens_at(event, config):
+    return event.starts_at - timedelta(hours=config.check_in_opens_hours_before)
+
+
+def check_in_info(user, event_id) -> tuple:
+    """`(événement, ouverture du contrôle, entrées)` : ni billets émis, ni recettes, ni détenteur."""
+    event, _ = authorize_check_in(user, event_id)
+    entered = Ticket.objects.filter(event=event, status=Ticket.USED).count()
+    return event, check_in_opens_at(event, get_settings()), entered
+
 
 def check_in(user, event_id, token) -> Ticket:
     """Valide une entrée. Compare-and-set `VALID -> USED` : deux scans simultanés ne donnent qu'une entrée."""
-    event, _ = get_managed_event(user, event_id, CAP_CHECK_IN)
+    event, _ = authorize_check_in(user, event_id)
     ticket_id = tokens.read_token(token, event.pk)
     ticket = Ticket.objects.filter(pk=ticket_id, event=event).first() if ticket_id else None
     if ticket is None:
         raise _error("Billet non reconnu pour cet événement.", 'ticket_invalid', 400)
-    opens_at = event.starts_at - timedelta(hours=get_settings().check_in_opens_hours_before)
+    opens_at = check_in_opens_at(event, get_settings())
     if ticket.status == Ticket.VALID and timezone.now() < opens_at:
         # Avant l'ouverture : refusé SANS consommer le billet (un scan prématuré ne doit pas le brûler).
         raise _error("Le contrôle des entrées n'est pas encore ouvert pour cet événement.", 'check_in_not_open',
@@ -910,10 +1056,10 @@ def check_in(user, event_id, token) -> Ticket:
         now = timezone.now()
         accepted = Ticket.objects.filter(pk=ticket.pk, status=Ticket.VALID).update(
             status=Ticket.USED, checked_in_at=now, checked_in_by_id=user.pk, updated_at=now)
-        get_managed_event(user, event_id, CAP_CHECK_IN)  # révocation survenue entre-temps : tout est annulé
+        _, via = authorize_check_in(user, event_id)  # révocation survenue entre-temps : tout est annulé
         ticket = Ticket.objects.select_related('ticket_type').get(pk=ticket.pk)
         _audit(user, 'TICKET_CHECKED_IN' if accepted else 'TICKET_SCAN_REFUSED', ticket, event,
-               f'status={ticket.status}')
+               f'status={ticket.status}; via={via}')
     if accepted:
         return ticket
     extra = {'ticket_code': ticket.code, 'ticket_type': ticket.ticket_type.name}
@@ -929,7 +1075,7 @@ def verify_ticket(user, event_id, token) -> dict:
 
     Accepte le jeton du QR ou le code court imprimé (`TKT-XXXXXXXX`). Billet falsifié, d'un autre événement ou
     inconnu : réponse unique `not_recognized` (pas d'oracle). Aucune donnée personnelle dans la réponse."""
-    event, _ = get_managed_event(user, event_id, CAP_CHECK_IN)
+    event, via = authorize_check_in(user, event_id)
     limit = get_settings().verify_per_hour_per_account
     since = timezone.now() - timedelta(hours=1)
     count, oldest = moderation_audit_window(user.pk, 'TICKET_VERIFIED', since)
@@ -962,7 +1108,7 @@ def verify_ticket(user, event_id, token) -> dict:
             result = {'status': 'cancelled', **info}
     # Trace sans jeton ni condensé de la saisie : le résultat et la longueur seulement.
     length = len(token) if isinstance(token, str) else 0
-    record_audit(user, 'TICKET_VERIFIED', target=event, details=f'result={result["status"]}; input_length={length}',
+    record_audit(user, 'TICKET_VERIFIED', target=event, details=f'result={result["status"]}; input_length={length}; via={via}',
                  context=(event.organizer_context_type, event.organizer_context_id))
     return result
 

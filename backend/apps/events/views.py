@@ -18,8 +18,8 @@ from apps.payments.api_helpers import PurchaseThrottle, idempotency_key, no_stor
 
 from . import ics, pdf, services
 from .serializers import (
-    CancelInput, EventInput, EventPresenter, OrderInput, PostponeInput, TicketTypeInput, category_dict, order_dict,
-    ticket_dict,
+    CancelInput, EventInput, EventPresenter, OrderInput, PostponeInput, TicketTypeInput, category_dict,
+    check_in_info_dict, my_check_in_dicts, order_dict, staff_dict, ticket_dict,
 )
 
 
@@ -375,8 +375,41 @@ class TicketTypeUpdateView(_ObjectView):
         return _managed(request, event)
 
 
+class StaffListView(_ObjectView):
+    http_method_names = ['get', 'post', 'head', 'options']
+
+    def get(self, request, pk):
+        rows = services.list_staff(request.user, pk)
+        return no_store(_page(self, rows, lambda page: [staff_dict(*row) for row in page]))
+
+    def post(self, request, pk):
+        data = request.data if isinstance(request.data, dict) else {}
+        assignment, member, created = services.assign_staff(request.user, pk, data.get('membership_id'))
+        return ok(staff_dict(assignment, member), status=201 if created else 200)
+
+
+class StaffDetailView(_ObjectView):
+    http_method_names = ['delete', 'options']
+
+    def delete(self, request, pk, assignment_id):
+        services.revoke_staff(request.user, pk, assignment_id)
+        return no_store(Response(status=204))
+
+
+class MyCheckInListView(APIView):
+    acting_context_exempt = "désignations toujours personnelles : le compte connecté, jamais l'en-tête"
+    permission_classes = [permissions.IsAuthenticated]
+    http_method_names = ['get', 'head', 'options']
+
+    def get(self, request):
+        return no_store(_page(self, services.my_check_ins(request.user), my_check_in_dicts))
+
+
 class CheckInView(_ObjectView):
-    http_method_names = ['post', 'options']
+    http_method_names = ['get', 'post', 'head', 'options']
+
+    def get(self, request, pk):
+        return ok(check_in_info_dict(*services.check_in_info(request.user, pk)))
 
     def post(self, request, pk):
         data = request.data if isinstance(request.data, dict) else {}

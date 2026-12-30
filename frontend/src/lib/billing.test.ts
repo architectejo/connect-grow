@@ -109,6 +109,7 @@ describe("intercalation « Sponsorisé »", () => {
 describe("erreurs et droits", () => {
   it("textes dédiés d'après le code", () => {
     expect(describeBillingError(httpError(503, { code: "payments_disabled" }))).toMatch(/momentanément indisponibles/);
+    expect(describeBillingError(httpError(400, { code: "targeting_unreachable" }))).toMatch(/ne serait jamais affichée/);
     expect(describeBillingError(httpError(403, { code: "DENY_PERMISSION" }))).toMatch(/Administrateur principal/);
     expect(describeBillingError({ isAxiosError: true })).toMatch(/sans double paiement/);
     expect(describeBillingError(httpError(400, { payment: { msisdn: ["x"] } }))).toMatch(/Numéro invalide/);

@@ -122,6 +122,7 @@ const BILLING_CODES = [
   "target_not_promotable",
   "purchase_already_open",
   "promotion_already_open",
+  "targeting_unreachable",
   "package_not_creditable",
   "idempotency_conflict",
   "not_found",

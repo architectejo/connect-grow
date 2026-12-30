@@ -6,10 +6,11 @@ from django.core.exceptions import ValidationError
 
 from apps.catalog.models import Category, City, Commune
 from apps.identity.models import OrganizationCategory
+from apps.marketplace.models import Offer
 from apps.platform_core.testing import dispatch_outbox_now
 
 from . import promotions_services as ps
-from .models import Payment, Promotion, PromotionPackage
+from .models import FakeProviderEntry, Payment, Promotion, PromotionCreditUse, PromotionPackage
 from .tests_promotion_credits import CreditBase
 from .tests_promotions import PromotionBase
 from .tests_support import ctx_header
@@ -95,6 +96,7 @@ class CommuneDeliveryTests(CommuneFixtures, PromotionBase):
         offers = [self.make_offer(owner=self.owner, title=f'Offre promue numéro {i}') for i in range(3)]
         everywhere = str(self.active_promotion().pk)
         same_city = str(self.active_promotion(offer=offers[0], city_id=str(self.city.pk)).pk)
+        Offer.objects.filter(pk__in=[offers[1].pk, offers[2].pk]).update(commune_id=self.katuba.pk)
         self.active_promotion(offer=offers[1], city_id=str(self.other_city.pk))
         self.active_promotion(offer=offers[2], commune_id=str(self.katuba.pk))
         self.assertEqual(sorted(self.served(commune=str(self.gombe.pk))), sorted([everywhere, same_city]))
@@ -138,8 +140,10 @@ class TargetMatchingTests(CommuneFixtures, PromotionBase):
         self.active_promotion()  # offre à Gombe, promotion non ciblée
         self.assertEqual(self.served(commune=str(self.limete.pk)), [str(self.offer.pk)])
 
-    def test_the_bought_targeting_never_widens_the_target(self):
-        self.active_promotion(city_id=str(self.other_city.pk))  # offre de Kinshasa qui cible Lubumbashi
+    def test_a_target_moved_after_the_purchase_is_no_longer_served_in_the_bought_city(self):
+        self.active_promotion(city_id=str(self.city.pk))
+        Offer.objects.filter(pk=self.offer.pk).update(commune_id=self.katuba.pk)
+        self.assertEqual(self.served(city=str(self.city.pk)), [])
         self.assertEqual(self.served(city=str(self.other_city.pk)), [])
 
     def test_an_organization_matches_by_its_profile_city_and_any_of_its_categories(self):
@@ -170,6 +174,61 @@ class TargetMatchingTests(CommuneFixtures, PromotionBase):
         self.active_promotion()
         for params in ({'city': str(uuid.uuid4())}, {'category': str(uuid.uuid4())}):
             self.assertEqual(self.served(**params), [], params)
+
+
+class UnreachableTargetingTests(CommuneFixtures, PromotionBase):
+    """Un ciblage que la diffusion ne servirait jamais est refusé à l'achat : rien n'est créé ni débité."""
+
+    def setUp(self):
+        super().setUp()
+        self.make_places()
+        self.other_category = Category.objects.create(name='Mode', slug='mode-refus')
+
+    def buy_org(self, **extra):
+        return self.buy(target_type='ORGANIZATION', target_id=self.org.pk,
+                        headers=ctx_header('ORGANIZATION', self.org.pk), **extra)
+
+    def assert_refused(self, response, label):
+        self.assertEqual((response.status_code, response.json().get('code')), (400, 'targeting_unreachable'), label)
+        self.assertEqual((Promotion.objects.count(), Payment.objects.count(), FakeProviderEntry.objects.count()),
+                         (0, 0, 0), label)
+
+    def test_another_city_category_or_commune_of_another_city_is_refused(self):
+        for extra in ({'city_id': str(self.other_city.pk)}, {'commune_id': str(self.katuba.pk)},
+                      {'category_id': str(self.other_category.pk)}):
+            self.assert_refused(self.buy(**extra), extra)
+
+    def test_another_commune_of_the_same_city_is_allowed(self):
+        response = self.buy(commune_id=str(self.limete.pk), category_id=str(self.category.pk))
+        self.assertEqual(response.status_code, 201, response.content)
+
+    def test_an_organization_without_the_data_cannot_be_targeted_on_it(self):
+        for extra in ({'city_id': str(self.city.pk)}, {'commune_id': str(self.gombe.pk)},
+                      {'category_id': str(self.category.pk)}):
+            self.assert_refused(self.buy_org(**extra), extra)
+        self.assertEqual(self.buy_org().status_code, 201)
+
+    def test_an_organization_with_a_commune_only_takes_its_city(self):
+        self.org.commune_id = self.gombe.pk
+        self.org.save(update_fields=['commune_id'])
+        response = self.buy_org(city_id=str(self.city.pk))
+        self.assertEqual(response.status_code, 201, response.content)
+        self.deliver_all()
+        self.assertEqual([s['target_id'] for s in self.sponsored(city=str(self.city.pk))['results']], [str(self.org.pk)])
+
+
+class CreditUnreachableTargetingTests(CommuneFixtures, CreditBase):
+    def setUp(self):
+        super().setUp()
+        self.make_places()
+
+    def test_a_refused_targeting_consumes_no_credit(self):
+        self.pay_and_activate()
+        before = (self.credits(), Payment.objects.count())
+        response = self.promote(city_id=str(self.other_city.pk))
+        self.assertEqual((response.status_code, response.json().get('code')), (400, 'targeting_unreachable'))
+        self.assertEqual((self.credits(), Payment.objects.count()), before)
+        self.assertEqual((Promotion.objects.count(), PromotionCreditUse.objects.count()), (0, 0))
 
 
 class CommuneLateConfirmationTests(CommuneFixtures, PromotionBase):

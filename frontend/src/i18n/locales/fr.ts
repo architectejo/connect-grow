@@ -2723,6 +2723,8 @@ const fr = {
       target_not_promotable: "Cet élément ne peut pas être promu : il doit être public et disponible.",
       purchase_already_open: "Un achat est déjà en cours pour ce plan.",
       promotion_already_open: "Une promotion est déjà en cours pour cet élément avec ce ciblage.",
+      targeting_unreachable:
+        "Ce ciblage ne correspond pas à la ville ou à la catégorie de l'élément : la promotion ne serait jamais affichée. Choisissez sa ville et sa catégorie, ou ne ciblez pas. Rien n'a été débité.",
       package_not_creditable: "Cette formule de promotion ne peut pas être financée par un crédit.",
       idempotency_conflict: "Cette demande a déjà été traitée autrement. Vérifiez vos paiements avant de recommencer.",
       not_found: "Cet élément est introuvable pour le profil actif.",

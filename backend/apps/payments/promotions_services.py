@@ -94,8 +94,9 @@ def list_packages():
 
 # --- Achat ------------------------------------------------------------------------------------------------------------
 
-def _resolve_target(user, ctx, target_type, target_id):
-    """La cible appartient au contexte actif et peut être promue. 404 sinon (aucun oracle d'existence)."""
+def _resolve_target(user, ctx, target_type, target_id, city_id, category_id):
+    """La cible appartient au contexte actif, peut être promue (404 sinon : aucun oracle d'existence) et le ciblage
+    demandé peut la montrer."""
     if target_type == Promotion.TARGET_OFFER:
         offer = marketplace_services.get_offer(target_id)
         if offer is None or (offer.seller_context_type, offer.seller_context_id) != (ctx.type, ctx.id):
@@ -104,16 +105,32 @@ def _resolve_target(user, ctx, target_type, target_id):
         if not (offer.is_available and offer.seller_is_public) or offer.is_hidden_by_moderation:
             raise CodedAPIException("Cette offre n'est pas publique : elle ne peut pas être promue.",
                                     'target_not_promotable', 409)
-        return
-    if target_type == Promotion.TARGET_ORGANIZATION:
+    elif target_type == Promotion.TARGET_ORGANIZATION:
         if ctx.type != CONTEXT_ORGANIZATION or ctx.id != target_id:
             raise NotFound("Cible introuvable.")
         identity_services.authorize_on(user, ctx.type, ctx.id, 'org.edit_profile')
         if not identity_services.is_seller_context_public(ctx.type, ctx.id):
             raise CodedAPIException("Cette organisation n'est pas publique : elle ne peut pas être promue.",
                                     'target_not_promotable', 409)
+    else:
+        raise CodedAPIException({'target_type': ["Type de cible inconnu."]}, 'invalid', 400)
+    _ensure_targeting_reachable(target_type, target_id, city_id, category_id)
+
+
+def _ensure_targeting_reachable(target_type, target_id, city_id, category_id):
+    """Jamais de vente d'un ciblage que la diffusion ne servirait pas : même règle que `_target_matcher`. Une commune
+    n'est pas contrôlée ici : seule sa ville (déjà reportée dans `city_id`) doit être celle de la cible."""
+    if city_id is None and category_id is None:
         return
-    raise CodedAPIException({'target_type': ["Type de cible inconnu."]}, 'invalid', 400)
+    offers, organizations = {}, {}
+    if target_type == Promotion.TARGET_OFFER:
+        offers = marketplace_services.get_offers_by_ids([target_id])
+    else:
+        organizations = _public_organization_summaries([target_id])
+    if not _target_matcher(offers, organizations, city_id, category_id)((target_type, target_id)):
+        raise CodedAPIException(
+            "Ce ciblage ne correspond pas à la ville ou à la catégorie de l'élément : la promotion ne serait jamais "
+            "affichée.", 'targeting_unreachable', 400)
 
 
 def _find_commune(commune_id):
@@ -178,7 +195,7 @@ def create_promotion(*, user, ctx, target_type, target_id, package_code, currenc
                 {'commune_id': ["Cette commune n'appartient pas à la ville choisie."]}, 'invalid', 400)
     if category_id is not None and not catalog_services.category_exists(category_id):
         raise CodedAPIException({'category_id': ["Catégorie inconnue."]}, 'invalid', 400)
-    _resolve_target(user, ctx, target_type, target_id)
+    _resolve_target(user, ctx, target_type, target_id, city_id, category_id)
     if not by_credit:
         payment_services.precheck_payment(purpose_type=states.PURPOSE_PROMOTION, currency=currency, method=method)
 
@@ -198,7 +215,7 @@ def create_promotion(*, user, ctx, target_type, target_id, package_code, currenc
                     # L'activation est immédiate : droits et cible sont revérifiés sous le verrou (retrait de rôle,
                     # suspension ou mise hors ligne survenus entre-temps).
                     plans_services.ensure_billing_on(user, ctx.type, ctx.id, 'purchase')
-                    _resolve_target(user, ctx, target_type, target_id)
+                    _resolve_target(user, ctx, target_type, target_id, city_id, category_id)
                 _ensure_no_open_promotion(target_type, target_id, city_id, category_id, commune_id)
                 if by_credit:
                     promotion = _create_with_credit(user, ctx, package, fields)
@@ -638,11 +655,14 @@ def sponsored_slots(*, city_id=None, category_id=None, limit=None, exclude_ids=(
 
 def _target_matcher(offers, organizations, city_id, category_id):
     """Prédicat `(target_type, target_id)` : la cible correspond-elle à la ville et à la catégorie consultées ? Offre : la
-    ville de sa commune et sa catégorie. Organisation : la ville de son profil et l'une de ses catégories liées. Une
+    ville de sa commune et sa catégorie. Organisation : la ville de son profil (à défaut, celle de sa commune) et l'une
+    de ses catégories liées. Une
     donnée absente ne correspond à aucun filtre. Lectures par lot, et seulement si un filtre les demande."""
     communes, organization_categories = {}, {}
     if city_id is not None:
-        communes = catalog_services.get_communes_by_ids(offer.commune_id for offer in offers.values())
+        communes = catalog_services.get_communes_by_ids(
+            [offer.commune_id for offer in offers.values()]
+            + [org.commune_id for org in organizations.values() if org.city_id is None])
     if category_id is not None and organizations:
         organization_categories = identity_services.get_category_ids_by_organization_ids(organizations)
 
@@ -653,7 +673,9 @@ def _target_matcher(offers, organizations, city_id, category_id):
             commune = communes.get(offer.commune_id)
             target_city, categories = commune.city_id if commune else None, (offer.category_id,)
         else:
-            target_city = organizations[target_id].city_id
+            organization = organizations[target_id]
+            commune = communes.get(organization.commune_id)
+            target_city = organization.city_id or (commune.city_id if commune else None)
             categories = organization_categories.get(target_id, ())
         return (city_id is None or target_city == city_id) and (category_id is None or category_id in categories)
 

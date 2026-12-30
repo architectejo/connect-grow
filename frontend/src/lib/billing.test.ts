@@ -92,8 +92,14 @@ describe("intercalation « Sponsorisé »", () => {
     ).map((e) => (e.kind === "organic" ? e.item : e.slot.promotion_id));
 
   it("un emplacement après chaque bloc complet de 5, ordre organique intact", () => {
-    expect(shape(4)).toEqual([1, 2, 3, 4]);
+    expect(shape(5)).toEqual([1, 2, 3, 4, 5, "a"]);
     expect(shape(11)).toEqual([1, 2, 3, 4, 5, "a", 6, 7, 8, 9, 10, "b", 11]);
+  });
+  it("liste courte : un seul emplacement, à la fin, et seulement si la liste est entière", () => {
+    expect(shape(1)).toEqual([1, "a"]);
+    expect(shape(4)).toEqual([1, 2, 3, 4, "a"]);
+    expect(shape(0)).toEqual([]);
+    expect(interleaveSponsored([1, 2], slots, 5, false).map((e) => e.kind)).toEqual(["organic", "organic"]);
   });
   it("sans every_n, aucun emplacement", () => {
     expect(shape(6, 0)).toEqual([1, 2, 3, 4, 5, 6]);

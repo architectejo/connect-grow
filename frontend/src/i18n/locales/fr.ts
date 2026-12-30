@@ -2688,6 +2688,8 @@ const fr = {
       package: "Formule",
       city: "Ville ciblée",
       allCities: "Toutes les villes",
+      commune: "Commune ciblée",
+      communeNote: "Seuls les visiteurs qui filtrent les annonces sur cette commune verront votre promotion.",
       category: "Catégorie ciblée",
       allCategories: "Toutes les catégories",
       wrongProfile: "Pour promouvoir cette page, agissez avec le profil de l'organisation.",

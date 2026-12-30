@@ -305,7 +305,14 @@ const Marketplace = () => {
             <>
               <PostGrid className={cn("lg:grid-cols-3 transition-opacity", isFetching && !isFetchingNextPage && "opacity-60")}>
                 {/* Emplacements « Sponsorisé » intercalés : l'ordre organique reste celui du serveur */}
-                <SponsoredResults items={posts} excludeIds={[]} city={filters.city} category={filters.category}>
+                <SponsoredResults
+                  items={posts}
+                  excludeIds={[]}
+                  city={filters.city}
+                  commune={filters.commune}
+                  category={filters.category}
+                  complete={!hasNextPage}
+                >
                   {(post) => <PostCard post={post} isFavorite={post.is_favorited} onToggleFavorite={toggleFavorite} />}
                 </SponsoredResults>
               </PostGrid>

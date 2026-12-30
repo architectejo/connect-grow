@@ -28,6 +28,7 @@ def promotion_dict(promotion):
                     'duration_days': promotion.duration_days},
         'currency': promotion.currency, 'price_paid': str(promotion.price_paid), 'funding': promotion.funding,
         'city_id': str(promotion.city_id) if promotion.city_id else None,
+        'commune_id': str(promotion.commune_id) if promotion.commune_id else None,
         'category_id': str(promotion.category_id) if promotion.category_id else None,
         'starts_at': promotion.starts_at, 'ends_at': promotion.ends_at, 'created_at': promotion.created_at,
         'payment': payment_dict(payment) if payment else None,
@@ -59,7 +60,7 @@ class PackageListView(APIView):
 
 
 class SponsoredView(APIView):
-    """`GET /promotions/sponsored/?city=&category=&limit=&exclude=` : emplacements sponsorisés, SÉPARÉS du classement
+    """`GET /promotions/sponsored/?city=&commune=&category=&limit=&exclude=` : emplacements sponsorisés, SÉPARÉS du classement
     organique et toujours libellés « Sponsorisé ». Public. Ne renvoie jamais un résultat organique."""
 
     permission_classes = [permissions.AllowAny]
@@ -74,10 +75,12 @@ class SponsoredView(APIView):
         exclude = [x for x in params.get('exclude', '').split(',') if x][:100]
         city_id = parse_uuid(params.get('city')) if params.get('city') else None
         category_id = parse_uuid(params.get('category')) if params.get('category') else None
+        commune_id = parse_uuid(params.get('commune')) if params.get('commune') else None
         # Un filtre illisible ne s'élargit jamais en « tout » : aucun emplacement.
-        invalid = (params.get('city') and city_id is None) or (params.get('category') and category_id is None)
+        invalid = (params.get('city') and city_id is None) or (params.get('category') and category_id is None) \
+            or (params.get('commune') and commune_id is None)
         slots = [] if invalid else promotions_services.sponsored_slots(
-            city_id=city_id, category_id=category_id, limit=limit, exclude_ids=exclude)
+            city_id=city_id, category_id=category_id, commune_id=commune_id, limit=limit, exclude_ids=exclude)
         for slot in slots:
             # Jeton à renvoyer à `sponsored/events/` pour compter l'affichage ou le clic (L1-14).
             slot['tracking_token'] = visibility_services.sponsored_token(slot['promotion_id'])
@@ -171,6 +174,7 @@ class PromotionListCreateView(identity_services.ActingContextMixin, APIView):
         promotion, created = promotions_services.create_promotion(
             user=request.user, ctx=ctx, target_type=target_type, target_id=target_id, package_code=package_code,
             currency=currency, city_id=_optional_uuid(data, 'city_id'), category_id=_optional_uuid(data, 'category_id'),
+            commune_id=_optional_uuid(data, 'commune_id'),
             method=method, msisdn=msisdn, idempotency_key=key, funding=funding,
         )
         return replayed(ok(promotion_dict(promotion), status=201 if created else 200), created)

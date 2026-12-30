@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Megaphone } from "lucide-react";
 import type { PromotionBody, PromotionFunding, PromotionTargetType } from "@/api/types";
 import { AccessDenied, EmptyState, ErrorState, PageHeader, StatusBadge } from "@/components/common";
+import { CommuneSelect } from "@/components/common/CommuneSelect";
 import { Choices } from "@/components/billing/Choices";
 import { CreditBalance, CreditSubmit } from "@/components/billing/CreditFunding";
 import { PaymentForm } from "@/components/billing/PaymentForm";
@@ -62,6 +63,7 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
   const promotion = useCreatePromotion();
   const [code, setCode] = useState("");
   const [city, setCity] = useState("");
+  const [commune, setCommune] = useState("");
   const [category, setCategory] = useState("");
   const [funding, setFunding] = useState<PromotionFunding>("PAYMENT");
   const credits = useCredits();
@@ -96,7 +98,19 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
     target_id: targetId,
     package_code: selected.code,
     city_id: city || null,
+    commune_id: commune || null,
     category_id: category || null,
+  };
+  // Changer de ville retire une commune qui n'en fait pas partie
+  const selectCity = (value: string) => {
+    setCity(value);
+    if (value && !cities.data?.find((item) => item.id === value)?.communes.some((item) => item.id === commune)) setCommune("");
+  };
+  // Choisir une commune renseigne sa ville
+  const selectCommune = (value: string) => {
+    setCommune(value);
+    const owner = cities.data?.find((item) => item.communes.some((c) => c.id === value));
+    if (owner) setCity(owner.id);
   };
   const selectPackage = (value: string) => {
     // Le refus affiché concernait l'autre formule ; la clé d'idempotence, elle, reste gardée par le hook
@@ -157,9 +171,13 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
               label={t("pay.promote.city")}
               allLabel={t("pay.promote.allCities")}
               value={city}
-              onChange={setCity}
+              onChange={selectCity}
               options={cities.data ?? []}
             />
+            <div className="space-y-1.5">
+              <Label htmlFor="promo-commune">{t("pay.promote.commune")}</Label>
+              <CommuneSelect id="promo-commune" value={commune} cityId={city || undefined} onChange={selectCommune} />
+            </div>
             <TargetingSelect
               id="promo-category"
               label={t("pay.promote.category")}
@@ -169,6 +187,7 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
               options={categories.data ?? []}
             />
           </div>
+          {commune && <p className="text-sm text-muted-foreground">{t("pay.promote.communeNote")}</p>}
           {hasCreditable && (
             <CreditBalance
               state={credits}

@@ -1170,6 +1170,7 @@ export interface Promotion {
     currency: Currency;
     price_paid: string;
     city_id: Uuid | null;
+    commune_id: Uuid | null;
     category_id: Uuid | null;
     starts_at: string | null;
     ends_at: string | null;
@@ -1196,6 +1197,8 @@ export type PromotionBody = {
     package_code: string;
     currency: Currency;
     city_id: Uuid | null;
+    /** Commune ciblée : sa ville est imposée par le serveur. */
+    commune_id: Uuid | null;
     category_id: Uuid | null;
 } & (
     | { funding?: "PAYMENT"; payment: PaymentInput }

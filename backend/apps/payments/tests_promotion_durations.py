@@ -179,7 +179,7 @@ class PeriodBoundaryTests(PromotionBase):
 
     def ensure_free(self, promotion, now):
         with mock.patch.object(timezone, 'now', return_value=now):
-            ps._ensure_no_open_promotion(promotion.target_type, promotion.target_id, None, None)
+            ps._ensure_no_open_promotion(promotion.target_type, promotion.target_id, None, None, None)
 
     def test_the_target_is_free_exactly_at_the_end_and_not_before(self):
         promotion = self.active_promotion(package='BOOST_24H_DEMO')

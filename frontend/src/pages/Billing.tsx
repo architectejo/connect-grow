@@ -109,6 +109,7 @@ function Promotions() {
   const targeting = (promotion: Promotion) =>
     [
       cities.data?.find((c) => c.id === promotion.city_id)?.name ?? (promotion.city_id ? undefined : t("pay.promote.allCities")),
+      cities.data?.flatMap((c) => c.communes).find((c) => c.id === promotion.commune_id)?.name,
       categories.data?.find((c) => c.id === promotion.category_id)?.name ?? (promotion.category_id ? undefined : t("pay.promote.allCategories")),
     ]
       .filter(Boolean)

@@ -33,7 +33,8 @@ import { shouldRetryQuery } from "@/lib/errors";
 export const catalogKeys = {
   plans: ["catalog", "plans"] as const,
   packages: ["catalog", "promotion-packages"] as const,
-  sponsored: (city: string, category: string, exclude: string) => ["catalog", "sponsored", city, category, exclude] as const,
+  sponsored: (city: string, commune: string, category: string, exclude: string) =>
+    ["catalog", "sponsored", city, commune, category, exclude] as const,
 };
 
 /** Données du profil actif : en mémoire seulement, réinitialisées au changement de profil (lib/active-context). */
@@ -67,15 +68,16 @@ export function usePromotionPackages() {
 }
 
 /** Emplacements sponsorisés : liste séparée du classement organique. Un échec n'affiche rien et ne gêne pas la recherche. */
-export function useSponsored(params: { city?: string; category?: string; exclude: Uuid[]; enabled: boolean }) {
+export function useSponsored(params: { city?: string; commune?: string; category?: string; exclude: Uuid[]; enabled: boolean }) {
   const exclude = params.exclude.join(",");
   return useQuery({
-    queryKey: catalogKeys.sponsored(params.city ?? "", params.category ?? "", exclude),
+    queryKey: catalogKeys.sponsored(params.city ?? "", params.commune ?? "", params.category ?? "", exclude),
     queryFn: async () =>
       (
         await apiClient.get<SponsoredResponse>("promotions/sponsored/", {
           params: {
             ...(params.city ? { city: params.city } : {}),
+            ...(params.commune ? { commune: params.commune } : {}),
             ...(params.category ? { category: params.category } : {}),
             ...(exclude ? { exclude } : {}),
           },

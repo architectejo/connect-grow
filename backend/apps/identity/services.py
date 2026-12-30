@@ -58,7 +58,7 @@ from .invitations import (  # noqa: F401
 
 # Lectures des organisations : état de vérification dérivé, liste publique, limites (ADR 0006, 9.2 et 17.2).
 from .organization_reads import (  # noqa: F401
-    get_category_ids_by_organization, get_internal_verification, get_organization_limits, get_verification_data,
+    get_category_ids_by_organization, get_category_ids_by_organization_ids, get_internal_verification, get_organization_limits, get_verification_data,
     get_open_name_change_id, is_name_locked, public_organizations_queryset, public_organization_ids_queryset, governance_block, get_organization_governance,
 )
 

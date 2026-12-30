@@ -16,11 +16,14 @@ vi.mock("react-intersection-observer", () => ({ useInView: () => ({ ref: () => {
 const offer = { ...identity.post_detail_organization, id: "p1", title: "Plomberie sur mesure", price: null, is_quote_only: true };
 const searches: Record<string, unknown>[] = [];
 let respond: (params: Record<string, unknown>) => unknown;
+let sponsored: unknown;
 
 beforeEach(() => {
   searches.length = 0;
+  sponsored = [];
   respond = () => ({ count: 1, next: null, previous: null, results: [offer] });
   vi.spyOn(apiClient, "get").mockImplementation((async (url: string, config?: { params?: Record<string, unknown> }) => {
+    if (url === "promotions/sponsored/") return { data: sponsored };
     if (url !== "marketplace/posts/") return { data: [] };
     searches.push(config?.params ?? {});
     return { data: respond(config?.params ?? {}) };
@@ -117,6 +120,25 @@ describe("Recherche de la marketplace", () => {
     renderAt("/marketplace?quote_only=true");
     expect(await screen.findByText("Aucune annonce ne correspond")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Élargir la recherche" })).toBeInTheDocument();
+  });
+
+  it("liste courte : l'emplacement « Sponsorisé » attend la dernière page", async () => {
+    sponsored = {
+      label: "Sponsorisé",
+      every_n: 5,
+      results: [{ sponsored: true, label: "Sponsorisé", promotion_id: "m1", target_type: "OFFER", target_id: "x9", title: "Offre payée", image_url: null }],
+    };
+    respond = (params) =>
+      params.page === 1
+        ? { count: 2, next: "page2", previous: null, results: [offer] }
+        : { count: 2, next: null, previous: "page1", results: [{ ...offer, id: "p2", title: "Deuxième page" }] };
+    renderAt("/marketplace");
+    const more = await screen.findByRole("button", { name: "Voir plus d'annonces" });
+    await waitFor(() => expect(vi.mocked(apiClient.get).mock.calls.some(([url]) => url === "promotions/sponsored/")).toBe(true));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByRole("article", { name: "Sponsorisé : Offre payée" })).not.toBeInTheDocument();
+    fireEvent.click(more);
+    expect(await screen.findByRole("article", { name: "Sponsorisé : Offre payée" })).toBeInTheDocument();
   });
 
   it("« Voir plus » charge la page suivante", async () => {

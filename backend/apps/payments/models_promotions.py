@@ -18,7 +18,7 @@ class PromotionsSettings(SingletonSettingsModel):
     promotions_enabled = models.BooleanField(default=True)
     sponsored_every_n = models.PositiveSmallIntegerField(
         default=5, validators=[MinValueValidator(2), MaxValueValidator(50)],
-        help_text="Un emplacement sponsorisé au plus tous les N résultats organiques (5 = 1 sur 5).",
+        help_text="Un emplacement sponsorisé au plus tous les N résultats organiques (5 = 1 sur 5) ; en fin de liste si elle en compte moins.",
     )
     max_sponsored_per_page = models.PositiveSmallIntegerField(default=4, validators=[MaxValueValidator(10)])
 
@@ -33,7 +33,7 @@ class PromotionPackage(BaseModel):
     code = models.CharField(max_length=50, unique=True)
     name = models.CharField(max_length=120)
     description = models.TextField(blank=True, default='')
-    duration_days = models.PositiveSmallIntegerField()
+    duration_days = models.PositiveSmallIntegerField(validators=[MinValueValidator(1)])
     is_active = models.BooleanField(default=True)
     is_demo = models.BooleanField(default=False)
     sort_order = models.PositiveSmallIntegerField(default=0)
@@ -78,8 +78,10 @@ class Promotion(BaseModel):
     price_paid = money_field()  # 0 pour une promotion à crédit : aucune somme n'a été demandée
     # Mode de financement, fixé à la création et jamais modifié.
     funding = models.CharField(max_length=10, default=FUNDING_PAYMENT)
-    # Ciblage (nul = toutes les villes / toutes les catégories) ; références par UUID vers `catalog`.
+    # Ciblage (nul = toutes les villes / communes / catégories) ; références par UUID vers `catalog`. Une commune impose
+    # sa ville : `city_id` est toujours renseigné quand `commune_id` l'est (garanti en service).
     city_id = models.UUIDField(null=True, blank=True)
+    commune_id = models.UUIDField(null=True, blank=True)
     category_id = models.UUIDField(null=True, blank=True)
     status = models.CharField(max_length=16, default=PENDING_PAYMENT)
     status_reason = models.CharField(max_length=30, blank=True, default='')

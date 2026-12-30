@@ -17,9 +17,9 @@ export function SponsoredCard({ slot }: { slot: SponsoredSlot }) {
   const { t } = useTranslation();
   const isOrganization = slot.target_type === "ORGANIZATION";
   const kind = {
-    OFFER: { Icon: Package, path: `/post/${slot.target_id}`, label: "pay.sponsored.offer" },
-    ORGANIZATION: { Icon: Building2, path: sellerPath("ORGANIZATION", slot.target_id), label: "pay.sponsored.organization" },
-    EVENT: { Icon: CalendarDays, path: eventPath(slot.target_id), label: "pay.sponsored.event" },
+    OFFER: { Icon: Package, path: `/post/${slot.target_id}`, textKey: "pay.sponsored.offer" },
+    ORGANIZATION: { Icon: Building2, path: sellerPath("ORGANIZATION", slot.target_id), textKey: "pay.sponsored.organization" },
+    EVENT: { Icon: CalendarDays, path: eventPath(slot.target_id), textKey: "pay.sponsored.event" },
   }[slot.target_type];
   const title = (isOrganization ? slot.name : slot.title) ?? "";
   // Affichage compté quand la carte est visible, clic compté à l'ouverture ; sans jeton, rien n'est envoyé
@@ -52,7 +52,7 @@ export function SponsoredCard({ slot }: { slot: SponsoredSlot }) {
             <time dateTime={slot.date}>{formatDateTime(slot.date)}</time>
           </p>
         )}
-        <p className="mt-auto text-xs text-muted-foreground">{t(kind.label)}</p>
+        <p className="mt-auto text-xs text-muted-foreground">{t(kind.textKey)}</p>
       </div>
     </article>
   );

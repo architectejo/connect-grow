@@ -50,6 +50,8 @@ export function isContextScopedRequest(method: string | undefined, url: string |
   if (verb === "GET" && normalized === "interactions/conversations") return true; // boîte de messages
   // Facturation « de mon profil » (L1-11, L1-12, DEMO-C) : listes et achats. Les lectures par objet et les catalogues publics n'envoient rien.
   if ((normalized === "entitlements/purchases" || normalized === "promotions") && (verb === "GET" || verb === "POST")) return true;
+  // Cible à promouvoir (ECA-08) : mêmes droits que l'achat, donc le profil actif
+  if (verb === "GET" && /^promotions\/targets\/[^/]+\/[^/]+$/.test(normalized)) return true;
   // Événements (DEMO-D) : « mes événements », leur corbeille et la création sous le profil actif ; les routes par objet
   // (dont mise à la corbeille, restauration et suppression) déduisent le profil de l'événement
   if (normalized === "events/manage" && (verb === "GET" || verb === "POST")) return true;

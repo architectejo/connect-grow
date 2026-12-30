@@ -294,6 +294,17 @@ def flag_unserved(payment, detail='amount_mismatch'):
     return flag_unserved_payment(payment.id, detail)
 
 
+def flag_for_review(payment_id, case_type, detail) -> bool:
+    """Paiement confirmé que le personnel doit examiner : ouvre un cas, sans demande ni exécution de remboursement.
+    Idempotent : vrai seulement à l'ouverture."""
+    with transaction.atomic():
+        payment = Payment.objects.get(pk=payment_id)
+        _, created = _open_case(case_type, payment=payment, dedup_key=f'{case_type}:{payment.id}', detail=detail)
+        if created:
+            record_audit(None, 'PAYMENT_REVIEW_FLAGGED', target=payment, details=f'detail={detail}')
+    return created
+
+
 def needs_submission(payment_id) -> bool:
     """Vrai si le paiement n'a pas (ou peut-être pas) atteint le fournisseur : un rejeu de la même clé le retransmet
     avec la même référence marchande."""

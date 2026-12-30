@@ -136,6 +136,7 @@ describe("profil actif", () => {
     ["get", "payments/payments/"],
     ["get", "promotions/"],
     ["post", "promotions/"],
+    ["get", "promotions/targets/event/abc/"],
   ])("%s %s envoie le profil", (method, url) => {
     expect(isContextScopedRequest(method, url)).toBe(true);
   });

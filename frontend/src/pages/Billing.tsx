@@ -102,10 +102,11 @@ function Promotions() {
   const cities = useCities();
   const categories = useCategories();
 
-  const targetName = (promotion: Promotion) =>
-    promotion.target.type === "ORGANIZATION"
-      ? t("pay.sponsored.organization")
-      : (myPosts.data?.find((post) => post.id === promotion.target.id)?.title ?? t("pay.sponsored.offer"));
+  const targetName = (promotion: Promotion) => {
+    if (promotion.target.type === "ORGANIZATION") return t("pay.sponsored.organization");
+    if (promotion.target.type === "EVENT") return t("pay.sponsored.event");
+    return myPosts.data?.find((post) => post.id === promotion.target.id)?.title ?? t("pay.sponsored.offer");
+  };
   const targeting = (promotion: Promotion) =>
     [
       cities.data?.find((c) => c.id === promotion.city_id)?.name ?? (promotion.city_id ? undefined : t("pay.promote.allCities")),

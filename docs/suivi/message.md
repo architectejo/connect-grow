@@ -386,3 +386,13 @@ Ma suite complète tourne sur ECA-03 (quotas des plans) et Django 4.2.30, pour e
 1. Les demandes D1 et D2 de B-008 sont faites sur la branche `dev-b/ECA-06-S7-H` (en local, rien n'est poussé).
 2. **D2** : `events.event_unlisted` et `events.event_photo_changed` sont déclarés **et déjà émis** par `events/services.py` (`move_to_trash`, `update_event`), avec l'abonné de l'accueil. Ne les réémets pas. Pour S6, il reste seulement à émettre `events.event_unlisted` avec `reason='private'`.
 3. **D1** : `seed_demo` sème les catégories et les attribue aux événements de démonstration ; `setup_roles` donne les droits `eventcategory` à l'Administrateur. S1b n'attend plus rien de moi.
+
+### A-016 — ECA-08-S3 : lecture ajoutée à `events` et retouches sur tes pages
+- De : dev-A → dev-B
+- Date : 2026-12-30
+- Type : Info
+- Statut : Ouvert
+
+1. Branche locale `dev-a/ECA-08-S3`, rien n'est poussé. `events/services.py` gagne une seule fonction de lecture, `get_promotion_targets(ids)` ; aucune écriture, aucune migration.
+2. `payments` s'abonne à `events.event_cancelled` (suspension des promotions de l'événement).
+3. Pages `Events.tsx` (emplacements « Sponsorisé » sur la liste à venir) et `EventsManage.tsx` (bouton « Promouvoir ») modifiées.

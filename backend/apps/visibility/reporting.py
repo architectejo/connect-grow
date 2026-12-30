@@ -154,6 +154,9 @@ def context_report(context_type, context_id, name: str, days: int, today=None) -
 
 
 def _target_name(promotion) -> str:
+    name = promotions_services.get_target_name(promotion.target_type, promotion.target_id)
+    if name is not None:
+        return name
     if promotion.target_type == 'OFFER':
         offer = marketplace_services.get_offer(promotion.target_id)
         return offer.title if offer else "Annonce supprimée"
@@ -185,16 +188,19 @@ def promotion_report(promotion, today=None) -> dict:
     impressions, clicks = sum(r['impressions'] for r in rows), sum(r['clicks'] for r in rows)
     if promotion.target_type == 'OFFER':
         target = {'offer_id': promotion.target_id}
-    else:
+    elif promotion.target_type == 'ORGANIZATION':
         seller = (CONTEXT_ORGANIZATION, promotion.target_id)
         target = {'seller': seller, 'followers_of': seller}
+    else:
+        target = None  # aucun compteur d'activité pour ce type de cible (événement)
     report.update({
         'period': _period_dict(*current), 'previous_period': _period_dict(*previous), 'series': rows,
         'totals': {
             'impressions': impressions, 'clicks': clicks,
             'click_rate_percent': round(clicks * 100 / impressions, 1) if impressions else None,
         },
-        'target_activity': _totals(_activity(*current, **target), _activity(*previous, **target)),
+        'target_activity': (_totals(_activity(*current, **target), _activity(*previous, **target))
+                            if target else None),
     })
     return report
 

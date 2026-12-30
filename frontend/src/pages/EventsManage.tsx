@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { CalendarDays, Loader2, Plus, ScanLine, Trash2 } from "lucide-react";
+import { CalendarDays, Loader2, Megaphone, Plus, ScanLine, Trash2 } from "lucide-react";
 import { AccessDenied, EmptyState, ErrorState, PageHeader } from "@/components/common";
 import { EventStatusBadge } from "@/components/events/EventStatusBadge";
 import { AccountShell } from "@/components/layout/AccountShell";
@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useActiveContext } from "@/contexts/ActiveContextContext";
 import { useManagedEvents } from "@/hooks/use-events";
+import { billingAccess } from "@/lib/billing";
 import { canOrganize, isEventOnSale } from "@/lib/events";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -21,6 +22,7 @@ const EventsManage = () => {
   const { active } = useActiveContext();
   const [status, setStatus] = useState<(typeof FILTERS)[number]>("");
   const allowed = canOrganize(active);
+  const canPromote = billingAccess(active).canBuy && canOrganize(active, "edit");
   const { data: events = [], isLoading, isError, isFetching, refetch, hasNextPage, fetchNextPage, isFetchingNextPage } = useManagedEvents(status, allowed);
 
   if (!allowed) {
@@ -107,6 +109,13 @@ const EventsManage = () => {
                 <Button asChild variant="outline" size="sm">
                   <Link to={`/events/manage/${event.id}`}>{t("events.manage.open")}</Link>
                 </Button>
+                {canPromote && isEventOnSale(event.status) && new Date(event.ends_at).getTime() > Date.now() && (
+                  <Button asChild variant="outline" size="sm">
+                    <Link to={`/promote/event/${event.id}`} aria-label={t("pay.promote.actionNamed", { title: event.title })}>
+                      <Megaphone aria-hidden /> {t("pay.promote.action")}
+                    </Link>
+                  </Button>
+                )}
                 {isEventOnSale(event.status) && canOrganize(active, "checkin") && (
                   <Button asChild size="sm">
                     <Link to={`/events/manage/${event.id}/scan`}>

@@ -2398,7 +2398,7 @@ const fr = {
       promote: "Promouvoir cette offre",
       promotionsTitle: "Promotions concernées",
       promotionsHint: "Les plus récentes d'abord ; affichages et clics limités à la période choisie.",
-      target: { OFFER: "Offre", ORGANIZATION: "Page d'organisation" },
+      target: { OFFER: "Offre", ORGANIZATION: "Page d'organisation", EVENT: "Événement" },
       dates: "Du {{from}} au {{to}}",
       item: "{{impressions}} affichages · {{clicks}} clics",
       open: "Détail de la promotion",
@@ -2683,6 +2683,12 @@ const fr = {
       title: "Promouvoir",
       offerEyebrow: "Promouvoir une offre",
       organizationEyebrow: "Promouvoir la page de l'organisation",
+      eventEyebrow: "Promouvoir un événement",
+      eventNote:
+        "L'événement commence le {{date}}. Sa promotion cesse d'être affichée dès qu'il est terminé ou annulé, même si la durée payée n'est pas écoulée, sans remboursement automatique.",
+      eventUnavailable: "Cet événement ne peut pas être promu : il doit être publié, visible et non terminé.",
+      eventCommuneNote: "Seuls les visiteurs qui filtrent les événements sur cette commune verront votre promotion.",
+      allCommunes: "Toutes les communes",
       description: "Choisissez une durée et un ciblage, puis payez par Mobile Money.",
       sponsoredNote: "Votre promotion sera toujours libellée « Sponsorisé » et séparée du classement habituel, qu'elle ne modifie pas.",
       package: "Formule",
@@ -2724,7 +2730,8 @@ const fr = {
       purchase_already_open: "Un achat est déjà en cours pour ce plan.",
       promotion_already_open: "Une promotion est déjà en cours pour cet élément avec ce ciblage.",
       targeting_unreachable:
-        "Ce ciblage ne correspond pas à la ville ou à la catégorie de l'élément : la promotion ne serait jamais affichée. Choisissez sa ville et sa catégorie, ou ne ciblez pas. Rien n'a été débité.",
+        "Ce ciblage ne correspond pas à la ville, à la commune ou à la catégorie de l'élément : la promotion ne serait jamais affichée. Choisissez les siennes, ou ne ciblez pas. Rien n'a été débité.",
+      target_type_disabled: "La promotion de ce type d'élément est momentanément indisponible. Aucun montant n'a été demandé.",
       package_not_creditable: "Cette formule de promotion ne peut pas être financée par un crédit.",
       idempotency_conflict: "Cette demande a déjà été traitée autrement. Vérifiez vos paiements avant de recommencer.",
       not_found: "Cet élément est introuvable pour le profil actif.",
@@ -2764,6 +2771,11 @@ const fr = {
         CANCELLED: "Annulée",
       },
       notShownYet: "La promotion n'est pas diffusée tant que le paiement n'est pas confirmé.",
+      reason: {
+        target_ended: "L'élément promu a été annulé : la diffusion est arrêtée. Le remboursement n'est pas automatique ; contactez le support.",
+        target_unavailable:
+          "L'élément promu n'était plus disponible à la confirmation du paiement : la promotion n'a pas été diffusée. Le remboursement doit être approuvé par notre équipe.",
+      },
     },
     entitlement: {
       PENDING: "En attente d'activation",
@@ -2820,6 +2832,7 @@ const fr = {
       cardLabel: "Sponsorisé : {{title}}",
       offer: "Offre",
       organization: "Page d'organisation",
+      event: "Événement",
     },
   },
   legal: {

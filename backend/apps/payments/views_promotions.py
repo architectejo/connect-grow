@@ -8,10 +8,11 @@ from apps.common.exception_handler import CodedAPIException
 from apps.common.pagination import StandardPagination
 from apps.common.throttles import PublicIpThrottle, normalize_ip
 from apps.common.utils import parse_uuid
+from apps.events import services as events_services
 from apps.identity import services as identity_services
 from apps.visibility import services as visibility_services
 
-from . import plans_services, promotions_services, services as payment_services
+from . import plans_services, promotion_targets, promotions_services, services as payment_services
 from .api_helpers import (
     PurchaseThrottle, idempotency_key, ok, paginated, payment_input, reject_amount, replayed,
 )
@@ -45,6 +46,32 @@ def _optional_uuid(data, field):
     return parsed
 
 
+def _sponsored_category(surface, raw):
+    """Catégorie consultée, dans le référentiel de la surface ; `None` si absente ou illisible."""
+    if not raw:
+        return None
+    if surface != promotion_targets.SURFACE_EVENTS:
+        return parse_uuid(raw)
+    try:
+        return events_services.resolve_category(raw)
+    except CodedAPIException:
+        return None
+
+
+class TargetView(identity_services.ActingContextMixin, APIView):
+    """`GET /promotions/targets/<type>/<uuid>/` : la cible vue par l'écran d'achat (mêmes droits que l'achat)."""
+
+    def get(self, request, kind, pk):
+        target_type = kind.upper()
+        info = promotions_services.get_target(request.user, self.acting_context, target_type, pk)
+        return ok({
+            'type': target_type, 'id': str(info.id), 'title': info.title,
+            'city_id': str(info.city_id) if info.city_id else None,
+            'commune_id': str(info.commune_id) if info.commune_id else None,
+            'date': info.date, 'promotable': info.is_promotable, 'allows_category': False,
+        })
+
+
 class PackageListView(APIView):
     """`GET /promotions/packages/` : formules et prix lus en base (public, mis en cache 60 s)."""
 
@@ -60,8 +87,9 @@ class PackageListView(APIView):
 
 
 class SponsoredView(APIView):
-    """`GET /promotions/sponsored/?city=&commune=&category=&limit=&exclude=` : emplacements sponsorisés, SÉPARÉS du classement
-    organique et toujours libellés « Sponsorisé ». Public. Ne renvoie jamais un résultat organique."""
+    """`GET /promotions/sponsored/?surface=&city=&commune=&category=&limit=&exclude=` : emplacements sponsorisés, SÉPARÉS
+    du classement organique et toujours libellés « Sponsorisé ». Public. Ne renvoie jamais un résultat organique.
+    `surface` : `marketplace` (défaut ; `category` = UUID) ou `events` (`category` = identifiant de lien ou UUID)."""
 
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
@@ -74,13 +102,15 @@ class SponsoredView(APIView):
             limit = 10
         exclude = [x for x in params.get('exclude', '').split(',') if x][:100]
         city_id = parse_uuid(params.get('city')) if params.get('city') else None
-        category_id = parse_uuid(params.get('category')) if params.get('category') else None
+        surface = params.get('surface') or promotion_targets.SURFACE_MARKETPLACE
+        category_id = _sponsored_category(surface, params.get('category'))
         commune_id = parse_uuid(params.get('commune')) if params.get('commune') else None
         # Un filtre illisible ne s'élargit jamais en « tout » : aucun emplacement.
         invalid = (params.get('city') and city_id is None) or (params.get('category') and category_id is None) \
             or (params.get('commune') and commune_id is None)
         slots = [] if invalid else promotions_services.sponsored_slots(
-            city_id=city_id, category_id=category_id, commune_id=commune_id, limit=limit, exclude_ids=exclude)
+            city_id=city_id, category_id=category_id, commune_id=commune_id, limit=limit, exclude_ids=exclude,
+            surface=surface)
         for slot in slots:
             # Jeton à renvoyer à `sponsored/events/` pour compter l'affichage ou le clic (L1-14).
             slot['tracking_token'] = visibility_services.sponsored_token(slot['promotion_id'])

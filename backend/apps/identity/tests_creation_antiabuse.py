@@ -603,7 +603,8 @@ class BurstThrottleTests(Base):
             ]
         self.assertEqual([r.status_code for r in codes], [201, 201, 429])
         refused = codes[2]
-        self.assertTrue(refused.has_header('Retry-After'))
+        # En-tête arrondi à la minute : la durée exacte de la fenêtre n'est pas divulguée.
+        self.assertEqual(int(refused['Retry-After']) % 60, 0)
         self.assertEqual(refused.json()['code'], 'throttled')
         # Ni le quota ni la durée de la fenêtre ne sont cités (C0-429) : aucun chiffre.
         self.assertIsNone(re.search(r'\d', refused.json()['detail']))

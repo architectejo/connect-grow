@@ -235,6 +235,19 @@ class EndOfTargetTests(EventPromotionBase):
         self.assertEqual((promotion.status, promotion.status_reason, promotion.starts_at),
                          (Promotion.SUSPENDED, 'target_unavailable', None))
         self.assertEqual((Refund.objects.count(), ReconciliationCase.objects.count()), (1, 1))
+        self.assertEqual(Notification.objects.filter(title="Promotion non diffusée", user_id=self.owner.pk).count(), 1)
+
+    def test_a_paid_promotion_already_suspended_is_also_reviewed_and_keeps_its_reason(self):
+        promotion = self.active()
+        Promotion.objects.filter(pk=promotion.pk).update(
+            status=Promotion.SUSPENDED, status_reason='staff', suspended_at=timezone.now())
+        self.cancel()
+        ps.on_target_ended(Promotion.TARGET_EVENT, self.event.pk)  # rejeu : sans effet
+        promotion.refresh_from_db()
+        self.assertEqual((promotion.status, promotion.status_reason), (Promotion.SUSPENDED, 'staff'))
+        self.assertEqual(ReconciliationCase.objects.get().case_type, 'PROMOTION_TARGET_ENDED')
+        self.assertEqual(Notification.objects.filter(title="Promotion arrêtée").count(), 1)
+        self.assertEqual(Refund.objects.count(), 0)
 
     def test_cancellation_of_a_pending_promotion_then_failed_payment(self):
         response = self.promote(last4='0002')

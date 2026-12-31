@@ -80,7 +80,7 @@ export const backoffice = {
     caseType: {
       AMOUNT_MISMATCH: "Montant différent",
       INCOHERENT_EVENT: "Événement incohérent",
-      PROMOTION_TARGET_ENDED: "Promotion payée d'un élément annulé",
+      PROMOTION_TARGET_ENDED: "Promotion payée d'un élément annulé ou supprimé",
       MISSING_WEBHOOK: "Confirmation non reçue",
       UNKNOWN_PROVIDER_PAYMENT: "Paiement inconnu du fournisseur",
     },

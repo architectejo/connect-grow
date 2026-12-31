@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Briefcase, Loader2, Plus } from "lucide-react";
+import { Briefcase, Loader2, Megaphone, Plus } from "lucide-react";
 import { toast } from "sonner";
 import type { JobStatus, ManagedJobOffer, OrganizationInternal } from "@/api/types";
 import { AccessDenied, EmptyState, ErrorState, PageHeader } from "@/components/common";
@@ -12,8 +12,10 @@ import { Pill } from "@/components/recruitment/Pill";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { useOptionalActiveContext } from "@/contexts/ActiveContextContext";
 import { useCreateJobOffer, useOrgJobOffers, useUpdateJobOffer } from "@/hooks/use-jobs";
 import { useOnlineStatus } from "@/hooks/use-online-status";
+import { billingAccess } from "@/lib/billing";
 import { formatDeadline, recruitmentErrorMessage } from "@/lib/recruitment";
 
 const STATUS_TONE: Record<JobStatus, string> = {
@@ -42,6 +44,11 @@ function OfferRow({ org, offer, online, onEdit, onPublished }: OfferRowProps) {
   // Publier ou rouvrir demande de modifier ET de publier
   const canSetPublished = canEdit && org.capabilities.includes("job.publish");
   const canReadApplications = org.capabilities.includes("job.view_applications");
+  // Promouvoir : offre ouverte, droit `job.edit` et achat au nom de cette organisation (profil actif)
+  const active = useOptionalActiveContext()?.active;
+  const canPromote =
+    canEdit && offer.status === "PUBLISHED" && offer.is_open &&
+    active?.type === "ORGANIZATION" && active.id === org.id && billingAccess(active).canBuy;
 
   const setStatus = (status: JobStatus) => {
     setError(undefined);
@@ -82,6 +89,13 @@ function OfferRow({ org, offer, online, onEdit, onPublished }: OfferRowProps) {
         {canEdit && (
           <Button type="button" variant="outline" size="sm" disabled={!online || update.isPending} onClick={() => onEdit(offer)}>
             {t("jobs.org.edit")}
+          </Button>
+        )}
+        {canPromote && (
+          <Button asChild variant="outline" size="sm">
+            <Link to={`/promote/job/${offer.id}`} aria-label={t("pay.promote.actionNamed", { title: offer.title })}>
+              <Megaphone aria-hidden /> {t("pay.promote.action")}
+            </Link>
           </Button>
         )}
         {canWithdraw && offer.status === "PUBLISHED" && (

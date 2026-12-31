@@ -19,7 +19,9 @@ class _ReadOnly(admin.ModelAdmin):
 
 @admin.register(CampaignsSettings)
 class CampaignsSettingsAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
-    pass
+    def get_readonly_fields(self, request, obj=None):
+        # Couper ou rouvrir les dons reste réservé au super-administrateur ; le rôle Administrateur règle les montants.
+        return () if request.user.is_superuser else ('donations_enabled',)
 
 
 @admin.register(Campaign)

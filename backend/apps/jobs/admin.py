@@ -19,7 +19,9 @@ class ReadOnlyAdmin(admin.ModelAdmin):
 
 @admin.register(JobSettings)
 class JobSettingsAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
-    pass
+    def get_readonly_fields(self, request, obj=None):
+        # L'ouverture des questions de présélection attend une validation juridique (ECA-09-Q) : super-administrateur seul.
+        return () if request.user.is_superuser else ('screening_questions_enabled',)
 
 
 @admin.register(JobOffer)

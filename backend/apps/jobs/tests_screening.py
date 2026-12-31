@@ -112,6 +112,17 @@ class DefinitionTests(ScreeningBase):
         stored = self.stored(offer['id'])
         self.assertEqual((stored.title, stored.screening_version), ('Comptable senior', 1))
 
+    def test_null_and_lone_surrogate_characters_are_refused(self):
+        for character in ('\x00', '\ud800', '\udfff'):
+            for question in (
+                {'kind': 'SHORT_TEXT', 'text': f'Outil {character} ?'},
+                {'kind': 'SINGLE_CHOICE', 'text': 'Choix ?', 'options': ['Un', f'Deux{character}']},
+            ):
+                response = self.create([question])
+                self.assertEqual(response.status_code, 400, repr(question))
+                self.assertIn('Question 1 :', response.json()['screening_questions'][0])
+        self.assertFalse(JobOffer.objects.exists())
+
     def test_limits_are_read_from_the_settings(self):
         six = [{'kind': 'SHORT_TEXT', 'text': f'Question numéro {index} ?'} for index in range(6)]
         response = self.create(six)

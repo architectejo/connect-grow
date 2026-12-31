@@ -55,6 +55,11 @@ def _content(question):
     return (question['kind'], question['text'], question['required'], question['options'])
 
 
+def _unstorable(value):
+    """Caractère nul ou substitution isolée : la base ou l'encodage de la réponse les refuseraient."""
+    return isinstance(value, str) and any(char == '\x00' or '\ud800' <= char <= '\udfff' for char in value)
+
+
 def _form_error(question):
     if question is None:
         return "la question est mal formée."
@@ -62,6 +67,8 @@ def _form_error(question):
         return "le type de question est inconnu."
     if not isinstance(question['text'], str) or not question['text']:
         return "le texte est obligatoire."
+    if _unstorable(question['text']):
+        return "le texte contient un caractère non permis."
     if not isinstance(question['required'], bool):
         return "le caractère obligatoire doit valoir vrai ou faux."
     options = question['options']
@@ -71,6 +78,8 @@ def _form_error(question):
         return "il faut au moins deux choix."
     if not all(isinstance(option, str) and option for option in options):
         return "chaque choix doit être un texte non vide."
+    if any(_unstorable(option) for option in options):
+        return "un choix contient un caractère non permis."
     if len({option.casefold() for option in options}) != len(options):
         return "deux choix sont identiques."
     return None

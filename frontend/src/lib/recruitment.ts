@@ -96,6 +96,16 @@ export function fieldErrors(error: unknown): Record<string, string> {
   return {};
 }
 
+/** Tous les messages du serveur pour un champ (liste, ou objet imbriqué), dans l'ordre reçu. */
+export function fieldMessages(error: unknown, field: string): string[] {
+  const data = (error as { response?: { data?: Record<string, unknown> } } | null)?.response?.data;
+  const collect = (value: unknown): string[] => {
+    if (typeof value === "string") return [value];
+    return value && typeof value === "object" ? Object.values(value).flatMap(collect) : [];
+  };
+  return collect(data?.[field]);
+}
+
 /**
  * Texte français d'une erreur du module. Un code métier connu donne son texte dédié (jamais le `detail` du serveur) ;
  * un 403 de permission dit de demander à un administrateur ; sinon le texte général de l'application.

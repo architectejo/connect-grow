@@ -21,11 +21,11 @@ interface ScreeningQuestionsEditorProps {
   lockedQuestions?: ScreeningQuestion[];
   /** Erreurs locales par clé de question. */
   errors: Record<string, ScreeningError>;
-  serverError?: string;
+  serverErrors: string[];
 }
 
 /** Questions de présélection d'une offre : ajout, suppression et ordre, entièrement au clavier. */
-export function ScreeningQuestionsEditor({ questions, onChange, settings, disabled, lockedQuestions, errors, serverError }: ScreeningQuestionsEditorProps) {
+export function ScreeningQuestionsEditor({ questions, onChange, settings, disabled, lockedQuestions, errors, serverErrors }: ScreeningQuestionsEditorProps) {
   const { t } = useTranslation();
   // Élément à focaliser après le rendu : un bouton déplacé, désactivé ou supprimé ne doit pas perdre le clavier
   const pendingFocus = useRef<string[]>([]);
@@ -175,10 +175,12 @@ export function ScreeningQuestionsEditor({ questions, onChange, settings, disabl
         );
       })}
 
-      {serverError && (
-        <p role="alert" className="break-words text-sm font-medium text-destructive">
-          {serverError}
-        </p>
+      {serverErrors.length > 0 && (
+        <ul role="alert" className="space-y-1 break-words text-sm font-medium text-destructive">
+          {serverErrors.map((message, index) => (
+            <li key={index}>{message}</li>
+          ))}
+        </ul>
       )}
       <div className="flex flex-wrap items-center gap-3">
         <Button id="screening-add" type="button" variant="outline" disabled={disabled || remaining === 0} onClick={add}>

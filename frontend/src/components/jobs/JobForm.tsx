@@ -12,7 +12,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useJobOfferForm } from "@/hooks/use-jobs";
 import { useCities } from "@/hooks/use-marketplace";
 import { useOnlineStatus } from "@/hooks/use-online-status";
-import { CONTRACT_TYPES, emptyJobDraft, fieldErrors, jobDraftFrom, jobPayload, recruitmentErrorMessage, validateJobDraft, screeningDraftsFrom, screeningPayload, validateScreening, type JobDraft } from "@/lib/recruitment";
+import { CONTRACT_TYPES, emptyJobDraft, fieldErrors, fieldMessages, jobDraftFrom, jobPayload, recruitmentErrorMessage, validateJobDraft, screeningDraftsFrom, screeningPayload, validateScreening, type JobDraft } from "@/lib/recruitment";
 import { apiErrorCode } from "@/lib/errors";
 
 const SELECT_CLASS =
@@ -149,9 +149,9 @@ export function JobForm({ orgId, offer, isPending, error, onSubmit, onCancel }: 
           disabled={isPending}
           lockedQuestions={questionsLocked ? (offer?.screening_questions ?? []) : undefined}
           errors={questionErrors}
-          serverError={server.screening_questions}
+          serverErrors={error ? fieldMessages(error, "screening_questions") : []}
         />
-      ) : screening ? null : formSettings.isLoading ? (
+      ) : screening || !offer?.screening_questions?.length ? null : formSettings.isLoading ? (
         <Skeleton className="h-24 w-full rounded-2xl" />
       ) : (
         <div className="space-y-2 rounded-2xl border bg-card p-4">

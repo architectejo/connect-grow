@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import i18n from "@/i18n";
 import {
   emptyScreeningQuestion,
+  fieldMessages,
   moveItem,
   recruitmentErrorMessage,
   screeningDraftsFrom,
@@ -55,6 +56,12 @@ describe("questions de présélection", () => {
     expect(moveItem([1, 2, 3], 1, 1)).toEqual([1, 3, 2]);
     expect(moveItem([1, 2, 3], 0, -1)).toEqual([1, 2, 3]);
     expect(moveItem([1, 2, 3], 2, 1)).toEqual([1, 2, 3]);
+  });
+
+  it("rend tous les messages du serveur sur un champ", () => {
+    const error = { response: { status: 400, data: { screening_questions: ["Question 1 : a", "Question 2 : b"] } } };
+    expect(fieldMessages(error, "screening_questions")).toEqual(["Question 1 : a", "Question 2 : b"]);
+    expect(fieldMessages(error, "title")).toEqual([]);
   });
 
   it.each(["screening_disabled", "screening_questions_locked"])("le code %s a son texte", (code) => {

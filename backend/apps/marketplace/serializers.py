@@ -294,6 +294,13 @@ class OfferSerializer(serializers.ModelSerializer):
             attrs['price'] = 0
         elif attrs.get('price') is None and ('price' in attrs or self.instance is None or was_quote):
             raise serializers.ValidationError({'price': "Indiquez un prix, ou cochez « Sur devis »."})
+        elif 'price' in attrs or 'currency' in attrs:
+            # Le franc congolais s'affiche sans centimes : un prix à décimales serait arrondi à l'écran (PRIX-CDF).
+            price = attrs['price'] if 'price' in attrs else self.instance.price
+            currency = attrs.get('currency') or (
+                self.instance.currency if self.instance is not None else Offer._meta.get_field('currency').default)
+            if currency == 'CDF' and price != price.to_integral_value():
+                raise serializers.ValidationError({'price': "Un prix en francs congolais s'écrit sans décimales."})
         return attrs
 
     def validate_category(self, value):

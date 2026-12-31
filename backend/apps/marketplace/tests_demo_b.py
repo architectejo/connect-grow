@@ -98,6 +98,27 @@ class QuoteOnlyTests(DemoBBase):
         self.assertEqual(response.status_code, 400)
         self.assertIn('price', response.data)
 
+    def test_a_price_in_cdf_has_no_decimals(self):
+        response = self.create(price='1500.50', currency='CDF')
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('price', response.data)
+        self.assertEqual(self.create(price='1500.00', currency='CDF').status_code, 201)
+        self.assertEqual(self.create(price='1500.50', currency='USD').status_code, 201)
+
+    def test_changing_only_the_price_or_the_currency_follows_the_same_rule(self):
+        offer = self.make_offer(price='12.50', currency='USD')
+        self.client.force_authenticate(self.seller)
+        url = reverse('offer-detail', args=[offer.id])
+        self.assertEqual(self.client.patch(url, {'currency': 'CDF'}).status_code, 400)
+        self.assertEqual(self.client.patch(url, {'currency': 'CDF', 'price': '30000'}).status_code, 200)
+        self.assertEqual(self.client.patch(url, {'price': '30000.25'}).status_code, 400)
+
+    def test_an_older_offer_with_cdf_decimals_stays_editable(self):
+        offer = self.make_offer(price='1500.50', currency='CDF')
+        self.client.force_authenticate(self.seller)
+        response = self.client.patch(reverse('offer-detail', args=[offer.id]), {'title': 'Un autre titre correct'})
+        self.assertEqual(response.status_code, 200, response.data)
+
     def test_switching_between_quote_and_price(self):
         offer = self.make_offer(price=50)
         self.client.force_authenticate(self.seller)

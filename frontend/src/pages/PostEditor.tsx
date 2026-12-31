@@ -51,11 +51,13 @@ const DESCRIPTION_MIN = 20;
 const DESCRIPTION_MAX = 3000;
 
 /** Clé du message d'erreur d'un prix saisi (virgule acceptée), ou null s'il est valide. */
-function priceIssue(value: string): "priceRequired" | "priceInvalid" | "priceNegative" | null {
+function priceIssue(value: string, currency: Currency): "priceRequired" | "priceInvalid" | "priceNegative" | "priceCdfDecimals" | null {
   if (!value.trim()) return "priceRequired";
   const amount = Number(value.replace(",", "."));
   if (Number.isNaN(amount)) return "priceInvalid";
-  return amount < 0 ? "priceNegative" : null;
+  if (amount < 0) return "priceNegative";
+  // Le franc congolais s'affiche sans centimes : même refus que le serveur
+  return currency === "CDF" && !Number.isInteger(amount) ? "priceCdfDecimals" : null;
 }
 
 const schema = z
@@ -84,7 +86,7 @@ const schema = z
   .superRefine((values, ctx) => {
     // « Sur devis » : aucun prix ; sinon un prix positif est obligatoire (DEMO-B §1)
     if (!values.is_quote_only) {
-      const priceError = priceIssue(values.price);
+      const priceError = priceIssue(values.price, values.currency);
       if (priceError) ctx.addIssue({ code: "custom", path: ["price"], message: i18n.t(`editor.validation.${priceError}`) });
     }
     if (values.post_type === "PRODUIT") {
@@ -688,7 +690,10 @@ function PostEditorForm({ post }: { post?: Post }) {
                         type="button"
                         role="radio"
                         aria-checked={values.currency === currency}
-                        onClick={() => setValue("currency", currency)}
+                        onClick={() => {
+                          setValue("currency", currency);
+                          clearErrors("price");
+                        }}
                         className={cn(
                           "rounded-lg px-4 text-sm font-bold transition-colors",
                           values.currency === currency ? "bg-card text-foreground shadow-soft" : "text-muted-foreground",

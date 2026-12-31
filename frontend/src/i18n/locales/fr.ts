@@ -2638,6 +2638,7 @@ const fr = {
       descriptionMax: "{{max}} caractères maximum.",
       priceRequired: "Indiquez un prix, ou cochez « Sur devis ».",
       priceNegative: "Le prix ne peut pas être négatif.",
+      priceCdfDecimals: "Un prix en francs congolais s'écrit sans décimales.",
       priceInvalid: "Prix invalide.",
       commune: "Choisissez la commune où se trouve l'article.",
       condition: "Précisez l'état du produit.",

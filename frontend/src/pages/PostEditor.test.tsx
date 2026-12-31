@@ -78,6 +78,19 @@ describe("Éditeur d'offre : « Sur devis »", () => {
     expect(await screen.findByText("Indiquez un prix, ou cochez « Sur devis ».")).toBeInTheDocument();
   });
 
+  it("un prix en francs congolais refuse les décimales, un prix en dollars les accepte", async () => {
+    const refusal = "Un prix en francs congolais s'écrit sans décimales.";
+    await openPriceStep();
+    fireEvent.click(screen.getByRole("radio", { name: /FC|CDF|Franc/i }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Prix" }), { target: { value: "1500,5" } });
+    fireEvent.click(screen.getByRole("button", { name: /Continuer/ }));
+    expect(await screen.findByText(refusal)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("radio", { name: /USD|Dollar|\$/i }));
+    await waitFor(() => expect(screen.queryByText(refusal)).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: /Continuer/ }));
+    expect(await screen.findByRole("button", { name: /Enregistrer/ })).toBeInTheDocument();
+  });
+
   it("« Sur devis » masque le prix et n'en envoie aucun", async () => {
     const patch = vi.spyOn(apiClient, "patch").mockResolvedValue({ data: { ...post, price: null, is_quote_only: true } } as never);
     await openPriceStep();

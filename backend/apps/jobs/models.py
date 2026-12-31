@@ -16,6 +16,18 @@ DEFAULT_CONSENT_TEXT = (
 )
 
 
+# Liste et rappel PROVISOIRES, à faire valider par un juriste (Q-ECA-09-1). Modifiables au back-office.
+DEFAULT_SCREENING_FORBIDDEN_TERMS = "\n".join((
+    "grossesse", "enceinte", "état civil", "religion", "ethnie", "tribu", "opinion politique", "numéro de téléphone",
+    "adresse e-mail", "adresse du domicile", "pièce d'identité", "passeport", "carte d'électeur",
+))
+DEFAULT_SCREENING_GUIDANCE_TEXT = (
+    "Ne demandez ni coordonnées (téléphone, e-mail, adresse), ni pièce d'identité, ni information sur la grossesse, "
+    "la famille, la religion, l'origine ou les opinions. Les questions ne peuvent plus être modifiées après la "
+    "première candidature."
+)
+
+
 class JobSettings(SingletonSettingsModel):
     """Limites du recrutement, modifiables dans le back-office (règle 11). Ligne unique."""
 
@@ -37,6 +49,35 @@ class JobSettings(SingletonSettingsModel):
     )
     consent_version = models.CharField(max_length=20, default='2026-12')
     consent_text = models.TextField(default=DEFAULT_CONSENT_TEXT)
+
+    # Questions de présélection (ECA-09) : fermées tant que la réponse et la lecture ne sont pas livrées.
+    screening_questions_enabled = models.BooleanField(
+        default=False, help_text="Ouvre les questions de présélection sur les offres d'emploi.",
+    )
+    screening_max_questions = models.PositiveIntegerField(
+        default=5, validators=[MinValueValidator(1), MaxValueValidator(20)], help_text="Questions par offre.",
+    )
+    screening_question_max_length = models.PositiveIntegerField(
+        default=200, validators=[MinValueValidator(50), MaxValueValidator(500)],
+    )
+    screening_max_options = models.PositiveIntegerField(
+        default=6, validators=[MinValueValidator(2), MaxValueValidator(20)], help_text="Choix par question.",
+    )
+    screening_option_max_length = models.PositiveIntegerField(
+        default=80, validators=[MinValueValidator(10), MaxValueValidator(200)],
+    )
+    screening_answer_max_length = models.PositiveIntegerField(
+        default=500, validators=[MinValueValidator(50), MaxValueValidator(2000)],
+        help_text="Longueur maximale d'une réponse libre.",
+    )
+    screening_forbidden_terms = models.TextField(
+        blank=True, default=DEFAULT_SCREENING_FORBIDDEN_TERMS,
+        help_text="Termes refusés dans une question ou un choix, un par ligne (mots entiers, sans accents ni casse). "
+                  "Vide : aucun contrôle.",
+    )
+    screening_guidance_text = models.TextField(
+        blank=True, default=DEFAULT_SCREENING_GUIDANCE_TEXT, help_text="Rappel affiché à l'organisation.",
+    )
 
     class Meta:
         verbose_name = "réglages des offres d'emploi"
@@ -69,6 +110,9 @@ class JobOffer(BaseModel):
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_PUBLISHED)
     published_at = models.DateTimeField(null=True, blank=True)
     deleted_at = models.DateTimeField(null=True, blank=True)
+    # Liste ordonnée de {id, kind, text, required, options}, écrite en bloc par `screening.py`.
+    screening_questions = models.JSONField(default=list, blank=True)
+    screening_version = models.PositiveIntegerField(default=0)  # +1 à chaque changement de la liste
 
     lock_seq = models.PositiveIntegerField(default=0)  # verrou de ligne (apps.common.locking)
 

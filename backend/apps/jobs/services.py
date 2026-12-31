@@ -6,7 +6,7 @@ autorisés de l'organisation ; aucun rejet automatique (CDC §3.13).
 from datetime import timedelta
 
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, OuterRef, Q
 from django.utils import timezone
 from rest_framework import serializers, status
 
@@ -21,6 +21,7 @@ from apps.identity import services as identity_services
 from apps.moderation.services import is_user_restricted, record_audit
 from apps.platform_core.services import publish_event
 
+from . import screening
 from .models import JobApplication, JobOffer, JobSettings
 from .presenters import is_offer_open, serialize_offers
 
@@ -107,9 +108,11 @@ def _authorize_any(user, organization_id, capabilities):
 
 
 def _with_counts(queryset):
-    return queryset.annotate(applications_count=Count(
-        'applications', filter=~Q(applications__status=JobApplication.STATUS_WITHDRAWN),
-    ))
+    return queryset.annotate(
+        applications_count=Count('applications', filter=~Q(applications__status=JobApplication.STATUS_WITHDRAWN)),
+        # Retirées comprises : les questions restent figées (ECA-09-S2).
+        questions_locked=Exists(JobApplication.objects.filter(offer=OuterRef('pk'))),
+    )
 
 
 def organization_offers(user, organization_id):
@@ -183,10 +186,37 @@ def _published_event(offer):
     )
 
 
+def offer_form(user, organization_id) -> dict:
+    """Réglages nécessaires au formulaire d'offre. La liste des termes refusés n'est jamais exposée."""
+    _authorize_any(user, organization_id, (CAP_EDIT, CAP_CREATE))
+    row = get_settings()
+    return {'screening': {
+        'enabled': row.screening_questions_enabled, 'max_questions': row.screening_max_questions,
+        'question_max_length': row.screening_question_max_length, 'max_options': row.screening_max_options,
+        'option_max_length': row.screening_option_max_length, 'guidance_text': row.screening_guidance_text,
+    }}
+
+
+def _screening_refusal(user, organization_id, refusal, target=None):
+    """Journalise le refus (le terme réglé, jamais le texte de la question) et rend l'erreur à lever. À appeler HORS de
+    la transaction refusée, sinon la trace serait annulée avec elle."""
+    record_audit(
+        user, 'JOB_SCREENING_TERM_REFUSED', target=target, details=', '.join(refusal.terms),
+        context=(CONTEXT_ORGANIZATION, organization_id),
+    )
+    return serializers.ValidationError({screening.FIELD: refusal.errors})
+
+
 def create_offer(user, organization_id, data) -> JobOffer:
     _authorize(user, organization_id, CAP_CREATE)
     _validate_offer_data(data)
     publish = data.get('status', JobOffer.STATUS_PUBLISHED) == JobOffer.STATUS_PUBLISHED
+    try:
+        questions = screening.resolve(
+            get_settings(), [], data.get('screening_questions', []), has_applications=lambda: False,
+        )
+    except screening.TermRefused as refusal:
+        raise _screening_refusal(user, organization_id, refusal) from None
     with transaction.atomic():
         _authorize(user, organization_id, CAP_CREATE)
         if publish:
@@ -195,12 +225,17 @@ def create_offer(user, organization_id, data) -> JobOffer:
             organization_id=organization_id, created_by_id=user.pk,
             status=JobOffer.STATUS_PUBLISHED if publish else JobOffer.STATUS_DRAFT,
             published_at=timezone.now() if publish else None,
+            screening_questions=questions or [], screening_version=1 if questions else 0,
             **{field: data[field] for field in OFFER_FIELDS if field in data},
         )
-        record_audit(user, 'JOB_OFFER_CREATED', target=offer, context=(CONTEXT_ORGANIZATION, organization_id))
+        record_audit(
+            user, 'JOB_OFFER_CREATED', target=offer, details=f'questions={len(offer.screening_questions)}',
+            context=(CONTEXT_ORGANIZATION, organization_id),
+        )
         if publish:
             _published_event(offer)
     offer.applications_count = 0
+    offer.questions_locked = False
     return offer
 
 
@@ -220,36 +255,50 @@ def _patch_capabilities(data, current_status):
 def update_offer(user, organization_id, offer_id, data) -> JobOffer:
     entry = (CAP_EDIT, CAP_WITHDRAW)
     _authorize_any(user, organization_id, entry)
-    with transaction.atomic():
-        offer = _lock_offer(user, organization_id, offer_id, entry)
-        for capability in _patch_capabilities(data, offer.status):  # le geste, d'après le statut relu sous le verrou
-            _authorize(user, organization_id, capability)
-        # Un champ inchangé (formulaire renvoyé en entier) n'est pas revalidé.
-        changes = {
-            field: data[field] for field in OFFER_FIELDS
-            if field in data and data[field] != getattr(offer, field)
-        }
-        _validate_offer_data(changes)
-        new_status = data.get('status', offer.status)
-        publishing = new_status == JobOffer.STATUS_PUBLISHED and offer.status != JobOffer.STATUS_PUBLISHED
-        if publishing:
-            if changes.get('deadline', offer.deadline) <= timezone.now():
-                raise serializers.ValidationError({'deadline': ["La date limite doit être dans le futur."]})
-            _ensure_open_quota(organization_id)
-        if new_status == JobOffer.STATUS_DRAFT and offer.status != new_status and offer.applications.exists():
-            raise _conflict("Cette offre a des candidatures : fermez-la plutôt.", 'offer_has_applications')
-        for field, value in changes.items():
-            setattr(offer, field, value)
-        offer.status = new_status
-        if publishing:
-            offer.published_at = timezone.now()
-        offer.save()
-        record_audit(
-            user, 'JOB_OFFER_UPDATED', target=offer, details=f'status={offer.status}',
-            context=(CONTEXT_ORGANIZATION, organization_id),
-        )
-        if publishing:
-            _published_event(offer)
+    offer = None
+    try:
+        with transaction.atomic():
+            offer = _lock_offer(user, organization_id, offer_id, entry)
+            for capability in _patch_capabilities(data, offer.status):  # le geste, d'après le statut relu sous le verrou
+                _authorize(user, organization_id, capability)
+            # Un champ inchangé (formulaire renvoyé en entier) n'est pas revalidé.
+            changes = {
+                field: data[field] for field in OFFER_FIELDS
+                if field in data and data[field] != getattr(offer, field)
+            }
+            _validate_offer_data(changes)
+            questions = None
+            if 'screening_questions' in data:  # comparées, gelées et enregistrées sous le verrou de l'offre
+                questions = screening.resolve(
+                    get_settings(), offer.screening_questions, data['screening_questions'],
+                    has_applications=offer.applications.exists,
+                )
+            new_status = data.get('status', offer.status)
+            publishing = new_status == JobOffer.STATUS_PUBLISHED and offer.status != JobOffer.STATUS_PUBLISHED
+            if publishing:
+                if changes.get('deadline', offer.deadline) <= timezone.now():
+                    raise serializers.ValidationError({'deadline': ["La date limite doit être dans le futur."]})
+                _ensure_open_quota(organization_id)
+            if new_status == JobOffer.STATUS_DRAFT and offer.status != new_status and offer.applications.exists():
+                raise _conflict("Cette offre a des candidatures : fermez-la plutôt.", 'offer_has_applications')
+            for field, value in changes.items():
+                setattr(offer, field, value)
+            if questions is not None:
+                offer.screening_questions = questions
+                offer.screening_version += 1
+            offer.status = new_status
+            if publishing:
+                offer.published_at = timezone.now()
+            offer.save()
+            record_audit(
+                user, 'JOB_OFFER_UPDATED', target=offer,
+                details=f'status={offer.status} questions={len(offer.screening_questions)}',
+                context=(CONTEXT_ORGANIZATION, organization_id),
+            )
+            if publishing:
+                _published_event(offer)
+    except screening.TermRefused as refusal:
+        raise _screening_refusal(user, organization_id, refusal, target=offer) from None
     return _managed_offer(organization_id, offer_id)
 
 

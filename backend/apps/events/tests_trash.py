@@ -463,10 +463,12 @@ class PurgeTests(TrashBase):
 
     def test_each_erased_event_is_announced_and_only_it(self):  # ECA-08-P
         kept, old = self.aged(29), self.aged(31)
+        old.refresh_from_db()  # `aged` a redaté la mise en corbeille
         services.purge_trash(self.now)
         services.purge_trash(self.now)
         announced = OutboxEvent.objects.get(event_type='events.event_removed')
-        self.assertEqual((announced.aggregate_id, announced.payload), (old.pk, {'event_id': str(old.pk)}))
+        self.assertEqual((announced.aggregate_id, announced.payload), (
+            old.pk, {'event_id': str(old.pk), 'trashed_at': old.deleted_at.isoformat()}))
         self.assertIn(kept.pk, self.left())
 
     def test_the_delay_of_the_back_office_applies(self):  # CA-9

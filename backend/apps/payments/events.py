@@ -4,6 +4,8 @@ Contrat d'idempotence (ADR 0009 §10) : un événement peut être livré plus d'
 `purpose_type` (il ignore sans erreur ce qui ne le concerne pas), vérifie le montant contre son propre objet
 et ne produit aucun second effet. Aucun appel externe dans un abonné.
 """
+from django.utils.dateparse import parse_datetime
+
 from apps.common.utils import parse_uuid
 from apps.platform_core.registry import PermanentEventError, subscribe
 
@@ -53,8 +55,10 @@ def suspend_promotions_on_event_cancellation(event):
 
 @subscribe('events.event_removed', name='payments.suspend_promotions_on_event_removal')
 def suspend_promotions_on_event_removal(event):
+    # La cible a disparu à la mise en corbeille, pas à la purge : la promotion est souvent échue entre les deux.
+    trashed_at = parse_datetime(event.payload.get('trashed_at') or '')
     promotions_services.on_target_ended(
-        Promotion.TARGET_EVENT, parse_uuid(event.payload.get('event_id')), occurred_at=event.created_at)
+        Promotion.TARGET_EVENT, parse_uuid(event.payload.get('event_id')), occurred_at=trashed_at or event.created_at)
 
 
 @subscribe('jobs.offer_removed', name='payments.suspend_promotions_on_job_removal')

@@ -300,6 +300,32 @@ class PurgedEventTests(EventPromotionBase):
         dispatch_outbox_now()
         self.assertEqual(self.effects(), (1, 1, 1))
 
+    def purge_a_month_after_trashing(self, *, ended_days_ago):
+        """Corbeille il y a 31 jours ; promotion échue depuis, avant la purge."""
+        promotion = self.active()
+        events_services.move_to_trash(self.owner, self.event.pk)
+        now = timezone.now()
+        Event.objects.filter(pk=self.event.pk).update(deleted_at=now - timedelta(days=31))
+        Promotion.objects.filter(pk=promotion.pk).update(
+            starts_at=now - timedelta(days=45), ends_at=now - timedelta(days=ended_days_ago))
+        ps.expire_promotions()
+        self.assertEqual(events_services.purge_trash(), (1, 0))
+        dispatch_outbox_now()
+        promotion.refresh_from_db()
+        self.assertEqual(promotion.status, Promotion.EXPIRED)  # l'état échu n'est pas réécrit
+        return promotion
+
+    def test_a_promotion_ended_while_in_the_trash_is_still_reported(self):
+        promotion = self.purge_a_month_after_trashing(ended_days_ago=20)
+        case = ReconciliationCase.objects.get()
+        self.assertEqual((case.case_type, case.payment_id), ('PROMOTION_TARGET_ENDED', promotion.payment_id))
+        self.assertEqual(Notification.objects.filter(title="Promotion arrêtée").count(), 1)
+        self.assertEqual(Refund.objects.count(), 0)
+
+    def test_a_promotion_ended_before_the_trashing_reports_nothing(self):
+        self.purge_a_month_after_trashing(ended_days_ago=40)
+        self.assertEqual(self.effects(), (0, 0, 0))
+
     def test_a_cancelled_then_purged_event_is_reported_once(self):
         promotion = self.active()
         self.cancel()

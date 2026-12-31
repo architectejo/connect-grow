@@ -549,7 +549,7 @@ def _erase(event, actor, action):
     event.ticket_types.all().delete()
     event.delete()
     publish_event('events.event_removed', aggregate_type='event', aggregate_id=event_id,
-                  payload={'event_id': str(event_id)})
+                  payload={'event_id': str(event_id), 'trashed_at': event.deleted_at.isoformat()})
 
 
 def trash_due(now=None):

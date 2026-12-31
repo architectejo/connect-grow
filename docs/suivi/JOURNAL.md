@@ -2,6 +2,14 @@
 
 Une entrée par tâche terminée ou décision prise, la plus récente en haut.
 
+## 31/12/2026 (soir) — [cloud] Six branches réunies et testées, lot `dev-cloud/lot1`
+
+- **Où :** machine en ligne, à partir d'une copie du dépôt. Aucun test sur le poste partagé, aucun push, aucune minute GitHub Actions.
+- **`integ/cloud`** : `main` (b236f6f) + ECA-08-S4, ECA-08-P, ECA-08-S5, ECA-08-C, ECA-06-S4-F, ECA-09-S2. Seul conflit : `docs/suivi/message.md` (les deux côtés gardés). Deux échecs trouvés et corrigés : un test d'ECA-09-S2 qui n'arrivait pas à envoyer un caractère isolé ; le menu d'un membre de l'équipe reprenait le focus à la fenêtre « Proposer comme administrateur principal » (déjà présent dans `main`).
+- **`dev-cloud/lot1`** (basée sur `integ/cloud`) : ECA-CAP-J, ECA-17c (réglages des campagnes et des emplois, répond à B-009), PRIX-CDF, SEC-DJ52-S. Aucune migration.
+- **À savoir :** `manage.py test --parallel` n'est pas fiable ici, car les processus partagent `MEDIA_ROOT` ; lancer plusieurs commandes séparées.
+- **Reste :** relecture et audit de `dev-cloud/lot1` (connexion, droits), recette, fusion dans `main`, puis `python manage.py setup_roles` sur chaque environnement.
+
 ## 31/12/2026 (suite) — ECA-08-C, ECA-08-P, ECA-08-S5 et ECA-09-S2, écrits sans exécuter de test
 
 - **ECA-08-C** (`dev-a/ECA-08-C`) : commune protégée tant qu'une promotion ouverte la vise.

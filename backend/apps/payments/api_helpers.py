@@ -83,11 +83,13 @@ def replayed(response, created):
     return response
 
 
-def paginated(view, queryset, fn):
-    """Réponse paginée standard `{count, next, previous, results}` d'un queryset ordonné."""
+def paginated(view, queryset, fn=None, *, fn_page=None):
+    """Réponse paginée standard `{count, next, previous, results}` d'un queryset ordonné. `fn_page` reçoit la page entière
+    (lectures par lot) à la place de `fn`, appelée ligne par ligne."""
     paginator = StandardPagination()
     page = paginator.paginate_queryset(queryset, view.request, view=view)
-    return no_store(paginator.get_paginated_response([fn(item) for item in page]))
+    return no_store(paginator.get_paginated_response(
+        fn_page(page) if fn_page is not None else [fn(item) for item in page]))
 
 
 def ok(data, status=200):

@@ -1178,7 +1178,8 @@ export interface Promotion {
     id: Uuid;
     status: PromotionStatus;
     status_reason: string;
-    target: { type: PromotionTargetType; id: Uuid };
+    /** `title` : liste seulement, pour un événement, un emploi ou une campagne ; `null` si la cible a disparu. */
+    target: { type: PromotionTargetType; id: Uuid; title?: string | null };
     package: { code: string; name: string; duration_days: number };
     currency: Currency;
     price_paid: string;

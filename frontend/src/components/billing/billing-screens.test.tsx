@@ -287,6 +287,17 @@ describe("Plans et paiements", () => {
     expect(screen.getByText("Expiré")).toBeInTheDocument();
     expect(screen.getByText("Sponsorisé")).toBeInTheDocument();
   });
+
+  it("onglet promotions : titre de l'événement, ou libellé général si la cible a disparu", async () => {
+    answers["promotions/"] = page([
+      { ...promotion("ACTIVE", "SUCCESSFUL"), id: "m1", target: { type: "EVENT", id: "e1", title: "Concert de rentrée" } },
+      { ...promotion("EXPIRED", "SUCCESSFUL"), id: "m2", target: { type: "EVENT", id: "e2", title: null } },
+    ]);
+    answers["entitlements/summary/"] = { capabilities: [], current_entitlements: [] };
+    renderAt("/billing?tab=promotions", "/billing", <Billing />);
+    expect(await screen.findByText("Concert de rentrée")).toBeInTheDocument();
+    expect(screen.getByText("Événement")).toBeInTheDocument();
+  });
 });
 
 describe("emplacements sponsorisés", () => {

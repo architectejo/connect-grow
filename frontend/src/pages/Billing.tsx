@@ -103,6 +103,7 @@ function Promotions() {
   const categories = useCategories();
 
   const targetName = (promotion: Promotion) => {
+    if (promotion.target.title) return promotion.target.title;
     if (promotion.target.type === "ORGANIZATION") return t("pay.sponsored.organization");
     if (promotion.target.type === "EVENT") return t("pay.sponsored.event");
     if (promotion.target.type === "JOB") return t("pay.sponsored.job");

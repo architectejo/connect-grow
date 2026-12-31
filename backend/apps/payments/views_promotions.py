@@ -36,6 +36,17 @@ def promotion_dict(promotion):
     }
 
 
+def _promotions_with_titles(promotions):
+    """Page de « Mes promotions » : `target.title` en plus pour un événement, un emploi ou une campagne (`null` si la cible
+    a disparu)."""
+    titles = promotions_services.get_target_titles(promotions)
+    rows = [promotion_dict(promotion) for promotion in promotions]
+    for promotion, row in zip(promotions, rows):
+        if promotion.target_type in promotion_targets.KINDS:
+            row['target']['title'] = titles.get((promotion.target_type, promotion.target_id))
+    return rows
+
+
 def _optional_uuid(data, field):
     raw = data.get(field)
     if raw in (None, ''):
@@ -175,7 +186,7 @@ class PromotionListCreateView(identity_services.ActingContextMixin, APIView):
         qs = Promotion.objects.filter(owner_context_type=ctx.type, owner_context_id=ctx.id).select_related('package')
         if request.query_params.get('status'):
             qs = qs.filter(status=request.query_params['status'])
-        return paginated(self, qs.order_by('-created_at', 'id'), promotion_dict)
+        return paginated(self, qs.order_by('-created_at', 'id'), fn_page=_promotions_with_titles)
 
     def post(self, request):
         ctx = self.acting_context

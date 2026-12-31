@@ -373,6 +373,24 @@ class TargetEndpointAndStatsTests(EventPromotionBase):
         self.assertEqual(self.client_for(self.owner).get(self.url(), **self.headers()).status_code, 404)
         self.assertEqual(self.promote().status_code, 404)
 
+    def test_the_list_names_the_events_with_one_read_per_type(self):
+        """ECA-08-B : titre dans « Mes promotions », nombre de lectures de cibles indépendant du nombre de lignes."""
+        other = self.create_event(title='Deuxième concert de rentrée')
+        self.active()
+        self.active(other)
+        read = events_services.get_promotion_targets
+        with mock.patch.object(events_services, 'get_promotion_targets', side_effect=read) as reading:
+            rows = self.client_for(self.owner).get(PROMOTIONS, **self.headers()).json()['results']
+        self.assertEqual({row['target']['id']: row['target']['title'] for row in rows},
+                         {str(self.event.pk): self.event.title, str(other.pk): other.title})
+        self.assertEqual(reading.call_count, 1)
+
+    def test_a_purged_event_has_no_title_in_the_list(self):
+        self.active()
+        self.purge()
+        row = self.client_for(self.owner).get(PROMOTIONS, **self.headers()).json()['results'][0]
+        self.assertIsNone(row['target']['title'])
+
     def test_statistics_name_the_event_and_carry_no_activity(self):
         promotion = self.active()
         response = self.client_for(self.owner).get(f'/api/v1/stats/promotions/{promotion.pk}/', **self.headers())

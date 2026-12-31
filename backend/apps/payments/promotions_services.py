@@ -137,6 +137,17 @@ def get_target_name(target_type, target_id):
     return info.title if info else kind.missing_name
 
 
+def get_target_titles(promotions) -> dict:
+    """`{(type, id): titre}` des cibles tenues par un autre domaine, une lecture par type (liste « Mes promotions »).
+    Une cible disparue est absente ; offres et organisations ne sont pas concernées."""
+    ids = {}
+    for promotion in promotions:
+        if promotion.target_type in promotion_targets.KINDS:
+            ids.setdefault(promotion.target_type, set()).add(promotion.target_id)
+    return {(target_type, info.id): info.title for target_type, wanted in ids.items()
+            for info in promotion_targets.KINDS[target_type].read(list(wanted)).values()}
+
+
 def _resolve_target(user, ctx, target_type, target_id, city_id, category_id, commune_id=None):
     """La cible appartient au contexte actif, peut être promue (404 sinon : aucun oracle d'existence) et le ciblage
     demandé peut la montrer."""
@@ -518,6 +529,13 @@ def on_target_ended(target_type, target_id, occurred_at=None):
                 status=Promotion.SUSPENDED, status_reason=REASON_TARGET_ENDED, suspended_at=now)
             current = Promotion.objects.get(pk=promotion.pk)
             paid = current.funding == Promotion.FUNDING_PAYMENT and current.payment_id is not None
+            if not suspended and _credit_expired_before_the_news(current, occurred_at):
+                # Le motif seul est réécrit : il rend le crédit restituable par le personnel (`release_credit`).
+                Promotion.objects.filter(pk=current.pk, status=Promotion.EXPIRED).update(
+                    status_reason=REASON_TARGET_ENDED)
+                _audit('PROMOTION_TARGET_ENDED', current, f'reason={REASON_TARGET_ENDED}; status={current.status}')
+                _notify_target_ended(current, paid)
+                continue
             if suspended:
                 _audit('PROMOTION_SUSPENDED', current, f'reason={REASON_TARGET_ENDED}')
             elif not (paid and current.status in (Promotion.SUSPENDED, Promotion.EXPIRED)
@@ -529,6 +547,15 @@ def on_target_ended(target_type, target_id, occurred_at=None):
                 current.payment_id, 'PROMOTION_TARGET_ENDED', REASON_TARGET_ENDED)
             if suspended or opened:
                 _notify_target_ended(current, paid)
+
+
+def _credit_expired_before_the_news(promotion, occurred_at) -> bool:
+    """Promotion à crédit que la commande d'échéance a passée `EXPIRED` avant la livraison tardive de la fin de sa cible,
+    survenue avant le terme (ECA-08-X). Fausse si le crédit a déjà été rendu."""
+    return (promotion.funding == Promotion.FUNDING_CREDIT and promotion.status == Promotion.EXPIRED
+            and promotion.status_reason == 'period_elapsed'
+            and bool(promotion.ends_at) and promotion.ends_at > occurred_at
+            and not PromotionCreditUse.objects.filter(promotion=promotion, released_at__isnull=False).exists())
 
 
 def _notify_buyer(promotion, title, content):

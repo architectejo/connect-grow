@@ -411,3 +411,31 @@ class CreditTests(CreditBase):
         promotion.refresh_from_db()
         self.assertEqual((promotion.status, promotion.status_reason), (Promotion.EXPIRED, 'target_ended'))
         self.assertEqual(len(ps.release_credit(promotion, actor=self.moderator())), 1)
+
+    def expired_before_the_news(self, *, removed_hours_ago):
+        """La commande d'échéance passe avant la livraison de la suppression (ECA-08-X). Terme : il y a une heure."""
+        self.pay_and_activate()
+        promotion = self.promoted(target_type='JOB', target_id=str(make_offer(self.org, self.city).pk))
+        now = timezone.now()
+        Promotion.objects.filter(pk=promotion.pk).update(
+            starts_at=now - timedelta(days=7), ends_at=now - timedelta(hours=1))
+        ps.expire_promotions()
+        for _ in range(2):  # le rejeu n'a aucun second effet
+            ps.on_target_ended(Promotion.TARGET_JOB, promotion.target_id,
+                               occurred_at=now - timedelta(hours=removed_hours_ago))
+        promotion.refresh_from_db()
+        self.assertEqual(promotion.status, Promotion.EXPIRED)
+        return promotion
+
+    def stopped_notices(self):
+        return Notification.objects.filter(title="Promotion arrêtée").count()
+
+    def test_an_expired_credit_promotion_is_reported_and_releasable_when_its_target_ended_before_the_term(self):
+        promotion = self.expired_before_the_news(removed_hours_ago=2)
+        self.assertEqual((promotion.status_reason, self.stopped_notices()), ('target_ended', 1))
+        self.assertFalse(promotion.credit_uses.filter(released_at__isnull=False).exists())  # pas d'automatisme
+        self.assertEqual(len(ps.release_credit(promotion, actor=self.moderator())), 1)
+
+    def test_an_expired_credit_promotion_keeps_its_reason_when_its_target_ended_after_the_term(self):
+        promotion = self.expired_before_the_news(removed_hours_ago=0)
+        self.assertEqual((promotion.status_reason, self.stopped_notices()), ('period_elapsed', 0))

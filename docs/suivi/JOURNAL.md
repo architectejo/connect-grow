@@ -2,6 +2,14 @@
 
 Une entrée par tâche terminée ou décision prise, la plus récente en haut.
 
+## 31/12/2026 — [dev-A] ECA-08-S4 et [dev-B] ECA-06-S4-F, écrits sans exécuter de test
+
+- **Décision de l'utilisateur :** le poste est partagé avec un autre développement ; on continue à écrire le code sans lancer de test, de build ni de lint jusqu'à nouvel ordre.
+- **ECA-08-S4** (branche `dev-a/ECA-08-S4`, dev-paiements, dev-frontend) : offre d'emploi comme cible de promotion, serveur et écrans ; relecture, audit et contre-vérification faits par lecture, corrections appliquées. Interrupteur des promotions coupé : plus de débit au rejeu, confirmation traitée comme non servie ; crédit restituable après disparition de la cible.
+- **ECA-06-S4-F** (branche `dev-b/ECA-06-S4-F`, dev-frontend) : écrans « Équipe de contrôle » et « Mes contrôles » ; relecture et audit faits par lecture, corrections appliquées.
+- **Non fait :** aucun test (serveur, Vitest), build, tsc, lint ni recette sur ces deux branches ; aucune fusion dans `main`. Le contrôle serveur de `main` (ECA-08-S3, ECA-06-S4) a été interrompu le 30/12 et reste à relancer avant le push.
+- **Ensuite :** tests, corrections, fusion, puis push.
+
 ## 30/12/2026 — [dev-A] ECA-08-S3 et S3-F : l'événement comme cible de promotion
 
 - **Serveur** : cible `EVENT` (lecture par `events.services.get_promotion_targets`), registre des cibles et surfaces, `GET promotions/targets/event/<id>/`, `surface=events` sur `sponsored/`, suspension à l'annulation (`target_ended`), paiement confirmé sur un événement terminé jamais servi et remboursement à approuver (`target_unavailable`). Aucune migration.

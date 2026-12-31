@@ -5,7 +5,9 @@ from django.contrib.auth.hashers import make_password
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from rest_framework.test import APITestCase
+from rest_framework_simplejwt.token_blacklist.models import OutstandingToken
 
+from . import services
 from .models import User
 
 MD5 = 'django.contrib.auth.hashers.MD5PasswordHasher'
@@ -69,3 +71,57 @@ class NeutralLoginTests(APITestCase):
                 self.assertEqual(hashing.call_count, 1)
                 answers.add(response.content)
         self.assertEqual(len(answers), 1)
+
+
+class ConcurrentPasswordTests(APITestCase):
+    """Un changement validé pendant le contrôle de l'ancien mot de passe l'emporte toujours."""
+
+    def setUp(self):
+        self.user = User.objects.create_user(email='eve@example.com', password=OLD, full_name='Eve')
+
+    def during_the_check(self, action):
+        check = User.check_password
+
+        def checked(account, raw):
+            result = check(account, raw)
+            if not self.done:
+                self.done = True
+                action()
+            return result
+
+        self.done = False
+        return mock.patch.object(User, 'check_password', autospec=True, side_effect=checked)
+
+    def reset(self):
+        services.change_password(User.objects.get(pk=self.user.pk), NEW, source='reset')
+
+    def login(self, password=OLD):
+        return self.client.post(reverse('token_obtain_pair'), {'email': 'eve@example.com', 'password': password})
+
+    def open_sessions(self):
+        return OutstandingToken.objects.filter(user=self.user, blacklistedtoken__isnull=True).count()
+
+    def test_no_session_opens_with_the_old_password_after_a_reset(self):
+        with self.during_the_check(self.reset):
+            self.assertEqual(self.login().status_code, 401)
+        self.assertEqual(self.open_sessions(), 0)
+        self.assertEqual(self.login(NEW).status_code, 200)
+
+    def test_no_session_opens_on_an_account_disabled_or_deleted_meanwhile(self):
+        accounts = User.objects.filter(pk=self.user.pk)
+        for action in (lambda: accounts.update(is_active=False), accounts.delete):
+            with self.during_the_check(action):
+                self.assertEqual(self.login().status_code, 401)
+
+    def test_a_simple_rehash_by_another_login_changes_nothing(self):
+        with self.during_the_check(
+                lambda: User.objects.filter(pk=self.user.pk).update(password=make_password(OLD))):
+            self.assertEqual(self.login().status_code, 200)
+
+    def test_a_change_checked_before_a_reset_never_replaces_it(self):
+        self.client.force_authenticate(User.objects.get(pk=self.user.pk))
+        with self.during_the_check(self.reset):
+            response = self.client.post(
+                reverse('change_password'), {'old_password': OLD, 'new_password': 'mot-de-passe-de-l-attaquant'})
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertTrue(User.objects.get(pk=self.user.pk).check_password(NEW))

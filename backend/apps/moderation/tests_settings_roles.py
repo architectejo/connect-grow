@@ -1,5 +1,6 @@
 """ECA-17c : le rôle Administrateur règle les campagnes et les emplois ; les interrupteurs sensibles lui restent fermés."""
 import json
+from unittest import mock
 
 from django.contrib.auth.models import Group
 from django.core.management import call_command
@@ -69,3 +70,50 @@ class SettingsRolesTests(TestCase):
                 response = self.client.post(self.url(model, row), self.payload(row, **{switch: not before}))
                 self.assertEqual(response.status_code, 302)
                 self.assertEqual(getattr(model.get_solo(), switch), not before)
+
+    def test_the_legal_texts_of_the_jobs_stay_with_the_superuser(self):
+        """La version et le texte de consentement vont ensemble ; les termes refusés attendent une validation juridique."""
+        row = JobSettings.get_solo()
+        attempt = self.payload(row, consent_text='Autre texte', consent_version='x', screening_forbidden_terms='',
+                               max_applications_per_day=11)
+        self.client.force_login(self.administrator)
+        self.assertEqual(self.client.post(self.url(JobSettings, row), attempt).status_code, 302)
+        current = JobSettings.get_solo()
+        self.assertEqual(current.max_applications_per_day, 11)
+        for name in ('consent_text', 'consent_version', 'screening_forbidden_terms'):
+            self.assertEqual(getattr(current, name), getattr(row, name))
+
+    def test_a_page_opened_earlier_never_undoes_a_switch(self):
+        """Le super-administrateur coupe les dons pendant que l'Administrateur enregistre un autre réglage."""
+        row = CampaignsSettings.get_solo()
+        validate = CampaignsSettings.clean
+
+        def cut_meanwhile(instance):
+            CampaignsSettings.objects.filter(pk=row.pk).update(donations_enabled=False)
+            return validate(instance)
+
+        self.client.force_login(self.administrator)
+        with mock.patch.object(CampaignsSettings, 'clean', autospec=True, side_effect=cut_meanwhile):
+            response = self.client.post(self.url(CampaignsSettings, row), self.payload(row, max_pending_donations=9))
+        self.assertEqual(response.status_code, 302)
+        current = CampaignsSettings.objects.get(pk=row.pk)
+        self.assertEqual((current.max_pending_donations, current.donations_enabled), (9, False))
+
+    def test_amounts_that_would_close_the_donations_are_refused(self):
+        row = CampaignsSettings.get_solo()
+        self.client.force_login(self.administrator)
+        for changes in ({'min_donation_usd': '9999'}, {'max_donation_cdf': '0.01'}, {'suggested_usd': ['abc']},
+                        {'suggested_usd': 'abc'}, {'suggested_cdf': ['NaN']}, {'suggested_usd': ['0.10']}):
+            with self.subTest(changes=changes):
+                values = {k: json.dumps(v) if k.startswith('suggested') else v for k, v in changes.items()}
+                response = self.client.post(self.url(CampaignsSettings, row), self.payload(row, **values))
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(response.context['adminform'].form.errors)
+
+    def test_the_two_pages_are_labelled_in_french(self):
+        self.client.force_login(self.administrator)
+        for model, label, english in ((CampaignsSettings, "Don minimal (USD)", "Min donation usd"),
+                                      (JobSettings, "Taille maximale d&#x27;un CV (Mo)", "Cv max mb")):
+            page = self.client.get(self.url(model, model.get_solo()))
+            self.assertContains(page, label)
+            self.assertNotContains(page, english)

@@ -9,7 +9,8 @@ Une entrée par tâche terminée ou décision prise, la plus récente en haut.
 - **`dev-cloud/lot1`** (basée sur `integ/cloud`) : ECA-CAP-J, ECA-17c (réglages des campagnes et des emplois, répond à B-009), PRIX-CDF, SEC-DJ52-S. Aucune migration.
 - **`dev-cloud/lot2`** (basée sur `dev-cloud/lot1`) : ECA-08-B (titre de l'événement, de l'emploi ou de la campagne dans « Mes promotions », une lecture par type) et ECA-08-X (promotion à crédit déjà échue quand la fin de sa cible est traitée : avis et crédit restituable par le personnel). Aucune migration.
 - **À savoir :** `manage.py test --parallel` n'est pas fiable ici, car les processus partagent `MEDIA_ROOT` ; lancer plusieurs commandes séparées.
-- **Reste :** relecture et audit de `dev-cloud/lot1` et `dev-cloud/lot2` (connexion, droits, crédits), recette, fusion dans `main`, puis `python manage.py setup_roles` sur chaque environnement.
+- **Relecture et audit** (relecteur-code, auditeur-securite) : rien de bloquant. Corrigé : session ouverte ou mot de passe imposé malgré une réinitialisation simultanée (antérieurs) ; crédit rendu à tort après une sanction ; textes juridiques des emplois réservés au super-administrateur ; montants de dons incohérents refusés ; une page de réglages n'écrit plus que les champs modifiés, pour tous les réglages ; libellés en français. Noté : PRIX-CDF-b.
+- **Reste :** recette, fusion dans `main`, puis `python manage.py setup_roles` sur chaque environnement.
 
 ## 31/12/2026 (suite) — ECA-08-C, ECA-08-P, ECA-08-S5 et ECA-09-S2, écrits sans exécuter de test
 

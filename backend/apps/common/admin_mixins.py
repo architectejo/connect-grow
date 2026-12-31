@@ -36,8 +36,13 @@ class SingletonSettingsAdminMixin:
         return False
 
     def save_model(self, request, obj, form, change):
-        super().save_model(request, obj, form, change)
         changed = list(form.changed_data)
+        if not change:
+            super().save_model(request, obj, form, change)
+        elif changed:
+            # Seuls les champs modifiés sont écrits : la page ouverte par un autre compte n'annule pas un réglage changé
+            # entre-temps (par exemple une coupure des dons).
+            obj.save(update_fields=[*changed, 'updated_at'])
         if not change:
             record_singleton_created(request.user, obj)
         elif changed:

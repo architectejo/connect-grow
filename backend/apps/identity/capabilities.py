@@ -279,8 +279,8 @@ PUBLIC_HIDING_MEASURES = (MEASURE_FULL_SUSPENSION, MEASURE_PUBLIC_VISIBILITY_HID
 
 # Capacités retirées aux MEMBRES par chaque mesure CIBLÉE (la suspension totale a sa propre règle, ci-dessous).
 # Réduire l'exposition reste toujours permis : `offer.delete` et la mise en pause ne sont jamais retirées, ni
-# `event.cancel`, `event.delete` et `job.withdraw` (ADR 0011 §19.2, ECA-CAP-J). `event.check_in` ne réduit pas l'exposition, mais reste permise : les billets déjà émis
-# doivent pouvoir être honorés à l'entrée. `event.manage_staff` est retirée par le blocage des changements d'équipe
+# `event.cancel`, `event.delete` et `job.withdraw` (ADR 0011 §19.2, ECA-CAP-J). `event.check_in` ne réduit pas
+# l'exposition, mais reste permise : les billets déjà émis doivent pouvoir être honorés à l'entrée. `event.manage_staff` est retirée par le blocage des changements d'équipe
 # (désigner donne un droit à une personne) ; `events` lit la liste et révoque avec `ignore_restrictions`.
 MEASURE_BLOCKED_CAPABILITIES = {
     MEASURE_FULL_SUSPENSION: frozenset(),

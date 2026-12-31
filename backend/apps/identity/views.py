@@ -28,7 +28,8 @@ from .serializers import (
     OrganizationKycDocumentSerializer, UserSerializer,
 )
 from .services import (
-    ActingContextMixin, ContactSettingsError, change_password, get_acting_context, KycError, decide_kyc_document, get_contact_settings,
+    ActingContextMixin, ContactSettingsError, PasswordChangedMeanwhile, change_password, get_acting_context,
+    KycError, decide_kyc_document, get_contact_settings,
     get_contexts_for_user, get_unavailable_organizations, governance_block,
     get_document_for_download,
     revoke_all_sessions, set_channel_consent, set_contact_phone, validate_new_password, verify_contact_phone,
@@ -339,11 +340,10 @@ class ChangePasswordView(APIView):
         new_password = request.data.get("new_password")
 
         # Vérification de l'ancien mot de passe
+        wrong_password = Response(
+            {"error": "L'ancien mot de passe est incorrect."}, status=status.HTTP_400_BAD_REQUEST)
         if not user.check_password(old_password):
-            return Response(
-                {"error": "L'ancien mot de passe est incorrect."},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+            return wrong_password
 
         try:
             validate_new_password(new_password, user)
@@ -351,7 +351,10 @@ class ChangePasswordView(APIView):
             return password_error(exc)
 
         # Les sessions ouvertes (autres appareils, jeton volé) ne survivent pas au changement.
-        change_password(user, new_password, source='api')
+        try:
+            change_password(user, new_password, source='api', verified=user.password)
+        except PasswordChangedMeanwhile:
+            return wrong_password
         return Response({"message": "Mot de passe mis à jour avec succès."}, status=status.HTTP_200_OK)
 
 

@@ -551,9 +551,10 @@ def on_target_ended(target_type, target_id, occurred_at=None):
 
 def _credit_expired_before_the_news(promotion, occurred_at) -> bool:
     """Promotion à crédit que la commande d'échéance a passée `EXPIRED` avant la livraison tardive de la fin de sa cible,
-    survenue avant le terme (ECA-08-X). Fausse si le crédit a déjà été rendu."""
+    survenue avant le terme (ECA-08-X). Fausse si le crédit a déjà été rendu, ou si la promotion a fini suspendue
+    (sanction, plan remboursé) : ce motif-là ne rend jamais un crédit."""
     return (promotion.funding == Promotion.FUNDING_CREDIT and promotion.status == Promotion.EXPIRED
-            and promotion.status_reason == 'period_elapsed'
+            and promotion.status_reason == 'period_elapsed' and promotion.suspended_at is None
             and bool(promotion.ends_at) and promotion.ends_at > occurred_at
             and not PromotionCreditUse.objects.filter(promotion=promotion, released_at__isnull=False).exists())
 
@@ -771,7 +772,9 @@ def expire_promotions(now=None) -> int:
     due = Promotion.objects.filter(status__in=(Promotion.ACTIVE, Promotion.SUSPENDED), ends_at__lte=now)
     # Le motif de fin de cible est conservé : il laisse le crédit restituable.
     kept = due.filter(status_reason=REASON_TARGET_ENDED).update(status=Promotion.EXPIRED)
-    return kept + due.update(status=Promotion.EXPIRED, status_reason='period_elapsed')
+    # Exclu aussi ici : une fin de cible peut être enregistrée entre les deux écritures.
+    return kept + due.exclude(status_reason=REASON_TARGET_ENDED).update(
+        status=Promotion.EXPIRED, status_reason='period_elapsed')
 
 
 # --- Lectures pour les statistiques (L1-14) : jamais de prix ni de paiement ------------------------------------------

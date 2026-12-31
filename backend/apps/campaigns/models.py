@@ -5,8 +5,9 @@ Références vers les autres domaines : des UUID, sans clé étrangère (organis
 dans `payments`. Aucun champ de commission, de solde ni de séquestre (règles 6 et 9) : le don est reversé
 directement à l'organisation par le fournisseur.
 """
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 
+from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 
@@ -46,6 +47,32 @@ class CampaignsSettings(SingletonSettingsModel):
     class Meta:
         verbose_name = "réglages des campagnes et dons"
         verbose_name_plural = "réglages des campagnes et dons"
+
+    def clean(self):
+        """Un minimum au-dessus du maximum, ou des suggestions illisibles, fermeraient les dons sans le dire."""
+        super().clean()
+        errors = {}
+        for currency in ('usd', 'cdf'):
+            low, high = getattr(self, f'min_donation_{currency}'), getattr(self, f'max_donation_{currency}')
+            if low is None or high is None:  # déjà refusé par le champ
+                continue
+            if low > high:
+                errors[f'min_donation_{currency}'] = "Le don minimal dépasse le don maximal."
+                continue
+            if not self._valid_suggestions(getattr(self, f'suggested_{currency}'), low, high):
+                errors[f'suggested_{currency}'] = (
+                    "Liste de montants attendue, entre le don minimal et le don maximal, par exemple [\"5.00\", \"10.00\"].")
+        if errors:
+            raise ValidationError(errors)
+
+    @staticmethod
+    def _valid_suggestions(raw, low, high):
+        if not isinstance(raw, list):
+            return False
+        try:
+            return all(low <= Decimal(str(item)) <= high for item in raw)
+        except InvalidOperation:  # texte illisible, ou « NaN » comparé
+            return False
 
     def __str__(self):
         return "Réglages des campagnes et dons"

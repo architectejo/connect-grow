@@ -10,6 +10,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from apps.catalog.models import City
+from apps.common.exception_handler import CodedAPIException
 from apps.common.testing_clock import OrderedClockMixin
 from apps.identity.models import Organization, User
 from apps.identity.testing import make_suspended
@@ -439,3 +440,18 @@ class CreditTests(CreditBase):
     def test_an_expired_credit_promotion_keeps_its_reason_when_its_target_ended_after_the_term(self):
         promotion = self.expired_before_the_news(removed_hours_ago=0)
         self.assertEqual((promotion.status_reason, self.stopped_notices()), ('period_elapsed', 0))
+
+    def test_a_promotion_suspended_by_the_staff_then_expired_never_gives_its_credit_back(self):
+        self.pay_and_activate()
+        promotion = self.promoted(target_type='JOB', target_id=str(make_offer(self.org, self.city).pk))
+        moderator = self.moderator()
+        ps.suspend_promotion(promotion.pk, moderator, 'fraud')
+        now = timezone.now()
+        Promotion.objects.filter(pk=promotion.pk).update(
+            starts_at=now - timedelta(days=7), ends_at=now - timedelta(hours=1))
+        ps.expire_promotions()
+        ps.on_target_ended(Promotion.TARGET_JOB, promotion.target_id, occurred_at=now - timedelta(hours=2))
+        promotion.refresh_from_db()
+        self.assertEqual((promotion.status_reason, self.stopped_notices()), ('period_elapsed', 0))
+        with self.assertRaises(CodedAPIException):
+            ps.release_credit(promotion, actor=moderator)

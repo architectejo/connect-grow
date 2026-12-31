@@ -1170,7 +1170,7 @@ const fr = {
       },
       PUBLICATION_BLOCK: {
         label: "Publication bloquée",
-        effect: "Impossible de publier, de modifier ou de renouveler une offre. Mettre une offre en pause ou la supprimer reste possible.",
+        effect: "Impossible de publier, de modifier ou de renouveler une offre. Mettre une offre en pause ou la supprimer reste possible, comme fermer une offre d'emploi.",
       },
       CONTACT_BLOCK: {
         label: "Contact bloqué",

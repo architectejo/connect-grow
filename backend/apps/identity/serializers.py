@@ -330,6 +330,11 @@ class IdentifierTokenObtainPairSerializer(TokenObtainPairSerializer):
         self.fields[self.username_field].required = False
         self.fields['phone'] = serializers.CharField(required=False)
 
+    @staticmethod
+    def _refused():
+        return AuthenticationFailed(
+            "Aucun compte actif trouvé avec les identifiants fournis.", 'no_active_account')
+
     def validate(self, attrs):
         email = attrs.get(self.username_field)
         phone = attrs.get('phone')
@@ -353,13 +358,19 @@ class IdentifierTokenObtainPairSerializer(TokenObtainPairSerializer):
         else:
             valid = user.check_password(password) and user.is_active
         if not valid:
-            raise AuthenticationFailed(
-                "Aucun compte actif trouvé avec les identifiants fournis.", 'no_active_account'
-            )
+            raise self._refused()
 
-        if api_settings.UPDATE_LAST_LOGIN:
-            update_last_login(None, user)  # signal d'activité des organisations (ADR 0011 §6.5)
-        refresh = self.get_token(user)
+        with transaction.atomic():
+            # Compte verrouillé puis relu : un changement de mot de passe ou une désactivation validés pendant le contrôle
+            # ont déjà fermé les sessions, aucune ne s'ouvre après eux avec l'ancien mot de passe. Le mot de passe n'est
+            # recontrôlé que si son hachage a changé (changement, ou simple rehachage par une connexion simultanée).
+            account = lock_and_reload_account(user.pk)
+            if account is None or not account.is_active or (
+                    account.password != user.password and not account.check_password(password)):
+                raise self._refused()
+            if api_settings.UPDATE_LAST_LOGIN:
+                update_last_login(None, account)  # signal d'activité des organisations (ADR 0011 §6.5)
+            refresh = self.get_token(account)
         return {
             'refresh': str(refresh),
             'access': str(refresh.access_token),

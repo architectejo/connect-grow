@@ -142,16 +142,25 @@ def revoke_all_sessions(user) -> int:
     return len(tokens)
 
 
-def change_password(user, password, *, source) -> None:
+class PasswordChangedMeanwhile(Exception):
+    """Le mot de passe contrôlé par l'appelant n'est plus celui du compte."""
+
+
+def change_password(user, password, *, source, verified=None) -> None:
     """Point unique du changement de mot de passe : API (`api`), réinitialisation par code (`reset`), admin (`admin`).
 
     N'écrit que le mot de passe d'un compte verrouillé, ferme toutes ses sessions JWT et journalise, dans une seule
     transaction. 401 `user_not_found` si le compte a été supprimé entre-temps : il n'est jamais recréé, et des droits
     retirés ne sont pas rétablis. L'appelant a déjà contrôlé l'ancien mot de passe (ou le code) et le nouveau
-    (`validate_new_password`)."""
+    (`validate_new_password`).
+
+    `verified` : hachage contre lequel l'ancien mot de passe a été contrôlé. S'il a changé depuis (réinitialisation par le
+    titulaire, par exemple), rien n'est écrit et `PasswordChangedMeanwhile` est levée."""
     with transaction.atomic():
         if not lock_account(user.pk):
             raise account_deleted()
+        if verified is not None and not type(user).objects.filter(pk=user.pk, password=verified).exists():
+            raise PasswordChangedMeanwhile
         user.set_password(password)
         user.save(update_fields=['password', 'updated_at'])
         revoke_all_sessions(user)

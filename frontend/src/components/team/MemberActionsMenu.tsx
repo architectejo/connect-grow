@@ -1,4 +1,4 @@
-import type { Ref } from "react";
+import { useRef, type Ref } from "react";
 import { Crown, MoreHorizontal, UserCog, UserMinus } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import type { OrganizationMember, OrganizationRole, Uuid } from "@/api/types";
@@ -28,6 +28,12 @@ interface MemberActionsMenuProps {
  */
 export function MemberActionsMenu({ actorRole, capabilities, target, openNominationTargets, disabled, describedBy, triggerRef, onAction }: MemberActionsMenuProps) {
   const { t } = useTranslation();
+  // Une action ouvre une fenêtre, qui place son propre focus : le menu ne doit pas le reprendre en se fermant
+  const opensDialog = useRef(false);
+  const choose = (action: TeamAction) => {
+    opensDialog.current = true;
+    onAction(action, target);
+  };
   const actions = memberActions({ role: actorRole, capabilities }, target, openNominationTargets);
   if (actions.length === 0) return null;
   const hasRemove = actions.includes("remove");
@@ -50,11 +56,17 @@ export function MemberActionsMenu({ actorRole, capabilities, target, openNominat
           <MoreHorizontal aria-hidden />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="end">
+      <DropdownMenuContent
+        align="end"
+        onCloseAutoFocus={(event) => {
+          if (opensDialog.current) event.preventDefault();
+          opensDialog.current = false;
+        }}
+      >
         {regular.map((action) => {
           const Icon = icons[action];
           return (
-            <DropdownMenuItem key={action} className="min-h-11 gap-2" onSelect={() => onAction(action, target)}>
+            <DropdownMenuItem key={action} className="min-h-11 gap-2" onSelect={() => choose(action)}>
               <Icon className="h-4 w-4" aria-hidden />
               {action === "nominate" ? t("team.nominate.menu") : t("team.changeRole")}
             </DropdownMenuItem>
@@ -62,7 +74,7 @@ export function MemberActionsMenu({ actorRole, capabilities, target, openNominat
         })}
         {hasRemove && regular.length > 0 && <DropdownMenuSeparator />}
         {hasRemove && (
-          <DropdownMenuItem className="min-h-11 gap-2 text-destructive focus:text-destructive" onSelect={() => onAction("remove", target)}>
+          <DropdownMenuItem className="min-h-11 gap-2 text-destructive focus:text-destructive" onSelect={() => choose("remove")}>
             <UserMinus className="h-4 w-4" aria-hidden />
             {t("team.remove")}
           </DropdownMenuItem>

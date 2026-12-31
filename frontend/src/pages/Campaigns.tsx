@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { HeartHandshake, Loader2 } from "lucide-react";
+import { SponsoredResults } from "@/components/billing/SponsoredResults";
 import { EmptyState, ErrorState, PageHeader } from "@/components/common";
 import { CampaignCardItem } from "@/components/giving/CampaignCardItem";
 import { AppShell } from "@/components/layout/AppShell";
@@ -22,6 +23,15 @@ const Campaigns = () => {
   const [status, setStatus] = useState<(typeof FILTERS)[number]>("active");
   const { data, isLoading, isError, isFetching, refetch, hasNextPage, fetchNextPage, isFetchingNextPage } = useCampaigns(status, organization);
   const campaigns = data?.campaigns ?? [];
+  // Emplacements « Sponsorisé » sur les campagnes en cours seulement, jamais sur la liste d'une organisation
+  const sponsorable = status === "active" && !organization;
+  const card = (campaign: (typeof campaigns)[number]) => (
+    <li className="flex">
+      <div className="flex w-full flex-col">
+        <CampaignCardItem campaign={campaign} />
+      </div>
+    </li>
+  );
 
   return (
     <AppShell>
@@ -56,13 +66,13 @@ const Campaigns = () => {
         <EmptyState icon={HeartHandshake} title={t("campaigns.empty")} description={t("campaigns.emptyHint")} />
       ) : (
         <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {campaigns.map((campaign) => (
-            <li key={campaign.id} className="flex">
-              <div className="flex w-full flex-col">
-                <CampaignCardItem campaign={campaign} />
-              </div>
-            </li>
-          ))}
+          {sponsorable ? (
+            <SponsoredResults surface="campaigns" itemAs="li" items={campaigns} excludeIds={[]} complete={!hasNextPage}>
+              {card}
+            </SponsoredResults>
+          ) : (
+            campaigns.map((campaign) => <Fragment key={campaign.id}>{card(campaign)}</Fragment>)
+          )}
         </ul>
       )}
 

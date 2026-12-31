@@ -29,10 +29,14 @@ const EYEBROW_KEYS: Record<PromotionTargetType, string> = {
   ORGANIZATION: "pay.promote.organizationEyebrow",
   EVENT: "pay.promote.eventEyebrow",
   JOB: "pay.promote.jobEyebrow",
+  CAMPAIGN: "pay.promote.campaignEyebrow",
 };
 
+/** Préfixe des textes propres à une cible tenue par un autre domaine. */
+const REMOTE_KEYS: Partial<Record<PromotionTargetType, string>> = { EVENT: "event", JOB: "job", CAMPAIGN: "campaign" };
+
 /** Segment d'adresse `/promote/:targetType/:id` → type de cible du contrat. */
-const TARGET_TYPES: Record<string, PromotionTargetType> = { offer: "OFFER", organization: "ORGANIZATION", event: "EVENT", job: "JOB" };
+const TARGET_TYPES: Record<string, PromotionTargetType> = { offer: "OFFER", organization: "ORGANIZATION", event: "EVENT", job: "JOB", campaign: "CAMPAIGN" };
 
 function TargetingSelect({ id, label, allLabel, value, onChange, options }: {
   id: string;
@@ -73,8 +77,9 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
   const myPosts = useMyPosts(targetType === "OFFER");
   const isEvent = targetType === "EVENT";
   const isJob = targetType === "JOB";
+  const isCampaign = targetType === "CAMPAIGN";
   // Cibles tenues par un autre domaine : titre, lieu et date sont lus sur `promotions/targets/`
-  const isRemote = isEvent || isJob;
+  const isRemote = isEvent || isJob || isCampaign;
   const target = usePromotionTarget(targetType, targetId, isRemote && billingAccess(active).canBuy);
   const promotion = useCreatePromotion();
   const [code, setCode] = useState("");
@@ -178,12 +183,12 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
       ) : isRemote && !target.data ? (
         <ErrorState onRetry={() => void target.refetch()} isRetrying={target.isFetching} />
       ) : isRemote && !target.data?.promotable ? (
-        <AccessDenied description={t(isJob ? "pay.promote.jobUnavailable" : "pay.promote.eventUnavailable")} />
+        <AccessDenied description={t(`pay.promote.${REMOTE_KEYS[targetType]}Unavailable`)} />
       ) : (
         <div className="space-y-5">
           {target.data?.date && (
             <p className="rounded-xl border bg-card p-4 text-sm">
-              {t(isJob ? "pay.promote.jobNote" : "pay.promote.eventNote", { date: formatDateTime(target.data.date) })}
+              {t(`pay.promote.${REMOTE_KEYS[targetType]}Note`, { date: formatDateTime(target.data.date) })}
             </p>
           )}
           <Choices
@@ -199,16 +204,19 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
             }))}
           />
           <div className="grid gap-4 sm:grid-cols-2">
-            <TargetingSelect
-              id="promo-city"
-              label={t("pay.promote.city")}
-              allLabel={t("pay.promote.allCities")}
-              value={city}
-              onChange={selectCity}
-              options={targetCities}
-            />
+            {/* Campagne : ni ville, ni commune, ni catégorie */}
+            {!isCampaign && (
+              <TargetingSelect
+                id="promo-city"
+                label={t("pay.promote.city")}
+                allLabel={t("pay.promote.allCities")}
+                value={city}
+                onChange={selectCity}
+                options={targetCities}
+              />
+            )}
             {/* Emploi : ni commune ni catégorie (`allows_category` faux) */}
-            {isJob ? null : isEvent ? (
+            {isJob || isCampaign ? null : isEvent ? (
               <TargetingSelect
                 id="promo-commune"
                 label={t("pay.promote.commune")}

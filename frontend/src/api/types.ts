@@ -1159,7 +1159,7 @@ export interface PromotionPackage {
 
 export type PromotionFunding = "PAYMENT" | "CREDIT";
 export type PromotionStatus = "PENDING_PAYMENT" | "ACTIVE" | "SUSPENDED" | "EXPIRED" | "CANCELLED";
-export type PromotionTargetType = "OFFER" | "ORGANIZATION" | "EVENT" | "JOB";
+export type PromotionTargetType = "OFFER" | "ORGANIZATION" | "EVENT" | "JOB" | "CAMPAIGN";
 
 /** Cible vue par l'écran d'achat (`promotions/targets/<type>/<id>/`, ECA-08). */
 export interface PromotionTarget {
@@ -1168,7 +1168,7 @@ export interface PromotionTarget {
     title: string;
     city_id: Uuid | null;
     commune_id: Uuid | null;
-    /** Début de l'événement, ou échéance de l'offre d'emploi. */
+    /** Début de l'événement, échéance de l'offre d'emploi, ou fin de la campagne. */
     date: string | null;
     promotable: boolean;
     allows_category: boolean;
@@ -1233,7 +1233,7 @@ export interface SponsoredSlot {
     /** Organisation. */
     name?: string;
     image_url: string | null;
-    /** Événement : début. Emploi : date limite de candidature. */
+    /** Événement : début. Emploi : date limite de candidature. Campagne : fin. */
     date?: string;
 }
 

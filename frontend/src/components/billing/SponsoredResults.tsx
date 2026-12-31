@@ -1,7 +1,7 @@
 import { Fragment, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { Briefcase, Building2, CalendarDays, Package } from "lucide-react";
+import { Briefcase, Building2, CalendarDays, HeartHandshake, Package } from "lucide-react";
 import type { SponsoredSlot, Uuid } from "@/api/types";
 import { ImageWithFallback } from "@/components/common/ImageWithFallback";
 import { StatusBadge } from "@/components/common/StatusBadge";
@@ -10,6 +10,7 @@ import { useSponsoredTracking } from "@/hooks/use-sponsored-tracking";
 import { interleaveSponsored } from "@/lib/billing";
 import { eventPath } from "@/lib/events";
 import { formatDateTime } from "@/lib/format";
+import { campaignPath } from "@/lib/giving";
 import { formatDeadline } from "@/lib/recruitment";
 import { cn } from "@/lib/utils";
 import { sellerPath } from "@/lib/post";
@@ -24,6 +25,7 @@ export function SponsoredCard({ slot }: { slot: SponsoredSlot }) {
     ORGANIZATION: { Icon: Building2, path: sellerPath("ORGANIZATION", slot.target_id), textKey: "pay.sponsored.organization" },
     EVENT: { Icon: CalendarDays, path: eventPath(slot.target_id), textKey: "pay.sponsored.event" },
     JOB: { Icon: Briefcase, path: `/jobs/${slot.target_id}`, textKey: "pay.sponsored.job" },
+    CAMPAIGN: { Icon: HeartHandshake, path: campaignPath(slot.target_id), textKey: "pay.sponsored.campaign" },
   }[slot.target_type];
   const title = (isOrganization ? slot.name : slot.title) ?? "";
   // Affichage compté quand la carte est visible, clic compté à l'ouverture ; sans jeton, rien n'est envoyé
@@ -61,7 +63,11 @@ export function SponsoredCard({ slot }: { slot: SponsoredSlot }) {
         {slot.date && (
           <p className="text-sm font-medium">
             <time dateTime={slot.date}>
-              {isJob ? t("jobs.deadlineOn", { date: formatDeadline(slot.date, t("recruitment.at")) }) : formatDateTime(slot.date)}
+              {isJob
+                ? t("jobs.deadlineOn", { date: formatDeadline(slot.date, t("recruitment.at")) })
+                : slot.target_type === "CAMPAIGN"
+                  ? t("pay.sponsored.campaignEnds", { date: formatDateTime(slot.date) })
+                  : formatDateTime(slot.date)}
             </time>
           </p>
         )}
@@ -76,7 +82,7 @@ interface SponsoredResultsProps<T extends { id: Uuid }> {
   items: T[];
   /** Cibles de la première page organique, à ne pas doubler par un emplacement (stable pendant le défilement). */
   excludeIds: Uuid[];
-  surface?: "events" | "jobs";
+  surface?: "events" | "jobs" | "campaigns";
   /** « li » quand la grille est une liste : l'emplacement est alors un élément de liste. */
   itemAs?: "li";
   city?: string;

@@ -26,6 +26,8 @@ from apps.common.contexts import CONTEXT_ORGANIZATION, CONTEXT_USER, DENY_RELATI
 from apps.common.exception_handler import CodedAPIException
 from apps.common.image_uploads import delete_image_after_commit
 from apps.common.locking import lock_row
+from apps.common.presentation import public_organization_ids
+from apps.common.promotion_targets import PromotionTargetInfo
 from apps.common.utils import parse_uuid
 from apps.identity import services as identity_services
 from apps.moderation.services import record_audit
@@ -130,6 +132,31 @@ def get_public_campaign(campaign_id) -> Campaign:
     if campaign is None or not identity_services.is_seller_context_public(CONTEXT_ORGANIZATION, campaign.organization_id):
         raise NotFound("Campagne introuvable.")
     return campaign
+
+
+def get_promotion_targets(ids) -> dict:
+    """`{id: PromotionTargetInfo}` des campagnes désignées, pour les promotions (ECA-08-S5). Lecture seule, nombre de
+    requêtes constant ; un identifiant inconnu est absent. Promouvable : la campagne accepte des dons maintenant
+    (`closed_reason`) et son organisation est publique. Terminée sans retour : clôturée ou date de fin passée (une
+    suspension ou des dons en pause se lèvent). Ni ville, ni commune, ni catégorie : une campagne n'en a pas.
+
+    « ONG vérifiée » (ECA-01) n'existe pas encore : la vente reste coupée côté `payments`
+    (`campaign_promotions_enabled`) ; la vérification devra être exigée ici avant de l'ouvrir."""
+    campaigns = list(Campaign.objects.filter(pk__in=list(ids)))
+    if not campaigns:
+        return {}
+    config, now = get_settings(), timezone.now()
+    public = public_organization_ids({campaign.organization_id for campaign in campaigns})
+    return {
+        campaign.pk: PromotionTargetInfo(
+            id=campaign.pk, owner_context_type=CONTEXT_ORGANIZATION, owner_context_id=campaign.organization_id,
+            title=campaign.title, image_url=campaign.image.url if campaign.image else None, city_id=None,
+            commune_id=None, category_id=None, date=campaign.ends_at,
+            is_promotable=closed_reason(campaign, config, now) is None and campaign.organization_id in public,
+            is_ended=campaign.status == Campaign.CLOSED or campaign.ends_at <= now,
+        )
+        for campaign in campaigns
+    }
 
 
 # --- ONG ----------------------------------------------------------------------------------------------------------------
@@ -265,6 +292,13 @@ def _close_locked(campaign, reason, actor=None, action='CAMPAIGN_CLOSED'):
     campaign.status, campaign.status_reason, campaign.closed_at = Campaign.CLOSED, reason, now
     campaign.save(update_fields=['status', 'status_reason', 'closed_at', 'updated_at'])
     _audit(actor, action, campaign, f'reason={reason}')
+    _publish_closed(campaign, now)
+
+
+def _publish_closed(campaign, now):
+    """Fin définitive d'une campagne. Une échéance peut être traitée en retard : la fin date alors de `ends_at`."""
+    publish_event('campaigns.campaign_closed', aggregate_type='campaign', aggregate_id=campaign.id, payload={
+        'campaign_id': str(campaign.id), 'ended_at': min(now, campaign.ends_at).isoformat()})
 
 
 def close(user, campaign_id) -> Campaign:
@@ -489,7 +523,8 @@ def on_refund_changed(payload):
 
 
 def close_ended(now=None) -> dict:
-    """Commande cron : clôt les campagnes échues ; rattache ou annule les dons restés sans paiement (coupure)."""
+    """Commande cron : clôt les campagnes échues ; signale la fin d'une campagne suspendue échue ; rattache ou annule
+    les dons restés sans paiement (coupure)."""
     now = now or timezone.now()
     counts = {'closed': 0, 'cancelled_donations': 0}
     for campaign_id in list(Campaign.objects.filter(status=Campaign.ACTIVE, ends_at__lte=now).values_list('pk', flat=True)):
@@ -499,6 +534,18 @@ def close_ended(now=None) -> dict:
             if campaign.status == Campaign.ACTIVE and campaign.ends_at <= now:
                 _close_locked(campaign, 'ended')
                 counts['closed'] += 1
+    # Suspendue et échue : statut et motif du personnel restent (ils protègent la photo, et la campagne ne redevient pas
+    # publique) ; `closed_at` marque que la fin a été signalée, une seule fois.
+    ended = Campaign.objects.filter(status=Campaign.SUSPENDED, ends_at__lte=now, closed_at__isnull=True)
+    for campaign_id in list(ended.values_list('pk', flat=True)):
+        with transaction.atomic():
+            lock_row(Campaign, campaign_id)
+            campaign = Campaign.objects.get(pk=campaign_id)
+            if campaign.status == Campaign.SUSPENDED and campaign.ends_at <= now and campaign.closed_at is None:
+                campaign.closed_at = now
+                campaign.save(update_fields=['closed_at', 'updated_at'])
+                _audit(None, 'CAMPAIGN_ENDED_WHILE_SUSPENDED', campaign)
+                _publish_closed(campaign, now)
     cutoff = now - timedelta(minutes=ORPHAN_DONATION_MINUTES)
     for donation in Donation.objects.filter(status=Donation.PENDING_PAYMENT, payment_id__isnull=True, created_at__lte=cutoff):
         payment = payment_services.find_payment_for_purpose(PURPOSE_DONATION, donation.id)

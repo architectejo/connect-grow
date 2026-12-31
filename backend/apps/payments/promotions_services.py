@@ -2,8 +2,9 @@
 
 Règle 5 : une promotion n'entre jamais dans le classement organique ; les emplacements sponsorisés forment une liste
 SÉPARÉE, libellée « Sponsorisé », intercalée au plus 1 sur N (5 par défaut, réglage ; en fin de liste si elle compte
-moins de N résultats) sans jamais réordonner les résultats organiques. Règle 7 : ACTIVE seulement après `payments.payment_succeeded`. Règle 8 : l'état de la promotion
-est indépendant de celui du paiement et du remboursement. Règle 11 : formules, durées et prix sont en base.
+moins de N résultats) sans jamais réordonner les résultats organiques. Règle 7 : ACTIVE seulement après
+`payments.payment_succeeded`. Règle 8 : l'état de la promotion est indépendant de celui du paiement et du remboursement.
+Règle 11 : formules, durées et prix sont en base.
 
 POINT D'INTÉGRATION POUR `marketplace` (aucune modification des vues ici) :
 
@@ -31,7 +32,7 @@ from apps.identity import services as identity_services
 from apps.marketplace import services as marketplace_services
 from apps.moderation.services import record_audit
 from apps.notifications import services as notifications_services
-from apps.platform_core import features, quotas
+from apps.platform_core import quotas
 from apps.platform_core.registry import PermanentEventError
 
 from . import conf, plans_services, promotion_targets, services as payment_services, states
@@ -56,7 +57,8 @@ REASON_TARGET_UNAVAILABLE = 'target_unavailable'
 RESERVED_REASONS = frozenset(PLAN_REFUND_REASONS + (
     'refunded', 'payment_closed', 'no_payment', 'period_elapsed', REASON_TARGET_TAKEN, REASON_TARGET_ENDED,
     REASON_TARGET_UNAVAILABLE))
-TARGET_TYPES = (Promotion.TARGET_OFFER, Promotion.TARGET_ORGANIZATION, Promotion.TARGET_EVENT, Promotion.TARGET_JOB)
+TARGET_TYPES = (Promotion.TARGET_OFFER, Promotion.TARGET_ORGANIZATION, Promotion.TARGET_EVENT, Promotion.TARGET_JOB,
+                Promotion.TARGET_CAMPAIGN)
 _RELEASE_REASON_RE = re.compile(r'^[a-z0-9_]{1,30}$')  # un code, jamais du texte libre (journal sans donnée personnelle)
 
 
@@ -106,12 +108,13 @@ class TargetTypeDisabled(CodedAPIException):
 
 
 def _authorized_target(user, ctx, kind, target_id):
-    """Cible d'un autre domaine : propriété du contexte actif et hors corbeille (404 sinon), droit, puis interrupteur."""
+    """Cible d'un autre domaine : propriété du contexte actif et hors corbeille (404 sinon), droit, puis
+    interrupteur."""
     info = kind.read([target_id]).get(target_id)
     if info is None or info.is_removed or (info.owner_context_type, info.owner_context_id) != (ctx.type, ctx.id):
         raise NotFound("Cible introuvable.")
     identity_services.authorize_on(user, ctx.type, ctx.id, kind.capability)
-    if not features.is_enabled(kind.feature):
+    if not kind.is_open():
         raise TargetTypeDisabled()
     return info
 
@@ -457,12 +460,12 @@ def _is_target_ended(promotion) -> bool:
 
 def _is_target_unavailable(promotion) -> bool:
     """La cible ne serait pas servie maintenant (terminée, disparue, corbeille, propriétaire non public, rubrique
-    coupée, ville ou commune qui ne correspond plus au ciblage) : on n'encaisse pas et on n'active pas. Cibles du
-    registre seulement."""
+    coupée ou type non ouvert à la promotion, ville ou commune qui ne correspond plus au ciblage) : on n'encaisse pas et
+    on n'active pas. Cibles du registre seulement."""
     kind = promotion_targets.KINDS.get(promotion.target_type)
     if kind is None:
         return False
-    if not features.is_enabled(kind.feature):
+    if not kind.is_open():
         return True
     info = kind.read([promotion.target_id]).get(promotion.target_id)
     return (info is None or not info.is_promotable
@@ -471,10 +474,10 @@ def _is_target_unavailable(promotion) -> bool:
 
 
 def on_target_ended(target_type, target_id, occurred_at=None):
-    """Fin définitive d'une cible (événement annulé ou supprimé, emploi supprimé) : ses promotions en cours sont
-    suspendues, non reprenables. Un paiement encaissé ouvre un cas à examiner par le personnel ; ni remboursement ni
-    restitution de crédit automatiques (règles 8 et 9). L'acheteur est averti. Une promotion payée déjà suspendue, non échue, garde son
-    motif mais ouvre le même cas. Rejeu sans effet.
+    """Fin définitive d'une cible (événement annulé ou supprimé, emploi supprimé, campagne clôturée) : ses promotions en
+    cours sont suspendues, non reprenables. Un paiement encaissé ouvre un cas à examiner par le personnel ; ni
+    remboursement ni restitution de crédit automatiques (règles 8 et 9). L'acheteur est averti. Une promotion payée déjà
+    suspendue, non échue, garde son motif mais ouvre le même cas. Rejeu sans effet.
 
     `occurred_at` : date de l'événement de domaine. Le terme d'une promotion se compare à elle, pas à l'heure du
     traitement : une livraison tardive signale encore une cible disparue avant le terme, même si la promotion est
@@ -640,6 +643,9 @@ def reinstate_promotion(promotion_id, actor):
         if current.status_reason in (REASON_TARGET_ENDED, REASON_TARGET_UNAVAILABLE) or _is_target_ended(current):
             raise CodedAPIException("L'élément promu est terminé : cette promotion ne peut pas être reprise.",
                                     'promotion_not_reinstatable', 409)
+        kind = promotion_targets.KINDS.get(current.target_type)
+        if kind is not None and not kind.is_open():  # reprendre, c'est rediffuser
+            raise TargetTypeDisabled()
         if Promotion.objects.filter(pk=promotion.pk, status=Promotion.SUSPENDED, ends_at__gt=timezone.now()).update(
                 status=Promotion.ACTIVE, status_reason='', suspended_at=None) == 0:
             raise CodedAPIException("Cette promotion ne peut pas être reprise.", 'promotion_not_reinstatable', 409)
@@ -786,17 +792,17 @@ def sponsored_slots(*, city_id=None, category_id=None, limit=None, exclude_ids=(
     (offre retirée, vendeur suspendu…) n'est jamais servie. Ordre aléatoire équitable entre les promotions.
     La consultation d'une commune vaut consultation de sa ville ; commune inconnue ou hors de la ville demandée : aucun
     emplacement (un filtre incohérent ne s'élargit jamais).
-    La CIBLE doit aussi correspondre à la ville et à la catégorie consultées (CDC §3.5), quel que soit le ciblage acheté.
-    Sur `marketplace`, la commune ne filtre que le ciblage : la commune de la cible n'est pas comparée. Sur les autres
-    surfaces, la commune de la cible doit aussi être la commune consultée, et `category_id` désigne une catégorie propre
-    au domaine de la cible. Une cible n'apparaît que sur sa surface ; interrupteur coupé : aucun emplacement."""
+    La CIBLE doit aussi correspondre à la ville et à la catégorie consultées (CDC §3.5), quel que soit le ciblage
+    acheté. Sur `marketplace`, la commune ne filtre que le ciblage : la commune de la cible n'est pas comparée. Sur les
+    autres surfaces, la commune de la cible doit aussi être la commune consultée, et `category_id` désigne une catégorie
+    propre au domaine de la cible. Une cible n'apparaît que sur sa surface ; interrupteur coupé : aucun emplacement."""
     now = now or timezone.now()
     cfg = get_settings()
     target_types = promotion_targets.SURFACES.get(surface)
     if not cfg.promotions_enabled or target_types is None:
         return []
     target_types = [t for t in target_types
-                    if t not in promotion_targets.KINDS or features.is_enabled(promotion_targets.KINDS[t].feature)]
+                    if t not in promotion_targets.KINDS or promotion_targets.KINDS[t].is_open()]
     if commune_id is not None:
         commune = _find_commune(commune_id)
         if commune is None or (city_id is not None and city_id != commune.city_id):
@@ -837,9 +843,9 @@ def sponsored_slots(*, city_id=None, category_id=None, limit=None, exclude_ids=(
 
 
 def _target_matcher(offers, organizations, city_id, category_id):
-    """Prédicat `(target_type, target_id)` : la cible correspond-elle à la ville et à la catégorie consultées ? Offre : la
-    ville de sa commune et sa catégorie. Organisation : la ville de son profil (à défaut, celle de sa commune) et l'une
-    de ses catégories liées. Une
+    """Prédicat `(target_type, target_id)` : la cible correspond-elle à la ville et à la catégorie consultées ? Offre :
+    la ville de sa commune et sa catégorie. Organisation : la ville de son profil (à défaut, celle de sa commune) et
+    l'une de ses catégories liées. Une
     donnée absente ne correspond à aucun filtre. Lectures par lot, et seulement si un filtre les demande."""
     communes, organization_categories = {}, {}
     if city_id is not None:
@@ -909,10 +915,10 @@ def _slot(promotion, offers, organizations):
 
 
 def merge_sponsored(organic: list, sponsored: list, every_n=None) -> list:
-    """Intercale les emplacements : un seul après chaque bloc de `every_n` résultats organiques (au plus 1 sur N), jamais
-    avant le premier bloc complet. Exception (ECA-08, Q2) : une liste de 1 à `every_n - 1` résultats reçoit UN seul
-    emplacement, en fin de liste. `organic` est donc la liste entière (ou un bloc d'au moins `every_n` résultats), pas
-    la dernière page d'une liste plus longue. Les résultats organiques gardent leur ordre et leur contenu."""
+    """Intercale les emplacements : un seul après chaque bloc de `every_n` résultats organiques (au plus 1 sur N),
+    jamais avant le premier bloc complet. Exception (ECA-08, Q2) : une liste de 1 à `every_n - 1` résultats reçoit UN
+    seul emplacement, en fin de liste. `organic` est donc la liste entière (ou un bloc d'au moins `every_n` résultats),
+    pas la dernière page d'une liste plus longue. Les résultats organiques gardent leur ordre et leur contenu."""
     every_n = every_n or get_settings().sponsored_every_n
     result, queue = [], list(sponsored)
     for index, item in enumerate(organic, start=1):

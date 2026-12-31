@@ -106,15 +106,16 @@ function Promotions() {
     if (promotion.target.type === "ORGANIZATION") return t("pay.sponsored.organization");
     if (promotion.target.type === "EVENT") return t("pay.sponsored.event");
     if (promotion.target.type === "JOB") return t("pay.sponsored.job");
+    if (promotion.target.type === "CAMPAIGN") return t("pay.sponsored.campaign");
     return myPosts.data?.find((post) => post.id === promotion.target.id)?.title ?? t("pay.sponsored.offer");
   };
   const targeting = (promotion: Promotion) =>
     [
       cities.data?.find((c) => c.id === promotion.city_id)?.name ?? (promotion.city_id ? undefined : t("pay.promote.allCities")),
       cities.data?.flatMap((c) => c.communes).find((c) => c.id === promotion.commune_id)?.name,
-      // Pas de catégorie pour une offre d'emploi
+      // Pas de catégorie pour une offre d'emploi ni pour une campagne
       categories.data?.find((c) => c.id === promotion.category_id)?.name ??
-        (promotion.category_id || promotion.target.type === "JOB" ? undefined : t("pay.promote.allCategories")),
+        (promotion.category_id || ["JOB", "CAMPAIGN"].includes(promotion.target.type) ? undefined : t("pay.promote.allCategories")),
     ]
       .filter(Boolean)
       .join(" · ");

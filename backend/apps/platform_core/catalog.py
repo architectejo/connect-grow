@@ -127,6 +127,9 @@ _TYPES = (
     # L2-10 : publication d'un événement ou d'une campagne ; UUID et code de contexte seulement. Abonnés `social.*`.
     EventType('events.event_published'),
     EventType('campaigns.campaign_published'),
+    # ECA-08-S5 : campagne clôturée (ONG, personnel, échéance). `campaign_id` et `ended_at` (ISO : clôture, ou date de
+    # fin si elle est antérieure). Abonné : `payments.suspend_promotions_on_campaign_closure`.
+    EventType('campaigns.campaign_closed'),
     EventType('events.event_cancelled'),
     # ECA-08-P : événement supprimé définitivement (purge de la corbeille ou suppression immédiate). `event_id` et
     # `trashed_at` (ISO, mise en corbeille : date de disparition de la cible).

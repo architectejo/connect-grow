@@ -2399,7 +2399,7 @@ const fr = {
       promote: "Promouvoir cette offre",
       promotionsTitle: "Promotions concernées",
       promotionsHint: "Les plus récentes d'abord ; affichages et clics limités à la période choisie.",
-      target: { OFFER: "Offre", ORGANIZATION: "Page d'organisation", EVENT: "Événement", JOB: "Offre d'emploi" },
+      target: { OFFER: "Offre", ORGANIZATION: "Page d'organisation", EVENT: "Événement", JOB: "Offre d'emploi", CAMPAIGN: "Campagne de dons" },
       dates: "Du {{from}} au {{to}}",
       item: "{{impressions}} affichages · {{clicks}} clics",
       open: "Détail de la promotion",
@@ -2690,6 +2690,10 @@ const fr = {
       eventUnavailable: "Cet événement ne peut pas être promu : il doit être publié, visible et non terminé.",
       eventCommuneNote: "Seuls les visiteurs qui filtrent les événements sur cette commune verront votre promotion.",
       allCommunes: "Toutes les communes",
+      campaignEyebrow: "Promouvoir une campagne de dons",
+      campaignNote:
+        "La campagne se termine le {{date}}. Sa promotion cesse d'être affichée dès que les dons sont fermés ou que la campagne est clôturée, même si la durée payée n'est pas écoulée, sans remboursement automatique.",
+      campaignUnavailable: "Cette campagne ne peut pas être promue : elle doit être active, ouverte aux dons et portée par une organisation visible.",
       jobEyebrow: "Promouvoir une offre d'emploi",
       jobNote:
         "Les candidatures sont ouvertes jusqu'au {{date}}. La promotion cesse d'être affichée dès que l'offre est fermée, échue ou supprimée, même si la durée payée n'est pas écoulée, sans remboursement automatique.",
@@ -2777,7 +2781,7 @@ const fr = {
       },
       notShownYet: "La promotion n'est pas diffusée tant que le paiement n'est pas confirmé.",
       reason: {
-        target_ended: "L'élément promu a été annulé ou supprimé : la diffusion est arrêtée. Le remboursement n'est pas automatique ; contactez le support.",
+        target_ended: "L'élément promu a été annulé, clôturé ou supprimé : la diffusion est arrêtée. Le remboursement n'est pas automatique ; contactez le support.",
         target_unavailable:
           "L'élément promu n'était plus disponible à la confirmation du paiement : la promotion n'a pas été diffusée. Le remboursement doit être approuvé par notre équipe.",
       },
@@ -2839,6 +2843,8 @@ const fr = {
       organization: "Page d'organisation",
       event: "Événement",
       job: "Offre d'emploi",
+      campaign: "Campagne de dons",
+      campaignEnds: "Jusqu'au {{date}}",
     },
   },
   legal: {

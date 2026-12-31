@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { HeartHandshake, Loader2, Plus } from "lucide-react";
+import { HeartHandshake, Loader2, Megaphone, Plus } from "lucide-react";
 import type { CampaignStatus } from "@/api/types";
 import { AccessDenied, EmptyState, ErrorState, PageHeader } from "@/components/common";
 import { CampaignGauge } from "@/components/giving/CampaignCardItem";
@@ -10,7 +10,9 @@ import { AccountShell } from "@/components/layout/AccountShell";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useActiveContext } from "@/contexts/ActiveContextContext";
+import { usePromotionTarget } from "@/hooks/use-billing";
 import { useManagedCampaigns } from "@/hooks/use-campaigns";
+import { billingAccess } from "@/lib/billing";
 import { campaignAccess } from "@/lib/giving";
 import { cn } from "@/lib/utils";
 
@@ -23,6 +25,13 @@ const CampaignsManage = () => {
   const [status, setStatus] = useState<"" | CampaignStatus>("");
   const access = campaignAccess(active);
   const { data: campaigns = [], isLoading, isError, isFetching, refetch, hasNextPage, fetchNextPage, isFetchingNextPage } = useManagedCampaigns(status, access.canView);
+  // Promouvoir : campagne qui accepte des dons, droit `campaign.edit` et achat au nom de l'organisation
+  const promotable = (campaign: (typeof campaigns)[number]) => campaign.status === "ACTIVE" && campaign.donations_open;
+  const first = campaigns.find(promotable);
+  const mayPromote = access.canView && access.canEdit && billingAccess(active).canBuy;
+  // La vente est coupée par défaut : une seule lecture (l'ouverture est la même pour toutes) dit si le bouton a lieu d'être
+  const probe = usePromotionTarget("CAMPAIGN", first?.id ?? "", mayPromote && !!first);
+  const promotionsOpen = mayPromote && !!probe.data;
 
   if (!access.canView) {
     return (
@@ -93,9 +102,18 @@ const CampaignsManage = () => {
                   <CampaignStatusBadge status={campaign.status} />
                   <h2 className="truncate font-bold">{campaign.title}</h2>
                 </div>
-                <Button asChild variant="outline" size="sm">
-                  <Link to={`/campaigns/manage/${campaign.id}`}>{t("campaigns.manage.open")}</Link>
-                </Button>
+                <div className="flex flex-wrap gap-2">
+                  {promotionsOpen && promotable(campaign) && (
+                    <Button asChild variant="outline" size="sm">
+                      <Link to={`/promote/campaign/${campaign.id}`} aria-label={t("pay.promote.actionNamed", { title: campaign.title })}>
+                        <Megaphone aria-hidden /> {t("pay.promote.action")}
+                      </Link>
+                    </Button>
+                  )}
+                  <Button asChild variant="outline" size="sm">
+                    <Link to={`/campaigns/manage/${campaign.id}`}>{t("campaigns.manage.open")}</Link>
+                  </Button>
+                </div>
               </div>
               {campaign.status !== "DRAFT" && <CampaignGauge campaign={campaign} />}
             </li>

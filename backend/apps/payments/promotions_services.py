@@ -195,6 +195,11 @@ def _find_commune(commune_id):
     return catalog_services.get_communes_by_ids([commune_id]).get(commune_id) if commune_id is not None else None
 
 
+def _commune_outside_city():
+    return CodedAPIException(
+        {'commune_id': ["Cette commune n'appartient pas à la ville choisie."]}, 'invalid', 400)
+
+
 def create_promotion(*, user, ctx, target_type, target_id, package_code, currency, city_id, category_id, method,
                      msisdn, idempotency_key, funding=Promotion.FUNDING_PAYMENT, commune_id=None):
     """Crée une promotion. Renvoie `(promotion, created)`.
@@ -255,8 +260,7 @@ def create_promotion(*, user, ctx, target_type, target_id, package_code, currenc
         if commune is None:
             raise CodedAPIException({'commune_id': ["Commune inconnue."]}, 'invalid', 400)
         if commune.city_id != city_id:
-            raise CodedAPIException(
-                {'commune_id': ["Cette commune n'appartient pas à la ville choisie."]}, 'invalid', 400)
+            raise _commune_outside_city()
     if category_id is not None and target_type in promotion_targets.KINDS:
         # Le référentiel des catégories est celui des offres (ECA-08, V1).
         raise CodedAPIException(
@@ -279,6 +283,11 @@ def create_promotion(*, user, ctx, target_type, target_id, package_code, currenc
             lock_row(HolderLock, lock_id)
             existing = Promotion.objects.filter(buyer_id=user.pk, idempotency_key=idempotency_key).first()
             if existing is None:
+                # Relue sous le verrou : commune supprimée ou déplacée depuis le premier contrôle (ECA-08-C).
+                # Risque accepté : sous MySQL la fenêtre de concurrence reste ouverte (le verrou porte sur le titulaire,
+                # pas sur la commune).
+                if commune_id is not None and not catalog_services.commune_belongs_to_city(commune_id, city_id):
+                    raise _commune_outside_city()
                 if by_credit:
                     # L'activation est immédiate : droits et cible sont revérifiés sous le verrou (retrait de rôle,
                     # suspension ou mise hors ligne survenus entre-temps).
@@ -300,19 +309,29 @@ def create_promotion(*, user, ctx, target_type, target_id, package_code, currenc
     return promotion, True
 
 
-def _open_promotions(target_type, target_id, city_id, category_id, commune_id):
-    """Promotions qui occupent une cible pour un ciblage. Une promotion suspendue dont le crédit a été rendu, ou
-    suspendue par le seul remboursement du plan, ne bloque plus sa cible. De même une promotion suspendue sans avoir
-    jamais été diffusée (remboursée avant activation) : sans échéance, elle la bloquerait pour toujours.
-    Une période écoulée ne bloque plus, sans attendre la commande d'échéance (horaire) : elle n'est déjà plus diffusée
-    et ne peut plus être ni suspendue ni reprise."""
+def _only_open(queryset):
+    """Promotions « ouvertes » du queryset. Une promotion suspendue dont le crédit a été rendu, ou suspendue par le
+    seul remboursement du plan, ne compte plus. De même une promotion suspendue sans avoir jamais été diffusée
+    (remboursée avant activation) : sans échéance, elle compterait pour toujours. Une période écoulée ne compte plus,
+    sans attendre la commande d'échéance (horaire) : elle n'est déjà plus diffusée et ne peut plus être ni suspendue
+    ni reprise."""
     released = PromotionCreditUse.objects.filter(released_at__isnull=False).values('promotion_id')
-    return Promotion.objects.filter(
-        target_type=target_type, target_id=target_id, city_id=city_id, category_id=category_id, commune_id=commune_id,
+    return queryset.filter(
         status__in=(Promotion.PENDING_PAYMENT, Promotion.ACTIVE, Promotion.SUSPENDED),
     ).exclude(status=Promotion.SUSPENDED, pk__in=released).exclude(
         status=Promotion.SUSPENDED, status_reason=REASON_PLAN_REFUNDED).exclude(
         status=Promotion.SUSPENDED, ends_at__isnull=True).exclude(ends_at__lte=timezone.now())
+
+
+def _open_promotions(target_type, target_id, city_id, category_id, commune_id):
+    """Promotions ouvertes qui occupent une cible pour un ciblage (voir `_only_open`)."""
+    return _only_open(Promotion.objects.filter(
+        target_type=target_type, target_id=target_id, city_id=city_id, category_id=category_id, commune_id=commune_id))
+
+
+def communes_with_open_promotion(commune_ids) -> set:
+    """Communes visées par une promotion ouverte : ni supprimables ni déplaçables (ECA-08-C)."""
+    return set(_only_open(Promotion.objects.filter(commune_id__in=commune_ids)).values_list('commune_id', flat=True))
 
 
 def _ensure_no_open_promotion(target_type, target_id, city_id, category_id, commune_id):

@@ -7,8 +7,9 @@ import { AccountShell } from "./AccountShell";
 
 vi.mock("./AppShell", () => ({ AppShell: ({ children }: { children: React.ReactNode }) => <div>{children}</div> }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ user: { full_name: "A" }, isAuthenticated: true, isLoading: false }) }));
+const state = vi.hoisted(() => ({ contexts: [] as { type: string }[] }));
 vi.mock("@/contexts/ActiveContextContext", () => ({
-  useActiveContext: () => ({ active: { type: "USER", id: "u", name: "A", capabilities: [], confirmed: false } }),
+  useActiveContext: () => ({ active: { type: "USER", id: "u", name: "A", capabilities: [], confirmed: false }, contexts: state.contexts, unavailable: [] }),
 }));
 vi.mock("@/hooks/use-account", () => ({ useNotifications: () => ({ data: [] }) }));
 
@@ -25,6 +26,16 @@ describe("AccountShell", () => {
     const links = screen.getAllByRole("link").map((l) => l.getAttribute("href"));
     const mobile = links.slice(links.length / 2);
     expect(mobile.indexOf("/events/tickets")).toBeLessThanOrEqual(2);
+  });
+
+  it("« Mes contrôles » seulement pour un membre d'une organisation, quel que soit le profil actif", () => {
+    const { unmount } = renderShell();
+    expect(screen.queryByRole("link", { name: "Mes contrôles" })).not.toBeInTheDocument();
+    unmount();
+    state.contexts = [{ type: "USER" }, { type: "ORGANIZATION" }];
+    renderShell();
+    expect(screen.getAllByRole("link", { name: "Mes contrôles" })[0]).toHaveAttribute("href", "/events/check-ins");
+    state.contexts = [];
   });
 
   it("masque la rangée mobile avec hideMobileNav", () => {

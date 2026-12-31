@@ -80,7 +80,7 @@ describe("useCheckIn", () => {
       await result.current.mutateAsync("CPT1.abc.def").catch(() => {});
     });
     expect(post).toHaveBeenCalledTimes(1);
-    expect(post).toHaveBeenCalledWith("events/manage/e1/check-in/", { token: "CPT1.abc.def" });
+    expect(post).toHaveBeenCalledWith("events/manage/e1/check-in/", { token: "CPT1.abc.def" }, { timeout: 10_000 });
     unmount();
     await vi.waitFor(() => expect(client.getMutationCache().getAll()).toHaveLength(0)); // gcTime 0 : rien ne reste en mémoire
   });

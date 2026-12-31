@@ -253,8 +253,8 @@ describe("contrôle des entrées", () => {
     expect(classifyCheckIn(undefined, apiError(409, { code: "ticket_cancelled", ticket_code: "TKT-2", ticket_type: "VIP" }))).toMatchObject({ kind: "cancelled", code: "TKT-2" });
   });
   it("une autre erreur (réseau, 403) n'est jamais présentée comme un billet valide ou invalide", () => {
-    expect(classifyCheckIn(undefined, { isAxiosError: true })).toMatchObject({ kind: "error" });
-    expect(classifyCheckIn(undefined, apiError(403, { code: "DENY_PERMISSION" }))).toMatchObject({ kind: "error" });
+    expect(classifyCheckIn(undefined, { isAxiosError: true })).toEqual({ kind: "network" });
+    expect(classifyCheckIn(undefined, apiError(403, { code: "DENY_PERMISSION" }))).toEqual({ kind: "access_lost" });
   });
   it("nettoie une saisie et refuse ce qui ne peut pas être un jeton", () => {
     expect(cleanScannedToken("  CPT1.abc.def_-  ")).toBe("CPT1.abc.def_-");

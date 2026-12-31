@@ -2,6 +2,15 @@
 
 Une entrée par tâche terminée ou décision prise, la plus récente en haut.
 
+## 31/12/2026 (suite) — ECA-08-C, ECA-08-P, ECA-08-S5 et ECA-09-S2, écrits sans exécuter de test
+
+- **ECA-08-C** (`dev-a/ECA-08-C`) : commune protégée tant qu'une promotion ouverte la vise.
+- **ECA-08-P** (`dev-b/ECA-08-P`, basée sur S4) : la suppression définitive d'un événement arrête sa promotion, datée de la mise à la corbeille.
+- **ECA-08-S5** (`dev-a/ECA-08-S5`, basée sur ECA-08-P) : promotion d'une campagne de dons, livrée coupée.
+- **ECA-09-S2** (`dev-b/ECA-09-S2`) : questions de présélection d'une offre, interrupteur fermé (plan `docs/suivi/plans/ECA-09-S2.md`).
+- **Après la coupure de courant :** dépôt et fichiers des branches contrôlés, rien d'abîmé.
+- **Non fait :** aucun test, build, lint ni recette ; aucune fusion ni push.
+
 ## 31/12/2026 — [dev-A] ECA-08-S4 et [dev-B] ECA-06-S4-F, écrits sans exécuter de test
 
 - **Décision de l'utilisateur :** le poste est partagé avec un autre développement ; on continue à écrire le code sans lancer de test, de build ni de lint jusqu'à nouvel ordre.

@@ -1,4 +1,5 @@
 """ECA-09-S2 : questions de présélection d'une offre (définition, gel, termes refusés, lecture)."""
+import json
 from datetime import timedelta
 from unittest import mock
 
@@ -29,12 +30,13 @@ class ScreeningBase(Base):
         JobSettings.objects.filter(pk=JobSettings.SINGLETON_ID).update(**values)
 
     def create(self, questions, user=None, **extra):
+        # `json.dumps` écrit en échappements ASCII : le client de test ne sait pas encoder une substitution isolée.
         data = {
             'title': 'Comptable senior', 'contract_type': 'CDD', 'description': 'Tenue des comptes.',
             'deadline': (timezone.now() + timedelta(days=5)).isoformat(), 'screening_questions': questions, **extra,
         }
         return self.as_user(user or self.editor).post(
-            reverse('job_org_offers', args=[self.org.pk]), data, format='json',
+            reverse('job_org_offers', args=[self.org.pk]), json.dumps(data), content_type='application/json',
         )
 
     def url(self, offer_id):

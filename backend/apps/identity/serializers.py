@@ -2,6 +2,7 @@ from django.urls import reverse
 from django.db import IntegrityError, transaction
 from rest_framework import serializers
 from rest_framework_simplejwt.exceptions import AuthenticationFailed
+from django.contrib.auth.hashers import make_password
 from django.contrib.auth.models import update_last_login
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 from rest_framework_simplejwt.settings import api_settings
@@ -344,7 +345,14 @@ class IdentifierTokenObtainPairSerializer(TokenObtainPairSerializer):
             )
         else:
             user = User.objects.filter(phone=phone).first()
-        if user is None or not user.is_active or not user.check_password(password):
+        # Un hachage est calculé dans tous les cas, compte absent ou désactivé compris : le temps de réponse ne dit pas si
+        # le compte existe (SEC-DJ52-S).
+        if user is None:
+            make_password(password)
+            valid = False
+        else:
+            valid = user.check_password(password) and user.is_active
+        if not valid:
             raise AuthenticationFailed(
                 "Aucun compte actif trouvé avec les identifiants fournis.", 'no_active_account'
             )

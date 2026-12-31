@@ -140,6 +140,19 @@ class User(BaseModel, AbstractBaseUser, PermissionsMixin):
         self.photo = sanitize_uploaded_field(self.photo)
         super().save(*args, **kwargs)
 
+    def check_password(self, raw_password):
+        """Comme Django, avec un rehachage conditionnel (SEC-DJ52-S) : le hachage plus fort n'est écrit que si le mot de
+        passe en base est encore celui qui vient d'être vérifié. Sinon, un changement de mot de passe concurrent serait
+        annulé par la connexion et l'ancien mot de passe redeviendrait valable."""
+        verified = self.password
+
+        def upgrade(raw):
+            encoded = make_password(raw)
+            if type(self)._default_manager.filter(pk=self.pk, password=verified).update(password=encoded):
+                self.password = encoded
+
+        return check_password(raw_password, verified, upgrade)
+
     def __str__(self):
         return self.email or self.phone or f"Utilisateur #{self.pk}"
 

@@ -2686,7 +2686,7 @@ const fr = {
       organizationEyebrow: "Promouvoir la page de l'organisation",
       eventEyebrow: "Promouvoir un événement",
       eventNote:
-        "L'événement commence le {{date}}. Sa promotion cesse d'être affichée dès qu'il est terminé ou annulé, même si la durée payée n'est pas écoulée, sans remboursement automatique.",
+        "L'événement commence le {{date}}. Sa promotion cesse d'être affichée dès qu'il est terminé, annulé ou supprimé, même si la durée payée n'est pas écoulée, sans remboursement automatique.",
       eventUnavailable: "Cet événement ne peut pas être promu : il doit être publié, visible et non terminé.",
       eventCommuneNote: "Seuls les visiteurs qui filtrent les événements sur cette commune verront votre promotion.",
       allCommunes: "Toutes les communes",

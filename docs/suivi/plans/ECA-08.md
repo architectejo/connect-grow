@@ -97,8 +97,11 @@ Deux niveaux.
 | Événement | Émetteur | Charge utile | État |
 |---|---|---|---|
 | `events.event_cancelled` | `events.cancel` | `event_id` | existe |
+| `events.event_removed` | `_erase` (purge de la corbeille, suppression immédiate) | `event_id`, `trashed_at` | ECA-08-P |
 | `campaigns.campaign_closed` | `_close_locked` (ONG, personnel, échéance) | `campaign_id` | nouveau |
 | `jobs.offer_removed` | `delete_offer` | `offer_id` | nouveau |
+
+Pour `events.event_removed`, la fin est datée de la mise en corbeille (`trashed_at`), non de la purge.
 
 Abonnés dans `payments/events.py`, idempotents, sous `HolderLock`. Les deux nouveaux types sont déclarés dans
 `platform_core/catalog.py` dans la même livraison que l'émetteur et l'abonné. Une date passée (événement, échéance,

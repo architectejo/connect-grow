@@ -471,9 +471,9 @@ def _is_target_unavailable(promotion) -> bool:
 
 
 def on_target_ended(target_type, target_id, occurred_at=None):
-    """Fin définitive d'une cible (événement annulé, emploi supprimé) : ses promotions en cours sont suspendues, non
-    reprenables. Un paiement encaissé ouvre un cas à examiner par le personnel ; ni remboursement ni restitution de
-    crédit automatiques (règles 8 et 9). L'acheteur est averti. Une promotion payée déjà suspendue, non échue, garde son
+    """Fin définitive d'une cible (événement annulé ou supprimé, emploi supprimé) : ses promotions en cours sont
+    suspendues, non reprenables. Un paiement encaissé ouvre un cas à examiner par le personnel ; ni remboursement ni
+    restitution de crédit automatiques (règles 8 et 9). L'acheteur est averti. Une promotion payée déjà suspendue, non échue, garde son
     motif mais ouvre le même cas. Rejeu sans effet.
 
     `occurred_at` : date de l'événement de domaine. Le terme d'une promotion se compare à elle, pas à l'heure du

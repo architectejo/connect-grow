@@ -128,6 +128,10 @@ _TYPES = (
     EventType('events.event_published'),
     EventType('campaigns.campaign_published'),
     EventType('events.event_cancelled'),
+    # ECA-08-P : événement supprimé définitivement (purge de la corbeille ou suppression immédiate). `event_id` et
+    # `trashed_at` (ISO, mise en corbeille : date de disparition de la cible).
+    # Abonné : `payments.suspend_promotions_on_event_removal`.
+    EventType('events.event_removed'),
     EventType('events.event_postponed'),
     # ECA-06-S7 (D2) : un événement cesse d'être public, ou son affiche publique change. `event_id` ; le retrait porte
     # aussi `reason` (`trashed`). Abonnés : `home.invalidate_on_event_unlisted` et `..._event_photo_changed`.

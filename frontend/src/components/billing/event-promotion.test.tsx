@@ -58,7 +58,7 @@ describe("promouvoir un événement", () => {
     const post = vi.spyOn(apiClient, "post").mockResolvedValue({ data: { id: "m1" } } as never);
     wrap(<Promote />);
     expect(await screen.findByRole("heading", { name: "Concert" })).toBeInTheDocument();
-    expect(screen.getByText(/dès qu'il est terminé ou annulé/)).toBeInTheDocument();
+    expect(screen.getByText(/dès qu'il est terminé, annulé ou supprimé/)).toBeInTheDocument();
     expect(screen.queryByLabelText("Catégorie ciblée")).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Numéro Mobile Money"), { target: { value: "+243810000001" } });
     fireEvent.click(screen.getByRole("button", { name: "Demander le paiement" }));

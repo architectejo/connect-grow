@@ -403,7 +403,8 @@ export function useCheckInInfo(id: Uuid, enabled = true) {
     enabled: enabled && !!id && isAuthenticated,
     staleTime: 0,
     gcTime: 0,
-    refetchInterval: enabled ? CHECK_IN_REFRESH_MS : false,
+    // Refus du serveur : plus de relecture périodique
+    refetchInterval: (query) => (!enabled || [403, 404].includes(httpStatus(query.state.error) ?? 0) ? false : CHECK_IN_REFRESH_MS),
     retry: shouldRetryQuery,
   });
 }

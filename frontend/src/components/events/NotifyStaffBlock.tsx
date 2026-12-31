@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type MouseEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Copy, Info, MessageCircle, Share2 } from "lucide-react";
 import type { ManagedEvent } from "@/api/types";
@@ -8,15 +8,13 @@ import { copyText, shareTargets } from "@/lib/share";
 
 interface NotifyStaffBlockProps {
   event: Pick<ManagedEvent, "title" | "status" | "starts_at" | "venue_name">;
-  /** Annonce vocale de la région `aria-live` du parent. */
-  onAnnounce?: (message: string) => void;
 }
 
 /**
  * La désignation n'envoie aucune notification : l'organisateur prévient lui-même. Le message ne contient ni le nom de la
  * personne ni un téléphone, et n'est proposé à aucun réseau public.
  */
-export function NotifyStaffBlock({ event, onAnnounce }: NotifyStaffBlockProps) {
+export function NotifyStaffBlock({ event }: NotifyStaffBlockProps) {
   const { t } = useTranslation();
   const field = useRef<HTMLTextAreaElement>(null);
   const [feedback, setFeedback] = useState<"copied" | "copyFailed" | null>(null);
@@ -26,10 +24,11 @@ export function NotifyStaffBlock({ event, onAnnounce }: NotifyStaffBlockProps) {
   const message = `${text} ${url}`;
   const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
 
-  const copy = async () => {
-    const result = (await copyText(message, field.current)) ? "copied" : "copyFailed";
-    setFeedback(result);
-    onAnnounce?.(t(`events.staff.${result}`));
+  const copy = async (e: MouseEvent<HTMLButtonElement>) => {
+    const button = e.currentTarget;
+    setFeedback(null);
+    setFeedback((await copyText(message, field.current)) ? "copied" : "copyFailed");
+    button.focus(); // le repli `execCommand` a pu déplacer le focus sur le champ caché
   };
   const share = async () => {
     try {
@@ -67,7 +66,10 @@ export function NotifyStaffBlock({ event, onAnnounce }: NotifyStaffBlockProps) {
         // Repli de copie pour les navigateurs sans presse-papiers
         <textarea ref={field} readOnly value={message} tabIndex={-1} aria-hidden className="sr-only" />
       )}
-      {feedback && <p className="text-sm font-medium">{t(`events.staff.${feedback}`)}</p>}
+      {/* Région propre au bloc et toujours montée : celle du panneau est masquée aux lecteurs d'écran sous la fenêtre modale */}
+      <p role="status" className="text-sm font-medium">
+        {feedback ? t(`events.staff.${feedback}`) : ""}
+      </p>
     </div>
   );
 }

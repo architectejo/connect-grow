@@ -6,7 +6,6 @@ import { PhotoField, type PhotoRemoval } from "@/components/common/PhotoField";
 import { EventActions } from "@/components/events/EventActions";
 import { EventForm } from "@/components/events/EventForm";
 import { EventStaffPanel } from "@/components/events/EventStaffPanel";
-import { EventStaffPanel } from "@/components/events/EventStaffPanel";
 import { EventStatusBadge } from "@/components/events/EventStatusBadge";
 import { EventSummaryPanel } from "@/components/events/EventSummaryPanel";
 import { TrashEventButton } from "@/components/events/TrashEventButton";

@@ -87,7 +87,7 @@ function StaffSection({ event }: { event: ManagedEvent }) {
         focusLater(() => titleRef.current);
       },
       onError: (error) => {
-        const refusal = classifyStaffRefusal(error);
+        const refusal = classifyStaffRefusal(error, "remove");
         if (refusal.kind === "not_found") {
           setRemoving(null);
           toast.info(t("events.staff.gone"));
@@ -170,7 +170,7 @@ function StaffSection({ event }: { event: ManagedEvent }) {
         </>
       )}
 
-      {!ended && rows.length > 0 && <NotifyStaffBlock event={event} onAnnounce={setAnnouncement} />}
+      {!ended && rows.length > 0 && <NotifyStaffBlock event={event} />}
 
       <div role="status" aria-live="polite" className="sr-only">
         {announcement}

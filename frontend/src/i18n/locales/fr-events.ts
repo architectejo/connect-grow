@@ -371,6 +371,7 @@ const events = {
     errLimit_one: "Une personne est déjà désignée pour cet événement : c'est le maximum. Retirez-la avant d'en désigner une autre.",
     errLimit_other: "{{count}} personnes sont déjà désignées pour cet événement : c'est le maximum. Retirez-en une avant d'en désigner une autre.",
     errNetwork: "Connexion perdue. Réessayez : une personne n'est jamais désignée deux fois.",
+    errRemoveNetwork: "Connexion perdue. Réessayez : le retrait est sans danger s'il a déjà été fait.",
   },
   myCheckIns: {
     title: "Mes contrôles",

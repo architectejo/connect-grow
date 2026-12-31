@@ -34,9 +34,9 @@ export type StaffRefusal =
   | { kind: "rate_limited"; seconds?: number }
   | { kind: "message"; message: string };
 
-/** Refus d'une désignation. Jamais `describeEventError` : son texte accuserait le compte pour un refus d'organisation. */
-export function classifyStaffRefusal(error: unknown): StaffRefusal {
-  if (isNetworkError(error)) return { kind: "message", message: i18n.t("events.staff.errNetwork") };
+/** Refus d'une désignation ou d'un retrait. Jamais `describeEventError` : son texte accuserait le compte pour un refus d'organisation. */
+export function classifyStaffRefusal(error: unknown, action: "assign" | "remove" = "assign"): StaffRefusal {
+  if (isNetworkError(error)) return { kind: "message", message: i18n.t(action === "remove" ? "events.staff.errRemoveNetwork" : "events.staff.errNetwork") };
   if (isFieldRefused(error, "membership_id")) return { kind: "member" };
   if (isRateLimited(error)) return { kind: "rate_limited", seconds: retryAfterSeconds(error) };
   const status = httpStatus(error);

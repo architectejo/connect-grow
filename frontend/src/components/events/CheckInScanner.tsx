@@ -10,7 +10,7 @@ import { useCheckIn, useVerifyTicket } from "@/hooks/use-events";
 import { useOnlineStatus } from "@/hooks/use-online-status";
 import { isNetworkError } from "@/lib/api-errors";
 import { httpStatus } from "@/lib/errors";
-import { classifyCheckIn, classifyVerification, cleanScannedToken, describeEventError, type CheckInOutcome, type VerificationOutcome } from "@/lib/events";
+import { classifyCheckIn, classifyVerification, cleanScannedToken, type CheckInOutcome, type VerificationOutcome } from "@/lib/events";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -83,7 +83,7 @@ function Outcome({ outcome }: { outcome: ShownOutcome }) {
       {outcome.kind === "not_open" && <p className="text-sm">{t("events.scan.result.not_open.text", { date: formatDateTime(outcome.opensAt) })}</p>}
       {outcome.kind === "feature_off" && <p className="text-sm">{t("events.scan.result.feature_off.text")}</p>}
       {outcome.kind === "network" && <p className="text-sm">{t("events.scan.result.network.text")}</p>}
-      {outcome.kind === "error" && <p className="text-sm">{describeEventError(outcome.error)}</p>}
+      {outcome.kind === "error" && <p className="text-sm">{outcome.message}</p>}
     </ResultCard>
   );
 }
@@ -120,7 +120,7 @@ function VerificationResult({ outcome }: { outcome: ShownVerification }) {
       {outcome.kind === "rate_limited" && <p className="text-sm">{outcome.message}</p>}
       {outcome.kind === "feature_off" && <p className="text-sm">{t("events.scan.verification.feature_off.text")}</p>}
       {outcome.kind === "network" && <p className="text-sm">{t("events.scan.verification.network.text")}</p>}
-      {outcome.kind === "error" && <p className="text-sm">{describeEventError(outcome.error)}</p>}
+      {outcome.kind === "error" && <p className="text-sm">{outcome.message}</p>}
       {(outcome.kind === "authentic" || outcome.kind === "used" || outcome.kind === "cancelled") && outcome.eventStatus && outcome.eventStatus !== "PUBLISHED" && (
         <p className="flex items-start gap-2 text-sm font-bold">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
@@ -171,6 +171,7 @@ export function CheckInScanner({ eventId, onAccessLost }: { eventId: string; onA
   const authenticate = useCallback((raw: string) => {
     const token = cleanScannedToken(raw);
     if (!token) {
+      vibrate(false);
       setOutcome(null);
       setVerification({ kind: "not_recognized" });
       return;
@@ -202,6 +203,7 @@ export function CheckInScanner({ eventId, onAccessLost }: { eventId: string; onA
     (raw: string) => {
       const token = cleanScannedToken(raw);
       if (!token) {
+        vibrate(false);
         setVerification(null);
         setOutcome({ kind: "invalid" });
         return;

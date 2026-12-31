@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import "@/i18n";
@@ -210,6 +210,20 @@ describe("écran de contrôle d'une personne désignée", () => {
     await submit();
     expect(await screen.findByText(/Un envoi précédent de ce billet est resté sans réponse/)).toBeInTheDocument();
     expect(screen.queryByText("Entrée valide")).not.toBeInTheDocument();
+  });
+
+  it("hors ligne pendant le contrôle : bande d'information, aucun envoi possible", async () => {
+    answers["events/manage/e1/check-in/"] = info();
+    const post = vi.spyOn(apiClient, "post");
+    open();
+    fireEvent.change(await screen.findByLabelText("Contenu du QR code"), { target: { value: TOKEN } });
+    vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    act(() => void window.dispatchEvent(new Event("offline")));
+    expect(screen.getByText(/aucun billet ne peut être validé/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Valider l'entrée" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Vérifier le billet" })).toBeDisabled();
+    expect(post).not.toHaveBeenCalled();
+    act(() => void window.dispatchEvent(new Event("online")));
   });
 
   it("événement annulé : pas de scanner", async () => {

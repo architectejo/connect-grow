@@ -43,6 +43,10 @@ describe("équipe de contrôle : refus du serveur", () => {
     expect(classifyStaffRefusal(network)).toEqual({ kind: "message", message: "Connexion perdue. Réessayez : une personne n'est jamais désignée deux fois." });
   });
 
+  it("retrait coupé par le réseau : texte propre au retrait", () => {
+    expect(classifyStaffRefusal(network, "remove")).toEqual({ kind: "message", message: "Connexion perdue. Réessayez : le retrait est sans danger s'il a déjà été fait." });
+  });
+
   it("le plafond est celui du serveur ; sans lui, son message est repris", () => {
     expect(classifyStaffRefusal(apiError(409, { code: "event_staff_limit_reached", limit: 20 }))).toEqual({ kind: "limit", limit: 20 });
     expect(classifyStaffRefusal(apiError(409, { code: "event_staff_limit_reached", detail: "Plafond atteint." }))).toEqual({ kind: "message", message: "Plafond atteint." });

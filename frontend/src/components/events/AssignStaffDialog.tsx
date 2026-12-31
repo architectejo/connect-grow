@@ -159,7 +159,7 @@ export function AssignStaffDialog({ open, onOpenChange, event, assigned, canView
           <h3 ref={doneRef} tabIndex={-1} className="text-lg font-bold outline-none">
             {t(done.created ? "events.staff.doneTitle" : "events.staff.alreadyTitle", { name: done.assignment.display_name })}
           </h3>
-          <NotifyStaffBlock event={event} onAnnounce={onAnnounce} />
+          <NotifyStaffBlock event={event} />
           <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
             <Button type="button" variant="outline" className="min-h-11" onClick={again}>
               {t("events.staff.another")}

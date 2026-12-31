@@ -341,7 +341,7 @@ export type CheckInOutcome =
   | { kind: "access_lost" }
   | { kind: "feature_off" }
   | { kind: "network" }
-  | { kind: "error"; error: unknown };
+  | { kind: "error"; message: string };
 
 /** Le serveur ne reconnaît plus le droit de contrôle : 404, ou 403 `DENY_*`. Une fonction coupée (403) n'en est pas un. */
 export function isCheckInAccessLost(error: unknown): boolean {
@@ -379,7 +379,7 @@ export function classifyCheckIn(response: unknown, error?: unknown): CheckInOutc
     case "ticket_cancelled":
       return { kind: "cancelled", code: str(data.ticket_code), ticketType: str(data.ticket_type) };
     default:
-      return { kind: "error", error };
+      return { kind: "error", message: describeEventError(error) };
   }
 }
 
@@ -392,14 +392,14 @@ export type VerificationOutcome =
   | { kind: "access_lost" }
   | { kind: "feature_off" }
   | { kind: "network" }
-  | { kind: "error"; error: unknown };
+  | { kind: "error"; message: string };
 
 /** Résultat d'une vérification d'authenticité d'après la réponse du serveur (lecture seule). Tout statut inconnu = non reconnu. */
 export function classifyVerification(response: unknown, error?: unknown): VerificationOutcome {
   if (error !== undefined) {
     if (isRateLimited(error)) return { kind: "rate_limited", message: rateLimitMessage(error), seconds: retryAfterSeconds(error) };
     // 404 : non autorisé ou événement inconnu, jamais un résultat sur le billet.
-    return checkInRefusal(error) ?? { kind: "error", error };
+    return checkInRefusal(error) ?? { kind: "error", message: describeEventError(error) };
   }
   const body = response as { status?: string; ticket_type?: unknown; checked_in_at?: unknown; event_status?: unknown } | null;
   const str = (v: unknown) => (typeof v === "string" ? v : "");

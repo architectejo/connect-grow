@@ -21,7 +21,7 @@ from apps.platform_core.models import OutboxDelivery, OutboxEvent
 from apps.platform_core.testing import dispatch_outbox_now
 
 from . import promotions_services as ps
-from .models import FakeProviderEntry, Payment, Promotion, ReconciliationCase, Refund
+from .models import FakeProviderEntry, Payment, Promotion, PromotionsSettings, ReconciliationCase, Refund
 from .providers.base import ProviderTimeout
 from .providers.fake import FakeProvider, deliver_entry
 from .tests_promotion_credits import CreditBase
@@ -313,6 +313,12 @@ class UnsubmittedPaymentTests(JobPromotionBase):
         self.assertEqual((response.status_code, response.json()['code']), (403, 'DENY_RESTRICTION'))
         submit.assert_not_called()
 
+    def test_promotions_turned_off_refuses_the_retransmission(self):
+        PromotionsSettings.objects.filter(pk=PromotionsSettings.SINGLETON_ID).update(promotions_enabled=False)
+        response, submit = self.replay()
+        self.assertEqual((response.status_code, response.json()['code']), (503, 'payments_disabled'))
+        submit.assert_not_called()
+
     def test_a_closed_offer_switch_or_city_change_never_debits(self):
         elsewhere = City.objects.create(name='Lubumbashi')
         for name, break_it, repair in (
@@ -336,6 +342,11 @@ class ConfirmationTests(JobPromotionBase):
         self.assertEqual((promotion.status, promotion.status_reason, promotion.starts_at),
                          (Promotion.SUSPENDED, 'target_unavailable', None))
         self.assertEqual((Refund.objects.count(), ReconciliationCase.objects.count()), (1, 1))
+
+    def test_promotions_turned_off_before_the_confirmation(self):
+        response = self.promote()
+        PromotionsSettings.objects.filter(pk=PromotionsSettings.SINGLETON_ID).update(promotions_enabled=False)
+        self.assert_never_served(response)
 
     def test_switch_turned_off_before_the_confirmation(self):
         response = self.promote()
@@ -388,3 +399,15 @@ class CreditTests(CreditBase):
         promotion.refresh_from_db()
         self.assertEqual((promotion.status, promotion.status_reason), (Promotion.SUSPENDED, 'target_ended'))
         self.assertFalse(promotion.credit_uses.filter(released_at__isnull=False).exists())  # pas d'automatisme
+
+    def test_credit_stays_releasable_when_the_removal_is_processed_after_the_term(self):
+        self.pay_and_activate()
+        promotion = self.promoted(target_type='JOB', target_id=str(make_offer(self.org, self.city).pk))
+        now = timezone.now()
+        Promotion.objects.filter(pk=promotion.pk).update(
+            starts_at=now - timedelta(days=7), ends_at=now - timedelta(hours=1))
+        ps.on_target_ended(Promotion.TARGET_JOB, promotion.target_id, occurred_at=now - timedelta(hours=2))
+        ps.expire_promotions()  # l'échéance conserve le motif
+        promotion.refresh_from_db()
+        self.assertEqual((promotion.status, promotion.status_reason), (Promotion.EXPIRED, 'target_ended'))
+        self.assertEqual(len(ps.release_credit(promotion, actor=self.moderator())), 1)

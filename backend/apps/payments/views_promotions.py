@@ -89,8 +89,8 @@ class PackageListView(APIView):
 class SponsoredView(APIView):
     """`GET /promotions/sponsored/?surface=&city=&commune=&category=&limit=&exclude=` : emplacements sponsorisés, SÉPARÉS
     du classement organique et toujours libellés « Sponsorisé ». Public. Ne renvoie jamais un résultat organique.
-    `surface` : `marketplace` (défaut ; `category` = UUID), `events` (`category` = identifiant de lien ou UUID) ou `jobs`
-    (`category` ignoré : les offres d'emploi n'en ont pas)."""
+    `surface` : `marketplace` (défaut ; `category` = UUID), `events` (`category` = identifiant de lien ou UUID), `jobs`
+    ou `campaigns` (`category` ignoré : ni les offres d'emploi ni les campagnes n'en ont)."""
 
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
@@ -104,7 +104,8 @@ class SponsoredView(APIView):
         exclude = [x for x in params.get('exclude', '').split(',') if x][:100]
         city_id = parse_uuid(params.get('city')) if params.get('city') else None
         surface = params.get('surface') or promotion_targets.SURFACE_MARKETPLACE
-        raw_category = None if surface == promotion_targets.SURFACE_JOBS else params.get('category')
+        without_category = (promotion_targets.SURFACE_JOBS, promotion_targets.SURFACE_CAMPAIGNS)
+        raw_category = None if surface in without_category else params.get('category')
         category_id = _sponsored_category(surface, raw_category)
         commune_id = parse_uuid(params.get('commune')) if params.get('commune') else None
         # Un filtre illisible ne s'élargit jamais en « tout » : aucun emplacement.

@@ -646,6 +646,7 @@ SENSITIVE_TABLE = {
     ('events.EventsSettings', 'ticketing_enabled'): {'sensitive': _KILL, 'safe': ()},
     ('subscriptions.SubscriptionsSettings', 'subscriptions_enabled'): {'sensitive': _KILL, 'safe': ()},
     ('payments.PromotionsSettings', 'promotions_enabled'): {'sensitive': _KILL, 'safe': ()},
+    ('payments.PromotionsSettings', 'campaign_promotions_enabled'): {'sensitive': _KILL, 'safe': ()},
     ('payments.EntitlementsSettings', 'enforce_quotas'): {'sensitive': _KILL, 'safe': ()},
     ('payments.PaymentsSettings', 'refund_four_eyes'): {'sensitive': ((True, False),), 'safe': ((False, True),)},
     ('identity.IdentitySettings', 'org_phone_channels_enabled'): {

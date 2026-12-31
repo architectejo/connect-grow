@@ -31,7 +31,7 @@ from apps.identity import services as identity_services
 from apps.marketplace import services as marketplace_services
 from apps.moderation.services import record_audit
 from apps.notifications import services as notifications_services
-from apps.platform_core import features, quotas
+from apps.platform_core import quotas
 from apps.platform_core.registry import PermanentEventError
 
 from . import conf, plans_services, promotion_targets, services as payment_services, states
@@ -56,7 +56,8 @@ REASON_TARGET_UNAVAILABLE = 'target_unavailable'
 RESERVED_REASONS = frozenset(PLAN_REFUND_REASONS + (
     'refunded', 'payment_closed', 'no_payment', 'period_elapsed', REASON_TARGET_TAKEN, REASON_TARGET_ENDED,
     REASON_TARGET_UNAVAILABLE))
-TARGET_TYPES = (Promotion.TARGET_OFFER, Promotion.TARGET_ORGANIZATION, Promotion.TARGET_EVENT, Promotion.TARGET_JOB)
+TARGET_TYPES = (Promotion.TARGET_OFFER, Promotion.TARGET_ORGANIZATION, Promotion.TARGET_EVENT, Promotion.TARGET_JOB,
+                Promotion.TARGET_CAMPAIGN)
 _RELEASE_REASON_RE = re.compile(r'^[a-z0-9_]{1,30}$')  # un code, jamais du texte libre (journal sans donnée personnelle)
 
 
@@ -111,7 +112,7 @@ def _authorized_target(user, ctx, kind, target_id):
     if info is None or info.is_removed or (info.owner_context_type, info.owner_context_id) != (ctx.type, ctx.id):
         raise NotFound("Cible introuvable.")
     identity_services.authorize_on(user, ctx.type, ctx.id, kind.capability)
-    if not features.is_enabled(kind.feature):
+    if not kind.is_open():
         raise TargetTypeDisabled()
     return info
 
@@ -457,12 +458,12 @@ def _is_target_ended(promotion) -> bool:
 
 def _is_target_unavailable(promotion) -> bool:
     """La cible ne serait pas servie maintenant (terminée, disparue, corbeille, propriétaire non public, rubrique
-    coupée, ville ou commune qui ne correspond plus au ciblage) : on n'encaisse pas et on n'active pas. Cibles du
+    coupée ou type non ouvert à la promotion, ville ou commune qui ne correspond plus au ciblage) : on n'encaisse pas et on n'active pas. Cibles du
     registre seulement."""
     kind = promotion_targets.KINDS.get(promotion.target_type)
     if kind is None:
         return False
-    if not features.is_enabled(kind.feature):
+    if not kind.is_open():
         return True
     info = kind.read([promotion.target_id]).get(promotion.target_id)
     return (info is None or not info.is_promotable
@@ -471,7 +472,7 @@ def _is_target_unavailable(promotion) -> bool:
 
 
 def on_target_ended(target_type, target_id, occurred_at=None):
-    """Fin définitive d'une cible (événement annulé ou supprimé, emploi supprimé) : ses promotions en cours sont
+    """Fin définitive d'une cible (événement annulé ou supprimé, emploi supprimé, campagne clôturée) : ses promotions en cours sont
     suspendues, non reprenables. Un paiement encaissé ouvre un cas à examiner par le personnel ; ni remboursement ni
     restitution de crédit automatiques (règles 8 et 9). L'acheteur est averti. Une promotion payée déjà suspendue, non échue, garde son
     motif mais ouvre le même cas. Rejeu sans effet.
@@ -796,7 +797,7 @@ def sponsored_slots(*, city_id=None, category_id=None, limit=None, exclude_ids=(
     if not cfg.promotions_enabled or target_types is None:
         return []
     target_types = [t for t in target_types
-                    if t not in promotion_targets.KINDS or features.is_enabled(promotion_targets.KINDS[t].feature)]
+                    if t not in promotion_targets.KINDS or promotion_targets.KINDS[t].is_open()]
     if commune_id is not None:
         commune = _find_commune(commune_id)
         if commune is None or (city_id is not None and city_id != commune.city_id):

@@ -67,6 +67,7 @@ SENSITIVE_CHANGES = {
     ('events.EventsSettings', 'ticketing_enabled'): _any_change,
     ('subscriptions.SubscriptionsSettings', 'subscriptions_enabled'): _any_change,
     ('payments.PromotionsSettings', 'promotions_enabled'): _any_change,
+    ('payments.PromotionsSettings', 'campaign_promotions_enabled'): _any_change,
     ('payments.EntitlementsSettings', 'enforce_quotas'): _any_change,
     # Protections retirées, canal de données personnelles ouvert.
     ('payments.PaymentsSettings', 'refund_four_eyes'): _turned_off,

@@ -1,4 +1,5 @@
-"""Promotions « Sponsorisé » (L1-13) : achat d'une mise en avant pour une offre, une organisation ou un événement.
+"""Promotions « Sponsorisé » (L1-13) : achat d'une mise en avant pour une offre, une organisation, un événement, une offre
+d'emploi ou une campagne de dons (vente des campagnes coupée par défaut).
 
 Une promotion payée n'est ACTIVE qu'après paiement confirmé par le fournisseur (règle 7). Une promotion financée par
 un crédit de plan (ECA-03 Q4) n'a AUCUN paiement : le droit qui porte le crédit a été payé à l'achat du plan. L'état
@@ -16,6 +17,11 @@ from .models import money_field
 
 class PromotionsSettings(SingletonSettingsModel):
     promotions_enabled = models.BooleanField(default=True)
+    campaign_promotions_enabled = models.BooleanField(
+        default=False,
+        help_text="Vente et diffusion des promotions de campagnes de dons. Ne pas activer tant que la revue « ONG "
+                  "vérifiée » n'existe pas.",
+    )
     sponsored_every_n = models.PositiveSmallIntegerField(
         default=5, validators=[MinValueValidator(2), MaxValueValidator(50)],
         help_text="Un emplacement sponsorisé au plus tous les N résultats organiques (5 = 1 sur 5) ; en fin de liste si elle en compte moins.",
@@ -62,6 +68,7 @@ class Promotion(BaseModel):
     PENDING_PAYMENT, ACTIVE, EXPIRED, SUSPENDED, CANCELLED = 'PENDING_PAYMENT', 'ACTIVE', 'EXPIRED', 'SUSPENDED', 'CANCELLED'
     STATUSES = (PENDING_PAYMENT, ACTIVE, EXPIRED, SUSPENDED, CANCELLED)
     TARGET_OFFER, TARGET_ORGANIZATION, TARGET_EVENT, TARGET_JOB = 'OFFER', 'ORGANIZATION', 'EVENT', 'JOB'
+    TARGET_CAMPAIGN = 'CAMPAIGN'
     FUNDING_PAYMENT, FUNDING_CREDIT = 'PAYMENT', 'CREDIT'
     FUNDINGS = (FUNDING_PAYMENT, FUNDING_CREDIT)
 

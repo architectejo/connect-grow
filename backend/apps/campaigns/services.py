@@ -26,6 +26,8 @@ from apps.common.contexts import CONTEXT_ORGANIZATION, CONTEXT_USER, DENY_RELATI
 from apps.common.exception_handler import CodedAPIException
 from apps.common.image_uploads import delete_image_after_commit
 from apps.common.locking import lock_row
+from apps.common.presentation import public_organization_ids
+from apps.common.promotion_targets import PromotionTargetInfo
 from apps.common.utils import parse_uuid
 from apps.identity import services as identity_services
 from apps.moderation.services import record_audit
@@ -130,6 +132,31 @@ def get_public_campaign(campaign_id) -> Campaign:
     if campaign is None or not identity_services.is_seller_context_public(CONTEXT_ORGANIZATION, campaign.organization_id):
         raise NotFound("Campagne introuvable.")
     return campaign
+
+
+def get_promotion_targets(ids) -> dict:
+    """`{id: PromotionTargetInfo}` des campagnes désignées, pour les promotions (ECA-08-S5). Lecture seule, nombre de
+    requêtes constant ; un identifiant inconnu est absent. Promouvable : la campagne accepte des dons maintenant
+    (`closed_reason`) et son organisation est publique. Terminée sans retour : clôturée ou date de fin passée (une
+    suspension ou des dons en pause se lèvent). Ni ville, ni commune, ni catégorie : une campagne n'en a pas.
+
+    « ONG vérifiée » (ECA-01) n'existe pas encore : la vente reste coupée côté `payments`
+    (`campaign_promotions_enabled`) ; la vérification devra être exigée ici avant de l'ouvrir."""
+    campaigns = list(Campaign.objects.filter(pk__in=list(ids)))
+    if not campaigns:
+        return {}
+    config, now = get_settings(), timezone.now()
+    public = public_organization_ids({campaign.organization_id for campaign in campaigns})
+    return {
+        campaign.pk: PromotionTargetInfo(
+            id=campaign.pk, owner_context_type=CONTEXT_ORGANIZATION, owner_context_id=campaign.organization_id,
+            title=campaign.title, image_url=campaign.image.url if campaign.image else None, city_id=None,
+            commune_id=None, category_id=None, date=campaign.ends_at,
+            is_promotable=closed_reason(campaign, config, now) is None and campaign.organization_id in public,
+            is_ended=campaign.status == Campaign.CLOSED or campaign.ends_at <= now,
+        )
+        for campaign in campaigns
+    }
 
 
 # --- ONG ----------------------------------------------------------------------------------------------------------------
@@ -265,6 +292,9 @@ def _close_locked(campaign, reason, actor=None, action='CAMPAIGN_CLOSED'):
     campaign.status, campaign.status_reason, campaign.closed_at = Campaign.CLOSED, reason, now
     campaign.save(update_fields=['status', 'status_reason', 'closed_at', 'updated_at'])
     _audit(actor, action, campaign, f'reason={reason}')
+    # Une clôture à l'échéance peut être traitée en retard : la campagne a disparu à sa date de fin.
+    publish_event('campaigns.campaign_closed', aggregate_type='campaign', aggregate_id=campaign.id, payload={
+        'campaign_id': str(campaign.id), 'ended_at': min(now, campaign.ends_at).isoformat()})
 
 
 def close(user, campaign_id) -> Campaign:

@@ -67,6 +67,14 @@ def suspend_promotions_on_job_removal(event):
         Promotion.TARGET_JOB, parse_uuid(event.payload.get('offer_id')), occurred_at=event.created_at)
 
 
+@subscribe('campaigns.campaign_closed', name='payments.suspend_promotions_on_campaign_closure')
+def suspend_promotions_on_campaign_closure(event):
+    ended_at = parse_datetime(event.payload.get('ended_at') or '')
+    promotions_services.on_target_ended(
+        Promotion.TARGET_CAMPAIGN, parse_uuid(event.payload.get('campaign_id')),
+        occurred_at=ended_at or event.created_at)
+
+
 @subscribe('events.ticket_refund_required', name='payments.open_refund_request_for_ticket')
 def open_refund_request_for_ticket(event):
     """Billet payé devenu sans objet (annulation, places épuisées) : demande de remboursement à approuver."""

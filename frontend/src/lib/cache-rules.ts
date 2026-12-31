@@ -49,11 +49,12 @@ export function isSensitiveIdentityRequest({ url }: { url: URL }): boolean {
 }
 
 /**
- * Billetterie (DEMO-D) : commandes, billets (porteurs du jeton du QR) et espace organisateur (bilan, contrôle d'entrée).
+ * Billetterie (DEMO-D) : commandes, billets (porteurs du jeton du QR), espace organisateur (bilan, contrôle d'entrée)
+ * et « Mes contrôles » (ECA-06-S4).
  * Toujours réseau seul, jamais en cache hors ligne (règle 10). Même contrainte d'autonomie que ci-dessus.
  */
 export function isTicketingPrivateRequest({ url }: { url: URL }): boolean {
-  return /\/api\/(v\d+\/)?events\/(orders|tickets|manage)(\/|$)/.test(url.pathname);
+  return /\/api\/(v\d+\/)?events\/(orders|tickets|manage|my-check-ins)(\/|$)/.test(url.pathname);
 }
 
 /**

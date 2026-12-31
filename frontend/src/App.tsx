@@ -78,6 +78,7 @@ const Events = lazy(() => import("./pages/Events.tsx"));
 const EventDetailPage = lazy(() => import("./pages/EventDetail.tsx"));
 const EventOrder = lazy(() => import("./pages/EventOrder.tsx"));
 const MyTickets = lazy(() => import("./pages/MyTickets.tsx"));
+const MyCheckIns = lazy(() => import("./pages/MyCheckIns.tsx"));
 const EventsManage = lazy(() => import("./pages/EventsManage.tsx"));
 const EventEditor = lazy(() => import("./pages/EventEditor.tsx"));
 const EventCheckIn = lazy(() => import("./pages/EventCheckIn.tsx"));
@@ -225,6 +226,7 @@ const App = () => {
                   <Route path="/stats/promotions/:id" element={<PromotionStats />} />
                   <Route path="/events" element={<Events />} />
                   <Route path="/events/tickets" element={<MyTickets />} />
+                  <Route path="/events/check-ins" element={<MyCheckIns />} />
                   <Route path="/events/orders/:id" element={<EventOrder />} />
                   <Route path="/events/manage" element={<EventsManage />} />
                   <Route path="/events/manage/new" element={<EventEditor />} />

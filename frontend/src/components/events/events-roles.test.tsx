@@ -16,7 +16,8 @@ import EventsManage from "@/pages/EventsManage";
  * création (`create`), ajoutée ensuite : elle s'ouvrait à l'analyste, que le serveur refusait à l'envoi.
  */
 
-const state = vi.hoisted(() => ({ active: {} as Record<string, unknown> }));
+// Depuis ECA-06-S4, l'écran de contrôle suit la réponse du serveur (`checkInStatus`) et non le profil actif
+const state = vi.hoisted(() => ({ active: {} as Record<string, unknown>, checkInStatus: 200 }));
 vi.mock("@/contexts/AuthContext", () => ({ useAuth: () => ({ isAuthenticated: true, user: { full_name: "Rose" } }) }));
 vi.mock("@/contexts/ActiveContextContext", () => ({ useActiveContext: () => ({ active: state.active }) }));
 vi.mock("@/components/layout/AccountShell", () => ({ AccountShell: ({ children }: { children: ReactNode }) => <main>{children}</main> }));
@@ -115,8 +116,20 @@ const ANSWERS: Record<string, unknown> = {
   "events/manage/publie/summary/": { event_id: "publie", ticket_types: [], totals: { issued: 0, checked_in: 0, attendance_rate: 0 }, revenue: null },
 };
 
+const CHECK_IN_URL = "events/manage/publie/check-in/";
+ANSWERS[CHECK_IN_URL] = {
+  event: { id: "publie", title: PUBLISHED.title, status: "PUBLISHED", starts_at: PUBLISHED.starts_at, ends_at: PUBLISHED.ends_at, venue_name: PUBLISHED.venue_name },
+  check_in_opens_at: "2027-01-20T16:00:00+01:00", checked_in: 0,
+};
+/** Refus du serveur au contrôle : l'analyste voit l'événement (403), le membre et le compte personnel n'apprennent rien (404). */
+const CHECK_IN_REFUSALS: Partial<Record<keyof typeof ACTORS, number>> = { ANALYST: 403, MEMBER: 404, USER: 404 };
+
 beforeEach(() => {
   vi.spyOn(apiClient, "get").mockImplementation((async (url: string) => {
+    if (url === CHECK_IN_URL && state.checkInStatus !== 200) {
+      const data = state.checkInStatus === 403 ? { code: "DENY_PERMISSION" } : {};
+      throw { isAxiosError: true, response: { status: state.checkInStatus, data, headers: {} } };
+    }
     if (!(url in ANSWERS)) throw new Error(`Appel inattendu : ${url}`);
     return { data: ANSWERS[url] };
   }) as never);
@@ -169,7 +182,7 @@ const observe = async (actor: Actor): Promise<View> => {
   open("/events/manage/publie", "/events/manage/:id", <EventEditor />);
   const published = await readActions(PUBLISHED.title, SHEET_ACTIONS);
   open("/events/manage/publie/scan", "/events/manage/:id/scan", <EventCheckIn />);
-  await screen.findByText((text) => text === PUBLISHED.title || text === "Votre rôle ne permet pas de contrôler les entrées.");
+  await screen.findByText((text) => [PUBLISHED.title, "Votre rôle ne permet pas de contrôler les entrées.", "Contrôle introuvable"].includes(text));
   return { list, create, draft, published, scan: screen.queryByLabelText("Contenu du QR code") !== null };
 };
 
@@ -184,6 +197,7 @@ const NAMES = Object.keys(ACTORS) as (keyof typeof ACTORS)[];
 
 describe("espace organisateur : boutons et écrans de chaque rôle (ECA-06-S3, CA-7)", () => {
   it.each(NAMES)("%s", async (name) => {
+    state.checkInStatus = CHECK_IN_REFUSALS[name] ?? 200;
     expect(sorted(await observe(ACTORS[name]))).toEqual(sorted(EXPECTED[name]));
   });
 });

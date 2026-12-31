@@ -420,7 +420,7 @@ describe("contrôle des entrées", () => {
     const post = vi.spyOn(apiClient, "post").mockResolvedValue({ data: { result: "accepted", ticket: { code: "TKT-1", ticket_type: "Standard", status: "USED", checked_in_at: "2026-12-20T18:05:00+01:00" } } });
     verifyWith(TOKEN);
     expect(await screen.findByText("Entrée valide")).toBeInTheDocument();
-    expect(post).toHaveBeenCalledWith("events/manage/e1/check-in/", { token: TOKEN });
+    expect(post).toHaveBeenCalledWith("events/manage/e1/check-in/", { token: TOKEN }, { timeout: 10_000 });
   });
 
   it("déjà utilisé : affiche l'heure du premier scan", async () => {
@@ -449,7 +449,7 @@ describe("contrôle des entrées", () => {
   it("réseau coupé : jamais présenté comme valide", async () => {
     vi.spyOn(apiClient, "post").mockRejectedValue({ isAxiosError: true });
     verifyWith(TOKEN);
-    expect(await screen.findByText("Contrôle impossible")).toBeInTheDocument();
+    expect(await screen.findByText("Pas de réponse")).toBeInTheDocument();
     expect(screen.queryByText("Entrée valide")).not.toBeInTheDocument();
   });
 
@@ -470,8 +470,8 @@ describe("contrôle des entrées", () => {
       expect(await screen.findByText("Billet authentique")).toBeInTheDocument();
       expect(screen.getByText("Billet VIP pour cet événement.")).toBeInTheDocument();
       expect(screen.getByText(/l'entrée n'est pas enregistrée/)).toBeInTheDocument();
-      expect(post).toHaveBeenCalledWith("events/manage/e1/verify/", { token: TOKEN });
-      expect(post).not.toHaveBeenCalledWith("events/manage/e1/check-in/", expect.anything());
+      expect(post).toHaveBeenCalledWith("events/manage/e1/verify/", { token: TOKEN }, { timeout: 10_000 });
+      expect(post).not.toHaveBeenCalledWith("events/manage/e1/check-in/", expect.anything(), expect.anything());
     });
 
     it("déjà utilisé : heure affichée", async () => {
@@ -489,7 +489,7 @@ describe("contrôle des entrées", () => {
       fireEvent.change(screen.getByLabelText("Contenu du QR code"), { target: { value: "tkt-7kq2m9xa" } });
       fireEvent.click(screen.getByRole("button", { name: "Vérifier le billet" }));
       await waitFor(() => expect(screen.queryByText(/Attention/)).not.toBeInTheDocument());
-      expect(post).toHaveBeenLastCalledWith("events/manage/e1/verify/", { token: "tkt-7kq2m9xa" });
+      expect(post).toHaveBeenLastCalledWith("events/manage/e1/verify/", { token: "tkt-7kq2m9xa" }, { timeout: 10_000 });
     });
 
     it("mode « vérifie seulement » : bandeau visible et un scan caméra n'appelle jamais check-in", async () => {
@@ -511,8 +511,8 @@ describe("contrôle des entrées", () => {
         expect(screen.getByText("Mode vérification : l'entrée n'est PAS enregistrée.")).toBeInTheDocument();
         fireEvent.click(screen.getByRole("button", { name: "Activer la caméra" }));
         expect(await screen.findByText("Billet authentique", {}, { timeout: 5000 })).toBeInTheDocument();
-        expect(post).toHaveBeenCalledWith("events/manage/e1/verify/", { token: TOKEN });
-        expect(post).not.toHaveBeenCalledWith("events/manage/e1/check-in/", expect.anything());
+        expect(post).toHaveBeenCalledWith("events/manage/e1/verify/", { token: TOKEN }, { timeout: 10_000 });
+        expect(post).not.toHaveBeenCalledWith("events/manage/e1/check-in/", expect.anything(), expect.anything());
       } finally {
         delete (window as unknown as { BarcodeDetector?: unknown }).BarcodeDetector;
         delete (HTMLVideoElement.prototype as unknown as { readyState?: unknown }).readyState;
@@ -553,7 +553,7 @@ describe("contrôle des entrées", () => {
     it("réseau coupé : message d'erreur, jamais « authentique »", async () => {
       vi.spyOn(apiClient, "post").mockRejectedValue({ isAxiosError: true });
       verifyTicketWith(TOKEN);
-      expect(await screen.findByText("Vérification impossible")).toBeInTheDocument();
+      expect(await screen.findByText("Pas de réponse")).toBeInTheDocument();
       expect(screen.queryByText("Billet authentique")).not.toBeInTheDocument();
     });
   });

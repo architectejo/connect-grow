@@ -3,6 +3,7 @@ import { Check, Copy, Share2 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { copyText } from "@/lib/share";
 
 interface CopyLinkFieldProps {
   /** Lien complet. Il n'est écrit que dans le champ de saisie : jamais dans un toast, une région `aria-live`, un journal ni un attribut. */
@@ -16,26 +17,6 @@ interface CopyLinkFieldProps {
 }
 
 const COPIED_MS = 3000;
-
-/** Copie via le presse-papiers, puis via `execCommand` sur le champ sélectionné (WebView, contexte non sécurisé). */
-async function copyText(value: string, input: HTMLInputElement | null): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(value);
-      return true;
-    }
-  } catch {
-    /* refus ou contexte non sécurisé : repli ci-dessous */
-  }
-  try {
-    if (!input) return false;
-    input.focus();
-    input.select();
-    return typeof document.execCommand === "function" && document.execCommand("copy");
-  } catch {
-    return false;
-  }
-}
 
 /** Champ en lecture seule avec « Copier le lien » et, si l'appareil sait partager, « Partager ». */
 export function CopyLinkField({ value, shareTitle, shareText, onCopied, onAnnounce }: CopyLinkFieldProps) {

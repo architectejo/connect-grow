@@ -1460,6 +1460,37 @@ export interface JobApplicationForm {
   message_max_length: number;
   consent_version: string;
   consent_text: string;
+  screening_version?: number;
+  screening_answer_max_length?: number;
+}
+/** Questions de présélection (ECA-09-S2). Aucune « bonne réponse », note ni question éliminatoire. */
+export type ScreeningKind = "YES_NO" | "SINGLE_CHOICE" | "SHORT_TEXT";
+export interface ScreeningQuestion {
+  id: Uuid;
+  kind: ScreeningKind;
+  text: string;
+  required: boolean;
+  /** Vide hors choix unique. */
+  options: string[];
+}
+export interface ScreeningQuestionBody {
+  /** Absent pour une nouvelle question : le serveur l'attribue. */
+  id?: Uuid;
+  kind: ScreeningKind;
+  text: string;
+  required: boolean;
+  options?: string[];
+}
+/** Réglages du formulaire d'offre (`GET jobs/organizations/<org_id>/offer-form/`). */
+export interface JobOfferFormSettings {
+  screening: {
+    enabled: boolean;
+    max_questions: number;
+    question_max_length: number;
+    max_options: number;
+    option_max_length: number;
+    guidance_text: string;
+  };
 }
 export interface JobOfferDetail extends JobOfferCard {
   description: string;
@@ -1467,9 +1498,13 @@ export interface JobOfferDetail extends JobOfferCard {
   requirements_preferred: string;
   salary_text: string;
   application_form: JobApplicationForm;
+  /** Facultatif : une réponse déjà en cache peut ne pas le porter. Vide si l'interrupteur est fermé. */
+  screening_questions?: ScreeningQuestion[];
 }
 export interface ManagedJobOffer extends JobOfferDetail {
   applications_count: number;
+  /** Une candidature existe, même retirée : les questions sont figées. */
+  questions_locked?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -1483,6 +1518,8 @@ export interface JobOfferBody {
   requirements_preferred?: string;
   salary_text?: string;
   status?: JobStatus;
+  /** Absent : inchangé. `[]` : retire toutes les questions. */
+  screening_questions?: ScreeningQuestionBody[];
 }
 export interface JobFilters {
   search?: string;

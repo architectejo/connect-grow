@@ -135,6 +135,7 @@ function JobsContent({ org }: { org: OrganizationInternal }) {
       <>
         <PageHeader title={editing ? t("jobs.org.editTitle") : t("jobs.org.newTitle")} />
         <JobForm
+          orgId={org.id}
           offer={editing}
           isPending={create.isPending || update.isPending}
           error={editing ? update.error : create.error}

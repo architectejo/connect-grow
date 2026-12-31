@@ -4,6 +4,7 @@ import { ArrowLeft, CalendarClock, MapPin, Wallet } from "lucide-react";
 import { ErrorState, ShareMenu } from "@/components/common";
 import { ApplicationCard } from "@/components/jobs/ApplicationCard";
 import { ApplyForm } from "@/components/jobs/ApplyForm";
+import { ScreeningQuestionsList } from "@/components/jobs/ScreeningQuestionsList";
 import { AppShell } from "@/components/layout/AppShell";
 import { OrganizationLine } from "@/components/recruitment/OrganizationLine";
 import { Pill } from "@/components/recruitment/Pill";
@@ -138,6 +139,15 @@ const JobDetail = () => {
         <Block title={t("jobs.sections.description")} text={data.description} />
         <Block title={t("jobs.sections.essential")} text={data.requirements_essential} />
         <Block title={t("jobs.sections.preferred")} text={data.requirements_preferred} />
+        {!!data.screening_questions?.length && (
+          <section aria-labelledby="screening-questions" className="space-y-2">
+            <h2 id="screening-questions" className="text-lg font-bold">
+              {t("jobs.screening.publicTitle")}
+            </h2>
+            <p className="text-sm text-muted-foreground">{t("jobs.screening.publicHint")}</p>
+            <ScreeningQuestionsList questions={data.screening_questions} />
+          </section>
+        )}
         <div className="rounded-2xl border bg-card p-5 shadow-soft md:p-6">{apply}</div>
       </article>
     );

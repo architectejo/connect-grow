@@ -31,7 +31,7 @@ const CampaignsManage = () => {
   const mayPromote = access.canView && access.canEdit && billingAccess(active).canBuy;
   // La vente est coupée par défaut : une seule lecture (l'ouverture est la même pour toutes) dit si le bouton a lieu d'être
   const probe = usePromotionTarget("CAMPAIGN", first?.id ?? "", mayPromote && !!first);
-  const promotionsOpen = mayPromote && !!probe.data;
+  const promotionsOpen = mayPromote && probe.data?.promotable === true;
 
   if (!access.canView) {
     return (

@@ -245,6 +245,30 @@ class EndOfTargetTests(CampaignPromotionBase):
         dispatch_outbox_now()
         self.assert_stopped_once(promotion)
 
+    def test_a_suspended_campaign_that_ends_is_signalled_once_and_stays_suspended(self):
+        promotion = self.active()
+        staff = User.objects.create_superuser(email='mod@example.com', password='x', full_name='Modération')
+        campaigns_services.staff_suspend(self.campaign.pk, staff, 'fraude')
+        now = timezone.now()
+        Campaign.objects.filter(pk=self.campaign.pk).update(ends_at=now - timedelta(hours=1))
+        for _ in range(2):  # la commande repasse : une seule fin signalée
+            self.assertEqual(campaigns_services.close_ended()['closed'], 0)
+            dispatch_outbox_now()
+        self.campaign.refresh_from_db()
+        self.assertEqual((self.campaign.status, self.campaign.status_reason), (Campaign.SUSPENDED, 'fraude'))
+        self.assertEqual(OutboxEvent.objects.filter(event_type='campaigns.campaign_closed').count(), 1)
+        self.assert_stopped_once(promotion)
+
+    def test_staff_cannot_reinstate_while_the_sale_is_switched_off(self):
+        promotion = self.active()
+        staff = User.objects.create_superuser(email='mod@example.com', password='x', full_name='Modération')
+        ps.suspend_promotion(promotion.pk, staff, 'staff')
+        open_campaign_promotions(False)
+        with self.assertRaises(ps.TargetTypeDisabled):
+            ps.reinstate_promotion(promotion.pk, staff)
+        open_campaign_promotions()
+        self.assertEqual(ps.reinstate_promotion(promotion.pk, staff).status, Promotion.ACTIVE)
+
     def test_confirmation_after_closure_is_never_served(self):
         response = self.promote()
         self.close()

@@ -117,6 +117,14 @@ describe("bouton « Promouvoir » de l'espace de l'ONG", () => {
     expect(promoteLinks()[0]).toHaveAttribute("href", "/promote/campaign/c1");
   });
 
+  it("absent si la campagne lue n'est pas promouvable", async () => {
+    answers["promotions/targets/campaign/c1/"] = { ...target, promotable: false };
+    open();
+    await screen.findByText("Campagne c2");
+    await waitFor(() => expect(apiClient.get).toHaveBeenCalledWith("promotions/targets/campaign/c1/"));
+    expect(promoteLinks()).toHaveLength(0);
+  });
+
   it("absent tant que la vente est coupée", async () => {
     answers["promotions/targets/campaign/c1/"] = closedByServer();
     open();

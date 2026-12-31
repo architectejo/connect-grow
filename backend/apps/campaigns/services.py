@@ -292,7 +292,11 @@ def _close_locked(campaign, reason, actor=None, action='CAMPAIGN_CLOSED'):
     campaign.status, campaign.status_reason, campaign.closed_at = Campaign.CLOSED, reason, now
     campaign.save(update_fields=['status', 'status_reason', 'closed_at', 'updated_at'])
     _audit(actor, action, campaign, f'reason={reason}')
-    # Une clôture à l'échéance peut être traitée en retard : la campagne a disparu à sa date de fin.
+    _publish_closed(campaign, now)
+
+
+def _publish_closed(campaign, now):
+    """Fin définitive d'une campagne. Une échéance peut être traitée en retard : la fin date alors de `ends_at`."""
     publish_event('campaigns.campaign_closed', aggregate_type='campaign', aggregate_id=campaign.id, payload={
         'campaign_id': str(campaign.id), 'ended_at': min(now, campaign.ends_at).isoformat()})
 
@@ -519,7 +523,8 @@ def on_refund_changed(payload):
 
 
 def close_ended(now=None) -> dict:
-    """Commande cron : clôt les campagnes échues ; rattache ou annule les dons restés sans paiement (coupure)."""
+    """Commande cron : clôt les campagnes échues ; signale la fin d'une campagne suspendue échue ; rattache ou annule
+    les dons restés sans paiement (coupure)."""
     now = now or timezone.now()
     counts = {'closed': 0, 'cancelled_donations': 0}
     for campaign_id in list(Campaign.objects.filter(status=Campaign.ACTIVE, ends_at__lte=now).values_list('pk', flat=True)):
@@ -529,6 +534,18 @@ def close_ended(now=None) -> dict:
             if campaign.status == Campaign.ACTIVE and campaign.ends_at <= now:
                 _close_locked(campaign, 'ended')
                 counts['closed'] += 1
+    # Suspendue et échue : statut et motif du personnel restent (ils protègent la photo, et la campagne ne redevient pas
+    # publique) ; `closed_at` marque que la fin a été signalée, une seule fois.
+    ended = Campaign.objects.filter(status=Campaign.SUSPENDED, ends_at__lte=now, closed_at__isnull=True)
+    for campaign_id in list(ended.values_list('pk', flat=True)):
+        with transaction.atomic():
+            lock_row(Campaign, campaign_id)
+            campaign = Campaign.objects.get(pk=campaign_id)
+            if campaign.status == Campaign.SUSPENDED and campaign.ends_at <= now and campaign.closed_at is None:
+                campaign.closed_at = now
+                campaign.save(update_fields=['closed_at', 'updated_at'])
+                _audit(None, 'CAMPAIGN_ENDED_WHILE_SUSPENDED', campaign)
+                _publish_closed(campaign, now)
     cutoff = now - timedelta(minutes=ORPHAN_DONATION_MINUTES)
     for donation in Donation.objects.filter(status=Donation.PENDING_PAYMENT, payment_id__isnull=True, created_at__lte=cutoff):
         payment = payment_services.find_payment_for_purpose(PURPOSE_DONATION, donation.id)

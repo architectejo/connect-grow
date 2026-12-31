@@ -192,7 +192,7 @@ def promotion_report(promotion, today=None) -> dict:
         seller = (CONTEXT_ORGANIZATION, promotion.target_id)
         target = {'seller': seller, 'followers_of': seller}
     else:
-        target = None  # aucun compteur d'activité pour ce type de cible (événement, emploi)
+        target = None  # aucun compteur d'activité pour ce type de cible (événement, emploi, campagne)
     report.update({
         'period': _period_dict(*current), 'previous_period': _period_dict(*previous), 'series': rows,
         'totals': {

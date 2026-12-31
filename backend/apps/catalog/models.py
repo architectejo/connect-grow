@@ -99,6 +99,10 @@ class CityQuerySet(models.QuerySet):
                              'via=city')
         return super().delete()
 
+    # Attributs de `QuerySet.delete` perdus par la surcharge : sans eux, `City.objects.delete()` existerait.
+    delete.alters_data = True
+    delete.queryset_only = True
+
 
 class City(NormalizedKeyMixin, SlugMixin, BaseModel):
     KEY_FIELDS = {'name': 'name_key'}
@@ -129,6 +133,9 @@ class CommuneQuerySet(models.QuerySet):
         guards.ensure_unused(self, guards.ACTION_DELETE_REFUSED)
         return super().delete()
 
+    delete.alters_data = True
+    delete.queryset_only = True
+
     def update(self, **kwargs):
         if 'city' in kwargs or 'city_id' in kwargs:
             value = kwargs.get('city_id', kwargs.get('city'))
@@ -138,6 +145,8 @@ class CommuneQuerySet(models.QuerySet):
                 [commune for commune in self if city_id is None or commune.city_id != city_id],
                 guards.ACTION_MOVE_REFUSED)
         return super().update(**kwargs)
+
+    update.alters_data = True
 
 
 class Commune(NormalizedKeyMixin, BaseModel):

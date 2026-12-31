@@ -1,5 +1,6 @@
 """Commune visée par une promotion ouverte : ni supprimable ni déplaçable, refus journalisé (ECA-08-C, règle 12)."""
 from datetime import timedelta
+from unittest import mock
 
 from django.test import override_settings
 from django.urls import reverse
@@ -10,7 +11,8 @@ from apps.catalog.models import City, Commune
 from apps.identity.models import User
 from apps.moderation.models import AuditLog
 
-from .models import Promotion
+from . import promotions_services as ps
+from .models import Payment, Promotion
 from .tests_promotion_commune import CommuneFixtures
 from .tests_promotions import PromotionBase
 
@@ -30,7 +32,31 @@ class CommuneGuardBase(CommuneFixtures, PromotionBase):
         self.assertEqual(Commune.objects.get(pk=self.gombe.pk).city_id, self.city.pk)
 
 
+class CommuneRecheckUnderLockTests(CommuneFixtures, PromotionBase):
+    def setUp(self):
+        super().setUp()
+        self.make_places()
+
+    def test_a_commune_removed_while_the_buyer_waits_for_the_lock_is_refused(self):
+        """Une seule connexion : la suppression concurrente est simulée à la prise du verrou."""
+        real_lock = ps.lock_row
+
+        def lock_row(model, pk, **kwargs):
+            Commune.objects.filter(pk=self.limete.pk).delete()
+            real_lock(model, pk, **kwargs)
+
+        with mock.patch.object(ps, 'lock_row', lock_row):
+            response = self.buy(commune_id=str(self.limete.pk))
+        self.assertEqual(response.status_code, 400, response.content)
+        self.assertIn('commune_id', response.json())
+        self.assertEqual((Promotion.objects.count(), Payment.objects.count()), (0, 0))
+
+
 class CommuneOrmGuardTests(CommuneGuardBase):
+    def test_the_managers_expose_no_delete(self):
+        self.assertFalse(hasattr(Commune.objects, 'delete'))
+        self.assertFalse(hasattr(City.objects, 'delete'))
+
     def assert_refused(self, action, operation):
         before = self.refusals(action).count()
         with self.assertRaises(CommuneInUse):

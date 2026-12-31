@@ -275,6 +275,8 @@ def create_promotion(*, user, ctx, target_type, target_id, package_code, currenc
             existing = Promotion.objects.filter(buyer_id=user.pk, idempotency_key=idempotency_key).first()
             if existing is None:
                 # Relue sous le verrou : commune supprimée ou déplacée depuis le premier contrôle (ECA-08-C).
+                # Risque accepté : sous MySQL la fenêtre de concurrence reste ouverte (le verrou porte sur le titulaire,
+                # pas sur la commune).
                 if commune_id is not None and not catalog_services.commune_belongs_to_city(commune_id, city_id):
                     raise _commune_outside_city()
                 if by_credit:

@@ -2,7 +2,10 @@
 (règle 12). Aucun modèle importé ici : `models` s'appuie sur ce module.
 
 Le refus est journalisé AVANT de lever : un appelant qui ouvre lui-même une transaction et laisse remonter l'exception
-annule aussi la trace. Le back-office, lui, refuse sans lever."""
+annule aussi la trace. Le back-office, lui, refuse sans lever.
+
+Contournent la garde : `city.communes.add()` / `set()` (mise à jour par le gestionnaire de base) et
+`Commune.objects.bulk_create(update_conflicts=True)`. Ne pas les employer pour changer la ville d'une commune."""
 from rest_framework import status
 from rest_framework.exceptions import APIException
 

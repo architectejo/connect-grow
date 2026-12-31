@@ -1,7 +1,9 @@
 """L'offre d'emploi comme cible de promotion (ECA-08-S4) : achat, ciblage, surface, fin de la cible, statistiques.
 Règles 2, 5, 7, 8 et 11."""
 from datetime import timedelta
+from unittest import mock
 
+from django.contrib.auth.models import Permission
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -9,18 +11,19 @@ from django.utils import timezone
 
 from apps.catalog.models import City
 from apps.common.testing_clock import OrderedClockMixin
-from apps.identity.models import Organization
+from apps.identity.models import Organization, User
 from apps.identity.testing import make_suspended
 from apps.jobs.models import JobOffer
 from apps.moderation.models import AuditLog
 from apps.notifications.models import Notification
 from apps.platform_core import features
-from apps.platform_core.models import OutboxEvent
+from apps.platform_core.models import OutboxDelivery, OutboxEvent
 from apps.platform_core.testing import dispatch_outbox_now
 
 from . import promotions_services as ps
 from .models import FakeProviderEntry, Payment, Promotion, ReconciliationCase, Refund
-from .providers.fake import deliver_entry
+from .providers.base import ProviderTimeout
+from .providers.fake import FakeProvider, deliver_entry
 from .tests_promotion_credits import CreditBase
 from .tests_support import PaymentsBase, ctx_header, fake_provider, msisdn
 
@@ -72,10 +75,11 @@ class JobPromotionBase(OrderedClockMixin, PaymentsBase):
         self.assertEqual(response.status_code, 200, response.content)
         return [s['target_id'] for s in response.json()['results']]
 
-    def delete(self):
+    def delete(self, *, dispatch=True):
         response = self.client_for(self.owner).delete(reverse('job_org_offer', args=[self.org.pk, self.job.pk]))
         self.assertEqual(response.status_code, 204, response.content)
-        dispatch_outbox_now()
+        if dispatch:
+            dispatch_outbox_now()
 
 
 class PurchaseTests(JobPromotionBase):
@@ -104,7 +108,6 @@ class PurchaseTests(JobPromotionBase):
         self.assertEqual((Promotion.objects.count(), Payment.objects.count()), (0, 0))
 
     def user_without_organization(self):
-        from apps.identity.models import User
         return User.objects.create_user(email='autre@example.com', password='x', full_name='Autre')
 
     def test_an_offer_of_another_organization_is_not_found(self):
@@ -221,6 +224,128 @@ class EndOfTargetTests(JobPromotionBase):
         promotion = Promotion.objects.get(pk=response.json()['id'])
         self.assertEqual((promotion.status, promotion.status_reason), (Promotion.SUSPENDED, 'target_unavailable'))
         self.assertEqual(Refund.objects.count(), 1)  # demande à approuver, rien n'est remboursé seul
+
+
+    def test_staff_cannot_reinstate_after_deletion(self):
+        promotion = self.active()
+        self.delete()
+        staff = User.objects.create_user(email='staff@example.com', password='x', full_name='Staff', is_staff=True)
+        staff.user_permissions.add(Permission.objects.get(codename='change_promotion', content_type__app_label='payments'))
+        with self.assertRaises(Exception) as refused:
+            ps.reinstate_promotion(promotion.pk, User.objects.get(pk=staff.pk))
+        self.assertEqual(refused.exception.get_codes(), 'promotion_not_reinstatable')
+
+    def test_a_double_delivery_of_the_removal_has_one_effect(self):
+        self.active()
+        self.delete()
+        redelivered = OutboxDelivery.objects.filter(
+            event__event_type='jobs.offer_removed', handler='payments.suspend_promotions_on_job_removal'
+        ).update(status=OutboxDelivery.PENDING, next_attempt_at=timezone.now())
+        self.assertEqual(redelivered, 1)
+        dispatch_outbox_now()
+        self.assertEqual(
+            (ReconciliationCase.objects.count(), Notification.objects.filter(title="Promotion arrêtée").count(),
+             AuditLog.objects.filter(action='PROMOTION_SUSPENDED').count()), (1, 1, 1))
+
+
+class LateRemovalDeliveryTests(JobPromotionBase):
+    """La suppression date de deux heures ; elle n'est traitée que maintenant, après le terme de la promotion."""
+
+    def removed_two_hours_ago(self, *, ends_in_hours):
+        promotion = self.active()
+        self.delete(dispatch=False)
+        now = timezone.now()
+        OutboxEvent.objects.filter(event_type='jobs.offer_removed').update(created_at=now - timedelta(hours=2))
+        Promotion.objects.filter(pk=promotion.pk).update(
+            starts_at=now - timedelta(days=7), ends_at=now + timedelta(hours=ends_in_hours))
+        return promotion
+
+    def test_removed_before_the_end_is_still_reported(self):
+        promotion = self.removed_two_hours_ago(ends_in_hours=-1)
+        dispatch_outbox_now()
+        promotion.refresh_from_db()
+        self.assertEqual((promotion.status, promotion.status_reason), (Promotion.SUSPENDED, 'target_ended'))
+        self.assertEqual(ReconciliationCase.objects.get().case_type, 'PROMOTION_TARGET_ENDED')
+        self.assertEqual(Refund.objects.count(), 0)
+
+    def test_already_expired_is_reported_without_rewriting_its_state(self):
+        promotion = self.removed_two_hours_ago(ends_in_hours=-1)
+        ps.expire_promotions()
+        dispatch_outbox_now()
+        ps.on_target_ended(Promotion.TARGET_JOB, self.job.pk, occurred_at=timezone.now() - timedelta(hours=2))
+        promotion.refresh_from_db()
+        self.assertEqual(promotion.status, Promotion.EXPIRED)
+        self.assertEqual((ReconciliationCase.objects.count(),
+                          Notification.objects.filter(title="Promotion arrêtée").count()), (1, 1))
+
+    def test_ended_before_the_removal_reports_nothing(self):
+        self.removed_two_hours_ago(ends_in_hours=-3)
+        dispatch_outbox_now()
+        self.assertEqual((ReconciliationCase.objects.count(),
+                          Notification.objects.filter(title="Promotion arrêtée").count()), (0, 0))
+
+
+class UnsubmittedPaymentTests(JobPromotionBase):
+    """Coupure réseau à l'achat, puis rejeu de la même clé : droits et cible revérifiés avant tout débit."""
+
+    KEY = 'job-replay-0001'
+
+    def setUp(self):
+        super().setUp()
+        with mock.patch.object(FakeProvider, 'create_payment', side_effect=ProviderTimeout()):
+            self.first = self.promote(key=self.KEY, city_id=str(self.city.pk))
+        self.assertEqual(self.first.status_code, 201, self.first.content)
+
+    def replay(self):
+        with mock.patch.object(FakeProvider, 'create_payment', side_effect=ProviderTimeout()) as submit:
+            response = self.promote(key=self.KEY, city_id=str(self.city.pk))
+        return response, submit
+
+    def test_unchanged_target_is_submitted_again_once(self):
+        response, submit = self.replay()
+        self.assertEqual((response.status_code, response.json()['id']), (200, self.first.json()['id']))
+        submit.assert_called_once()
+        self.assertEqual(Payment.objects.count(), 1)
+
+    def test_a_right_removed_since_refuses_the_debit(self):
+        Organization.objects.filter(pk=self.org.pk).update(active_restriction_measures='PUBLICATION_BLOCK')
+        response, submit = self.replay()
+        self.assertEqual((response.status_code, response.json()['code']), (403, 'DENY_RESTRICTION'))
+        submit.assert_not_called()
+
+    def test_a_closed_offer_switch_or_city_change_never_debits(self):
+        elsewhere = City.objects.create(name='Lubumbashi')
+        for name, break_it, repair in (
+            ('closed', lambda: JobOffer.objects.filter(pk=self.job.pk).update(status=JobOffer.STATUS_CLOSED),
+             lambda: JobOffer.objects.filter(pk=self.job.pk).update(status=JobOffer.STATUS_PUBLISHED)),
+            ('switch', lambda: features.set_enabled('jobs', False), lambda: features.set_enabled('jobs', True)),
+            ('city', lambda: JobOffer.objects.filter(pk=self.job.pk).update(city_id=elsewhere.pk),
+             lambda: JobOffer.objects.filter(pk=self.job.pk).update(city_id=self.city.pk)),
+        ):
+            break_it()
+            response, submit = self.replay()
+            self.assertEqual(response.status_code, 200, name)
+            submit.assert_not_called()
+            repair()
+
+
+class ConfirmationTests(JobPromotionBase):
+    def assert_never_served(self, response):
+        self.deliver()
+        promotion = Promotion.objects.get(pk=response.json()['id'])
+        self.assertEqual((promotion.status, promotion.status_reason, promotion.starts_at),
+                         (Promotion.SUSPENDED, 'target_unavailable', None))
+        self.assertEqual((Refund.objects.count(), ReconciliationCase.objects.count()), (1, 1))
+
+    def test_switch_turned_off_before_the_confirmation(self):
+        response = self.promote()
+        features.set_enabled('jobs', False)
+        self.assert_never_served(response)
+
+    def test_offer_moved_to_another_city_before_the_confirmation(self):
+        response = self.promote(city_id=str(self.city.pk))
+        JobOffer.objects.filter(pk=self.job.pk).update(city_id=City.objects.create(name='Lubumbashi').pk)
+        self.assert_never_served(response)
 
 
 class TargetEndpointAndStatsTests(JobPromotionBase):

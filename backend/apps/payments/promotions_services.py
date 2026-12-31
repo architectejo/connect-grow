@@ -223,6 +223,10 @@ def create_promotion(*, user, ctx, target_type, target_id, package_code, currenc
         if existing.status == Promotion.PENDING_PAYMENT and (
                 existing.payment_id is None or payment_services.needs_submission(existing.payment_id)) \
                 and not _is_target_unavailable(existing):  # jamais de débit pour une cible qui ne sera pas servie
+            # Le débit part maintenant : droits et cible sont revérifiés, comme à l'achat (retrait de rôle, restriction,
+            # offre retirée depuis la première tentative).
+            _resolve_target(user, ctx, existing.target_type, existing.target_id, existing.city_id,
+                            existing.category_id, existing.commune_id)
             _pay(existing, user, method, msisdn)
         existing.refresh_from_db()
         return existing, False
@@ -407,8 +411,8 @@ def on_payment_succeeded(payload):
                 status=Promotion.SUSPENDED, status_reason='refunded', suspended_at=now, payment_id=payment.id)
             _audit('PROMOTION_SUSPENDED', promotion, f'reason=refunded_before_activation; payment={payment.id}')
             return
-        # Cible terminée, disparue ou retirée du public entre l'achat et la confirmation : jamais diffusée,
-        # remboursement à approuver.
+        # Cible terminée, disparue, retirée du public ou devenue impossible à servir (rubrique coupée, ciblage qui ne
+        # correspond plus) entre l'achat et la confirmation : jamais diffusée, remboursement à approuver.
         if _is_target_unavailable(promotion):
             Promotion.objects.filter(pk=promotion.pk, status=promotion.status).update(
                 status=Promotion.SUSPENDED, status_reason=REASON_TARGET_UNAVAILABLE, suspended_at=now,
@@ -448,39 +452,52 @@ def _is_target_ended(promotion) -> bool:
 
 
 def _is_target_unavailable(promotion) -> bool:
-    """La cible ne serait pas servie maintenant (terminée, disparue, corbeille, propriétaire non public) : on n'encaisse
-    pas et on n'active pas."""
+    """La cible ne serait pas servie maintenant (terminée, disparue, corbeille, propriétaire non public, rubrique
+    coupée, ville ou commune qui ne correspond plus au ciblage) : on n'encaisse pas et on n'active pas. Cibles du
+    registre seulement."""
     kind = promotion_targets.KINDS.get(promotion.target_type)
     if kind is None:
         return False
+    if not features.is_enabled(kind.feature):
+        return True
     info = kind.read([promotion.target_id]).get(promotion.target_id)
-    return info is None or not info.is_promotable
+    return (info is None or not info.is_promotable
+            or (promotion.city_id is not None and promotion.city_id != info.city_id)
+            or (promotion.commune_id is not None and promotion.commune_id != info.commune_id))
 
 
-def on_target_ended(target_type, target_id):
+def on_target_ended(target_type, target_id, occurred_at=None):
     """Fin définitive d'une cible (événement annulé, emploi supprimé) : ses promotions en cours sont suspendues, non
     reprenables. Un paiement encaissé ouvre un cas à examiner par le personnel ; ni remboursement ni restitution de
     crédit automatiques (règles 8 et 9). L'acheteur est averti. Une promotion payée déjà suspendue, non échue, garde son
-    motif mais ouvre le même cas. Rejeu sans effet."""
+    motif mais ouvre le même cas. Rejeu sans effet.
+
+    `occurred_at` : date de l'événement de domaine. Le terme d'une promotion se compare à elle, pas à l'heure du
+    traitement : une livraison tardive signale encore une cible disparue avant le terme, même si la promotion est
+    depuis passée `EXPIRED` (son état n'est alors pas réécrit)."""
     if target_id is None:
         return
+    occurred_at = occurred_at or timezone.now()
     # Les promotions en attente sont prises aussi : une confirmation concurrente peut les activer avant le verrou.
     candidates = Promotion.objects.filter(
         target_type=target_type, target_id=target_id,
-        status__in=(Promotion.PENDING_PAYMENT, Promotion.ACTIVE, Promotion.SUSPENDED))
+        status__in=(Promotion.PENDING_PAYMENT, Promotion.ACTIVE, Promotion.SUSPENDED, Promotion.EXPIRED))
     for promotion in list(candidates):
         lock_id = plans_services.holder_lock(promotion.owner_context_type, promotion.owner_context_id)
         with transaction.atomic():
             lock_row(HolderLock, lock_id)
             now = timezone.now()
-            suspended = Promotion.objects.filter(pk=promotion.pk, status=Promotion.ACTIVE, ends_at__gt=now).update(
+            suspended = Promotion.objects.filter(
+                pk=promotion.pk, status=Promotion.ACTIVE, ends_at__gt=occurred_at).update(
                 status=Promotion.SUSPENDED, status_reason=REASON_TARGET_ENDED, suspended_at=now)
             current = Promotion.objects.get(pk=promotion.pk)
             paid = current.funding == Promotion.FUNDING_PAYMENT and current.payment_id is not None
             if suspended:
                 _audit('PROMOTION_SUSPENDED', current, f'reason={REASON_TARGET_ENDED}')
-            elif not (paid and current.status == Promotion.SUSPENDED and current.ends_at and current.ends_at > now
-                      and current.status_reason not in (REASON_TARGET_ENDED, 'refunded')):
+            elif not (paid and current.status in (Promotion.SUSPENDED, Promotion.EXPIRED)
+                      and current.ends_at and current.ends_at > occurred_at
+                      and current.status_reason not in (REASON_TARGET_ENDED, 'refunded')
+                      and payment_services.get_refund_summary(current.payment_id)['scope'] != 'total'):
                 continue
             opened = paid and payment_services.flag_for_review(
                 current.payment_id, 'PROMOTION_TARGET_ENDED', REASON_TARGET_ENDED)

@@ -396,3 +396,12 @@ Ma suite complète tourne sur ECA-03 (quotas des plans) et Django 4.2.30, pour e
 1. Branche locale `dev-a/ECA-08-S3`, rien n'est poussé. `events/services.py` gagne une seule fonction de lecture, `get_promotion_targets(ids)` ; aucune écriture, aucune migration.
 2. `payments` s'abonne à `events.event_cancelled` (suspension des promotions de l'événement).
 3. Pages `Events.tsx` (emplacements « Sponsorisé » sur la liste à venir) et `EventsManage.tsx` (bouton « Promouvoir ») modifiées.
+
+### B-009 — `setup_roles` : droit du rôle Administrateur sur `JobSettings`
+- De : dev-B → dev-A
+- Date : 2026-12-31
+- Type : Demande
+- Statut : Ouvert
+
+1. ECA-09-S2 (branche `dev-b/ECA-09-S2`, non testée, non poussée) ajoute à `jobs.JobSettings` les réglages des questions de présélection : interrupteur, limites, termes refusés et rappel (migration `jobs/0003`).
+2. Aujourd'hui seul un superutilisateur peut modifier cette ligne. Peux-tu donner au rôle « Administrateur » le droit de la consulter et de la modifier dans `setup_roles` (point E4 de la story ECA-09) ? Sans blocage pour la livraison.

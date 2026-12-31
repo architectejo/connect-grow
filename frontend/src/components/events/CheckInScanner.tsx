@@ -1,11 +1,15 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, Camera, CameraOff, CheckCircle2, Info, Loader2, ScanSearch, ShieldCheck, ShieldX, XCircle } from "lucide-react";
+import { AlertTriangle, Camera, CameraOff, CheckCircle2, Clock, Info, Keyboard, Loader2, ScanSearch, ShieldCheck, ShieldX, WifiOff, XCircle } from "lucide-react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useCheckIn, useVerifyTicket } from "@/hooks/use-events";
+import { useOnlineStatus } from "@/hooks/use-online-status";
+import { isNetworkError } from "@/lib/api-errors";
+import { httpStatus } from "@/lib/errors";
 import { classifyCheckIn, classifyVerification, cleanScannedToken, describeEventError, type CheckInOutcome, type VerificationOutcome } from "@/lib/events";
 import { formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -22,81 +26,108 @@ const barcodeDetector = (): BarcodeDetectorCtor | undefined =>
 const SCAN_INTERVAL_MS = 400;
 /** Un même QR gardé devant la caméra n'est pas renvoyé en boucle. */
 const SAME_CODE_PAUSE_MS = 4000;
+/** Retour tactile, pour contrôler sans regarder : bref si accepté, saccadé sinon. Ignoré si l'appareil ne sait pas. */
+const vibrate = (accepted: boolean) => {
+  navigator.vibrate?.(accepted ? 100 : [100, 80, 100, 80, 100]);
+};
 
-function Outcome({ outcome }: { outcome: CheckInOutcome }) {
-  const { t } = useTranslation();
-  const style = {
-    accepted: { icon: CheckCircle2, tone: "bg-success/10 text-success" },
-    already_used: { icon: AlertTriangle, tone: "bg-sun/20 text-foreground" },
-    cancelled: { icon: ShieldX, tone: "bg-destructive/10 text-destructive" },
-    invalid: { icon: XCircle, tone: "bg-destructive/10 text-destructive" },
-    error: { icon: AlertTriangle, tone: "bg-muted text-foreground" },
-  }[outcome.kind];
-  const Icon = style.icon;
+/** Fonds pleins : lisibles au soleil. */
+const SOLID = {
+  success: "bg-success text-success-foreground",
+  sun: "bg-sun text-sun-foreground",
+  destructive: "bg-destructive text-destructive-foreground",
+  info: "bg-info text-info-foreground",
+  neutral: "bg-foreground text-background",
+};
 
+/** Résultats affichés : un accès perdu change d'écran, il n'apparaît jamais dans la zone de résultat. */
+type ShownOutcome = Exclude<CheckInOutcome, { kind: "access_lost" }> & { uncertain?: boolean };
+type ShownVerification = Exclude<VerificationOutcome, { kind: "access_lost" }>;
+
+function ResultCard({ icon: Icon, tone, children }: { icon: typeof CheckCircle2; tone: string; children: ReactNode }) {
   return (
-    <div role="status" aria-live="assertive" className={cn("flex items-start gap-3 rounded-2xl p-5", style.tone)}>
-      <Icon className="mt-0.5 h-8 w-8 shrink-0" aria-hidden />
-      <div className="min-w-0 space-y-1">
-        <p className="text-lg font-extrabold">{t(`events.scan.result.${outcome.kind}.title`)}</p>
-        {outcome.kind === "accepted" && (
-          <p className="text-sm text-foreground">{t("events.scan.result.accepted.text", { type: outcome.ticketType, code: outcome.code })}</p>
-        )}
-        {outcome.kind === "already_used" && (
-          <p className="text-sm text-foreground">
-            {outcome.firstScannedAt
-              ? t("events.scan.result.already_used.text", { date: formatDateTime(outcome.firstScannedAt), code: outcome.code })
-              : t("events.scan.result.already_used.textNoDate", { code: outcome.code })}
-          </p>
-        )}
-        {outcome.kind === "cancelled" && <p className="text-sm text-foreground">{t("events.scan.result.cancelled.text", { code: outcome.code })}</p>}
-        {outcome.kind === "invalid" && <p className="text-sm text-foreground">{t("events.scan.result.invalid.text")}</p>}
-        {outcome.kind === "error" && <p className="text-sm text-foreground">{describeEventError(outcome.error)}</p>}
-      </div>
+    <div className={cn("flex items-start gap-3 rounded-2xl p-5", tone)}>
+      <Icon className="mt-0.5 h-10 w-10 shrink-0" aria-hidden />
+      <div className="min-w-0 space-y-1 break-words">{children}</div>
     </div>
   );
 }
 
-function VerificationResult({ outcome }: { outcome: VerificationOutcome }) {
+function Outcome({ outcome }: { outcome: ShownOutcome }) {
   const { t } = useTranslation();
   const style = {
-    authentic: { icon: ScanSearch, tone: "bg-sky-100 text-sky-900 dark:bg-sky-950 dark:text-sky-100" },
-    used: { icon: AlertTriangle, tone: "bg-sun/20 text-foreground" },
-    cancelled: { icon: ShieldX, tone: "bg-destructive/10 text-destructive" },
-    not_recognized: { icon: XCircle, tone: "bg-destructive/10 text-destructive" },
-    rate_limited: { icon: AlertTriangle, tone: "bg-muted text-foreground" },
-    error: { icon: AlertTriangle, tone: "bg-muted text-foreground" },
+    accepted: { icon: CheckCircle2, tone: SOLID.success },
+    already_used: { icon: AlertTriangle, tone: SOLID.sun },
+    cancelled: { icon: ShieldX, tone: SOLID.destructive },
+    invalid: { icon: XCircle, tone: SOLID.destructive },
+    not_open: { icon: Clock, tone: SOLID.neutral },
+    feature_off: { icon: AlertTriangle, tone: SOLID.neutral },
+    network: { icon: WifiOff, tone: SOLID.neutral },
+    error: { icon: AlertTriangle, tone: SOLID.neutral },
   }[outcome.kind];
-  const Icon = style.icon;
 
   return (
-    <div role="status" aria-live="assertive" className={cn("flex items-start gap-3 rounded-2xl p-5", style.tone)}>
-      <Icon className="mt-0.5 h-8 w-8 shrink-0" aria-hidden />
-      <div className="min-w-0 space-y-1 break-words">
-        {(outcome.kind === "authentic" || outcome.kind === "used") && (
-          <p className="text-sm font-bold uppercase tracking-wide text-foreground">{t("events.scan.verification.notEntry")}</p>
-        )}
-        <p className="text-lg font-extrabold">{t(`events.scan.verification.${outcome.kind}.title`)}</p>
-        {outcome.kind === "authentic" && <p className="text-sm text-foreground">{t("events.scan.verification.authentic.text", { type: outcome.ticketType })}</p>}
-        {outcome.kind === "used" && (
-          <p className="text-sm text-foreground">
-            {outcome.usedAt
-              ? t("events.scan.verification.used.text", { type: outcome.ticketType, date: formatDateTime(outcome.usedAt) })
-              : t("events.scan.verification.used.textNoDate", { type: outcome.ticketType })}
-          </p>
-        )}
-        {outcome.kind === "cancelled" && <p className="text-sm text-foreground">{t("events.scan.verification.cancelled.text")}</p>}
-        {outcome.kind === "not_recognized" && <p className="text-sm text-foreground">{t("events.scan.verification.not_recognized.text")}</p>}
-        {outcome.kind === "rate_limited" && <p className="text-sm text-foreground">{outcome.message}</p>}
-        {outcome.kind === "error" && <p className="text-sm text-foreground">{describeEventError(outcome.error)}</p>}
-        {(outcome.kind === "authentic" || outcome.kind === "used" || outcome.kind === "cancelled") && outcome.eventStatus && outcome.eventStatus !== "PUBLISHED" && (
-          <p className="flex items-start gap-2 text-sm font-bold text-foreground">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-            {t(`events.scan.verification.eventWarning.${outcome.eventStatus}`, { defaultValue: t("events.scan.verification.eventWarning.other") })}
-          </p>
-        )}
-      </div>
-    </div>
+    <ResultCard icon={style.icon} tone={style.tone}>
+      <p className="text-2xl font-extrabold">{t(`events.scan.result.${outcome.kind}.title`)}</p>
+      {outcome.kind === "accepted" && <p className="text-sm">{t("events.scan.result.accepted.text", { type: outcome.ticketType, code: outcome.code })}</p>}
+      {outcome.kind === "already_used" && (
+        <p className="text-sm">
+          {outcome.firstScannedAt
+            ? t("events.scan.result.already_used.text", { date: formatDateTime(outcome.firstScannedAt), code: outcome.code })
+            : t("events.scan.result.already_used.textNoDate", { code: outcome.code })}
+        </p>
+      )}
+      {outcome.kind === "already_used" && outcome.uncertain && <p className="text-sm font-bold">{t("events.scan.result.already_used.uncertain")}</p>}
+      {outcome.kind === "cancelled" && <p className="text-sm">{t("events.scan.result.cancelled.text", { code: outcome.code })}</p>}
+      {outcome.kind === "invalid" && <p className="text-sm">{t("events.scan.result.invalid.text")}</p>}
+      {outcome.kind === "not_open" && <p className="text-sm">{t("events.scan.result.not_open.text", { date: formatDateTime(outcome.opensAt) })}</p>}
+      {outcome.kind === "feature_off" && <p className="text-sm">{t("events.scan.result.feature_off.text")}</p>}
+      {outcome.kind === "network" && <p className="text-sm">{t("events.scan.result.network.text")}</p>}
+      {outcome.kind === "error" && <p className="text-sm">{describeEventError(outcome.error)}</p>}
+    </ResultCard>
+  );
+}
+
+function VerificationResult({ outcome }: { outcome: ShownVerification }) {
+  const { t } = useTranslation();
+  const style = {
+    authentic: { icon: ScanSearch, tone: SOLID.info },
+    used: { icon: AlertTriangle, tone: SOLID.sun },
+    cancelled: { icon: ShieldX, tone: SOLID.destructive },
+    not_recognized: { icon: XCircle, tone: SOLID.destructive },
+    rate_limited: { icon: AlertTriangle, tone: SOLID.neutral },
+    feature_off: { icon: AlertTriangle, tone: SOLID.neutral },
+    network: { icon: WifiOff, tone: SOLID.neutral },
+    error: { icon: AlertTriangle, tone: SOLID.neutral },
+  }[outcome.kind];
+
+  return (
+    <ResultCard icon={style.icon} tone={style.tone}>
+      {(outcome.kind === "authentic" || outcome.kind === "used") && (
+        <p className="text-sm font-bold uppercase tracking-wide">{t("events.scan.verification.notEntry")}</p>
+      )}
+      <p className="text-2xl font-extrabold">{t(`events.scan.verification.${outcome.kind}.title`)}</p>
+      {outcome.kind === "authentic" && <p className="text-sm">{t("events.scan.verification.authentic.text", { type: outcome.ticketType })}</p>}
+      {outcome.kind === "used" && (
+        <p className="text-sm">
+          {outcome.usedAt
+            ? t("events.scan.verification.used.text", { type: outcome.ticketType, date: formatDateTime(outcome.usedAt) })
+            : t("events.scan.verification.used.textNoDate", { type: outcome.ticketType })}
+        </p>
+      )}
+      {outcome.kind === "cancelled" && <p className="text-sm">{t("events.scan.verification.cancelled.text")}</p>}
+      {outcome.kind === "not_recognized" && <p className="text-sm">{t("events.scan.verification.not_recognized.text")}</p>}
+      {outcome.kind === "rate_limited" && <p className="text-sm">{outcome.message}</p>}
+      {outcome.kind === "feature_off" && <p className="text-sm">{t("events.scan.verification.feature_off.text")}</p>}
+      {outcome.kind === "network" && <p className="text-sm">{t("events.scan.verification.network.text")}</p>}
+      {outcome.kind === "error" && <p className="text-sm">{describeEventError(outcome.error)}</p>}
+      {(outcome.kind === "authentic" || outcome.kind === "used" || outcome.kind === "cancelled") && outcome.eventStatus && outcome.eventStatus !== "PUBLISHED" && (
+        <p className="flex items-start gap-2 text-sm font-bold">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+          {t(`events.scan.verification.eventWarning.${outcome.eventStatus}`, { defaultValue: t("events.scan.verification.eventWarning.other") })}
+        </p>
+      )}
+    </ResultCard>
   );
 }
 
@@ -104,11 +135,21 @@ function VerificationResult({ outcome }: { outcome: VerificationOutcome }) {
  * Contrôle d'entrée : caméra (si disponible) ou saisie du code. Le serveur seul décide : le front n'affiche « valide »
  * qu'après `result: "accepted"`. Le contenu du QR n'est jamais conservé, affiché ni journalisé ; seul le dernier résultat reste.
  */
-export function CheckInScanner({ eventId }: { eventId: string }) {
+export function CheckInScanner({ eventId, onAccessLost }: { eventId: string; onAccessLost?: (fromValidation: boolean) => void }) {
   const { t } = useTranslation();
+  const online = useOnlineStatus();
+  const onlineRef = useRef(online);
+  onlineRef.current = online;
+  const lostRef = useRef(onAccessLost);
+  lostRef.current = onAccessLost;
+  /** Dernier code resté sans réponse : en mémoire seulement, jamais dans un stockage. */
+  const unanswered = useRef<string | null>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
+  const manual = useRef(false);
+  const [manualOpen, setManualOpen] = useState(false);
   const checkIn = useCheckIn(eventId);
   const [code, setCode] = useState("");
-  const [outcome, setOutcome] = useState<CheckInOutcome | null>(null);
+  const [outcome, setOutcome] = useState<ShownOutcome | null>(null);
   const [cameraOn, setCameraOn] = useState(false);
   const [cameraError, setCameraError] = useState(false);
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -121,7 +162,7 @@ export function CheckInScanner({ eventId }: { eventId: string }) {
   const pending = checkIn.isPending || verifyTicket.isPending;
   const verifyRef = useRef(verifyTicket.mutate);
   verifyRef.current = verifyTicket.mutate;
-  const [verification, setVerification] = useState<VerificationOutcome | null>(null);
+  const [verification, setVerification] = useState<ShownVerification | null>(null);
   const [blocked, setBlocked] = useState(false);
   const [verifyOnly, setVerifyOnly] = useState(false);
   const verifyOnlyRef = useRef(false);
@@ -137,12 +178,20 @@ export function CheckInScanner({ eventId }: { eventId: string }) {
     if (busy.current) return;
     busy.current = true;
     setOutcome(null);
+    const show = (result: VerificationOutcome) => {
+      if (result.kind === "access_lost") {
+        lostRef.current?.(false);
+        return;
+      }
+      vibrate(result.kind === "authentic");
+      setVerification(result);
+    };
     verifyRef.current(token, {
       onSuccess: (data) => {
         setBlocked(false);
-        setVerification(classifyVerification(data));
+        show(classifyVerification(data));
       },
-      onError: (error) => setVerification(classifyVerification(undefined, error)),
+      onError: (error) => show(classifyVerification(undefined, error)),
       onSettled: () => {
         busy.current = false;
       },
@@ -160,9 +209,27 @@ export function CheckInScanner({ eventId }: { eventId: string }) {
       if (busy.current) return;
       busy.current = true;
       setVerification(null);
+      setOutcome(null);
       mutateRef.current(token, {
-        onSuccess: (data) => setOutcome(classifyCheckIn(data)),
-        onError: (error) => setOutcome(classifyCheckIn(undefined, error)),
+        onSuccess: (data) => {
+          const result = classifyCheckIn(data);
+          if (result.kind === "access_lost") return;
+          if (unanswered.current === token) unanswered.current = null;
+          vibrate(result.kind === "accepted");
+          setOutcome(result);
+        },
+        onError: (error) => {
+          const result = classifyCheckIn(undefined, error);
+          if (result.kind === "access_lost") {
+            lostRef.current?.(true);
+            return;
+          }
+          // Le serveur a pu valider sans que la réponse arrive : le même code reviendrait « déjà utilisé »
+          const uncertain = result.kind === "already_used" && unanswered.current === token;
+          if (isNetworkError(error) || (httpStatus(error) ?? 0) >= 500) unanswered.current = token;
+          vibrate(false);
+          setOutcome({ ...result, uncertain });
+        },
         onSettled: () => {
           busy.current = false;
         },
@@ -181,6 +248,7 @@ export function CheckInScanner({ eventId }: { eventId: string }) {
     e.preventDefault();
     const token = code;
     setCode("");
+    manual.current = true;
     validate(token);
   };
 
@@ -194,8 +262,20 @@ export function CheckInScanner({ eventId }: { eventId: string }) {
   const verifyManual = () => {
     const token = code;
     setCode("");
+    manual.current = true;
     authenticate(token);
   };
+
+  // Après une saisie à la main, le résultat est ramené à l'écran (le clavier l'en avait sorti)
+  useEffect(() => {
+    if (!manual.current || (!outcome && !verification)) return;
+    manual.current = false;
+    resultRef.current?.scrollIntoView?.({ block: "nearest" });
+  }, [outcome, verification]);
+
+  useEffect(() => {
+    if (cameraOn) videoRef.current?.scrollIntoView?.({ block: "start" });
+  }, [cameraOn]);
 
   useEffect(() => {
     if (!cameraOn || !Detector) return;
@@ -217,7 +297,7 @@ export function CheckInScanner({ eventId }: { eventId: string }) {
         video.srcObject = media;
         void video.play().catch(() => setCameraError(true));
         timer = window.setInterval(async () => {
-          if (busy.current || video.readyState < 2) return;
+          if (!onlineRef.current || busy.current || video.readyState < 2) return;
           try {
             const [found] = await detector.detect(video);
             const value = found?.rawValue;
@@ -244,14 +324,87 @@ export function CheckInScanner({ eventId }: { eventId: string }) {
     };
   }, [cameraOn, Detector, verify]);
 
+  const manualForm = (
+    <form onSubmit={submitManual} className="space-y-3 rounded-2xl border bg-card p-5 shadow-soft">
+      <h2 className="font-display text-lg font-bold">{t("events.scan.manualTitle")}</h2>
+      {!Detector && <p className="text-sm text-muted-foreground">{t("events.scan.noCamera")}</p>}
+      <div className="space-y-1.5">
+        <Label htmlFor="scan-code">{t("events.scan.codeLabel")}</Label>
+        <Input
+          id="scan-code"
+          value={code}
+          autoComplete="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          maxLength={200}
+          aria-describedby="scan-code-help"
+          onChange={(e) => setCode(e.target.value)}
+          className="h-12 font-mono"
+        />
+        <p id="scan-code-help" className="text-xs text-muted-foreground">
+          {t("events.scan.codeHelp")}
+        </p>
+      </div>
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <Button type="submit" className="min-h-12 w-full sm:w-auto" disabled={!online || pending || !code.trim()}>
+          {checkIn.isPending && <Loader2 className="animate-spin" aria-hidden />}
+          {t("events.scan.verify")}
+        </Button>
+        <Button type="button" variant="outline" className="min-h-12 w-full sm:w-auto" disabled={!online || pending || blocked || !code.trim()} onClick={verifyManual}>
+          {verifyTicket.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <ShieldCheck aria-hidden />}
+          {t("events.scan.verifyTicket")}
+        </Button>
+      </div>
+      <p className="text-xs text-muted-foreground">{t("events.scan.verifyNote")}</p>
+    </form>
+  );
+
+  // Zone unique, toujours montée et juste sous la vidéo : les boutons ne bougent pas, l'annonce vocale est sûre
+  const resultZone = (
+    <div ref={resultRef} role="status" aria-live="assertive" className="min-h-28">
+      {pending ? (
+        <p className="flex items-center gap-2 rounded-2xl border bg-card p-5 text-sm font-semibold">
+          <Loader2 className="h-5 w-5 animate-spin" aria-hidden /> {t("events.scan.checking")}
+        </p>
+      ) : outcome ? (
+        <Outcome outcome={outcome} />
+      ) : verification ? (
+        <VerificationResult outcome={verification} />
+      ) : (
+        <p className="rounded-2xl border border-dashed p-5 text-sm text-muted-foreground">{t("events.scan.ready")}</p>
+      )}
+    </div>
+  );
+
   return (
-    <div className="space-y-5">
+    <div className="space-y-3">
+      {Detector && cameraOn && (
+        <video
+          ref={videoRef}
+          muted
+          playsInline
+          aria-label={t("events.scan.cameraLabel")}
+          className="aspect-[4/3] w-full scroll-mt-20 rounded-xl bg-black object-cover sm:aspect-square"
+        />
+      )}
+      {resultZone}
       {Detector && (
-        <section aria-labelledby="camera-title" className="space-y-3 rounded-2xl border bg-card p-5 shadow-soft">
-          <h2 id="camera-title" className="font-display text-lg font-bold">
+        <section aria-labelledby="camera-title" className="space-y-3">
+          <h2 id="camera-title" className="sr-only">
             {t("events.scan.cameraTitle")}
           </h2>
-          {cameraOn && <video ref={videoRef} muted playsInline aria-label={t("events.scan.cameraLabel")} className="aspect-square w-full max-w-sm rounded-xl bg-black object-cover" />}
+          <Button
+            type="button"
+            className="min-h-12 w-full"
+            variant={cameraOn ? "outline" : "default"}
+            onClick={() => {
+              setCameraError(false);
+              setCameraOn((v) => !v);
+            }}
+          >
+            {cameraOn ? <CameraOff aria-hidden /> : <Camera aria-hidden />}
+            {cameraOn ? t("events.scan.cameraStop") : t("events.scan.cameraStart")}
+          </Button>
           {cameraError && (
             <Alert variant="destructive" role="alert">
               <AlertDescription>{t("events.scan.cameraError")}</AlertDescription>
@@ -275,57 +428,21 @@ export function CheckInScanner({ eventId }: { eventId: string }) {
               {t("events.scan.verifyOnlyToggle")}
             </Label>
           </div>
-          <Button
-            type="button"
-            className="min-h-11"
-            variant={cameraOn ? "outline" : "default"}
-            onClick={() => {
-              setCameraError(false);
-              setCameraOn((v) => !v);
-            }}
-          >
-            {cameraOn ? <CameraOff aria-hidden /> : <Camera aria-hidden />}
-            {cameraOn ? t("events.scan.cameraStop") : t("events.scan.cameraStart")}
-          </Button>
         </section>
       )}
 
-      <form onSubmit={submitManual} className="space-y-3 rounded-2xl border bg-card p-5 shadow-soft">
-        <h2 className="font-display text-lg font-bold">{t("events.scan.manualTitle")}</h2>
-        {!Detector && <p className="text-sm text-muted-foreground">{t("events.scan.noCamera")}</p>}
-        <div className="space-y-1.5">
-          <Label htmlFor="scan-code">{t("events.scan.codeLabel")}</Label>
-          <Input
-            id="scan-code"
-            value={code}
-            autoComplete="off"
-            autoCapitalize="off"
-            spellCheck={false}
-            maxLength={200}
-            aria-describedby="scan-code-help"
-            onChange={(e) => setCode(e.target.value)}
-            className="h-12 font-mono"
-          />
-          <p id="scan-code-help" className="text-xs text-muted-foreground">
-            {t("events.scan.codeHelp")}
-          </p>
-        </div>
-        <div className="flex flex-col gap-2 sm:flex-row">
-          <Button type="submit" className="min-h-12 w-full sm:w-auto" disabled={pending || !code.trim()}>
-            {checkIn.isPending && <Loader2 className="animate-spin" aria-hidden />}
-            {t("events.scan.verify")}
-          </Button>
-          <Button type="button" variant="outline" className="min-h-12 w-full sm:w-auto" disabled={pending || blocked || !code.trim()} onClick={verifyManual}>
-            {verifyTicket.isPending ? <Loader2 className="animate-spin" aria-hidden /> : <ShieldCheck aria-hidden />}
-            {t("events.scan.verifyTicket")}
-          </Button>
-        </div>
-        <p className="text-xs text-muted-foreground">{t("events.scan.verifyNote")}</p>
-      </form>
-
-      {pending && !outcome && !verification && <p className="text-sm text-muted-foreground">{t("events.scan.checking")}</p>}
-      {outcome && <Outcome outcome={outcome} />}
-      {verification && <VerificationResult outcome={verification} />}
+      {Detector && !cameraError ? (
+        <Collapsible open={manualOpen} onOpenChange={setManualOpen} className="space-y-3">
+          <CollapsibleTrigger asChild>
+            <Button type="button" variant="outline" className="min-h-12 w-full">
+              <Keyboard aria-hidden /> {t("events.scan.manualToggle")}
+            </Button>
+          </CollapsibleTrigger>
+          <CollapsibleContent>{manualForm}</CollapsibleContent>
+        </Collapsible>
+      ) : (
+        manualForm
+      )}
     </div>
   );
 }

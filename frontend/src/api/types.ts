@@ -1413,6 +1413,30 @@ export interface EventSummary {
     revenue: EventPrice[] | null;
 }
 
+/** Contrôleur désigné d'un événement (`manage/<id>/staff/`, ECA-06-S4). Ni téléphone, ni e-mail, ni nom complet. */
+export interface StaffAssignment {
+    id: Uuid;
+    membership_id: Uuid;
+    display_name: string;
+    role: OrganizationRole;
+    joined_at: string;
+    assigned_at: string;
+}
+
+/** Ligne de « Mes contrôles » (`events/my-check-ins/`). */
+export interface MyCheckIn {
+    event: EventRef;
+    organizer: { id: Uuid; display_name: string | null };
+    check_in_opens_at: string;
+}
+
+/** Lecture de l'écran de contrôle (`manage/<id>/check-in/`) : ni billets émis, ni recettes, ni détenteur. */
+export interface CheckInInfo {
+    event: EventRef;
+    check_in_opens_at: string;
+    checked_in: number;
+}
+
 export interface CheckInAccepted {
     result: "accepted";
     ticket: { code: string; ticket_type: string; status: TicketStatus; checked_in_at: string };

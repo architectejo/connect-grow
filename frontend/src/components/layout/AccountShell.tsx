@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Navigate, NavLink, useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { BadgeCheck, BarChart3, Bell, Briefcase, CalendarDays, FileText, CreditCard, Heart, HeartHandshake, Layers, LayoutDashboard, Loader2, MessageSquare, Settings, Ticket, Trash2, Users, type LucideIcon } from "lucide-react";
+import { BadgeCheck, BarChart3, Bell, Briefcase, CalendarDays, FileText, CreditCard, Heart, HeartHandshake, Layers, LayoutDashboard, Loader2, MessageSquare, ScanLine, Settings, Ticket, Trash2, Users, type LucideIcon } from "lucide-react";
 import { UserAvatar } from "@/components/common/UserAvatar";
 import { useActiveContext } from "@/contexts/ActiveContextContext";
 import { useAuth } from "@/contexts/AuthContext";
@@ -24,6 +24,8 @@ interface NavItem {
   organizerOnly?: boolean;
   /** Visible seulement sous un profil organisation de type ONG (campagnes de dons). */
   ngoOnly?: boolean;
+  /** Visible si le compte appartient à au moins une organisation, quel que soit le profil actif. */
+  memberOnly?: boolean;
   badge?: "notifications";
 }
 
@@ -31,12 +33,13 @@ const items: NavItem[] = [
   { to: "/dashboard", labelKey: "nav.dashboard", icon: LayoutDashboard, capability: "stats.view" },
   { to: "/stats", labelKey: "accountNav.stats", icon: BarChart3, capability: "stats.view" },
   { to: "/events/tickets", labelKey: "nav.myTickets", icon: Ticket },
+  { to: "/events/check-ins", labelKey: "nav.myCheckIns", icon: ScanLine, memberOnly: true },
   { to: "/favorites", labelKey: "nav.favorites", icon: Heart },
   { to: "/notifications", labelKey: "notifications.title", icon: Bell, badge: "notifications" },
   { to: "/messages", labelKey: "nav.messages", icon: MessageSquare, capability: "message.reply" },
   { to: "/trash", labelKey: "nav.trash", icon: Trash2, capability: "offer.view_internal" },
   { to: "/verification", labelKey: "accountNav.verification", icon: BadgeCheck, organizationOnly: true },
-  { to: "/events/manage", labelKey: "nav.myEvents", icon: CalendarDays, organizerOnly: true },
+  { to: "/events/manage", labelKey: "nav.myEvents", icon: CalendarDays, organizerOnly: true, capability: "event.view_internal" },
   { to: "/campaigns/donations", labelKey: "campaigns.navMine", icon: HeartHandshake },
   { to: "/campaigns/manage", labelKey: "campaigns.navManage", icon: HeartHandshake, ngoOnly: true },
   { to: "/subscriptions/mine", labelKey: "subscriptions.navMine", icon: Layers },
@@ -67,12 +70,15 @@ interface AccountShellProps {
 export function AccountShell({ children, className, hideMobileNav }: AccountShellProps) {
   const { t } = useTranslation();
   const { user, isLoading } = useAuth();
-  const { active } = useActiveContext();
+  const { active, contexts, unavailable } = useActiveContext();
+  // Déjà chargé avec les profils : aucune requête de plus
+  const isMember = !!contexts?.some((c) => c.type === "ORGANIZATION") || (unavailable?.length ?? 0) > 0;
   const { data: notifications = [] } = useNotifications();
   const unread = notifications.filter((n) => !n.is_read).length;
   const isOrganization = active.type === "ORGANIZATION";
   const visibleItems = items
     .filter((item) => !item.organizationOnly || isOrganization)
+    .filter((item) => !item.memberOnly || isMember)
     .filter((item) => !item.ngoOnly || (isOrganization && (!active.orgType || active.orgType === "ONG")))
     .filter((item) => !item.organizerOnly || isOrganization || active.type === "PROVIDER")
     .filter((item) => item.to !== "/billing" || billingAccess(active).canView)

@@ -6,6 +6,9 @@ import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClie
 import apiClient, { unwrapList } from "@/api/client";
 import type {
   CheckInAccepted,
+  CheckInInfo,
+  MyCheckIn,
+  StaffAssignment,
   TicketVerification,
   EventCalendar,
   EventCategory,
@@ -27,7 +30,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useTracked } from "@/hooks/use-billing";
 import { keepsIdempotencyKey, newIdempotencyKey } from "@/lib/billing";
 import { orderNeedsPolling, toRequestBody } from "@/lib/events";
-import { shouldRetryQuery } from "@/lib/errors";
+import { apiErrorCode, httpStatus, shouldRetryQuery } from "@/lib/errors";
 
 /**
  * Clés React Query. Le catalogue public (`list`, `calendar`, `detail`) survit au changement de profil ; l'espace
@@ -49,6 +52,10 @@ export const eventKeys = {
   manageTrash: ["events", "manage", "trash"] as const,
   manageDetail: (id: Uuid) => ["events", "manage", "detail", id] as const,
   summary: (id: Uuid) => ["events", "manage", "summary", id] as const,
+  staff: (id: Uuid) => ["events", "manage", "staff", id] as const,
+  /** Personnels, hors de `manage` : ils ne se vident pas au changement de profil. */
+  myCheckIns: ["events", "my-check-ins"] as const,
+  checkIn: (id: Uuid) => ["events", "check-in", id] as const,
 };
 
 const PUBLIC_STALE_TIME = 60 * 1000;
@@ -379,6 +386,110 @@ export function useUpdateTicketType(id: Uuid) {
   });
 }
 
+/** La caméra attend la réponse : un envoi ne reste pas en suspens. Le renvoyer ne crée jamais deux entrées. */
+const CHECK_IN_TIMEOUT_MS = 10_000;
+/** Relecture de l'écran de contrôle : compteur, retrait d'une désignation, annulation. */
+const CHECK_IN_REFRESH_MS = 60_000;
+
+/**
+ * Droit d'ouvrir l'écran de contrôle et compteur d'entrées. `gcTime: 0` : une réponse d'une visite précédente (dont un
+ * refus) ne décide jamais de l'ouverture. `enabled` faux après un accès perdu : plus aucune relecture.
+ */
+export function useCheckInInfo(id: Uuid, enabled = true) {
+  const { isAuthenticated } = useAuth();
+  return useQuery({
+    queryKey: eventKeys.checkIn(id),
+    queryFn: async () => (await apiClient.get<CheckInInfo>(`events/manage/${id}/check-in/`)).data,
+    enabled: enabled && !!id && isAuthenticated,
+    staleTime: 0,
+    gcTime: 0,
+    refetchInterval: enabled ? CHECK_IN_REFRESH_MS : false,
+    retry: shouldRetryQuery,
+  });
+}
+
+/** Événements que ce compte contrôle par désignation : toujours personnel, quel que soit le profil actif. */
+export function useMyCheckIns() {
+  const { isAuthenticated } = useAuth();
+  return useInfiniteQuery({
+    queryKey: eventKeys.myCheckIns,
+    queryFn: async ({ pageParam }) =>
+      (await apiClient.get<Paginated<MyCheckIn>>("events/my-check-ins/", { params: pageParam > 1 ? { page: pageParam } : {} })).data,
+    initialPageParam: 1,
+    getNextPageParam: nextPage,
+    enabled: isAuthenticated,
+    staleTime: 0,
+    // Exception voulue : aucune notification n'avertit la personne désignée, qui revient souvent d'une messagerie
+    refetchOnWindowFocus: true,
+    retry: shouldRetryQuery,
+    select: (data) => {
+      const seen = new Set<Uuid>();
+      return data.pages.flatMap((p) => p.results).filter((row) => !seen.has(row.event.id) && !!seen.add(row.event.id));
+    },
+  });
+}
+
+// --- Équipe de contrôle (ECA-06-S4) ---
+
+export function useEventStaff(eventId: Uuid) {
+  const { isAuthenticated } = useAuth();
+  return useInfiniteQuery({
+    queryKey: eventKeys.staff(eventId),
+    queryFn: async ({ pageParam }) =>
+      (await apiClient.get<Paginated<StaffAssignment>>(`events/manage/${eventId}/staff/`, { params: { page_size: 100, ...(pageParam > 1 ? { page: pageParam } : {}) } })).data,
+    initialPageParam: 1,
+    getNextPageParam: nextPage,
+    enabled: isAuthenticated,
+    staleTime: 0,
+    retry: shouldRetryQuery,
+    select: (data) => dedupe(data.pages),
+  });
+}
+
+/** `201` : désignation créée ; `200` : la personne l'était déjà (renvoi sans danger). Jamais différée ni relancée. */
+export function useAssignStaff(eventId: Uuid) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    networkMode: "always",
+    retry: false,
+    mutationFn: async (membershipId: Uuid) => {
+      const response = await apiClient.post<StaffAssignment>(`events/manage/${eventId}/staff/`, { membership_id: membershipId });
+      return { assignment: response.data, created: response.status === 201 };
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: eventKeys.staff(eventId) });
+      void queryClient.invalidateQueries({ queryKey: eventKeys.myCheckIns });
+    },
+    onError: (error) => {
+      const code = apiErrorCode(error);
+      if (httpStatus(error) === 404 || code === "event_not_editable") void queryClient.invalidateQueries({ queryKey: eventKeys.manageDetail(eventId) });
+      if (code === "event_staff_limit_reached") void queryClient.invalidateQueries({ queryKey: eventKeys.staff(eventId) });
+    },
+  });
+}
+
+export function useRevokeStaff(eventId: Uuid) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    networkMode: "always",
+    retry: false,
+    mutationFn: async (assignmentId: Uuid) => {
+      await apiClient.delete(`events/manage/${eventId}/staff/${assignmentId}/`);
+    },
+    onSuccess: (_data, assignmentId) => {
+      // La ligne part tout de suite : la relecture qui suit peut échouer
+      queryClient.setQueryData<InfiniteData<Paginated<StaffAssignment>>>(eventKeys.staff(eventId), (data) =>
+        data && { ...data, pages: data.pages.map((page) => ({ ...page, results: page.results.filter((row) => row.id !== assignmentId) })) },
+      );
+      void queryClient.invalidateQueries({ queryKey: eventKeys.staff(eventId) });
+      void queryClient.invalidateQueries({ queryKey: eventKeys.myCheckIns });
+    },
+    onError: (error) => {
+      if (httpStatus(error) === 404) void queryClient.invalidateQueries({ queryKey: eventKeys.staff(eventId) });
+    },
+  });
+}
+
 /**
  * Contrôle d'une entrée. Jamais mis en pause hors ligne ni relancé : un scan doit réussir ou échouer tout de suite.
  * Le jeton n'est ni gardé dans le cache des mutations (`gcTime: 0`) ni journalisé.
@@ -389,9 +500,18 @@ export function useCheckIn(eventId: Uuid) {
     networkMode: "always",
     retry: false,
     gcTime: 0,
-    mutationFn: async (token: string) => (await apiClient.post<CheckInAccepted>(`events/manage/${eventId}/check-in/`, { token })).data,
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: eventKeys.summary(eventId) }),
-    onError: () => void queryClient.invalidateQueries({ queryKey: eventKeys.summary(eventId) }),
+    mutationFn: async (token: string) =>
+      (await apiClient.post<CheckInAccepted>(`events/manage/${eventId}/check-in/`, { token }, { timeout: CHECK_IN_TIMEOUT_MS })).data,
+    onSuccess: () => {
+      // Compteur de la porte avancé sans requête ; la relecture périodique corrige les écarts entre plusieurs portes
+      queryClient.setQueryData<CheckInInfo>(eventKeys.checkIn(eventId), (info) => info && { ...info, checked_in: info.checked_in + 1 });
+      void queryClient.invalidateQueries({ queryKey: eventKeys.summary(eventId) });
+    },
+    onError: (error) => {
+      void queryClient.invalidateQueries({ queryKey: eventKeys.summary(eventId) });
+      // L'événement vient peut-être d'être annulé
+      if (apiErrorCode(error) === "ticket_cancelled") void queryClient.invalidateQueries({ queryKey: eventKeys.checkIn(eventId) });
+    },
   });
 }
 
@@ -404,6 +524,7 @@ export function useVerifyTicket(eventId: Uuid) {
     networkMode: "always",
     retry: false,
     gcTime: 0,
-    mutationFn: async (token: string) => (await apiClient.post<TicketVerification>(`events/manage/${eventId}/verify/`, { token })).data,
+    mutationFn: async (token: string) =>
+      (await apiClient.post<TicketVerification>(`events/manage/${eventId}/verify/`, { token }, { timeout: CHECK_IN_TIMEOUT_MS })).data,
   });
 }

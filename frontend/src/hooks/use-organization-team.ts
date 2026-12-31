@@ -75,6 +75,28 @@ export function useMembers(orgId: Uuid | undefined) {
   });
 }
 
+/**
+ * Membres proposés à la désignation au contrôle (ECA-06-S4), 100 par page. Sous le préfixe de l'équipe : suit ses
+ * invalidations sans se mélanger à la liste de 20 par page.
+ */
+export function useMembersForStaff(orgId: Uuid) {
+  const { isAuthenticated } = useAuth();
+  return useInfiniteQuery({
+    queryKey: [...teamKeys.members(orgId), "staff-picker"] as const,
+    queryFn: async ({ pageParam }) =>
+      (await apiClient.get<Paginated<OrganizationMember>>(membersUrl(orgId), { params: { page_size: 100, ...(pageParam > 1 ? { page: pageParam } : {}) } })).data,
+    initialPageParam: 1,
+    getNextPageParam: (last, pages) => (last.next ? pages.length + 1 : undefined),
+    enabled: isAuthenticated,
+    staleTime: 0,
+    retry: shouldRetryQuery,
+    select: (data) => {
+      const seen = new Set<Uuid>();
+      return data.pages.flatMap((page) => page.results).filter((m) => !seen.has(m.membership_id) && !!seen.add(m.membership_id));
+    },
+  });
+}
+
 /** Après un refus du serveur : l'écran se réaligne sur la réalité (liste, rôle de l'acteur). */
 function refreshAfterRefusal(queryClient: QueryClient, orgId: Uuid, error: unknown) {
   const code = getApiErrorCode(error);

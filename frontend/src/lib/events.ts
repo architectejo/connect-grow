@@ -2,9 +2,9 @@ import type { ActiveContext } from "@/contexts/ActiveContextContext";
 import type { EventCard, EventCategory, EventCategoryRef, EventFormValues, EventOrder, EventOrderStatus, EventStatus, EventTicketType, Ticket, TicketTypeBody } from "@/api/types";
 import { API_URL } from "@/config/env";
 import i18n from "@/i18n";
-import { describeApiError, isNetworkError } from "@/lib/api-errors";
+import { describeApiError, isDenyCode, isNetworkError } from "@/lib/api-errors";
 import { describeBillingError } from "@/lib/billing";
-import { apiErrorCode, isRateLimited, rateLimitMessage, retryAfterSeconds } from "@/lib/errors";
+import { apiErrorCode, httpStatus, isRateLimited, rateLimitMessage, retryAfterSeconds } from "@/lib/errors";
 import { DISPLAY_TIME_ZONE } from "@/lib/format";
 
 // Logique pure des événements et de la billetterie (contrat DEMO-D). Aucun jeton de QR n'est lu, copié ni écrit ici.
@@ -306,6 +306,7 @@ const EVENT_CODES = [
   "event_not_in_trash",
   "event_ended",
   "confirmation_required",
+  "event_staff_not_supported",
   "not_found",
 ] as const;
 
@@ -336,7 +337,24 @@ export type CheckInOutcome =
   | { kind: "already_used"; code: string; ticketType: string; firstScannedAt: string }
   | { kind: "cancelled"; code: string; ticketType: string }
   | { kind: "invalid" }
+  | { kind: "not_open"; opensAt: string }
+  | { kind: "access_lost" }
+  | { kind: "feature_off" }
+  | { kind: "network" }
   | { kind: "error"; error: unknown };
+
+/** Le serveur ne reconnaît plus le droit de contrôle : 404, ou 403 `DENY_*`. Une fonction coupée (403) n'en est pas un. */
+export function isCheckInAccessLost(error: unknown): boolean {
+  const status = httpStatus(error);
+  return status === 404 || (status === 403 && isDenyCode(apiErrorCode(error)));
+}
+
+/** Refus communs au contrôle et à la vérification, qui ne disent rien du billet. */
+function checkInRefusal(error: unknown): { kind: "access_lost" } | { kind: "feature_off" } | { kind: "network" } | null {
+  if (isNetworkError(error)) return { kind: "network" };
+  if (apiErrorCode(error) === "feature_disabled") return { kind: "feature_off" };
+  return isCheckInAccessLost(error) ? { kind: "access_lost" } : null;
+}
 
 /** Résultat d'un contrôle d'après la réponse du serveur : le front ne décide jamais seul qu'une entrée est valide. */
 export function classifyCheckIn(response: unknown, error?: unknown): CheckInOutcome {
@@ -349,7 +367,11 @@ export function classifyCheckIn(response: unknown, error?: unknown): CheckInOutc
   }
   const data = (error as { response?: { data?: Record<string, unknown> } } | null)?.response?.data ?? {};
   const str = (v: unknown) => (typeof v === "string" ? v : "");
+  const refusal = checkInRefusal(error);
+  if (refusal) return refusal;
   switch (apiErrorCode(error)) {
+    case "check_in_not_open":
+      return { kind: "not_open", opensAt: str(data.opens_at) };
     case "ticket_invalid":
       return { kind: "invalid" };
     case "ticket_already_used":
@@ -367,6 +389,9 @@ export type VerificationOutcome =
   | { kind: "cancelled"; ticketType: string; eventStatus: string }
   | { kind: "not_recognized" }
   | { kind: "rate_limited"; message: string; seconds?: number }
+  | { kind: "access_lost" }
+  | { kind: "feature_off" }
+  | { kind: "network" }
   | { kind: "error"; error: unknown };
 
 /** Résultat d'une vérification d'authenticité d'après la réponse du serveur (lecture seule). Tout statut inconnu = non reconnu. */
@@ -374,7 +399,7 @@ export function classifyVerification(response: unknown, error?: unknown): Verifi
   if (error !== undefined) {
     if (isRateLimited(error)) return { kind: "rate_limited", message: rateLimitMessage(error), seconds: retryAfterSeconds(error) };
     // 404 : non autorisé ou événement inconnu, jamais un résultat sur le billet.
-    return { kind: "error", error };
+    return checkInRefusal(error) ?? { kind: "error", error };
   }
   const body = response as { status?: string; ticket_type?: unknown; checked_in_at?: unknown; event_status?: unknown } | null;
   const str = (v: unknown) => (typeof v === "string" ? v : "");
@@ -443,4 +468,14 @@ export function ticketTypePayload(draft: TicketTypeDraft, priceLocked = false): 
     quota: Number(draft.quota),
     ...(draft.maxPerOrder.trim() ? { max_per_order: Number(draft.maxPerOrder) } : {}),
   };
+}
+
+// --- Fenêtre du contrôle des entrées (ECA-06-S4) ---
+
+export type CheckInWindow = "not_open" | "open" | "ended";
+
+/** D'après l'horloge de l'appareil, qui peut être fausse : information seulement, le serveur tranche. */
+export function checkInWindow(opensAt: string, endsAt: string, now: number = Date.now()): CheckInWindow {
+  if (now < new Date(opensAt).getTime()) return "not_open";
+  return now > new Date(endsAt).getTime() ? "ended" : "open";
 }

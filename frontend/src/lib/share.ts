@@ -42,3 +42,23 @@ export function shareTargets(url: string, text: string): { network: ShareNetwork
     { network: "linkedin", href: `https://www.linkedin.com/sharing/share-offsite/?url=${link}` },
   ];
 }
+
+/** Copie via le presse-papiers, puis via `execCommand` sur le champ sélectionné (WebView, contexte non sécurisé). */
+export async function copyText(value: string, field: HTMLInputElement | HTMLTextAreaElement | null): Promise<boolean> {
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch {
+    /* refus ou contexte non sécurisé : repli ci-dessous */
+  }
+  try {
+    if (!field) return false;
+    field.focus();
+    field.select();
+    return typeof document.execCommand === "function" && document.execCommand("copy");
+  } catch {
+    return false;
+  }
+}

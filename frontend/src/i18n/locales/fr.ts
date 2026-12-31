@@ -30,6 +30,7 @@ const fr = {
     businesses: "Organisations",
     events: "Événements",
     myTickets: "Mes billets",
+    myCheckIns: "Mes contrôles",
     myEvents: "Mes événements",
     following: "Mes abonnements",
     plans: "Plans",

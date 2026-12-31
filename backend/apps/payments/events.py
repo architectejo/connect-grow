@@ -50,6 +50,11 @@ def suspend_promotions_on_event_cancellation(event):
     promotions_services.on_target_ended(Promotion.TARGET_EVENT, parse_uuid(event.payload.get('event_id')))
 
 
+@subscribe('jobs.offer_removed', name='payments.suspend_promotions_on_job_removal')
+def suspend_promotions_on_job_removal(event):
+    promotions_services.on_target_ended(Promotion.TARGET_JOB, parse_uuid(event.payload.get('offer_id')))
+
+
 @subscribe('events.ticket_refund_required', name='payments.open_refund_request_for_ticket')
 def open_refund_request_for_ticket(event):
     """Billet payé devenu sans objet (annulation, places épuisées) : demande de remboursement à approuver."""

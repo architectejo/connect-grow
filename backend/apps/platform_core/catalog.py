@@ -25,6 +25,8 @@ _TYPES = (
     # DEMO-E : emploi et appels d'offres ; UUID et codes seulement (ni candidat, ni montant). Traces sans
     # abonné pour l'instant (notifications à brancher).
     EventType('jobs.offer_published'),  # abonné : `social.queue_job_post` (L2-10)
+    # ECA-08-S4 : offre supprimée ; `offer_id` seul. Abonné : `payments.suspend_promotions_on_job_removal`.
+    EventType('jobs.offer_removed'),
     EventType('jobs.application_received', no_subscriber=True),
     EventType('jobs.application_status_changed', no_subscriber=True),
     EventType('tenders.tender_published', no_subscriber=True),

@@ -56,7 +56,7 @@ REASON_TARGET_UNAVAILABLE = 'target_unavailable'
 RESERVED_REASONS = frozenset(PLAN_REFUND_REASONS + (
     'refunded', 'payment_closed', 'no_payment', 'period_elapsed', REASON_TARGET_TAKEN, REASON_TARGET_ENDED,
     REASON_TARGET_UNAVAILABLE))
-TARGET_TYPES = (Promotion.TARGET_OFFER, Promotion.TARGET_ORGANIZATION, Promotion.TARGET_EVENT)
+TARGET_TYPES = (Promotion.TARGET_OFFER, Promotion.TARGET_ORGANIZATION, Promotion.TARGET_EVENT, Promotion.TARGET_JOB)
 _RELEASE_REASON_RE = re.compile(r'^[a-z0-9_]{1,30}$')  # un code, jamais du texte libre (journal sans donnée personnelle)
 
 
@@ -439,7 +439,7 @@ def on_payment_succeeded(payload):
 
 
 def _is_target_ended(promotion) -> bool:
-    """Fin sans retour (annulé, date passée, disparu) : la promotion ne peut plus être reprise."""
+    """Fin sans retour selon le domaine de la cible (annulée, supprimée, disparue…) : reprise impossible."""
     kind = promotion_targets.KINDS.get(promotion.target_type)
     if kind is None:
         return False
@@ -458,10 +458,10 @@ def _is_target_unavailable(promotion) -> bool:
 
 
 def on_target_ended(target_type, target_id):
-    """Fin définitive d'une cible (annulation) : ses promotions en cours sont suspendues, non reprenables. Un paiement
-    encaissé ouvre un cas à examiner par le personnel ; ni remboursement ni restitution de crédit automatiques (règles 8
-    et 9). L'acheteur est averti. Une promotion payée déjà suspendue, non échue, garde son motif mais ouvre le même cas.
-    Rejeu sans effet."""
+    """Fin définitive d'une cible (événement annulé, emploi supprimé) : ses promotions en cours sont suspendues, non
+    reprenables. Un paiement encaissé ouvre un cas à examiner par le personnel ; ni remboursement ni restitution de
+    crédit automatiques (règles 8 et 9). L'acheteur est averti. Une promotion payée déjà suspendue, non échue, garde son
+    motif mais ouvre le même cas. Rejeu sans effet."""
     if target_id is None:
         return
     # Les promotions en attente sont prises aussi : une confirmation concurrente peut les activer avant le verrou.
@@ -500,8 +500,9 @@ def _notify_buyer(promotion, title, content):
 def _notify_target_ended(promotion, paid):
     follow_up = ("Notre équipe examine votre paiement ; aucun remboursement n'est automatique." if paid
                  else "Le crédit utilisé n'est pas rendu automatiquement ; contactez le support.")
+    ended = promotion_targets.KINDS[promotion.target_type].ended_text
     _notify_buyer(promotion, "Promotion arrêtée",
-                  f"L'élément promu a été annulé : votre promotion « Sponsorisé » n'est plus diffusée. {follow_up}")
+                  f"{ended} : votre promotion « Sponsorisé » n'est plus diffusée. {follow_up}")
 
 
 def on_payment_closed(payload):

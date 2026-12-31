@@ -114,7 +114,10 @@ function OfferRow({ org, offer, online, onEdit, onPublished }: OfferRowProps) {
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t("jobs.org.closeTitle")}</AlertDialogTitle>
-            <AlertDialogDescription>{t("jobs.org.closeDescription")}</AlertDialogDescription>
+            <AlertDialogDescription>
+              {t("jobs.org.closeDescription")}
+              {org.restricted_capabilities?.includes("job.publish") && ` ${t("jobs.org.closeBlocked")}`}
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>

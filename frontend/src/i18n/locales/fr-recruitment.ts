@@ -145,6 +145,7 @@ export const jobs = {
     close: "Fermer l'offre",
     closeTitle: "Fermer cette offre ?",
     closeDescription: "Les candidatures ne seront plus acceptées. Celles déjà reçues restent consultables.",
+    closeBlocked: "La publication de votre organisation est restreinte : vous ne pourrez pas rouvrir cette offre avant la levée de cette mesure.",
     publish: "Publier",
     reopen: "Rouvrir",
     closedToast: "Offre fermée.",

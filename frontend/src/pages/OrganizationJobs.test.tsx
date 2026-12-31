@@ -11,7 +11,7 @@ import OrganizationJobs from "./OrganizationJobs";
 
 // ECA-09-S1 : chaque geste de l'écran suit sa capacité `job.*` ; les capacités empruntées auparavant n'ouvrent plus rien.
 
-const org = vi.hoisted(() => ({ id: "o1", name: "Org", capabilities: [] as string[] }));
+const org = vi.hoisted(() => ({ id: "o1", name: "Org", capabilities: [] as string[], restricted_capabilities: [] as string[] }));
 vi.mock("@/components/organizations/OrganizationPage", () => ({
   OrganizationPage: ({ children }: { children: (o: OrganizationInternal) => ReactNode }) => <>{children(org as unknown as OrganizationInternal)}</>,
 }));
@@ -69,6 +69,19 @@ describe("offres d'emploi d'une organisation", () => {
     await screen.findByText("Offre PUBLISHED");
     expect(ACTIONS.filter((name) => shown("button", name))).toEqual(expected);
     expect(shown("link", "Voir les candidatures")).toBe(false);
+  });
+
+  it.each([
+    ["publication bloquée", ["job.edit", "job.publish"], true],
+    ["aucune mesure", [], false],
+  ])("fermer une offre, %s : la confirmation annonce ou non l'impossibilité de rouvrir", async (_case, restricted, announced) => {
+    org.capabilities = ["job.view_internal", "job.withdraw"];
+    org.restricted_capabilities = restricted;
+    openOffers();
+    fireEvent.click(await screen.findByRole("button", { name: "Fermer l'offre" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent?.includes("vous ne pourrez pas rouvrir cette offre")).toBe(announced);
+    org.restricted_capabilities = [];
   });
 
   it("les candidatures suivent job.view_applications", async () => {

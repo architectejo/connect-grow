@@ -279,13 +279,13 @@ PUBLIC_HIDING_MEASURES = (MEASURE_FULL_SUSPENSION, MEASURE_PUBLIC_VISIBILITY_HID
 
 # Capacités retirées aux MEMBRES par chaque mesure CIBLÉE (la suspension totale a sa propre règle, ci-dessous).
 # Réduire l'exposition reste toujours permis : `offer.delete` et la mise en pause ne sont jamais retirées, ni
-# `event.cancel` et `event.delete`. `event.check_in` ne réduit pas l'exposition, mais reste permise : les billets déjà émis
+# `event.cancel`, `event.delete` et `job.withdraw` (ADR 0011 §19.2, ECA-CAP-J). `event.check_in` ne réduit pas l'exposition, mais reste permise : les billets déjà émis
 # doivent pouvoir être honorés à l'entrée. `event.manage_staff` est retirée par le blocage des changements d'équipe
 # (désigner donne un droit à une personne) ; `events` lit la liste et révoque avec `ignore_restrictions`.
 MEASURE_BLOCKED_CAPABILITIES = {
     MEASURE_FULL_SUSPENSION: frozenset(),
     MEASURE_PUBLICATION_BLOCK: frozenset({
-        'offer.publish', 'offer.edit', 'event.publish', 'event.edit', 'job.publish', 'job.edit', 'job.withdraw',
+        'offer.publish', 'offer.edit', 'event.publish', 'event.edit', 'job.publish', 'job.edit',
     }),
     MEASURE_PUBLIC_VISIBILITY_HIDDEN: frozenset(),
     MEASURE_CONTACT_BLOCK: frozenset(),
@@ -303,7 +303,7 @@ UNRESTRICTABLE_CAPABILITIES = frozenset({
     'org.request_name_change', 'org.confirm_activity', 'offer.view_internal', 'offer.delete', 'contact.view_requesters',
     'contact.manage_channels', 'stats.view',
     'event.view_internal', 'event.cancel', 'event.delete', 'event.check_in',
-    'job.view_internal', 'job.view_applications', 'job.manage_applications', 'campaign.view_internal',
+    'job.view_internal', 'job.withdraw', 'job.view_applications', 'job.manage_applications', 'campaign.view_internal',
 })
 
 # Entrées d'un ACHETEUR ou d'un tiers vers une organisation (ADR 0011 §6.1, contrat L1-17 §5) et mesures qui les refusent.

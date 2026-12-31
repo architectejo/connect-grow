@@ -53,8 +53,7 @@ ACTIVE = {
 }
 PUBLICATION_BLOCKED = {
     **ACTIVE,
-    'écrire':       (R,    R,    R,     P,      P,     L),
-    'retirer':      (R,    R,    R,     P,      P,     L),
+    'écrire':       (R,    R,    R,     P,      P,     L),  # `retirer` reste permis (ADR 0011 §19.2, ECA-CAP-J)
 }
 NO_DOSSIER = (N,) * 6
 CLOSING = {
@@ -267,7 +266,14 @@ class RefusalOrderTests(JobRightsBase):
         self.assertEqual(self.patch('OWNER', 'recruiting', {'status': 'DRAFT'}), '409 offer_has_applications')
         make_suspended(self.organization(), measure='PUBLICATION_BLOCK')
         self.assertEqual(self.patch('OWNER', 'published', {'title': 'abc'}), R)
-        self.assertEqual(self.patch('OWNER', 'recruiting', {'status': 'DRAFT'}), R)
+        # Retirer reste permis sous cette mesure : c'est la règle métier qui répond, plus la restriction.
+        self.assertEqual(self.patch('OWNER', 'recruiting', {'status': 'DRAFT'}), '409 offer_has_applications')
+
+    def test_an_offer_closed_under_publication_block_cannot_be_reopened(self):
+        make_suspended(self.organization(), measure='PUBLICATION_BLOCK')
+        self.assertEqual(self.patch('OWNER', 'published', {'status': 'CLOSED'}), O)
+        self.assertEqual(self.patch('OWNER', 'published', {'status': 'PUBLISHED'}), R)
+        self.assertEqual(self.patch('OWNER', 'published', {'status': 'CLOSED', 'title': 'Autre titre'}), R)
 
     def test_the_body_shape_is_checked_first(self):
         self.assertTrue(self.patch('ANALYST', 'published', {'contract_type': 'AUTRE'}).startswith('400'))

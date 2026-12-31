@@ -81,7 +81,7 @@ describe("espace de l'organisation : « Ce que vous pouvez faire » (ECA-06-S3)"
     const blocked = {
       ...EDITOR,
       restrictions: { suspended: false, measures: ["PUBLICATION_BLOCK"] },
-      restricted_capabilities: ["event.edit", "event.publish", "job.edit", "job.publish", "job.withdraw", "offer.edit", "offer.publish"],
+      restricted_capabilities: ["event.edit", "event.publish", "job.edit", "job.publish", "offer.edit", "offer.publish"],
     };
     expect(await abilities(blocked)).toEqual([
       "Contrôler les entrées des événements",

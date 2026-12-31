@@ -32,7 +32,7 @@ ORGS = '/api/v1/accounts/organizations/'
 # MEMBRES par chaque mesure ciblée.
 BLOCKED = {
     'PUBLICATION_BLOCK': {
-        'offer.publish', 'offer.edit', 'event.publish', 'event.edit', 'job.publish', 'job.edit', 'job.withdraw',
+        'offer.publish', 'offer.edit', 'event.publish', 'event.edit', 'job.publish', 'job.edit',
     },
     'PUBLIC_VISIBILITY_HIDDEN': set(),
     'CONTACT_BLOCK': set(),
@@ -360,7 +360,7 @@ class RestrictionsRouteTests(RestrictionBase):
         self.assertEqual(body['restrictions'], {'suspended': False, 'measures': ['PUBLICATION_BLOCK']})
         self.assertEqual(
             body['restricted_capabilities'],
-            ['event.edit', 'event.publish', 'job.edit', 'job.publish', 'job.withdraw', 'offer.edit', 'offer.publish'])
+            ['event.edit', 'event.publish', 'job.edit', 'job.publish', 'offer.edit', 'offer.publish'])
         # Un membre ordinaire voit les mesures mais jamais la catégorie ni le motif (Q33, D4).
         self.assertNotIn('other', json.dumps(body['restrictions']))
 
@@ -783,7 +783,7 @@ class BatchReadersTests(RestrictionBase):
         item = next(c for c in services.get_contexts_for_user(self.editor) if c.id == self.org.pk)
         self.assertEqual(
             item.restricted_capabilities,
-            ('event.edit', 'event.publish', 'job.edit', 'job.publish', 'job.withdraw', 'offer.edit', 'offer.publish'))
+            ('event.edit', 'event.publish', 'job.edit', 'job.publish', 'offer.edit', 'offer.publish'))
         self.assertNotIn('offer.publish', item.capabilities)
 
 

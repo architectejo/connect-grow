@@ -115,7 +115,7 @@ class GateMatrixTests(SimpleTestCase):
                     self.assertTrue(restricted <= granted)
         self.assertEqual(
             capabilities.restricted_capabilities(EDITOR, org_scope, 'PUBLICATION_BLOCK'),
-            ['event.edit', 'event.publish', 'job.edit', 'job.publish', 'job.withdraw', 'offer.edit', 'offer.publish'],
+            ['event.edit', 'event.publish', 'job.edit', 'job.publish', 'offer.edit', 'offer.publish'],
         )
         self.assertEqual(capabilities.restricted_capabilities(ANALYST, org_scope, 'PUBLICATION_BLOCK'), [])
 
@@ -237,7 +237,7 @@ class ContextsContractTests(StateBase):
         self.assertEqual(item['restrictions'], {'suspended': False, 'measures': ['PUBLICATION_BLOCK']})
         self.assertEqual(
             item['restricted_capabilities'],
-            ['event.edit', 'event.publish', 'job.edit', 'job.publish', 'job.withdraw', 'offer.edit', 'offer.publish'])
+            ['event.edit', 'event.publish', 'job.edit', 'job.publish', 'offer.edit', 'offer.publish'])
         self.assertNotIn('offer.publish', item['capabilities'])
         self.assertIn('offer.delete', item['capabilities'])
         self.assertFalse(set(item['capabilities']) & set(item['restricted_capabilities']))

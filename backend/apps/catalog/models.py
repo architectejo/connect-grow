@@ -10,6 +10,9 @@ from django.db import models
 from django.utils.text import slugify
 
 from apps.common.models import BaseModel
+from apps.common.utils import parse_uuid
+
+from . import guards
 
 
 def normalize_key(value: str) -> str:
@@ -89,12 +92,22 @@ class SlugMixin(models.Model):
         super().save(*args, **kwargs)
 
 
+class CityQuerySet(models.QuerySet):
+    def delete(self):
+        """La suppression d'une ville emporte ses communes (ECA-08-C)."""
+        guards.ensure_unused(Commune.objects.filter(city__in=self.values('pk')), guards.ACTION_DELETE_REFUSED,
+                             'via=city')
+        return super().delete()
+
+
 class City(NormalizedKeyMixin, SlugMixin, BaseModel):
     KEY_FIELDS = {'name': 'name_key'}
 
     name = models.CharField(max_length=100, unique=True)
     name_key = models.CharField(max_length=300, unique=True, editable=False)
     slug = models.SlugField(max_length=100, unique=True, blank=True)
+
+    objects = CityQuerySet.as_manager()
 
     class Meta:
         verbose_name = "Ville"
@@ -103,6 +116,28 @@ class City(NormalizedKeyMixin, SlugMixin, BaseModel):
 
     def __str__(self):
         return self.name
+
+    def delete(self, *args, **kwargs):
+        guards.ensure_unused(Commune.objects.filter(city_id=self.pk), guards.ACTION_DELETE_REFUSED, 'via=city')
+        return super().delete(*args, **kwargs)
+
+
+class CommuneQuerySet(models.QuerySet):
+    """Une commune visée par une promotion ouverte n'est ni supprimée ni déplacée (ECA-08-C)."""
+
+    def delete(self):
+        guards.ensure_unused(self, guards.ACTION_DELETE_REFUSED)
+        return super().delete()
+
+    def update(self, **kwargs):
+        if 'city' in kwargs or 'city_id' in kwargs:
+            value = kwargs.get('city_id', kwargs.get('city'))
+            # Une expression (`bulk_update`) n'est pas lisible : toutes les communes sont alors tenues pour déplacées.
+            city_id = parse_uuid(getattr(value, 'pk', value))
+            guards.ensure_unused(
+                [commune for commune in self if city_id is None or commune.city_id != city_id],
+                guards.ACTION_MOVE_REFUSED)
+        return super().update(**kwargs)
 
 
 class Commune(NormalizedKeyMixin, BaseModel):
@@ -113,6 +148,8 @@ class Commune(NormalizedKeyMixin, BaseModel):
     name = models.CharField(max_length=100)
     name_key = models.CharField(max_length=300, editable=False)
 
+    objects = CommuneQuerySet.as_manager()
+
     class Meta:
         unique_together = ('city', 'name_key')
         verbose_name = "Commune"
@@ -120,6 +157,18 @@ class Commune(NormalizedKeyMixin, BaseModel):
 
     def __str__(self):
         return f"{self.name} ({self.city.name})"
+
+    def save(self, *args, **kwargs):
+        update_fields = kwargs.get('update_fields')
+        if update_fields is None or {'city', 'city_id'} & set(update_fields):
+            stored = Commune.objects.filter(pk=self.pk).values_list('city_id', flat=True).first()
+            if stored is not None and stored != parse_uuid(self.city_id):
+                guards.ensure_unused([self], guards.ACTION_MOVE_REFUSED, f'from_city={stored}; to_city={self.city_id}')
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        guards.ensure_unused([self], guards.ACTION_DELETE_REFUSED)
+        return super().delete(*args, **kwargs)
 
 
 class Category(NormalizedKeyMixin, SlugMixin, BaseModel):

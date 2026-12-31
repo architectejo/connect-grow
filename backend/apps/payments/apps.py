@@ -13,3 +13,9 @@ class PaymentsConfig(AppConfig):
         from . import quota_checks  # noqa: F401  (avertissement : quotas provisoires en production)
         from . import plans_services
         plans_services.register_quota_resolver()  # passerelle des quotas (ECA-03, ADR 0012 D1)
+
+        from apps.common import commune_usage
+
+        from . import promotions_services
+        # Une commune visée par une promotion ouverte est protégée dans `catalog` (ECA-08-C).
+        commune_usage.register('promotions', promotions_services.communes_with_open_promotion)

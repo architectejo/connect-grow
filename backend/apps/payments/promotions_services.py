@@ -56,7 +56,7 @@ REASON_TARGET_UNAVAILABLE = 'target_unavailable'
 RESERVED_REASONS = frozenset(PLAN_REFUND_REASONS + (
     'refunded', 'payment_closed', 'no_payment', 'period_elapsed', REASON_TARGET_TAKEN, REASON_TARGET_ENDED,
     REASON_TARGET_UNAVAILABLE))
-TARGET_TYPES = (Promotion.TARGET_OFFER, Promotion.TARGET_ORGANIZATION, Promotion.TARGET_EVENT)
+TARGET_TYPES = (Promotion.TARGET_OFFER, Promotion.TARGET_ORGANIZATION, Promotion.TARGET_EVENT, Promotion.TARGET_JOB)
 _RELEASE_REASON_RE = re.compile(r'^[a-z0-9_]{1,30}$')  # un code, jamais du texte libre (journal sans donnée personnelle)
 
 
@@ -223,6 +223,12 @@ def create_promotion(*, user, ctx, target_type, target_id, package_code, currenc
         if existing.status == Promotion.PENDING_PAYMENT and (
                 existing.payment_id is None or payment_services.needs_submission(existing.payment_id)) \
                 and not _is_target_unavailable(existing):  # jamais de débit pour une cible qui ne sera pas servie
+            # Le débit part maintenant : droits et cible sont revérifiés, comme à l'achat (retrait de rôle, restriction,
+            # offre retirée depuis la première tentative). Promotions coupées : aucune retransmission.
+            if not get_settings().promotions_enabled:
+                raise PromotionsDisabled()
+            _resolve_target(user, ctx, existing.target_type, existing.target_id, existing.city_id,
+                            existing.category_id, existing.commune_id)
             _pay(existing, user, method, msisdn)
         existing.refresh_from_db()
         return existing, False
@@ -407,17 +413,19 @@ def on_payment_succeeded(payload):
                 status=Promotion.SUSPENDED, status_reason='refunded', suspended_at=now, payment_id=payment.id)
             _audit('PROMOTION_SUSPENDED', promotion, f'reason=refunded_before_activation; payment={payment.id}')
             return
-        # Cible terminée, disparue ou retirée du public entre l'achat et la confirmation : jamais diffusée,
-        # remboursement à approuver.
-        if _is_target_unavailable(promotion):
+        # Cible terminée, disparue, retirée du public ou devenue impossible à servir (rubrique coupée, ciblage qui ne
+        # correspond plus) entre l'achat et la confirmation, ou promotions coupées : jamais diffusée, remboursement à
+        # approuver.
+        if not get_settings().promotions_enabled or _is_target_unavailable(promotion):
             Promotion.objects.filter(pk=promotion.pk, status=promotion.status).update(
                 status=Promotion.SUSPENDED, status_reason=REASON_TARGET_UNAVAILABLE, suspended_at=now,
                 payment_id=payment.id)
             _audit('PROMOTION_SUSPENDED', promotion, f'reason={REASON_TARGET_UNAVAILABLE}; payment={payment.id}')
             payment_services.flag_unserved(payment, detail=REASON_TARGET_UNAVAILABLE)
             _notify_buyer(promotion, "Promotion non diffusée",
-                          "L'élément promu n'était plus disponible à la confirmation du paiement : votre promotion n'a "
-                          "pas été diffusée. Le remboursement doit être approuvé par notre équipe.")
+                          "La promotion n'était plus possible à la confirmation du paiement (élément indisponible ou "
+                          "promotions interrompues) : elle n'a pas été diffusée. Le remboursement doit être approuvé par "
+                          "notre équipe.")
             return
         # Confirmation tardive alors qu'une autre promotion occupe la cible (rachat, ou suspension par le personnel) :
         # l'activer doublerait la diffusion ou contournerait la suspension. Rien n'est servi : cas de rapprochement et
@@ -439,7 +447,7 @@ def on_payment_succeeded(payload):
 
 
 def _is_target_ended(promotion) -> bool:
-    """Fin sans retour (annulé, date passée, disparu) : la promotion ne peut plus être reprise."""
+    """Fin sans retour selon le domaine de la cible (annulée, supprimée, disparue…) : reprise impossible."""
     kind = promotion_targets.KINDS.get(promotion.target_type)
     if kind is None:
         return False
@@ -448,39 +456,52 @@ def _is_target_ended(promotion) -> bool:
 
 
 def _is_target_unavailable(promotion) -> bool:
-    """La cible ne serait pas servie maintenant (terminée, disparue, corbeille, propriétaire non public) : on n'encaisse
-    pas et on n'active pas."""
+    """La cible ne serait pas servie maintenant (terminée, disparue, corbeille, propriétaire non public, rubrique
+    coupée, ville ou commune qui ne correspond plus au ciblage) : on n'encaisse pas et on n'active pas. Cibles du
+    registre seulement."""
     kind = promotion_targets.KINDS.get(promotion.target_type)
     if kind is None:
         return False
+    if not features.is_enabled(kind.feature):
+        return True
     info = kind.read([promotion.target_id]).get(promotion.target_id)
-    return info is None or not info.is_promotable
+    return (info is None or not info.is_promotable
+            or (promotion.city_id is not None and promotion.city_id != info.city_id)
+            or (promotion.commune_id is not None and promotion.commune_id != info.commune_id))
 
 
-def on_target_ended(target_type, target_id):
-    """Fin définitive d'une cible (annulation) : ses promotions en cours sont suspendues, non reprenables. Un paiement
-    encaissé ouvre un cas à examiner par le personnel ; ni remboursement ni restitution de crédit automatiques (règles 8
-    et 9). L'acheteur est averti. Une promotion payée déjà suspendue, non échue, garde son motif mais ouvre le même cas.
-    Rejeu sans effet."""
+def on_target_ended(target_type, target_id, occurred_at=None):
+    """Fin définitive d'une cible (événement annulé, emploi supprimé) : ses promotions en cours sont suspendues, non
+    reprenables. Un paiement encaissé ouvre un cas à examiner par le personnel ; ni remboursement ni restitution de
+    crédit automatiques (règles 8 et 9). L'acheteur est averti. Une promotion payée déjà suspendue, non échue, garde son
+    motif mais ouvre le même cas. Rejeu sans effet.
+
+    `occurred_at` : date de l'événement de domaine. Le terme d'une promotion se compare à elle, pas à l'heure du
+    traitement : une livraison tardive signale encore une cible disparue avant le terme, même si la promotion est
+    depuis passée `EXPIRED` (son état n'est alors pas réécrit)."""
     if target_id is None:
         return
+    occurred_at = occurred_at or timezone.now()
     # Les promotions en attente sont prises aussi : une confirmation concurrente peut les activer avant le verrou.
     candidates = Promotion.objects.filter(
         target_type=target_type, target_id=target_id,
-        status__in=(Promotion.PENDING_PAYMENT, Promotion.ACTIVE, Promotion.SUSPENDED))
+        status__in=(Promotion.PENDING_PAYMENT, Promotion.ACTIVE, Promotion.SUSPENDED, Promotion.EXPIRED))
     for promotion in list(candidates):
         lock_id = plans_services.holder_lock(promotion.owner_context_type, promotion.owner_context_id)
         with transaction.atomic():
             lock_row(HolderLock, lock_id)
             now = timezone.now()
-            suspended = Promotion.objects.filter(pk=promotion.pk, status=Promotion.ACTIVE, ends_at__gt=now).update(
+            suspended = Promotion.objects.filter(
+                pk=promotion.pk, status=Promotion.ACTIVE, ends_at__gt=occurred_at).update(
                 status=Promotion.SUSPENDED, status_reason=REASON_TARGET_ENDED, suspended_at=now)
             current = Promotion.objects.get(pk=promotion.pk)
             paid = current.funding == Promotion.FUNDING_PAYMENT and current.payment_id is not None
             if suspended:
                 _audit('PROMOTION_SUSPENDED', current, f'reason={REASON_TARGET_ENDED}')
-            elif not (paid and current.status == Promotion.SUSPENDED and current.ends_at and current.ends_at > now
-                      and current.status_reason not in (REASON_TARGET_ENDED, 'refunded')):
+            elif not (paid and current.status in (Promotion.SUSPENDED, Promotion.EXPIRED)
+                      and current.ends_at and current.ends_at > occurred_at
+                      and current.status_reason not in (REASON_TARGET_ENDED, 'refunded')
+                      and payment_services.get_refund_summary(current.payment_id)['scope'] != 'total'):
                 continue
             opened = paid and payment_services.flag_for_review(
                 current.payment_id, 'PROMOTION_TARGET_ENDED', REASON_TARGET_ENDED)
@@ -500,8 +521,9 @@ def _notify_buyer(promotion, title, content):
 def _notify_target_ended(promotion, paid):
     follow_up = ("Notre équipe examine votre paiement ; aucun remboursement n'est automatique." if paid
                  else "Le crédit utilisé n'est pas rendu automatiquement ; contactez le support.")
+    ended = promotion_targets.KINDS[promotion.target_type].ended_text
     _notify_buyer(promotion, "Promotion arrêtée",
-                  f"L'élément promu a été annulé : votre promotion « Sponsorisé » n'est plus diffusée. {follow_up}")
+                  f"{ended} : votre promotion « Sponsorisé » n'est plus diffusée. {follow_up}")
 
 
 def on_payment_closed(payload):
@@ -628,7 +650,8 @@ def reinstate_promotion(promotion_id, actor):
 
 def release_credit(promotion, *, actor, reason_code='platform_error') -> list:
     """Rend les crédits d'une promotion à la suite d'une ERREUR DE LA PLATEFORME (geste du personnel, journalisé). Une
-    suspension ou une échéance ne rendent jamais un crédit. Aucun argent n'est en jeu (règle 9). Renvoie les lignes
+    suspension ou une échéance ne rendent jamais un crédit, sauf si la cible a disparu avant le terme (motif
+    `target_ended`), même traité ou restitué après ce terme. Aucun argent n'est en jeu (règle 9). Renvoie les lignes
     rendues : toutes celles dont le droit est encore actif (le crédit d'un droit échu ou suspendu a expiré avec lui).
 
     Refusé (409) : promotion expirée ; promotion encore diffusée (la suspendre d'abord : sinon le même crédit servirait
@@ -647,11 +670,13 @@ def release_credit(promotion, *, actor, reason_code='platform_error') -> list:
         if not uses:
             raise CodedAPIException("Cette promotion n'a pas été financée par un crédit.", 'no_credit_to_release', 409)
         now = timezone.now()
-        # Une période écoulée vaut expiration, que la commande d'échéance soit déjà passée ou non.
-        if current.status == Promotion.EXPIRED or current.ends_at <= now:
+        # Une période écoulée vaut expiration, que la commande d'échéance soit déjà passée ou non. Exception : cible
+        # disparue avant le terme.
+        ended_early = current.status_reason == REASON_TARGET_ENDED
+        if not ended_early and (current.status == Promotion.EXPIRED or current.ends_at <= now):
             raise CodedAPIException("Cette promotion est expirée : son crédit n'est plus restituable.",
                                     'promotion_expired', 409)
-        if current.status != Promotion.SUSPENDED:
+        if current.status != Promotion.SUSPENDED and not (ended_early and current.status == Promotion.EXPIRED):
             raise CodedAPIException("Suspendez d'abord la promotion avant de rendre son crédit.",
                                     'promotion_still_active', 409)
         returnable = [
@@ -691,9 +716,10 @@ def expire_promotions(now=None) -> int:
         elif Promotion.objects.filter(pk=promotion.pk, status=Promotion.PENDING_PAYMENT, payment_id__isnull=True).update(
                 status=Promotion.CANCELLED, status_reason='no_payment'):
             _audit('PROMOTION_CANCELLED', promotion, 'reason=no_payment')
-    return Promotion.objects.filter(
-        status__in=(Promotion.ACTIVE, Promotion.SUSPENDED), ends_at__lte=now,
-    ).update(status=Promotion.EXPIRED, status_reason='period_elapsed')
+    due = Promotion.objects.filter(status__in=(Promotion.ACTIVE, Promotion.SUSPENDED), ends_at__lte=now)
+    # Le motif de fin de cible est conservé : il laisse le crédit restituable.
+    kept = due.filter(status_reason=REASON_TARGET_ENDED).update(status=Promotion.EXPIRED)
+    return kept + due.update(status=Promotion.EXPIRED, status_reason='period_elapsed')
 
 
 # --- Lectures pour les statistiques (L1-14) : jamais de prix ni de paiement ------------------------------------------

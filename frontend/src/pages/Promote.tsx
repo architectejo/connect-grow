@@ -24,6 +24,16 @@ import NotFound from "./NotFound";
 
 const ALL = "all";
 
+const EYEBROW_KEYS: Record<PromotionTargetType, string> = {
+  OFFER: "pay.promote.offerEyebrow",
+  ORGANIZATION: "pay.promote.organizationEyebrow",
+  EVENT: "pay.promote.eventEyebrow",
+  JOB: "pay.promote.jobEyebrow",
+};
+
+/** Segment d'adresse `/promote/:targetType/:id` → type de cible du contrat. */
+const TARGET_TYPES: Record<string, PromotionTargetType> = { offer: "OFFER", organization: "ORGANIZATION", event: "EVENT", job: "JOB" };
+
 function TargetingSelect({ id, label, allLabel, value, onChange, options }: {
   id: string;
   label: string;
@@ -62,7 +72,10 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
   // Titre de l'offre pris dans « mes offres » : ouvrir la fiche compterait une vue
   const myPosts = useMyPosts(targetType === "OFFER");
   const isEvent = targetType === "EVENT";
-  const target = usePromotionTarget(targetType, targetId, isEvent && billingAccess(active).canBuy);
+  const isJob = targetType === "JOB";
+  // Cibles tenues par un autre domaine : titre, lieu et date sont lus sur `promotions/targets/`
+  const isRemote = isEvent || isJob;
+  const target = usePromotionTarget(targetType, targetId, isRemote && billingAccess(active).canBuy);
   const promotion = useCreatePromotion();
   const [code, setCode] = useState("");
   const [city, setCity] = useState("");
@@ -78,15 +91,15 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
   const selected = list.find((item) => item.code === code) ?? list[0];
   if (!selected) return <EmptyState icon={Megaphone} title={t("pay.promote.emptyTitle")} description={t("pay.promote.emptyText")} />;
 
-  const targetName = isEvent
+  const targetName = isRemote
     ? target.data?.title
     : targetType === "OFFER"
       ? myPosts.data?.find((post) => post.id === targetId)?.title
       : active.type === "ORGANIZATION" && active.id === targetId
         ? active.name
         : undefined;
-  // Un événement ne se cible que là où il a lieu : ailleurs, la promotion ne serait jamais affichée
-  const targetCities = isEvent ? (cities.data ?? []).filter((item) => item.id === target.data?.city_id) : (cities.data ?? []);
+  // Un événement ou un emploi ne se cible que là où il a lieu : ailleurs, la promotion ne serait jamais affichée
+  const targetCities = isRemote ? (cities.data ?? []).filter((item) => item.id === target.data?.city_id) : (cities.data ?? []);
   const targetCommunes = targetCities.flatMap((item) => item.communes).filter((item) => item.id === target.data?.commune_id);
   const wrongProfile = targetType === "ORGANIZATION" && !(active.type === "ORGANIZATION" && active.id === targetId);
   // Crédit proposé seulement pour une formule qui a un coût en crédits (ECA-03) ; la promotion reste « Sponsorisé ».
@@ -138,7 +151,7 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
   return (
     <div className="mx-auto max-w-xl">
       <PageHeader
-        eyebrow={t(`pay.promote.${targetType === "OFFER" ? "offer" : targetType === "EVENT" ? "event" : "organization"}Eyebrow`)}
+        eyebrow={t(EYEBROW_KEYS[targetType])}
         title={targetName ?? t("pay.promote.title")}
         description={t(hasCreditable && creditsOffered ? "quota.credit.description" : "pay.promote.description")}
       />
@@ -158,19 +171,19 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
         />
       ) : !billingAccess(active).canBuy ? (
         <AccessDenied description={t("pay.errors.permission")} />
-      ) : isEvent && target.isLoading ? (
+      ) : isRemote && target.isLoading ? (
         <Skeleton className="h-96 rounded-2xl" />
-      ) : isEvent && target.isError && [403, 404, 409].includes(httpStatus(target.error) ?? 0) ? (
+      ) : isRemote && target.isError && [403, 404, 409].includes(httpStatus(target.error) ?? 0) ? (
         <AccessDenied description={describeBillingError(target.error)} />
-      ) : isEvent && !target.data ? (
+      ) : isRemote && !target.data ? (
         <ErrorState onRetry={() => void target.refetch()} isRetrying={target.isFetching} />
-      ) : isEvent && !target.data?.promotable ? (
-        <AccessDenied description={t("pay.promote.eventUnavailable")} />
+      ) : isRemote && !target.data?.promotable ? (
+        <AccessDenied description={t(isJob ? "pay.promote.jobUnavailable" : "pay.promote.eventUnavailable")} />
       ) : (
         <div className="space-y-5">
           {target.data?.date && (
             <p className="rounded-xl border bg-card p-4 text-sm">
-              {t("pay.promote.eventNote", { date: formatDateTime(target.data.date) })}
+              {t(isJob ? "pay.promote.jobNote" : "pay.promote.eventNote", { date: formatDateTime(target.data.date) })}
             </p>
           )}
           <Choices
@@ -194,7 +207,8 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
               onChange={selectCity}
               options={targetCities}
             />
-            {isEvent ? (
+            {/* Emploi : ni commune ni catégorie (`allows_category` faux) */}
+            {isJob ? null : isEvent ? (
               <TargetingSelect
                 id="promo-commune"
                 label={t("pay.promote.commune")}
@@ -280,8 +294,7 @@ function PromoteForm({ targetType, targetId }: { targetType: PromotionTargetType
 
 const Promote = () => {
   const { targetType, id } = useParams();
-  const type: PromotionTargetType | null =
-    targetType === "offer" ? "OFFER" : targetType === "organization" ? "ORGANIZATION" : targetType === "event" ? "EVENT" : null;
+  const type = targetType && Object.prototype.hasOwnProperty.call(TARGET_TYPES, targetType) ? TARGET_TYPES[targetType] : null;
   if (!type || !id) return <NotFound />;
   return (
     <AccountShell>

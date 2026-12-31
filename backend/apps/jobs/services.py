@@ -16,6 +16,7 @@ from apps.common.exception_handler import CodedAPIException
 from apps.common.locking import LockTargetMissing, lock_row
 from apps.common.presentation import public_organization_ids
 from apps.common.private_files import delete_file_after_commit, validate_pdf
+from apps.common.promotion_targets import PromotionTargetInfo
 from apps.common.utils import parse_uuid
 from apps.identity import services as identity_services
 from apps.moderation.services import is_user_restricted, record_audit
@@ -87,6 +88,33 @@ def get_public_offer(offer_id) -> JobOffer:
     if offer is None or not public_organization_ids([offer.organization_id]):
         raise offer_not_found()
     return offer
+
+
+def get_promotion_targets(ids) -> dict:
+    """`{id: PromotionTargetInfo}` des offres désignées, pour les promotions (ECA-08-S4). Lecture seule, nombre de
+    requêtes constant ; un identifiant inconnu est absent. Promouvable : ouverte (publiée, non supprimée, échéance à
+    venir) et organisation publique. Terminée sans retour : supprimée seulement (une offre fermée ou échue se rouvre)."""
+    offers = list(JobOffer.objects.filter(pk__in=list(ids)))
+    if not offers:
+        return {}
+    organization_ids = {offer.organization_id for offer in offers}
+    public = public_organization_ids(organization_ids)
+    summaries = identity_services.get_seller_summaries([(CONTEXT_ORGANIZATION, pk) for pk in organization_ids])
+
+    def logo(organization_id):
+        summary = summaries.get((CONTEXT_ORGANIZATION, organization_id))
+        return summary.photo if summary else None
+
+    return {
+        offer.pk: PromotionTargetInfo(
+            id=offer.pk, owner_context_type=CONTEXT_ORGANIZATION, owner_context_id=offer.organization_id,
+            title=offer.title, image_url=logo(offer.organization_id), city_id=offer.city_id, commune_id=None,
+            category_id=None, date=offer.deadline,
+            is_promotable=is_offer_open(offer) and offer.organization_id in public,
+            is_ended=offer.deleted_at is not None, is_removed=offer.deleted_at is not None,
+        )
+        for offer in offers
+    }
 
 
 # --- Gestion par l'organisation -----------------------------------------------------------------------------
@@ -262,6 +290,10 @@ def delete_offer(user, organization_id, offer_id) -> None:
         offer.status = JobOffer.STATUS_CLOSED
         offer.save(update_fields=['deleted_at', 'status', 'updated_at'])
         record_audit(user, 'JOB_OFFER_DELETED', target=offer, context=(CONTEXT_ORGANIZATION, organization_id))
+        publish_event(
+            'jobs.offer_removed', aggregate_type='job_offer', aggregate_id=offer.pk,
+            payload={'offer_id': str(offer.pk)},
+        )
 
 
 # --- Candidatures -------------------------------------------------------------------------------------------

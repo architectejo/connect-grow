@@ -17,7 +17,7 @@ class PromotionTargetInfo:
     city_id: Optional[uuid.UUID]
     commune_id: Optional[uuid.UUID]
     category_id: Optional[uuid.UUID]  # référentiel propre au domaine de la cible
-    date: Optional[datetime]  # début de l'événement
+    date: Optional[datetime]  # début (événement) ou échéance (emploi)
     is_promotable: bool  # public et ouvert maintenant
     is_ended: bool  # terminé sans retour possible
-    is_removed: bool = False  # retiré par son propriétaire (corbeille), restaurable
+    is_removed: bool = False  # retiré par son propriétaire (corbeille ou suppression) : introuvable à l'achat

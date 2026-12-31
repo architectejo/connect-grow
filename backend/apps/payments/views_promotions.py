@@ -89,7 +89,8 @@ class PackageListView(APIView):
 class SponsoredView(APIView):
     """`GET /promotions/sponsored/?surface=&city=&commune=&category=&limit=&exclude=` : emplacements sponsorisés, SÉPARÉS
     du classement organique et toujours libellés « Sponsorisé ». Public. Ne renvoie jamais un résultat organique.
-    `surface` : `marketplace` (défaut ; `category` = UUID) ou `events` (`category` = identifiant de lien ou UUID)."""
+    `surface` : `marketplace` (défaut ; `category` = UUID), `events` (`category` = identifiant de lien ou UUID) ou `jobs`
+    (`category` ignoré : les offres d'emploi n'en ont pas)."""
 
     permission_classes = [permissions.AllowAny]
     authentication_classes = []
@@ -103,10 +104,11 @@ class SponsoredView(APIView):
         exclude = [x for x in params.get('exclude', '').split(',') if x][:100]
         city_id = parse_uuid(params.get('city')) if params.get('city') else None
         surface = params.get('surface') or promotion_targets.SURFACE_MARKETPLACE
-        category_id = _sponsored_category(surface, params.get('category'))
+        raw_category = None if surface == promotion_targets.SURFACE_JOBS else params.get('category')
+        category_id = _sponsored_category(surface, raw_category)
         commune_id = parse_uuid(params.get('commune')) if params.get('commune') else None
         # Un filtre illisible ne s'élargit jamais en « tout » : aucun emplacement.
-        invalid = (params.get('city') and city_id is None) or (params.get('category') and category_id is None) \
+        invalid = (params.get('city') and city_id is None) or (raw_category and category_id is None) \
             or (params.get('commune') and commune_id is None)
         slots = [] if invalid else promotions_services.sponsored_slots(
             city_id=city_id, category_id=category_id, commune_id=commune_id, limit=limit, exclude_ids=exclude,

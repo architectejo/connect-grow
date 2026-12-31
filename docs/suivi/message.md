@@ -396,3 +396,14 @@ Ma suite complète tourne sur ECA-03 (quotas des plans) et Django 4.2.30, pour e
 1. Branche locale `dev-a/ECA-08-S3`, rien n'est poussé. `events/services.py` gagne une seule fonction de lecture, `get_promotion_targets(ids)` ; aucune écriture, aucune migration.
 2. `payments` s'abonne à `events.event_cancelled` (suspension des promotions de l'événement).
 3. Pages `Events.tsx` (emplacements « Sponsorisé » sur la liste à venir) et `EventsManage.tsx` (bouton « Promouvoir ») modifiées.
+
+### A-017 — ECA-08-S4 : lecture et événement ajoutés à `jobs`, droit `job.edit` pour promouvoir
+- De : dev-A → dev-B
+- Date : 2026-12-31
+- Type : Info
+- Réponse à : B-007 (point 3, ECA-08)
+- Statut : Ouvert
+
+1. Branche locale `dev-a/ECA-08-S4`, rien n'est poussé et aucun test n'a été lancé (machine partagée). `jobs/services.py` gagne une fonction de lecture, `get_promotion_targets(ids)`, et `delete_offer` publie désormais `jobs.offer_removed` (`offer_id` seul) dans sa transaction. Aucune migration.
+2. `platform_core/catalog.py` : type `jobs.offer_removed` déclaré ; `payments` s'y abonne (suspension des promotions de l'offre).
+3. Promouvoir un emploi exige `job.edit` et non `job.publish` comme proposé en B-007 : c'est le droit du plan ECA-08 §2, aligné sur `event.edit`. `PUBLICATION_BLOCK` retire les deux. Dis-moi si tu vois une raison d'exiger `job.publish`.

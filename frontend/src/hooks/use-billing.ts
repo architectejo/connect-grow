@@ -73,7 +73,7 @@ export function usePromotionPackages() {
 /** Emplacements sponsorisés : liste séparée du classement organique. Un échec n'affiche rien et ne gêne pas la recherche. */
 export function useSponsored(params: {
   /** Page qui affiche les emplacements ; sans valeur : la marketplace. */
-  surface?: "events";
+  surface?: "events" | "jobs";
   city?: string;
   commune?: string;
   category?: string;
@@ -101,7 +101,7 @@ export function useSponsored(params: {
   });
 }
 
-/** Cible tenue par un autre domaine que les offres et les organisations (événement) : titre, lieu, date. */
+/** Cible tenue par un autre domaine que les offres et les organisations (événement, offre d'emploi) : titre, lieu, date. */
 export function usePromotionTarget(type: PromotionTargetType, id: Uuid, enabled: boolean) {
   return useQuery({
     queryKey: billingKeys.target(type, id),

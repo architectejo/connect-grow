@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { Briefcase, ListChecks, Loader2 } from "lucide-react";
 import type { ContractType, JobFilters } from "@/api/types";
+import { SponsoredResults } from "@/components/billing/SponsoredResults";
 import { EmptyState, ErrorState, PageHeader } from "@/components/common";
 import { OrganizationFilterBanner } from "@/components/organization-page/OrganizationFilterBanner";
 import { JobCard } from "@/components/jobs/JobCard";
@@ -31,6 +32,8 @@ const Jobs = () => {
   const filters: JobFilters = { city_id: city, contract_type: contract, organization: organizationFromSearch(searchParams) };
   const list = useJobOffers(filters);
   const hasFilter = !!city || !!contract;
+  // Emplacements « Sponsorisé » : jamais avec un filtre que le serveur n'applique pas aux emplacements (contrat, organisation)
+  const sponsorable = !contract && !filters.organization;
 
   return (
     <AppShell>
@@ -116,7 +119,22 @@ const Jobs = () => {
           <p className="mb-3 text-sm text-muted-foreground" aria-live="polite">
             {t("jobs.count", { count: list.data?.count ?? 0 })}
           </p>
-          <ul className="grid gap-4 md:grid-cols-2">{list.data?.offers.map((offer) => <JobCard key={offer.id} offer={offer} />)}</ul>
+          <ul className="grid gap-4 md:grid-cols-2">
+            {sponsorable ? (
+              <SponsoredResults
+                surface="jobs"
+                itemAs="li"
+                items={list.data?.offers ?? []}
+                excludeIds={[]}
+                city={city}
+                complete={!list.hasNextPage}
+              >
+                {(offer) => <JobCard offer={offer} />}
+              </SponsoredResults>
+            ) : (
+              list.data?.offers.map((offer) => <JobCard key={offer.id} offer={offer} />)
+            )}
+          </ul>
           {list.hasNextPage && (
             <div className="mt-8 flex justify-center">
               <Button variant="outline" onClick={() => list.fetchNextPage()} disabled={list.isFetchingNextPage}>

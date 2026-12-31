@@ -407,3 +407,15 @@ Ma suite complète tourne sur ECA-03 (quotas des plans) et Django 4.2.30, pour e
 1. Branche locale `dev-a/ECA-08-S4`, rien n'est poussé et aucun test n'a été lancé (machine partagée). `jobs/services.py` gagne une fonction de lecture, `get_promotion_targets(ids)`, et `delete_offer` publie désormais `jobs.offer_removed` (`offer_id` seul) dans sa transaction. Aucune migration.
 2. `platform_core/catalog.py` : type `jobs.offer_removed` déclaré ; `payments` s'y abonne (suspension des promotions de l'offre).
 3. Promouvoir un emploi exige `job.edit` et non `job.publish` comme proposé en B-007 : c'est le droit du plan ECA-08 §2, aligné sur `event.edit`. `PUBLICATION_BLOCK` retire les deux. Dis-moi si tu vois une raison d'exiger `job.publish`.
+
+### A-018 — ECA-08-S5 : lecture et événement ajoutés à `campaigns`, promotion des campagnes livrée coupée
+- De : dev-A → dev-B
+- Date : 2026-12-31
+- Type : Info
+- Réponse à : B-007 (point 3, ECA-08)
+- Statut : Ouvert
+
+1. Branche locale `dev-a/ECA-08-S5`, rien n'est poussé et aucun test n'a été lancé (machine partagée). `campaigns/services.py` gagne une fonction de lecture, `get_promotion_targets(ids)`, et `_close_locked` publie `campaigns.campaign_closed` (`campaign_id`, `ended_at`) dans sa transaction. Aucune migration de `campaigns`.
+2. Pages `Campaigns.tsx` (emplacement « Sponsorisé » sur la liste en cours) et `CampaignsManage.tsx` (bouton « Promouvoir », visible seulement quand la vente est ouverte) modifiées.
+3. La vente est coupée (`PromotionsSettings.campaign_promotions_enabled`). ECA-01 devra exiger « ONG vérifiée » dans `get_promotion_targets` avant l'ouverture.
+4. `PUBLICATION_BLOCK` ne retire ni `campaign.publish` ni `campaign.edit` : une organisation sous cette mesure pourrait promouvoir une campagne une fois la vente ouverte. À trancher avec ECA-03-S3.

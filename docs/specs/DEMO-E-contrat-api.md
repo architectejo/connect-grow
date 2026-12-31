@@ -17,6 +17,7 @@ Backend : apps `jobs` et `tenders`. Réf. CDC v1.2 §3.13, JOB-001, JOB-003, JOB
 | --- | --- | --- |
 | Voir la liste de gestion des offres | `job.view_internal` | OWNER, ADMIN, EDITOR, ANALYST |
 | Créer une offre d'emploi | `job.publish` | OWNER, ADMIN, EDITOR |
+| Lire les réglages du formulaire d'offre (`offer-form/`) | `job.edit` ou `job.publish` | OWNER, ADMIN, EDITOR |
 | Modifier une offre d'emploi (publier, rouvrir ou fermer un brouillon : `job.edit` **et** `job.publish`) | `job.edit` | OWNER, ADMIN, EDITOR |
 | Fermer ou dépublier (statut envoyé seul), supprimer une offre d'emploi | `job.withdraw` | OWNER, ADMIN, EDITOR |
 | Lire les candidatures, télécharger les CV | `job.view_applications` | OWNER, ADMIN |
@@ -54,8 +55,15 @@ Filtres : `search` (intitulé et description), `contract_type`, `city_id`, `orga
 ```json
 {"description": "…", "requirements_essential": "…", "requirements_preferred": "…", "salary_text": "…",
  "application_form": {"cv_max_mb": 5, "message_max_length": 4000,
-                      "consent_version": "2026-12", "consent_text": "…"}}
+                      "consent_version": "2026-12", "consent_text": "…",
+                      "screening_version": 0, "screening_answer_max_length": 500},
+ "screening_questions": [{"id": "uuid", "kind": "YES_NO", "text": "…", "required": true, "options": []}]}
 ```
+
+Questions de présélection (ECA-09-S2) : `kind` vaut `YES_NO`, `SINGLE_CHOICE` ou `SHORT_TEXT` ; `options` est vide
+hors choix unique. Sur la fiche publique, `screening_questions` vaut `[]` quand l'interrupteur
+`screening_questions_enabled` est fermé ; les réponses de gestion renvoient ce qui est stocké. La liste publique
+(`GET jobs/offers/`) ne contient pas les questions. `screening_version` augmente à chaque changement de la liste.
 
 Offre en brouillon, supprimée, d'une organisation non publique ou inconnue : `404 offer_not_found`.
 Une offre fermée reste consultable (`is_open: false`).
@@ -94,12 +102,28 @@ l'organisation est journalisé.
 ### 1.3. Organisation (jeton)
 
 **`GET jobs/organizations/<org_id>/offers/`** — toutes les offres (hors supprimées). Élément de détail (1.1), plus
-`applications_count`, `created_at`, `updated_at`.
+`applications_count`, `created_at`, `updated_at`, `questions_locked` (vrai dès qu'une candidature existe, retirée
+comprise ; `false` à la création).
+
+**`GET jobs/organizations/<org_id>/offer-form/`** — réglages du formulaire d'offre, avant qu'une offre existe
+(`Cache-Control: private, no-store`). Refus : `403`. La liste des termes refusés n'est pas exposée.
+
+```json
+{"screening": {"enabled": false, "max_questions": 5, "question_max_length": 200,
+               "max_options": 6, "option_max_length": 80, "guidance_text": "…"}}
+```
 
 **`POST jobs/organizations/<org_id>/offers/`** — JSON. Obligatoires : `title` (5 à 150), `contract_type`,
 `description`, `deadline` (future). Facultatifs : `city_id`, `requirements_essential`, `requirements_preferred`,
 `salary_text` (120), `status` (`PUBLISHED` par défaut, ou `DRAFT`). `201`.
 Refus : `409 open_offer_limit_reached`.
+
+`screening_questions` (facultatif, `POST` et `PATCH`) : liste de `{id?, kind, text, required, options?}`, 20 au plus.
+Absent : inchangé. `[]` : retire tout. Sinon la liste remplace l'ancienne ; `required` vaut `false` par défaut, toute
+autre clé est ignorée. Une liste identique n'est ni contrôlée ni écrite. Si elle diffère : `409 screening_disabled`
+(interrupteur fermé) ; `409 screening_questions_locked` (une candidature existe, retirée comprise) ; forme, nombre,
+longueur, caractère non permis ou terme refusé : `400` sur `screening_questions` (« Question 2 : … »). En cas
+d'erreur, rien n'est enregistré.
 
 **`GET | PATCH | DELETE jobs/organizations/<org_id>/offers/<offer_id>/`** — `PATCH` : mêmes champs, `status` parmi
 `DRAFT`, `PUBLISHED`, `CLOSED`. Publier exige une date limite future (champ `deadline`). Repasser en brouillon une

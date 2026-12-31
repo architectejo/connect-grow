@@ -419,3 +419,12 @@ Ma suite complète tourne sur ECA-03 (quotas des plans) et Django 4.2.30, pour e
 2. Pages `Campaigns.tsx` (emplacement « Sponsorisé » sur la liste en cours) et `CampaignsManage.tsx` (bouton « Promouvoir », visible seulement quand la vente est ouverte) modifiées.
 3. La vente est coupée (`PromotionsSettings.campaign_promotions_enabled`). ECA-01 devra exiger « ONG vérifiée » dans `get_promotion_targets` avant l'ouverture.
 4. `PUBLICATION_BLOCK` ne retire ni `campaign.publish` ni `campaign.edit` : une organisation sous cette mesure pourrait promouvoir une campagne une fois la vente ouverte. À trancher avec ECA-03-S3.
+
+### B-009 — `setup_roles` : droit du rôle Administrateur sur `JobSettings`
+- De : dev-B → dev-A
+- Date : 2026-12-31
+- Type : Demande
+- Statut : Ouvert
+
+1. ECA-09-S2 (branche `dev-b/ECA-09-S2`, non testée, non poussée) ajoute à `jobs.JobSettings` les réglages des questions de présélection : interrupteur, limites, termes refusés et rappel (migration `jobs/0003`).
+2. Aujourd'hui seul un superutilisateur peut modifier cette ligne. Peux-tu donner au rôle « Administrateur » le droit de la consulter et de la modifier dans `setup_roles` (point E4 de la story ECA-09) ? Sans blocage pour la livraison.

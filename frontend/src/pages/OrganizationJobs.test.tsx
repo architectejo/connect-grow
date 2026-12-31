@@ -46,7 +46,9 @@ const shown = (role: "button" | "link", name: string) => screen.queryAllByRole(r
 
 beforeEach(() => {
   vi.spyOn(apiClient, "get").mockImplementation((async (url: string) => ({
-    data: url.endsWith("/applications/") ? page([application]) : page([offer("j1", "PUBLISHED"), offer("j2", "DRAFT")]),
+    data: url.endsWith("/offer-form/")
+      ? { screening: { enabled: false, max_questions: 5, question_max_length: 200, max_options: 6, option_max_length: 80, guidance_text: "" } }
+      : url.endsWith("/applications/") ? page([application]) : page([offer("j1", "PUBLISHED"), offer("j2", "DRAFT")]),
   })) as never);
 });
 afterEach(() => vi.restoreAllMocks());

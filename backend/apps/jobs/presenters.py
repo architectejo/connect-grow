@@ -34,12 +34,18 @@ def serialize_offers(request, offers, *, detail=False, management=False):
                 'application_form': {
                     'cv_max_mb': settings_row.cv_max_mb, 'message_max_length': settings_row.message_max_length,
                     'consent_version': settings_row.consent_version, 'consent_text': settings_row.consent_text,
+                    'screening_version': offer.screening_version,
+                    'screening_answer_max_length': settings_row.screening_answer_max_length,
                 },
+                # Fiche publique : masquées quand l'interrupteur est fermé ; la gestion lit ce qui est stocké.
+                'screening_questions': (
+                    offer.screening_questions if management or settings_row.screening_questions_enabled else []
+                ),
             })
         if management:
             row.update({
                 'applications_count': offer.applications_count, 'created_at': iso(offer.created_at),
-                'updated_at': iso(offer.updated_at),
+                'updated_at': iso(offer.updated_at), 'questions_locked': offer.questions_locked,
             })
         rows.append(row)
     return rows

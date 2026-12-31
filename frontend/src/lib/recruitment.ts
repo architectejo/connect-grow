@@ -1,6 +1,6 @@
 import type { TFunction } from "i18next";
 import apiClient from "@/api/client";
-import type { ApplicationStatus, ContractType, JobOfferBody, ManagedJobOffer, ManagedTender, TenderBody, TenderStatus } from "@/api/types";
+import type { ApplicationStatus, ContractType, JobOfferBody, ManagedJobOffer, ManagedTender, ScreeningKind, ScreeningQuestion, ScreeningQuestionBody, TenderBody, TenderStatus } from "@/api/types";
 import { describeApiError, isNetworkError } from "@/lib/api-errors";
 import { apiErrorCode, blobText, httpStatus } from "@/lib/errors";
 import { DISPLAY_TIME_ZONE, formatClockTime, formatLongDate } from "@/lib/format";
@@ -70,6 +70,8 @@ const RECRUITMENT_CODES = [
   "application_withdrawn",
   "open_offer_limit_reached",
   "offer_has_applications",
+  "screening_disabled",
+  "screening_questions_locked",
   "bidder_context_required",
   "tender_not_found",
   "tender_closed",
@@ -92,6 +94,16 @@ export const isRecruitmentCode = (code: unknown): code is RecruitmentCode =>
 export function fieldErrors(error: unknown): Record<string, string> {
   if (isNetworkError(error) || !apiErrorCode(error)) return parseApiErrors(error).fields;
   return {};
+}
+
+/** Tous les messages du serveur pour un champ (liste, ou objet imbriqué), dans l'ordre reçu. */
+export function fieldMessages(error: unknown, field: string): string[] {
+  const data = (error as { response?: { data?: Record<string, unknown> } } | null)?.response?.data;
+  const collect = (value: unknown): string[] => {
+    if (typeof value === "string") return [value];
+    return value && typeof value === "object" ? Object.values(value).flatMap(collect) : [];
+  };
+  return collect(data?.[field]);
 }
 
 /**
@@ -265,6 +277,77 @@ export function jobPayload(draft: JobDraft, status?: "DRAFT" | "PUBLISHED" | "CL
     salary_text: draft.salaryText.trim(),
     ...(status ? { status } : {}),
   };
+}
+
+// --- Questions de présélection (ECA-09-S2) ---
+
+export const SCREENING_KINDS: ScreeningKind[] = ["YES_NO", "SINGLE_CHOICE", "SHORT_TEXT"];
+
+export interface ScreeningDraft {
+  /** Clé locale d'affichage, jamais envoyée. */
+  key: string;
+  id?: string;
+  kind: ScreeningKind;
+  text: string;
+  required: boolean;
+  options: string[];
+}
+
+let screeningSequence = 0;
+const screeningKey = () => `q${++screeningSequence}`;
+
+export const emptyScreeningQuestion = (): ScreeningDraft => ({ key: screeningKey(), kind: "YES_NO", text: "", required: false, options: [] });
+
+export const screeningDraftsFrom = (questions: ScreeningQuestion[] | undefined): ScreeningDraft[] =>
+  (questions ?? []).map((q) => ({ key: screeningKey(), id: q.id, kind: q.kind, text: q.text, required: q.required, options: [...q.options] }));
+
+/** Changement de type : un choix unique part avec deux choix vides ; les choix saisis sont conservés pour un retour. */
+export const withScreeningKind = (question: ScreeningDraft, kind: ScreeningKind): ScreeningDraft => ({
+  ...question,
+  kind,
+  options: kind === "SINGLE_CHOICE" && question.options.length < 2 ? [...question.options, "", ""].slice(0, 2) : question.options,
+});
+
+export function moveItem<T>(list: T[], index: number, step: -1 | 1): T[] {
+  const target = index + step;
+  if (target < 0 || target >= list.length) return list;
+  const next = [...list];
+  [next[index], next[target]] = [next[target], next[index]];
+  return next;
+}
+
+/** Même normalisation que le serveur : espaces et retours à la ligne réduits à un espace. */
+const oneLine = (value: string) => value.replace(/\s+/g, " ").trim();
+const filledOptions = (options: string[]) => options.map(oneLine).filter(Boolean);
+
+export type ScreeningError = "text" | "optionsMin" | "optionsDuplicate";
+
+/**
+ * Forme seulement (clés `jobs.screening.errors.*`), par clé locale. Les longueurs, le nombre et les termes refusés
+ * restent au serveur : une limite abaissée ne doit pas bloquer les questions existantes.
+ */
+export function validateScreening(questions: ScreeningDraft[]): Record<string, ScreeningError> {
+  const errors: Record<string, ScreeningError> = {};
+  for (const question of questions) {
+    if (!oneLine(question.text)) errors[question.key] = "text";
+    else if (question.kind === "SINGLE_CHOICE") {
+      const options = filledOptions(question.options);
+      if (options.length < 2) errors[question.key] = "optionsMin";
+      else if (new Set(options.map((o) => o.toLocaleLowerCase("fr"))).size !== options.length) errors[question.key] = "optionsDuplicate";
+    }
+  }
+  return errors;
+}
+
+/** Liste complète envoyée au serveur, dans l'ordre affiché ; les choix vides sont ignorés. */
+export function screeningPayload(questions: ScreeningDraft[]): ScreeningQuestionBody[] {
+  return questions.map((q) => ({
+    ...(q.id ? { id: q.id } : {}),
+    kind: q.kind,
+    text: oneLine(q.text),
+    required: q.required,
+    ...(q.kind === "SINGLE_CHOICE" ? { options: filledOptions(q.options) } : {}),
+  }));
 }
 
 // --- Candidature ---

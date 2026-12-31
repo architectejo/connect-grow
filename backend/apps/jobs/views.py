@@ -66,6 +66,8 @@ class OfferWriteSerializer(serializers.Serializer):
     salary_text = serializers.CharField(required=False, allow_blank=True, max_length=120)
     deadline = serializers.DateTimeField()
     status = serializers.ChoiceField(choices=JobOffer.STATUS_CHOICES, required=False)
+    # Plafond technique ; le détail et la limite réglée sont contrôlés par le service.
+    screening_questions = serializers.ListField(child=serializers.JSONField(), required=False, max_length=20)
 
 
 class ApplySerializer(serializers.Serializer):
@@ -164,6 +166,11 @@ class ApplicationStatusView(PrivateView):
         body.is_valid(raise_exception=True)
         application = services.set_application_status(request.user, application_id, body.validated_data['status'])
         return _private(Response(serialize_received([application])[0]))
+
+
+class OfferFormView(PrivateView):
+    def get(self, request, org_id):
+        return _private(Response(services.offer_form(request.user, org_id)))
 
 
 class OrganizationOffersView(PrivateView):

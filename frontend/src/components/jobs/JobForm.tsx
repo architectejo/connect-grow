@@ -1,20 +1,25 @@
 import { useState, type FormEvent } from "react";
 import { useTranslation } from "react-i18next";
 import { Loader2 } from "lucide-react";
+import { ScreeningQuestionsEditor } from "@/components/jobs/ScreeningQuestionsEditor";
 import type { JobOfferBody, ManagedJobOffer } from "@/api/types";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { useJobOfferForm } from "@/hooks/use-jobs";
 import { useCities } from "@/hooks/use-marketplace";
 import { useOnlineStatus } from "@/hooks/use-online-status";
-import { CONTRACT_TYPES, emptyJobDraft, fieldErrors, jobDraftFrom, jobPayload, recruitmentErrorMessage, validateJobDraft, type JobDraft } from "@/lib/recruitment";
+import { CONTRACT_TYPES, emptyJobDraft, fieldErrors, fieldMessages, jobDraftFrom, jobPayload, recruitmentErrorMessage, validateJobDraft, screeningDraftsFrom, screeningPayload, validateScreening, type JobDraft } from "@/lib/recruitment";
+import { apiErrorCode } from "@/lib/errors";
 
 const SELECT_CLASS =
   "h-12 w-full rounded-xl border bg-card px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60";
 
 interface JobFormProps {
+  orgId: string;
   /** Offre à modifier ; absente pour une création. */
   offer?: ManagedJobOffer;
   isPending: boolean;
@@ -25,12 +30,22 @@ interface JobFormProps {
 }
 
 /** Création et modification d'une offre d'emploi (champs du contrat DEMO-E §1.3). */
-export function JobForm({ offer, isPending, error, onSubmit, onCancel }: JobFormProps) {
+export function JobForm({ orgId, offer, isPending, error, onSubmit, onCancel }: JobFormProps) {
   const { t } = useTranslation();
   const online = useOnlineStatus();
   const { data: cities = [] } = useCities();
   const [draft, setDraft] = useState<JobDraft>(() => (offer ? jobDraftFrom(offer) : emptyJobDraft()));
   const [submitted, setSubmitted] = useState(false);
+  const formSettings = useJobOfferForm(orgId);
+  const screening = formSettings.data?.screening;
+  const [questions, setQuestions] = useState(() => screeningDraftsFrom(offer?.screening_questions));
+  // Première candidature reçue pendant la saisie : le refus du serveur fige les questions pour la suite
+  const [lockedByServer, setLockedByServer] = useState(false);
+  if (!lockedByServer && apiErrorCode(error) === "screening_questions_locked") setLockedByServer(true);
+  const questionsLocked = lockedByServer || !!offer?.questions_locked;
+  // Les questions ne partent que si la section est affichée et modifiable : absentes, elles restent inchangées
+  const sendQuestions = !!screening?.enabled && !questionsLocked;
+  const questionErrors = submitted && sendQuestions ? validateScreening(questions) : {};
   const allowPast = offer?.status === "CLOSED";
   const local = submitted ? validateJobDraft(draft, new Date(), allowPast) : {};
   const server = error ? fieldErrors(error) : {};
@@ -43,7 +58,8 @@ export function JobForm({ offer, isPending, error, onSubmit, onCancel }: JobForm
     event.preventDefault();
     setSubmitted(true);
     if (Object.keys(validateJobDraft(draft, new Date(), allowPast)).length > 0 || isPending || !online) return;
-    onSubmit(jobPayload(draft, status));
+    if (sendQuestions && Object.keys(validateScreening(questions)).length > 0) return;
+    onSubmit({ ...jobPayload(draft, status), ...(sendQuestions ? { screening_questions: screeningPayload(questions) } : {}) });
   };
 
   const field = (id: string, message?: string) => ({
@@ -124,6 +140,29 @@ export function JobForm({ offer, isPending, error, onSubmit, onCancel }: JobForm
           {fieldError("salary", salary)}
         </div>
       </div>
+
+      {screening?.enabled ? (
+        <ScreeningQuestionsEditor
+          questions={questions}
+          onChange={setQuestions}
+          settings={screening}
+          disabled={isPending}
+          lockedQuestions={questionsLocked ? (offer?.screening_questions ?? []) : undefined}
+          errors={questionErrors}
+          serverErrors={error ? fieldMessages(error, "screening_questions") : []}
+        />
+      ) : screening || !offer?.screening_questions?.length ? null : formSettings.isLoading ? (
+        <Skeleton className="h-24 w-full rounded-2xl" />
+      ) : (
+        <div className="space-y-2 rounded-2xl border bg-card p-4">
+          <p className="text-sm text-muted-foreground">{t(online ? "jobs.screening.loadError" : "jobs.screening.offline")}</p>
+          {online && (
+            <Button type="button" variant="outline" size="sm" disabled={formSettings.isFetching} onClick={() => void formSettings.refetch()}>
+              {t("states.retry")}
+            </Button>
+          )}
+        </div>
+      )}
 
       {!!error && (
         <Alert variant="destructive" role="alert">

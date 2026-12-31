@@ -1,4 +1,4 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { isUuid } from "@/lib/organization-filter";
 import apiClient from "@/api/client";
 import type {
@@ -7,6 +7,7 @@ import type {
   JobOfferBody,
   JobOfferCard,
   JobOfferDetail,
+  JobOfferFormSettings,
   ManagedJobOffer,
   MyJobApplication,
   OrgJobApplication,
@@ -28,6 +29,7 @@ export const jobKeys = {
   myApplication: (offerId: Uuid) => ["jobs", "my-application", offerId] as const,
   mine: ["jobs", "mine"] as const,
   orgOffers: (orgId: Uuid) => ["jobs", "org", orgId, "offers"] as const,
+  offerForm: (orgId: Uuid) => ["jobs", "org", orgId, "offer-form"] as const,
   orgApplications: (orgId: Uuid, offerId: Uuid, status: string) => ["jobs", "org", orgId, "applications", offerId, status] as const,
 };
 
@@ -160,6 +162,24 @@ export function useOrgJobOffers(orgId: Uuid | undefined, enabled = true) {
   });
 }
 
+/** Réglages du formulaire d'offre : ils doivent être connus avant qu'une offre existe. */
+export function useJobOfferForm(orgId: Uuid) {
+  return useQuery({
+    queryKey: jobKeys.offerForm(orgId),
+    queryFn: async () => (await apiClient.get<JobOfferFormSettings>(`jobs/organizations/${orgId}/offer-form/`)).data,
+    enabled: !!orgId,
+    staleTime: 0,
+    retry: shouldRetryQuery,
+  });
+}
+
+/** Refus lié aux questions : les réglages ou le gel ont changé depuis l'ouverture du formulaire. */
+function refreshAfterScreeningRefusal(queryClient: QueryClient, orgId: Uuid, error: unknown) {
+  const code = apiErrorCode(error);
+  if (code === "screening_disabled") void queryClient.invalidateQueries({ queryKey: jobKeys.offerForm(orgId) });
+  if (code === "screening_questions_locked") void queryClient.invalidateQueries({ queryKey: jobKeys.orgOffers(orgId) });
+}
+
 export function useCreateJobOffer(orgId: Uuid) {
   const queryClient = useQueryClient();
   return useMutation({
@@ -170,6 +190,7 @@ export function useCreateJobOffer(orgId: Uuid) {
       void queryClient.invalidateQueries({ queryKey: jobKeys.orgOffers(orgId) });
       void queryClient.invalidateQueries({ queryKey: ["jobs", "list"] });
     },
+    onError: (error) => refreshAfterScreeningRefusal(queryClient, orgId, error),
   });
 }
 
@@ -186,6 +207,7 @@ export function useUpdateJobOffer(orgId: Uuid) {
       void queryClient.invalidateQueries({ queryKey: ["jobs", "list"] });
       void queryClient.invalidateQueries({ queryKey: jobKeys.detail(offer.id) });
     },
+    onError: (error) => refreshAfterScreeningRefusal(queryClient, orgId, error),
   });
 }
 

@@ -9,12 +9,14 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from apps.catalog.models import City, Commune
+from apps.events import services as events_services
 from apps.events.models import Event
 from apps.events.tests import EventsBase
 from apps.identity.models import Organization, User
 from apps.moderation.models import AuditLog
 from apps.notifications.models import Notification
 from apps.platform_core import features
+from apps.platform_core.models import OutboxDelivery, OutboxEvent
 from apps.platform_core.testing import dispatch_outbox_now
 
 from . import promotions_services as ps
@@ -66,6 +68,12 @@ class EventPromotionBase(EventsBase):
         client, _ = self.organizer()
         response = client.post(f'/api/v1/events/manage/{self.event.pk}/cancel/', {}, format='json')
         self.assertEqual(response.status_code, 200, response.content)
+        dispatch_outbox_now()
+
+    def purge(self):
+        """Corbeille puis purge, au-delà du délai de conservation."""
+        events_services.move_to_trash(self.owner, self.event.pk)
+        self.assertEqual(events_services.purge_trash(timezone.now() + timedelta(days=31)), (1, 0))
         dispatch_outbox_now()
 
 
@@ -266,6 +274,49 @@ class EndOfTargetTests(EventPromotionBase):
             again = self.promote(key='event-replay-0001')
         self.assertEqual((again.status_code, again.json()['id']), (200, first.json()['id']))
         submit.assert_not_called()
+
+
+class PurgedEventTests(EventPromotionBase):
+    """ECA-08-P : la purge de la corbeille arrête la promotion, sans remboursement."""
+
+    def effects(self):
+        return (ReconciliationCase.objects.count(), Notification.objects.filter(title="Promotion arrêtée").count(),
+                AuditLog.objects.filter(action='PROMOTION_SUSPENDED').count())
+
+    def test_the_purge_suspends_reports_and_warns_without_refund(self):
+        promotion = self.active()
+        self.purge()
+        self.assertFalse(Event.objects.filter(pk=self.event.pk).exists())
+        promotion.refresh_from_db()
+        self.assertEqual((promotion.status, promotion.status_reason), (Promotion.SUSPENDED, 'target_ended'))
+        case = ReconciliationCase.objects.get()
+        self.assertEqual((case.case_type, case.payment_id), ('PROMOTION_TARGET_ENDED', promotion.payment_id))
+        self.assertIn("annulé ou supprimé", Notification.objects.get(title="Promotion arrêtée").content)
+        self.assertEqual(Refund.objects.count(), 0)
+        redelivered = OutboxDelivery.objects.filter(
+            event__event_type='events.event_removed', handler='payments.suspend_promotions_on_event_removal'
+        ).update(status=OutboxDelivery.PENDING, next_attempt_at=timezone.now())
+        self.assertEqual(redelivered, 1)
+        dispatch_outbox_now()
+        self.assertEqual(self.effects(), (1, 1, 1))
+
+    def test_a_cancelled_then_purged_event_is_reported_once(self):
+        promotion = self.active()
+        self.cancel()
+        self.purge()
+        self.assertEqual(OutboxEvent.objects.filter(event_type='events.event_removed').count(), 1)
+        promotion.refresh_from_db()
+        self.assertEqual((promotion.status, promotion.status_reason), (Promotion.SUSPENDED, 'target_ended'))
+        self.assertEqual(self.effects(), (1, 1, 1))
+
+    def test_confirmation_after_the_purge_is_never_served(self):
+        response = self.promote()
+        self.purge()
+        self.deliver()
+        promotion = Promotion.objects.get(pk=response.json()['id'])
+        self.assertEqual((promotion.status, promotion.status_reason, promotion.starts_at),
+                         (Promotion.SUSPENDED, 'target_unavailable', None))
+        self.assertEqual((Refund.objects.count(), ReconciliationCase.objects.count()), (1, 1))
 
 
 class TargetEndpointAndStatsTests(EventPromotionBase):

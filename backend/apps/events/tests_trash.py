@@ -23,6 +23,7 @@ from apps.identity.testing import make_closing, make_suspended
 from apps.moderation.models import AuditLog
 from apps.payments.models import Payment
 from apps.payments.tests_support import ctx_header
+from apps.platform_core.models import OutboxEvent
 from apps.platform_core.testing import dispatch_outbox_now
 from apps.social import content
 from apps.social.models import SocialPost
@@ -459,6 +460,14 @@ class PurgeTests(TrashBase):
         self.assertEqual(services.purge_trash(self.now), (0, 0))
         self.assertEqual(self.left(), {kept.pk, live.pk})
         self.assertEqual(TicketType.objects.get().event_id, kept.pk)
+
+    def test_each_erased_event_is_announced_and_only_it(self):  # ECA-08-P
+        kept, old = self.aged(29), self.aged(31)
+        services.purge_trash(self.now)
+        services.purge_trash(self.now)
+        announced = OutboxEvent.objects.get(event_type='events.event_removed')
+        self.assertEqual((announced.aggregate_id, announced.payload), (old.pk, {'event_id': str(old.pk)}))
+        self.assertIn(kept.pk, self.left())
 
     def test_the_delay_of_the_back_office_applies(self):  # CA-9
         event = self.aged(12)

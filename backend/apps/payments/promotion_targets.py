@@ -31,7 +31,7 @@ class TargetKind:
 KINDS = {
     Promotion.TARGET_EVENT: TargetKind(
         capability='event.edit', feature='events', missing_name="Événement supprimé",
-        ended_text="L'événement promu a été annulé",
+        ended_text="L'événement promu a été annulé ou supprimé",
         read=lambda ids: events_services.get_promotion_targets(ids),
     ),
     Promotion.TARGET_JOB: TargetKind(

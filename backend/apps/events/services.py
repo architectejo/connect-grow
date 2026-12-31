@@ -545,8 +545,11 @@ def _erase(event, actor, action):
     _audit(actor, action, event, event,  # titre entre guillemets : son texte ne peut pas imiter un autre champ
            f'status={event.status}; ticket_types={types}; {dates}; title={json.dumps(event.title, ensure_ascii=False)}')
     delete_image_after_commit(event.image, f"l'événement {event.pk}")
+    event_id = event.pk  # `delete()` remet la clé à vide
     event.ticket_types.all().delete()
     event.delete()
+    publish_event('events.event_removed', aggregate_type='event', aggregate_id=event_id,
+                  payload={'event_id': str(event_id)})
 
 
 def trash_due(now=None):

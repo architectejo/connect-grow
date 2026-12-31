@@ -51,6 +51,12 @@ def suspend_promotions_on_event_cancellation(event):
         Promotion.TARGET_EVENT, parse_uuid(event.payload.get('event_id')), occurred_at=event.created_at)
 
 
+@subscribe('events.event_removed', name='payments.suspend_promotions_on_event_removal')
+def suspend_promotions_on_event_removal(event):
+    promotions_services.on_target_ended(
+        Promotion.TARGET_EVENT, parse_uuid(event.payload.get('event_id')), occurred_at=event.created_at)
+
+
 @subscribe('jobs.offer_removed', name='payments.suspend_promotions_on_job_removal')
 def suspend_promotions_on_job_removal(event):
     promotions_services.on_target_ended(
